@@ -2578,7 +2578,7 @@ static partial class Uplink
             string l = raw.TrimEnd();
             if (l.StartsWith("- ")) items.Add(l.Substring(2).Trim());
             else if (l.StartsWith(" ") && items.Count > 0) items[items.Count - 1] += " " + l.Trim();
-            else if (Regex.IsMatch(l, "^[0-9]+([.][0-9]+)+$"))
+            else if (Regex.IsMatch(l, "^[0-9]+([.][0-9]+)+( (beta|rc) [0-9]+)?$"))     // ("2.7", "2.7.1", "2.8 beta 1")
             {
                 flush();
                 rt.SelectionIndent = 0; rt.SelectionHangingIndent = 0;

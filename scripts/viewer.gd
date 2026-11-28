@@ -1340,6 +1340,12 @@ func _sky_to(sm: ShaderMaterial) -> void:
 		sm.set_shader_parameter("cloud_shadows", cloud_cover != null)
 		if cloud_cover != null:
 			sm.set_shader_parameter("cloud_cover", cloud_cover)
+			sm.set_shader_parameter("cloud_patch", cloud_patch)
+			var lk: Array = _cloud_look()
+			sm.set_shader_parameter("cloud_cov", lk[0])
+			sm.set_shader_parameter("cloud_edge", lk[1])
+			sm.set_shader_parameter("cloud_dark", lk[2])
+			sm.set_shader_parameter("cloud_floor", lk[3])
 			sm.set_shader_parameter("cloud_sun", Vector4(sun_to.x, maxf(sun_to.y, 0.15), sun_to.z,
 					sky_ref_y + 0.0478 * (float(mis_params.get("cloud_h", 1024)) - 8.0 * sky_ref_y)))
 
@@ -1464,6 +1470,7 @@ func _haze_globals() -> void:
 var mis_params := {}
 var cloud_sh := Vector2.ZERO           # the cloud shadows' offset (texels): see _cloud_shadows_drift
 var cloud_sh_base := Vector2.INF       # the clouds' offset it last followed
+var cloud_sh2 := Vector2.ZERO          # the modern look's patches' offset (world units): CLOUD_PATCH_SPEED of the sky's
 var cloud_base := Vector2.ZERO         # texels (column, row)
 var cloud_set := Vector2(-1.0, -1.0)   # (cloud_px, time) last set
 var cloud_sway := 0                    # live: the game's sway phase
@@ -1547,8 +1554,11 @@ func _cloud_shadows_drift(_delta: float) -> void:
 		var ceiling := 1.12 * (cloud_set.x if cloud_set.x > 1.0 else 44.0)   # (the sky's texels per unit of slope, sky.gdshader)
 		cloud_sh += ds * SKY_EYE / ceiling
 		cloud_sh = Vector2(fposmod(cloud_sh.x, 256.0), fposmod(cloud_sh.y, 256.0))
+		cloud_sh2 += ds * CLOUD_PATCH_SPEED
+		cloud_sh2 = Vector2(fposmod(cloud_sh2.x, 256.0), fposmod(cloud_sh2.y, 256.0))
 	for sm in ground_mats:
 		sm.set_shader_parameter("cloud_off", cloud_sh)
+		sm.set_shader_parameter("cloud_off2", cloud_sh2)
 
 
 # The two 256-entry tables of the desert clouds (0x2A6F38): two waves each (1 and 3 periods over the table, 6144 and
@@ -9170,6 +9180,22 @@ func _fx_shots() -> Node:
 var fx_cloud_shadows := OS.get_environment("TN_FX_CLOUD_SHADOWS") != "0"
 var fx_stars := OS.get_environment("TN_FX_STARS") != "0"
 var cloud_cover: ImageTexture
+# The modern look's cloud shadows (2.8 beta 2): patches cut out of the sky's own cloud texture, hardly blurred (its
+# clouds, 20 to 60 texels across, laid 1.6 to a world unit: patches of 12 to 40 units, several in a view), where
+# the sky is thickest; a border a few units wide. They drift at CLOUD_PATCH_SPEED world units per texel of the sky's
+# drift (missions 9 / 36: ~0.6 / 1.2 units a second, a patch crosses a hill in 20 to 40 s; no wind, still).
+# Three looks (TN_CLOUD_SHADOW_LOOK = A, B or C): [share of the ground covered, border (rank), light rows taken, the
+# least light left]; the cover follows the sky's cloudiness (cloud_amount). The old school look keeps its whole rows.
+const CLOUD_PATCH_SPEED := 0.4
+const CLOUD_LOOKS := {"A": [0.35, 0.08, 3.5, 0.58], "B": [0.42, 0.06, 4.5, 0.48], "C": [0.50, 0.045, 6.0, 0.38]}
+var cloud_patch: ImageTexture
+var cloud_amount := 0.45                 # the sky's share of cloud (texels over the middle of its range)
+
+
+func _cloud_look() -> Array:
+	var lk: Array = (CLOUD_LOOKS.get(OS.get_environment("TN_CLOUD_SHADOW_LOOK").to_upper(), CLOUD_LOOKS["B"]) as Array).duplicate()
+	lk[0] = float(lk[0]) * clampf(cloud_amount / 0.45, 0.75, 1.25)
+	return lk
 
 
 func _cloud_cover(clouds: Texture2D) -> ImageTexture:
@@ -9197,6 +9223,23 @@ func _cloud_cover(clouds: Texture2D) -> ImageTexture:
 	# patches (its texture's faint grain cast as shadows read as dirt sliding over the ground); nor at night
 	if hi - lo < 0.08 or sat / 65536.0 < 0.04 or sun_to.y < 0.08:
 		return null
+	# the modern look's patches: the clouds themselves, a light blur (their grain off), ranked as below
+	var mid := 0.5 * (lo + hi)
+	var thick := 0
+	for i in 65536:
+		if lum[i] > mid:
+			thick += 1
+	cloud_amount = thick / 65536.0
+	var pl := lum.duplicate()
+	for _round in 2:
+		pl = _wrap_blur(pl, 256, 3)
+	var pr := pl.duplicate()
+	pr.sort()
+	var pout := PackedByteArray()
+	pout.resize(65536)
+	for i in 65536:
+		pout[i] = int(255.0 * pr.bsearch(pl[i]) / 65535.0)
+	cloud_patch = ImageTexture.create_from_image(Image.create_from_data(256, 256, false, Image.FORMAT_R8, pout))
 	# big soft patches: the cloud texture blurred wide, wrapping round as it tiles (no seam), three passes
 	for _round in 3:
 		lum = _wrap_blur(lum, 256, 10)

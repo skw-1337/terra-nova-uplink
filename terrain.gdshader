@@ -39,10 +39,17 @@ uniform sampler2D cloud_cover : filter_linear, repeat_enable;   // 256 x 256: th
 uniform vec2 cloud_off = vec2(0.0);            // texels (column, row), as the sky's
 uniform vec4 cloud_sun = vec4(0.0, 1.0, 0.0, 50.0);   // xyz towards the sun, w the ceiling's height
 uniform float cloud_rows = 2.0;                // at most (old school: whole rows)
-// the modern look: the rows a cloud's shadow takes under the sky's thickest cloud (2.0 in 2.8 beta 1: too faint, a
-// tester), and the least light it leaves (a share of the light without it: never a black patch on a dim map)
-uniform float cloud_dark = 2.7;
-uniform float cloud_floor = 0.62;
+// the modern look (viewer.gd CLOUD_LOOKS): patches of the sky's clouds, hardly blurred (cloud_patch: their rank), over
+// the thickest cloud_cov of the sky, with a border of cloud_edge (rank) either side; there the light of cloud_dark more
+// rows of the light table, never less than cloud_floor of the light (no black patch on a dim map). They drift on their
+// own offset (cloud_off2, world units: faster than the old school's, viewer.gd _cloud_shadows_drift)
+uniform sampler2D cloud_patch : filter_linear, repeat_enable;
+uniform vec2 cloud_off2 = vec2(0.0);
+uniform float cloud_patch_scale = 1.6;          // the sky's texels per world unit (its clouds a little smaller on the ground)
+uniform float cloud_cov = 0.42;
+uniform float cloud_edge = 0.06;
+uniform float cloud_dark = 4.5;
+uniform float cloud_floor = 0.48;
 // burnt ground (live: a tree destroyed, a blast): the game stamps one of its 4 burn pictures over the whole square of a
 // burnt point, as part of the ground (lit and hazed with it). burn_map: one texel per point, 0 or 1 + its picture;
 // burn_idx: the pictures' palette indices (0 = the ground shows through); burn_pal: the planet's palette (viewer.gd
@@ -470,10 +477,12 @@ void fragment() {
 		// The modern look: the same up to two rows, but taken smoothly over a wide band of the cover (soft patches with
 		// gradual edges; whole rows there drew large dark zones with hard straight edges over the hills, owner 18/11).
 		// The shadows now creep as slowly as the clouds seem to (viewer.gd _cloud_shadows_drift): no waves.
-		float cover = texture(cloud_cover, (up.zx + cloud_off) / 256.0).r;
 		if (modern) {
-			cloud_cs = cloud_dark * 0.5 * (smoothstep(0.35, 0.75, cover) + smoothstep(0.65, 0.95, cover));
+			float pc = texture(cloud_patch, (up.zx + cloud_off2) * cloud_patch_scale / 256.0).r;
+			float th = 1.0 - cloud_cov;
+			cloud_cs = cloud_dark * smoothstep(th - cloud_edge, th + cloud_edge, pc);
 		} else {
+			float cover = texture(cloud_cover, (up.zx + cloud_off) / 256.0).r;
 			vl -= min(cloud_rows, step(0.55, cover) + step(0.8, cover));
 		}
 	}

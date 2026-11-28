@@ -125,7 +125,8 @@ void fragment() {
 		vec2 gr = 0.03 * vec2(cos(wp.x * 1.7 + tn_time * 1.3) + 0.6 * cos((wp.x + wp.y) * 2.9 - tn_time * 1.9),
 				cos(wp.y * 2.1 - tn_time * 1.1) + 0.5 * cos((wp.x - wp.y) * 3.7 + tn_time * 2.3));
 		if (ripples) {
-			jit = gr / 0.03 * 0.8;             // (up to about a pixel and a half of the game's window)
+			// the reflection distorted by the waves: about a pixel and a half of the game's window across, 4 down
+			jit = gr / 0.03 * vec2(0.8, 2.2);
 		}
 		vec2 src = vec2(fc.x, 2.0 * h - fc.y) + jit * px;
 		vec3 ps = to_srgb(own);              // (the texel's own colour: the game's value as is)
@@ -140,6 +141,13 @@ void fragment() {
 		float kc = fy < h ? 0.0 : clamp((fy - h) * 16.0 / max(lo - h, 1.0), 0.0, 15.999);
 		float k = floor(kc);
 		float fk = 0.25 + 0.046875 * k;
+		// ripples: the fade is continuous and broken up by the waves (+/- 1.5 of its bands): the palette's steps (blue /
+		// grey-green in turn, as in the game) then follow the waves, no straight bar, no flat lower edge to the hills'
+		// reflection
+		float kr = clamp(kc + (gr.x - gr.y) / 0.03 * 0.9, 0.0, 15.0);
+		if (ripples) {
+			fk = 0.25 + 0.046875 * kr;
+		}
 		// out = f C + (1 - f) P (2/3 + C / 768), C and P on 0..255 (0x2F1C64), in the game's (sRGB) values: P as
 		// the screen shows it (the screen texture holds it before the view's adjustments), and the result shown
 		// as is (tn_game_colour; the adjustments lifted and saturated the water)
@@ -159,10 +167,15 @@ void fragment() {
 			}
 			float fres = 0.08 + 0.92 * pow(1.0 - clamp(dot(-v, n), 0.0, 1.0), 4.0);
 			c27 = mix(deep, sky, clamp(0.15 + 0.3 * fres, 0.0, 0.42));
+			// in the water's own hue (the planet's tint): its brightness kept, the sky's lavender and the deep blue's
+			// purple left out (the old school pass then picks the palette's blues)
+			vec3 tl = to_linear(tint);
+			float lw = dot(tl, vec3(0.2126, 0.7152, 0.0722));
+			c27 = mix(c27, tl * dot(c27, vec3(0.2126, 0.7152, 0.0722)) / max(lw, 0.001), 0.85);
 			// the game's mirror only near the horizon (its first bands: the hills' reflection); below, 2.7's water,
 			// faded in smoothly (whole bands of the palette's fade, alternating blue / grey-green as in the game,
 			// drew straight bars across the waves)
-			rk = smoothstep(1.0, 6.0, kc);
+			rk = smoothstep(2.0, 9.0, kr);     // (the hills' reflection lies in the first 3 or 4 bands)
 		}
 		if (has_pal && tn_view_bcs.w > 0.5) {
 			vec3 q = (floor(clamp(o, 0.0, 0.9999) * 32.0) * 8.0 + 4.0) / 255.0;   // the inverse palette's cell

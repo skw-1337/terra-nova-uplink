@@ -38,7 +38,11 @@ uniform bool cloud_shadows = false;
 uniform sampler2D cloud_cover : filter_linear, repeat_enable;   // 256 x 256: the cloud's rank (1: the sky's thickest)
 uniform vec2 cloud_off = vec2(0.0);            // texels (column, row), as the sky's
 uniform vec4 cloud_sun = vec4(0.0, 1.0, 0.0, 50.0);   // xyz towards the sun, w the ceiling's height
-uniform float cloud_rows = 2.0;                // at most
+uniform float cloud_rows = 2.0;                // at most (old school: whole rows)
+// the modern look: the rows a cloud's shadow takes under the sky's thickest cloud (2.0 in 2.8 beta 1: too faint, a
+// tester), and the least light it leaves (a share of the light without it: never a black patch on a dim map)
+uniform float cloud_dark = 2.7;
+uniform float cloud_floor = 0.62;
 // burnt ground (live: a tree destroyed, a blast): the game stamps one of its 4 burn pictures over the whole square of a
 // burnt point, as part of the ground (lit and hazed with it). burn_map: one texel per point, 0 or 1 + its picture;
 // burn_idx: the pictures' palette indices (0 = the ground shows through); burn_pal: the planet's palette (viewer.gd
@@ -468,7 +472,7 @@ void fragment() {
 		// The shadows now creep as slowly as the clouds seem to (viewer.gd _cloud_shadows_drift): no waves.
 		float cover = texture(cloud_cover, (up.zx + cloud_off) / 256.0).r;
 		if (modern) {
-			cloud_cs = min(cloud_rows, smoothstep(0.35, 0.75, cover) + smoothstep(0.65, 0.95, cover));
+			cloud_cs = cloud_dark * 0.5 * (smoothstep(0.35, 0.75, cover) + smoothstep(0.65, 0.95, cover));
 		} else {
 			vl -= min(cloud_rows, step(0.55, cover) + step(0.8, cover));
 		}
@@ -716,7 +720,7 @@ void fragment() {
 			// smooth one; else the row frow, row_light)
 			float l0 = per_index ? row_mix(rsm) : light_rows[frow];
 			float l1 = row_mix(rsm + cloud_cs);
-			lit *= l0 > 0.001 ? clamp(l1 / l0, 0.0, 2.0) : 1.0 - 0.12 * cloud_cs;
+			lit *= l0 > 0.001 ? clamp(l1 / l0, cloud_cs > 0.0 ? cloud_floor : 0.0, 2.0) : max(1.0 - 0.12 * cloud_cs, cloud_floor);
 		} else if (cloud_cs > 0.0) {         // a cloud's soft shadow: the light of cloud_cs more rows, between two rows
 			float fr = float(frow) + cloud_cs;
 			int r0 = min(int(floor(fr)), 15);

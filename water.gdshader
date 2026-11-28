@@ -42,6 +42,13 @@ uniform vec3 water_far : source_color = vec3(0.41, 0.54, 0.5);   // the mean col
 // through the 2D library's inverse palette: the nearest colour in RGB, 5 bits a channel), and not hazed again
 uniform sampler2D pal_tex : filter_nearest;   // 256 x 1, the planet's palette
 uniform bool has_pal = false;
+// old school, ripples (on unless the viewer says otherwise): the game's mirror and fade, but moved by slow crossing
+// waves instead of a fresh random pixel of jitter per colour each frame, and towards the eye 2.7's water (the sky's
+// clouds on those waves over a deep blue), row by row of the fade. The
+// game's look alone (off) was a flat band of the tint that crawled as the view moved (2.8 beta 1, a tester).
+uniform bool ripples = true;
+uniform vec3 deep : source_color = vec3(0.08, 0.2, 0.4);
+uniform float cloud_scale = 0.22;
 global uniform float tn_time;              // seconds, the viewer's clock (it stops in the photo mode)
 
 varying vec3 wpos;
@@ -113,6 +120,13 @@ void fragment() {
 		// each of the 14 colour indices gets its own pixel of jitter (-1, 0, 1 on both axes), drawn again each frame
 		float frame = floor(tn_time * 30.0);
 		vec2 jit = floor(vec2(hash(vec2(idx, frame)), hash(vec2(idx + 17.0, frame))) * 3.0) - 1.0;
+		// ripples: the slope of a few crossing waves on the water itself (2.7's), slow and smooth
+		vec2 wp = wpos.xz;
+		vec2 gr = 0.03 * vec2(cos(wp.x * 1.7 + tn_time * 1.3) + 0.6 * cos((wp.x + wp.y) * 2.9 - tn_time * 1.9),
+				cos(wp.y * 2.1 - tn_time * 1.1) + 0.5 * cos((wp.x - wp.y) * 3.7 + tn_time * 2.3));
+		if (ripples) {
+			jit = gr / 0.03 * 0.8;             // (up to about a pixel and a half of the game's window)
+		}
 		vec2 src = vec2(fc.x, 2.0 * h - fc.y) + jit * px;
 		vec3 ps = to_srgb(own);              // (the texel's own colour: the game's value as is)
 		float top = view_top * VIEWPORT_SIZE.y;
@@ -127,6 +141,23 @@ void fragment() {
 		// the screen shows it (the screen texture holds it before the view's adjustments), and the result shown
 		// as is (tn_game_colour; the adjustments lifted and saturated the water)
 		vec3 o = fk * tint + (1.0 - fk) * ps * (2.0 / 3.0 + tint * (255.0 / 768.0));
+		vec3 c27 = vec3(0.0);
+		float rk = 0.0;                      // its share: none at the horizon (the game's mirror), all at the fade's end
+		if (ripples) {
+			// 2.7's old school water: the clouds' texture mirrored on the waves, more of it at grazing angles, over a
+			// deep blue
+			vec3 v = normalize(wpos - CAMERA_POSITION_WORLD);
+			vec3 n = normalize(vec3(-gr.x, 1.0, -gr.y));
+			vec3 r = reflect(v, n);
+			r.y = max(r.y, 0.02);
+			vec3 sky = haze;
+			if (has_clouds) {
+				sky = mix(haze, texture(clouds, r.xz / max(r.y, 0.05) * cloud_scale).rgb, smoothstep(0.0, 0.28, r.y));
+			}
+			float fres = 0.08 + 0.92 * pow(1.0 - clamp(dot(-v, n), 0.0, 1.0), 4.0);
+			c27 = mix(deep, sky, clamp(0.15 + 0.3 * fres, 0.0, 0.42));
+			rk = k / 15.0;
+		}
 		if (has_pal && tn_view_bcs.w > 0.5) {
 			vec3 q = (floor(clamp(o, 0.0, 0.9999) * 32.0) * 8.0 + 4.0) / 255.0;   // the inverse palette's cell
 			float best = 1e9;
@@ -142,7 +173,8 @@ void fragment() {
 			}
 			o = bc;
 		}
-		ALBEDO = tn_game_colour(o);
+		// (2.7's water as 2.7 drew it, through the view's adjustments; the old school pass puts it in the palette)
+		ALBEDO = mix(tn_game_colour(o), c27, rk);
 	}
 	if (modern || !has_pal || tn_view_bcs.w < 0.5) {
 		ALBEDO = tn_haze(ALBEDO, wpos, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);

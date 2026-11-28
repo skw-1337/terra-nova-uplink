@@ -135,7 +135,10 @@ void fragment() {
 			ps = clamp(tn_view_srgb(texture(screen, clamp(src, vec2(0.5), VIEWPORT_SIZE - 0.5) / VIEWPORT_SIZE).rgb), 0.0, 1.0);
 		}
 		float lo = h - top < (bot - top) * 0.5 ? 2.0 * h - top - px : bot;
-		float k = fc.y < h ? 0.0 : clamp(floor((fc.y - h) * 16.0 / max(lo - h, 1.0)), 0.0, 15.0);
+		// ripples: the bands' edges follow the waves (up to ~3 rows of the game's window), no ruler-straight line
+		float fy = ripples ? fc.y + (gr.x + gr.y) / 0.03 * px * 1.6 : fc.y;
+		float kc = fy < h ? 0.0 : clamp((fy - h) * 16.0 / max(lo - h, 1.0), 0.0, 15.999);
+		float k = floor(kc);
 		float fk = 0.25 + 0.046875 * k;
 		// out = f C + (1 - f) P (2/3 + C / 768), C and P on 0..255 (0x2F1C64), in the game's (sRGB) values: P as
 		// the screen shows it (the screen texture holds it before the view's adjustments), and the result shown
@@ -156,7 +159,10 @@ void fragment() {
 			}
 			float fres = 0.08 + 0.92 * pow(1.0 - clamp(dot(-v, n), 0.0, 1.0), 4.0);
 			c27 = mix(deep, sky, clamp(0.15 + 0.3 * fres, 0.0, 0.42));
-			rk = k / 15.0;
+			// the game's mirror only near the horizon (its first bands: the hills' reflection); below, 2.7's water,
+			// faded in smoothly (whole bands of the palette's fade, alternating blue / grey-green as in the game,
+			// drew straight bars across the waves)
+			rk = smoothstep(1.0, 6.0, kc);
 		}
 		if (has_pal && tn_view_bcs.w > 0.5) {
 			vec3 q = (floor(clamp(o, 0.0, 0.9999) * 32.0) * 8.0 + 4.0) / 255.0;   // the inverse palette's cell

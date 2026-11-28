@@ -25,6 +25,12 @@ const SNOW = preload("res://snow.gdshader")
 const SKY_SHADER = preload("res://sky.gdshader")
 const SKY_DISTANCE := 2400.0             # sky sprites: far away, following the camera
 const SKY_PIXEL := 0.0024                # their angular size per image pixel (radians)
+# ... and 1.2 times that down the picture: they were drawn for the game's 320 x 200 screen, whose pixels are 1.2 times
+# taller than wide (SKY3's Earth and SKY4's moon: discs of 47 x 41 pixels, round on that screen; with square pixels
+# they were flattened balls). The game itself, in high resolution, draws them 1 pixel wide and 2 tall per pixel
+# whatever the resolution (0x2A81A2, 0x2A81BB): a small egg.
+const SKY_ASPECT := 1.2
+const SKY_ITEM = preload("res://sky_item.gdshader")
 const DEFAULT_SUN := Vector3(-52, -35, 0)
 const SMOKE_WIDTH := 1.4                # world width of a smoke column
 const FUMEE_COLUMN := false             # the "Fumee" objects (4/61) as a looping smoke column (not the game's: it
@@ -1600,6 +1606,9 @@ func _apply_look() -> void:
 		(env.sky.sky_material as ShaderMaterial).set_shader_parameter("modern", m)
 	for sm in ground_mats + [mats["water"]]:
 		sm.set_shader_parameter("modern", m)
+	for c in sky_root.get_children():                   # the sky's pictures (sky_item.gdshader)
+		if c is MeshInstance3D and (c as MeshInstance3D).material_override is ShaderMaterial:
+			((c as MeshInstance3D).material_override as ShaderMaterial).set_shader_parameter("modern", m)
 
 
 # A mission record's pitch (+22, MISS16's crashed ship #20 and MISS3D #18 only): nose up for > 0. The game draws the
@@ -3276,14 +3285,15 @@ func _set_sky(path: String, light: Vector2) -> void:
 		var el: float = it["el"]
 		var dir := Vector3(cos(el) * cos(az), sin(el), cos(el) * sin(az))
 		var q := QuadMesh.new()
-		q.size = it["size"] * SKY_PIXEL * SKY_DISTANCE
-		var m3 := StandardMaterial3D.new()
-		m3.albedo_texture = it["tex"]
-		m3.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		m3.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-		m3.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		m3.disable_fog = true
-		m3.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		q.size = Vector2(it["size"].x, it["size"].y * SKY_ASPECT) * SKY_PIXEL * SKY_DISTANCE
+		# (sky_item.gdshader: the game's colours whatever the view's adjustments, behind the modern look's horizon glow)
+		var m3 := ShaderMaterial.new()
+		m3.shader = SKY_ITEM
+		m3.set_shader_parameter("tex", it["tex"])
+		m3.set_shader_parameter("haze", Vector3(haze.r, haze.g, haze.b))
+		m3.set_shader_parameter("modern", _is_modern())
+		m3.set_shader_parameter("gain", LIVE_SKY if live else 1.0)
+		m3.set_shader_parameter("desat", 1.0 / LIVE_SATURATION if live else 1.0)
 		var mi := MeshInstance3D.new()
 		mi.mesh = q
 		mi.material_override = m3

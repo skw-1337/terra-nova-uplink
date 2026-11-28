@@ -448,6 +448,8 @@ func load_sky(path: String, pal: PackedColorArray) -> Dictionary:
 		var mimg := _bitmap(f152[lay.decode_u16(0x14)], pal)
 		if mimg != null:
 			var msize := Vector2(mimg.get_width(), mimg.get_height())
+			if out["clouds"] == null:
+				_clean_sky_picture(mimg)
 			mimg.generate_mipmaps()
 			out["moon"] = {"tex": ImageTexture.create_from_image(mimg), "size": msize}
 	var star_res := lay.decode_u16(0x0c)          # star field resource (airless skies)
@@ -472,6 +474,8 @@ func load_sky(path: String, pal: PackedColorArray) -> Dictionary:
 			var img2 := _bitmap(f152[fr], pal)
 			if img2 == null:
 				continue
+			if out["clouds"] == null:                  # (the cloudy skies' little clouds: never shown, left as they are)
+				_clean_sky_picture(img2)
 			var lum := 0.0
 			var cnt := 0
 			for y in img2.get_height():
@@ -489,6 +493,87 @@ func load_sky(path: String, pal: PackedColorArray) -> Dictionary:
 		it.merge(textures[fr])
 		out["items"].append(it)
 	return out
+
+
+# A cloudless sky's picture (SKY3's Earth, SKY4's moon: the only ones the game shows) without its drawing leftovers.
+# SKY4's moon (51 x 41) has a column of eight dark pixels on its left edge, apart from the disc, and both have four
+# see-through pixels inside the disc: on the game's black sky neither shows; over the modern look's horizon glow they
+# did (a black bar beside the moon, lighter dots in it). Kept: the largest body and any other of at least a hundredth
+# of its size; the see-through pixels that do not reach the picture's edge take their darkest neighbour's colour.
+# Then the colours spread under the see-through pixels around the body (fix_alpha_edges): filtered, the body's rim no
+# longer blends towards their black (a dark outline).
+static func _clean_sky_picture(img: Image) -> void:
+	var w := img.get_width()
+	var h := img.get_height()
+	var lab := PackedInt32Array()
+	lab.resize(w * h)
+	var sizes := PackedInt32Array([0])
+	for start in w * h:
+		if lab[start] != 0 or img.get_pixel(start % w, start / w).a < 0.5:
+			continue
+		var id := sizes.size()
+		var n := 0
+		var stack := PackedInt32Array([start])
+		lab[start] = id
+		while not stack.is_empty():
+			var p := stack[stack.size() - 1]
+			stack.resize(stack.size() - 1)
+			n += 1
+			var px := p % w
+			var py := p / w
+			for q in [p - 1 if px > 0 else -1, p + 1 if px < w - 1 else -1, p - w if py > 0 else -1,
+					p + w if py < h - 1 else -1]:
+				if q >= 0 and lab[q] == 0 and img.get_pixel(q % w, q / w).a >= 0.5:
+					lab[q] = id
+					stack.append(q)
+		sizes.append(n)
+	var biggest := 0
+	for s in sizes:
+		biggest = maxi(biggest, s)
+	for p in w * h:
+		if lab[p] != 0 and sizes[lab[p]] * 100 < biggest:
+			img.set_pixel(p % w, p / w, Color(0, 0, 0, 0))
+	# the see-through pixels reached from the picture's edge are the sky; the others are holes in the body
+	var out := PackedByteArray()
+	out.resize(w * h)
+	var todo := PackedInt32Array()
+	for p in w * h:
+		var px := p % w
+		var py := p / w
+		if (px == 0 or py == 0 or px == w - 1 or py == h - 1) and img.get_pixel(px, py).a < 0.5:
+			out[p] = 1
+			todo.append(p)
+	while not todo.is_empty():
+		var p := todo[todo.size() - 1]
+		todo.resize(todo.size() - 1)
+		var px := p % w
+		var py := p / w
+		for q in [p - 1 if px > 0 else -1, p + 1 if px < w - 1 else -1, p - w if py > 0 else -1,
+				p + w if py < h - 1 else -1]:
+			if q >= 0 and out[q] == 0 and img.get_pixel(q % w, q / w).a < 0.5:
+				out[q] = 1
+				todo.append(q)
+	var left := true
+	while left:
+		left = false
+		for p in w * h:
+			var px := p % w
+			var py := p / w
+			if out[p] != 0 or img.get_pixel(px, py).a >= 0.5:
+				continue
+			var best := Color(0, 0, 0, 0)
+			for q in [p - 1 if px > 0 else -1, p + 1 if px < w - 1 else -1, p - w if py > 0 else -1,
+					p + w if py < h - 1 else -1]:
+				if q < 0:
+					continue
+				var c := img.get_pixel(q % w, q / w)
+				if c.a >= 0.5 and (best.a < 0.5 or c.get_luminance() < best.get_luminance()):
+					best = c
+			if best.a >= 0.5:
+				img.set_pixel(px, py, best)
+			else:
+				left = true
+	img.fix_alpha_edges()
 
 
 # Star field (SKY3 / SKY4 resource 154): 32 x 40 cells of 16 x 16 pixels; u16 offset per cell

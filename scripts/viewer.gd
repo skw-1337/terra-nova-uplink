@@ -7531,6 +7531,13 @@ func _shadow_twin(mi: MeshInstance3D) -> void:
 	tw.material_override = mi.material_override
 	tw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 	tw.extra_cull_margin = mi.extra_cull_margin
+	# a limb's own values (limb.gdshader: its bone's length, a left limb mirrored, a foot). Without them the twin was laid
+	# out at its sprite's full length whatever its bone's lean, upright when the bone pointed along the light: walking
+	# away from the sun, the legs of the player's shadow stuck out sideways and swung about, far from his feet
+	for k in ["bone_px", "mirror", "foot"]:
+		var val = mi.get_instance_shader_parameter(k)
+		if val != null:
+			tw.set_instance_shader_parameter(k, val)
 	mi.add_child(tw)
 
 

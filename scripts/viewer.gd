@@ -7074,6 +7074,10 @@ var sm_last := 0                                     # when the camera last chan
 var cam_from := [Vector3.ZERO, 0.0, 0.0]             # camera: where its easing started (position, yaw, pitch)
 var cam_to := [Vector3.ZERO, 0.0, 0.0]               # ... and the game's newest state
 var cam_t := -100000
+# What look_down.gd added to the camera's place after the last _live_smooth (the eye forward of the hips): not the
+# game's view. Taken back out where the easing starts from the camera's drawn place (_cam_target): left in, it came
+# back at each new state of the game and eased away again, and the whole picture jerked 25 to 40 times a second.
+var cam_extra := Vector3.ZERO
 
 func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	var to: Vector3 = cam_to[0]
@@ -7084,7 +7088,7 @@ func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	if gap > 4 and gap < 200:
 		sm_int = lerpf(sm_int, float(gap), 0.1)
 	sm_last = now
-	cam_from = [camera.position, yaw, pitch] if smooth and not photo_on and p.distance_to(to) < SMOOTH_JUMP else [p, y, pt]
+	cam_from = [camera.position - cam_extra, yaw, pitch] if smooth and not photo_on and p.distance_to(to) < SMOOTH_JUMP else [p, y, pt]
 	cam_to = [p, y, pt]
 	cam_t = now
 
@@ -7221,6 +7225,7 @@ func _live_smooth() -> void:
 	pitch = lerpf(cam_from[2], cam_to[2], a)
 	if not photo_on:                                  # (the photo mode flies its own camera, _photo_update)
 		camera.position = (cam_from[0] as Vector3).lerp(cam_to[0], a)
+		cam_extra = Vector3.ZERO
 		camera.rotation = Vector3(pitch + look_off.y + (look_dn.extra if look_dn != null else 0.0), yaw + look_off.x, 0)
 	for node in smooth_nodes:
 		if is_instance_valid(node):

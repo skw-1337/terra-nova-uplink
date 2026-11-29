@@ -52,6 +52,9 @@ const THIGH_CAP := 0.9                        # ... their hip ends closed by a r
 const HIP_CLEAR := 1.8                        # ... by this many of the thigh's half widths
 const EYE_FWD_MAX := 0.16                     # ... at most this far (units)
 var eye_fwd := 0.0                            # how far it stands forward now (eased)
+var hip_rel := Vector2.ZERO                   # his hips from the eye: x ahead (< 0: behind), y up; eased over about a
+var hip_known := false                        # second (walking, they sway, and the game poses them a frame of its own at a
+                                              # time: followed as they come, the eye stepped with them)
 var stand_k := 1.0                            # how much he stands (eased)
 var last_pos := Vector3.ZERO
 var size_set := -1.0                          # the camera's width last set here (another: the viewer's own again)
@@ -153,6 +156,7 @@ func _process(dt: float) -> void:
 	var on := extra < -0.001
 	if not on:
 		eye_fwd = 0.0
+		hip_known = false
 	if on and body_mode == "model":
 		_model_eye(dt)
 	elif on:
@@ -165,6 +169,7 @@ func _process(dt: float) -> void:
 			var over := body.global_position
 			var cp: Vector3 = v.camera.position
 			v.camera.position = Vector3(lerpf(cp.x, over.x, k * BACK), cp.y, lerpf(cp.z, over.z, k * BACK))
+			v.cam_extra += v.camera.position - cp
 	elif size_set > 0.0:
 		if is_equal_approx(v.camera.size, size_set):
 			v.camera.size = size_base               # (back up: the view's own width again)
@@ -192,7 +197,9 @@ func _model_eye(dt: float) -> void:
 		last_pos = p
 		stand_k = lerpf(stand_k, 1.0 if sp < 0.08 else 0.0, 1.0 - exp(-dt * 4.0))
 	var fwd := Vector3(-sin(v.yaw), 0.0, -cos(v.yaw))
-	v.camera.position += fwd * (-(EYE_BACK + EYE_BACK_STAND * stand_k) * ks) + Vector3(0.0, -EYE_DOWN * ks, 0.0)
+	var back := fwd * (-(EYE_BACK + EYE_BACK_STAND * stand_k) * ks) + Vector3(0.0, -EYE_DOWN * ks, 0.0)
+	v.camera.position += back
+	v.cam_extra += back
 	_hips_under(dt, fwd)
 	if FOV_LOW > 0.0 and v.camera.projection == Camera3D.PROJECTION_FRUSTUM and v.camera.near > 0.0:
 		if size_set < 0.0 or not is_equal_approx(v.camera.size, size_set):
@@ -209,38 +216,40 @@ func _hips_under(dt: float, fwd: Vector3) -> void:
 	var cam: Camera3D = v.camera
 	if v.photo_on:                                # (the photo mode flies its own camera, from where this one stood)
 		eye_fwd = 0.0
+		hip_known = false
 		return
 	var want := 0.0
 	if body_on:
-		var vs := cam.get_viewport().get_visible_rect().size
-		var row := vs.y - 1.0
-		if v.hud_win.size.y > 0:                  # the game's 3D window in its cockpit
-			row = minf(row, (v.hud_win.position.y + v.hud_win.size.y) / 400.0 * vs.y)
-		var edge := cam.project_ray_normal(Vector2(vs.x * 0.5, row))
-		var n := cam.global_basis.x.cross(edge).normalized()
-		if n.dot(cam.global_basis.y) > 0.0:
-			n = -n                                # (out of the view: under its lower edge)
-		var gain := -fwd.dot(n)                   # how much a step forward of the eye lowers them in the view
-		if gain > 0.05:
-			# the middle of his two hips (each alone goes back and forth as he walks, and the eye would with it)
-			var mid := Vector3.ZERO
-			var rad_max := 0.0
-			var k := 0
-			for l in legs:
-				if is_instance_valid(l) and l.get_meta("thigh", false):
-					var seg := l.get_parent() as Node3D
-					if seg != null:
-						mid += seg.global_position
-						rad_max = maxf(rad_max, float(l.get_meta("radius", 0.04)))
-						k += 1
-			if k > 0:
-				var under := (mid / k - cam.global_position).dot(n) - rad_max * HIP_CLEAR
+		var mid := Vector3.ZERO
+		var rad_max := 0.0
+		var k := 0
+		for l in legs:
+			if is_instance_valid(l) and l.get_meta("thigh", false):
+				var seg := l.get_parent() as Node3D
+				if seg != null:
+					mid += seg.global_position
+					rad_max = maxf(rad_max, float(l.get_meta("radius", 0.04)))
+					k += 1
+		if k > 0:
+			var d := mid / k - cam.global_position
+			var now := Vector2(d.dot(fwd), d.y)
+			hip_rel = hip_rel.lerp(now, 1.0 - exp(-dt * 1.5)) if hip_known else now
+			hip_known = true
+			var vs := cam.get_viewport().get_visible_rect().size
+			var row := vs.y - 1.0
+			if v.hud_win.size.y > 0:              # the game's 3D window in its cockpit
+				row = minf(row, (v.hud_win.position.y + v.hud_win.size.y) / 400.0 * vs.y)
+			var edge := cam.project_ray_normal(Vector2(vs.x * 0.5, row))
+			var n := cam.global_basis.x.cross(edge).normalized()
+			if n.dot(cam.global_basis.y) > 0.0:
+				n = -n                            # (out of the view: under its lower edge)
+			var gain := -fwd.dot(n)               # how much a step forward of the eye lowers them in the view
+			if gain > 0.05:
+				var under := -hip_rel.x * gain + hip_rel.y * n.y - rad_max * HIP_CLEAR
 				want = clampf(-under / gain, 0.0, EYE_FWD_MAX)
-	if want > eye_fwd:
-		eye_fwd = minf(want, eye_fwd + dt * 2.0)  # (forward at once: the hip ends never show; back, eased)
-	else:
-		eye_fwd = lerpf(eye_fwd, want, 1.0 - exp(-dt * 5.0))
+	eye_fwd = lerpf(eye_fwd, want, 1.0 - exp(-dt * 20.0))
 	cam.position += fwd * eye_fwd
+	v.cam_extra += fwd * eye_fwd                  # (not the game's view: the viewer's easing starts without it)
 
 
 # (old) The player's own legs and feet (joints 0 to 7: toes, ankles, knees, hips) for the main view while it looks past the

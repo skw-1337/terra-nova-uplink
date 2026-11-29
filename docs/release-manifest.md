@@ -60,6 +60,11 @@ until they have updated themselves to 2.7.1).
   files and the TN+ builds are staged, checked, and swapped in together (the replaced ones go to
   `components\previous`: Tools > Roll back to previous version). Settings of each version are kept in
   `components\settings\<version>`; going back to an older version puts its own back.
+- An update that is ready (from 2.8 beta 2): an Update now button at the foot of the side bar as soon as the window
+  opens. Its files are downloaded and checked in the background meanwhile (`components\updates`, as an install stages
+  them: nothing replaced, the version and its download's progress under the button). Nothing is installed without the
+  click or PLAY; while anything runs from `components\` the button is greyed ("close the game first"). PLAY or Check
+  now during that download waits for it and uses its files. A download that failed is not tried again by itself.
 - Never while anything runs from `components\`, never with `no_update.txt`, never two launchers at once
   (`components\updates\update.lock`). Offline, HTTP 403/429 (rate limit), timeouts, a cut or wrong download, a
   failed build, a read-only folder, a full disk: nothing is replaced, the installed version plays, one notice.

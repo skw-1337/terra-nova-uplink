@@ -41,21 +41,24 @@ from orders import ATTACK, MOVE, COVER, RETREAT, FOLLOW, HOLD, FORM
 STAY, FORMATION = 4, 8
 ARRIVE = 3.5                       # units from the point: arrived
 AGAIN = 2                          # a move is given again that many times at most (the game's keys typed each time)
+QUIET = 1.5                        # seconds after an order in which nothing is written (the game takes it in)
+AFTER = 3.0                        # ... and in which the bridge gives no order of its own
 LEASH_FOLLOW, LEASH_STAY = 16.0, 12.0   # units from the player / from the held point: gone astray ...
 LEASH_S, LEASH_COME = 10.0, 2.0    # ... once it has lasted that long without his coming that much nearer
 NAMES = {MOVE: 'move there', HOLD: 'hold position', FOLLOW: 'follow me'}
 
 
 class Strict:
-    def __init__(self, o, log=print, human=lambda: 0):
+    def __init__(self, o, log=print, human=lambda: 0, quiet=QUIET):
         self.o, self.log = o, log
         self.human = human         # the squadmate a person plays (co-op's guest; 0: none): his entity, never held
         self.want = {}             # squadmate's entity -> [order, (x, y) or None, arrived, time given]
         self.block = None          # the game's order block as last seen (16 bytes)
         self.far = {}              # squadmate's entity -> (since when he is beyond his leash, where he was, where it was)
         self.called = set()        # those called back already, until they have been back within their leash
-        self.fixes = {}            # order -> times the group was put back, since the last line in the log
-        self.said = 0.0
+        self.quiet_s = quiet       # nothing is written for that long after an order (0: at once, for the checks)
+        self.quiet = 0.0           # when an order was last taken by the game (the wheel's, the player's keys, ours)
+        self.told = {}             # group -> (when a write in it was last put in the log, those since)
 
     def ready(self):
         o = self.o
@@ -113,6 +116,7 @@ class Strict:
         if e is None:
             return
         self.block = self.o.g.read(self.o.order, 16)
+        self.quiet = time.time()
         self._set(order, e, x, y, time.time(), struct.unpack_from('<H', self.block, 8)[0] if order == ATTACK else 0)
 
     def _strays(self, ents, ref, limit, now):
@@ -160,6 +164,7 @@ class Strict:
     def _again(self, e=None, res=0):
         """an order given again by tick(): the game's order block is ours, not the player's"""
         self.block = self.o.g.read(self.o.order, 16)
+        self.quiet = time.time()
         if e is not None and res != 0:                  # not taken (the player at the COMM menu...): once more,
             self.called.discard(e)                      # after another stretch of LEASH_S
             self.far.pop(e, None)
@@ -174,6 +179,7 @@ class Strict:
             if code == 0x0A:
                 order = {4: COVER, 5: RETREAT, 6: FORM, 7: HOLD}.get(par)
             if code:                                    # (0: an order being typed)
+                self.quiet = now
                 # anything else (aggressive, cautious, hold fire...): the game's own way from here on
                 self._set(order if order is not None else COVER, who if flags & 0x0400 else 0, tx, ty, now,
                           tx if order == ATTACK else 0)
@@ -193,6 +199,11 @@ class Strict:
         self._own_keys(now)
         if not self.want:
             return
+        # The game is taking an order in: it puts squadmates in groups of their own, joins them again... Nothing is
+        # written meanwhile (a precaution: the game failed once, a second after an order, in a session of 33 orders
+        # in three minutes; not known to be these writes' doing, and not seen again on the rig).
+        if self.quiet_s and now - self.quiet < self.quiet_s:
+            return
         g = o.g
         me = o.u16(o.pid + 2)
         groups = {}                                     # group -> the squadmates of it that were given an order
@@ -211,7 +222,6 @@ class Strict:
             w = self.want[ents[0]]
             ents = [e for e in ents if self.want[e][0] == w[0]]      # (a group has one state: the first one's order)
             st, fol = o.u8(a + 0xCB), o.u16(a + 0xA9)
-            fixed = False
             if w[0] == ATTACK:                          # free to attack until the target is down, then the order before
                 t = o.master + 0x25 * w[1]
                 if o.u8(t) and o.u8(t + 0x21):
@@ -231,10 +241,11 @@ class Strict:
                 if st != FORMATION or fol != me:
                     g.write(a + 0xA9, struct.pack('<H', me))
                     g.write(a + 0xCB, bytes([FORMATION]))
-                    fixed = True
+                    self._trace(now, gi, '"follow me"', st, fol)
                 px, py = struct.unpack('<2i', g.read(o.master + 0x25 * me + 0xF, 8))
                 for e in self._strays(ents, (px / 65536.0, py / 65536.0), LEASH_FOLLOW, now)[:1]:
-                    self._recall(e, FOLLOW, None, now)
+                    if now - self.quiet > AFTER:
+                        self._recall(e, FOLLOW, None, now)
             elif w[0] == HOLD or (w[0] == MOVE and w[2]):
                 if w[1] is None:                        # the point the game itself took for "stay at location"
                     if st == STAY:
@@ -249,10 +260,11 @@ class Strict:
                     g.write(a + 0xDA, struct.pack('<2H', *w[1]))
                     g.write(a + 0xA9, bytes(2))
                     g.write(a + 0xCB, bytes([STAY]))
-                    fixed = True
+                    self._trace(now, gi, '"stay" at (%d, %d)' % tuple(w[1]), st, fol)
                 for e in self._strays(ents, w[1], LEASH_STAY, now)[:1]:      # back to the point, then he stays
-                    self.want[e] = self._move(w[1], now)
-                    self._recall(e, MOVE, w[1], now)
+                    if now - self.quiet > AFTER:
+                        self.want[e] = self._move(w[1], now)
+                        self._recall(e, MOVE, w[1], now)
             elif w[0] == MOVE:
                 pt = tuple(w[1])
                 near = 0
@@ -287,7 +299,7 @@ class Strict:
                 if math.hypot(cx - w[6], cy - w[7]) > 1.0:
                     for e in ents:
                         self.want[e][4], self.want[e][6], self.want[e][7] = max(w[4], now), cx, cy
-                elif now - w[4] > 4.0 and now - w[3] > 6.0 and w[5] < AGAIN:
+                elif now - w[4] > 4.0 and now - w[3] > 6.0 and w[5] < AGAIN and now - self.quiet > AFTER:
                     # (to the entire squad when all of them have that order, whatever groups the game has put
                     # them in: once for all, and the squad is one group again; else to this one's first)
                     n, mates = o.squad()
@@ -303,9 +315,14 @@ class Strict:
                             self.want[e][4:6] = [now + 4.0, again]               # (8 seconds before the next)
                         self.log('strict orders: standing still short of the point (%d, %d), the order is given again' % pt)
                         o.send(MOVE, who, 2, 0, float(pt[0]), float(pt[1]), lambda res, code: self._again())
-            if fixed:
-                self.fixes[w[0]] = self.fixes.get(w[0], 0) + 1
-        if self.fixes and now - self.said > 10.0:
-            self.said = now
-            self.log('strict orders: ' + ', '.join('%s put back %d times' % (NAMES.get(k, k), v) for k, v in self.fixes.items()))
-            self.fixes = {}
+
+    def _trace(self, now, gi, what, st, fol):
+        """A line in the log for each write, with what was there (those of one group within a second counted
+        together): should the game ever fail again, what was written just before is there with its time."""
+        t, n = self.told.get(gi, (0.0, 0))
+        if now - t < 1.0:
+            self.told[gi] = (t, n + 1)
+            return
+        self.told[gi] = (now, 0)
+        self.log('strict orders: group %d put back to %s (it was in state %d, following %d)%s' % (
+            gi, what, st, fol, ', %d more before' % n if n else ''))

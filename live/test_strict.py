@@ -48,7 +48,7 @@ g.write(G + 0x95, struct.pack('<I', PATH))
 g.write(o.master + 0x25 * 9, b'\x01')                                  # an enemy: entity 9
 g.write(o.master + 0x25 * 9 + 0x21, b'\x05')
 logs = []
-s = strict.Strict(o, log=logs.append)
+s = strict.Strict(o, log=logs.append, quiet=0.0)
 state = lambda: g.b[G + 0xCB]
 follows = lambda: o.u16(G + 0xA9)
 dest = lambda: struct.unpack('<2H', g.read(G + 0x91, 4))
@@ -210,6 +210,14 @@ check('co-op: the squadmate the guest plays is never held nor called back', 63 n
 s.given(HOLD, 1)
 check('... an order for him alone keeps nothing', 63 not in s.want)
 s.human = lambda: 0
+# nothing is written for 1.5 s after an order (the game is taking it in), then it is
+q = strict.Strict(o, log=logs.append)
+g.write(G + 0xCB, b'\x08'); g.write(G + 0xA9, struct.pack('<H', 1)); q.given(FOLLOW, 0)
+q.quiet = T[0]; g.write(G + 0xCB, b'\x01')
+q.tick(T[0] + 1.0, True, True)
+check('nothing written in the 1.5 s after an order', state() == 1)
+q.tick(T[0] + 1.6, True, True)
+check('... then the order is seen to', (state(), follows()) == (8, 1) and any('put back to "follow me"' in l for l in logs))
 # a save loaded, the mission begun again (the bridge sees the game's clock go back): what was kept is dropped
 s.given(FOLLOW, 0); s.back(); g.write(G + 0xCB, b'\x01'); look()
 check('the clock of the game went back: the orders kept are dropped', state() == 1 and not s.want and any('went back' in l for l in logs))

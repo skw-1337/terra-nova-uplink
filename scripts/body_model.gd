@@ -12,6 +12,8 @@ const SHADER := preload("res://body.gdshader")
 const RINGS := 14                    # sections along the limb
 const SIDES := 20                    # points around a section
 const ROUND := 3.2                   # the section's shape: 2 an ellipse, higher a box with rounded corners
+const CAP_RINGS := 4                 # a round cap's rings between the limb's end and its top (mesh's cap)
+const CAP_MELT := 0.85               # ... how much of the plain tone the limb's own end row takes
 
 static var meshes := {}              # (limb dictionary's id, mirrored) -> mesh
 static var mats := {}                # limb dictionary's id -> material
@@ -42,8 +44,13 @@ static func front_layer(ld: Dictionary) -> int:
 # its hip pad, right under the eye, looked like a rump; 0: none)
 # slim: the section's width and depth scaled by it (the thighs: their pictures' width read as padded shorts from above)
 # dome: > 0 the top end rounded back over that many rows (instead of a flat end)
-static func mesh(ld: Dictionary, mirror: bool, from := 0.0, max_w := 0.0, top := 0.0, slim := 1.0, dome := 0.0, taper := 0.9) -> ArrayMesh:
-	var key := "%d/%s/%.2f/%.1f/%.2f/%.2f/%.1f/%.2f" % [(ld["tex"] as Object).get_instance_id(), mirror, from, max_w, top, slim, dome, taper]
+# cap: > 0 the top end closed by a round cap that high (a share of the section's smaller half size) in the limb's own
+# plain armour tone and in shade, the limb's last rows melting into it (a thigh's hip end, right under the eye and
+# under the torso: its flat end, dressed in the pictures' first row and lit from above, a light pad with a dark seam
+# inside a dark rim, looked like the open top of a boot)
+static func mesh(ld: Dictionary, mirror: bool, from := 0.0, max_w := 0.0, top := 0.0, slim := 1.0, dome := 0.0, taper := 0.9,
+		cap := 0.0) -> ArrayMesh:
+	var key := "%d/%s/%.2f/%.1f/%.2f/%.2f/%.1f/%.2f/%.2f" % [(ld["tex"] as Object).get_instance_id(), mirror, from, max_w, top, slim, dome, taper, cap]
 	if meshes.has(key):
 		return meshes[key]
 	var tex: Texture2DArray = ld["tex"]
@@ -117,12 +124,16 @@ static func mesh(ld: Dictionary, mirror: bool, from := 0.0, max_w := 0.0, top :=
 		nrm.append(rn)
 	# every face both ways (the material draws both sides): a closed shell, its normals set outwards here, so that no
 	# winding can show the inside of a piece
+	# (the vertex colour's red: how much of the limb's plain tone the point takes, body.gdshader: the cap whole, the
+	# limb's rows next to it less and less)
+	var melt := [CAP_MELT, CAP_MELT * 0.62, CAP_MELT * 0.32, CAP_MELT * 0.1] if cap > 0.0 else []
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for r in pts.size() - 1:
 		for i in SIDES:
 			var j := (i + 1) % SIDES
 			for v in [[r, i], [r, j], [r + 1, j], [r, i], [r + 1, j], [r + 1, i]]:
+				st.set_color(Color(melt[v[0]] if v[0] < melt.size() else 0.0, 0.0, 0.0))
 				st.set_normal(nrm[v[0]][v[1]])
 				st.add_vertex(pts[v[0]][v[1]])
 	# the ends closed, a little domed
@@ -137,10 +148,47 @@ static func mesh(ld: Dictionary, mirror: bool, from := 0.0, max_w := 0.0, top :=
 			other += p
 		other /= ring.size()
 		var out := (mid - other).normalized()
+		if e == 0 and cap > 0.0:
+			# the round cap: rings drawn in towards the axis as they rise (a quarter turn in all), then its top
+			var sc0: Array = sections[0]
+			var hgt := minf(sc0[2], sc0[4]) * cap
+			var prev: Array = ring
+			var prev_n: Array = nrm[0]
+			var prev_k := CAP_MELT
+			for step in range(1, CAP_RINGS + 1):
+				var a := PI / 2.0 * float(step) / (CAP_RINGS + 1)
+				var cur := []
+				var cur_n := []
+				for i in SIDES:
+					cur.append(mid + (ring[i] - mid) * cos(a) + out * hgt * sin(a))
+					cur_n.append(((nrm[0][i] as Vector3) * cos(a) + out * sin(a)).normalized())
+				var cur_k := lerpf(CAP_MELT, 1.0, sin(a))
+				for i in SIDES:
+					var j := (i + 1) % SIDES
+					for v in [[prev, prev_n, prev_k, i], [prev, prev_n, prev_k, j], [cur, cur_n, cur_k, j],
+							[prev, prev_n, prev_k, i], [cur, cur_n, cur_k, j], [cur, cur_n, cur_k, i]]:
+						st.set_color(Color(v[2], 0.0, 0.0))
+						st.set_normal(v[1][v[3]])
+						st.add_vertex(v[0][v[3]])
+				prev = cur
+				prev_n = cur_n
+				prev_k = cur_k
+			var top_pt := mid + out * hgt
+			for i in SIDES:
+				var j := (i + 1) % SIDES
+				st.set_color(Color(1.0, 0.0, 0.0))
+				st.set_normal(out)
+				st.add_vertex(top_pt)
+				for q in [i, j]:
+					st.set_color(Color(prev_k, 0.0, 0.0))
+					st.set_normal(prev_n[q])
+					st.add_vertex(prev[q])
+			continue
 		var tip := mid + out * 1.5
 		for i in SIDES:
 			var j := (i + 1) % SIDES
 			for q in [tip, ring[i], ring[j]]:
+				st.set_color(Color(0.0, 0.0, 0.0))
 				st.set_normal(((q - mid) * 0.15 + out).normalized() if q != tip else out)
 				st.add_vertex(q)
 	var m := st.commit()
@@ -158,5 +206,18 @@ static func material(ld: Dictionary) -> ShaderMaterial:
 	sm.set_shader_parameter("view_count", float(ld["views"]))
 	sm.set_shader_parameter("size", ld["size"])
 	sm.set_shader_parameter("a1", float(ld["a1"]))
+	# the limb's plain armour tone (a round cap's, mesh's cap): the mean of its front picture over the middle half
+	# of its rows
+	var img: Image = (ld["tex"] as Texture2DArray).get_layer_data(front_layer(ld))
+	var acc := Vector3.ZERO
+	var n := 0
+	for y in range(img.get_height() / 4, img.get_height() * 3 / 4):
+		for x in img.get_width():
+			var c := img.get_pixel(x, y)
+			if c.a > 0.5:
+				acc += Vector3(c.r, c.g, c.b)
+				n += 1
+	if n > 0:
+		sm.set_shader_parameter("plain", Color(acc.x / n, acc.y / n, acc.z / n))
 	mats[key] = sm
 	return sm

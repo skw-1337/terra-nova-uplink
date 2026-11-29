@@ -43,6 +43,7 @@ const THIGH_TAPER := 0.75                    # (model) the thighs' tops held to 
 const THIGH_SLIM := 0.72                      # (model) the thighs this slim, their hip pads held to their middle
 const THIGH_TOP := 0.6
 const THIGH_DARK := 0.6                       # ... their back and side pictures this much towards the armour's grey
+const THIGH_CAP := 0.9                        # ... their hip ends closed by a round cap this high (BodyModel.mesh's cap)
 var stand_k := 1.0                            # how much he stands (eased)
 var last_pos := Vector3.ZERO
 var size_set := -1.0                          # the camera's width last set here (another: the viewer's own again)
@@ -264,7 +265,7 @@ func _build(node: Node3D) -> void:
 				m = BodyModel.mesh(ld, false, BELLY_FROM, BELLY_W, 0.0, 1.0, BELLY_DOME)
 			else:
 				m = BodyModel.mesh(ld, float(seg.get_instance_shader_parameter("mirror")) > 0.5, 0.0, 0.0,
-						THIGH_TOP if thigh else 0.0, THIGH_SLIM if thigh else 1.0, 0.0, THIGH_TAPER)
+						THIGH_TOP if thigh else 0.0, THIGH_SLIM if thigh else 1.0, 0.0, THIGH_TAPER, THIGH_CAP if thigh else 0.0)
 			if m == null:
 				continue
 			mi.mesh = m

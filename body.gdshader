@@ -12,13 +12,17 @@ instance uniform vec2 fade_rows = vec2(0.0); // y > x: dissolved upwards from ro
 instance uniform float gain = 1.0;
 instance uniform float piece_keep = 1.0;    // < 1: the whole piece dissolving (near the eye), front and back alike
 instance uniform float back_dark = 0.0;     // > 0: the back picture darkened that much towards the armour's grey (the thighs')
+uniform vec3 plain : source_color = vec3(0.1);   // the limb's plain armour tone: a round cap's (body_model.gd mesh's cap)
 
 varying vec3 lp;
 varying vec3 ln;
+varying float capk;                          // how much of the plain tone the point takes (the vertex colour's red)
+const float CAP_SHADE = 0.4;
 
 void vertex() {
 	lp = VERTEX;
 	ln = NORMAL;
+	capk = COLOR.r;
 }
 
 vec4 view_at(float layer, float col, float row) {
@@ -72,6 +76,9 @@ void fragment() {
 			discard;
 		}
 	}
+	// a round cap and the rows next to it: the plain tone, in the shade of the torso over it (CAP_SHADE of its light)
+	float ck = clamp(capk, 0.0, 1.0);
+	c = mix(c, plain, ck) * mix(1.0, CAP_SHADE, ck);
 	ALBEDO = c * gain;
 	ROUGHNESS = 0.8;
 	SPECULAR = 0.25;

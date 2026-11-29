@@ -158,13 +158,61 @@ func _suit(n: Node3D, m: Dictionary, now: float) -> void:
 		return
 	var suit: int = n.get_meta("suit")
 	var places := []
+	var xf := _posed_at(n)
 	for i in 2:
-		var toe: Vector3 = n.to_global(Vector3(q[i].z, q[i].y, q[i].x))
-		var ankle: Vector3 = n.to_global(Vector3(q[2 + i].z, q[2 + i].y, q[2 + i].x))
+		var toe: Vector3 = xf * Vector3(q[i].z, q[i].y, q[i].x)
+		var ankle: Vector3 = xf * Vector3(q[2 + i].z, q[2 + i].y, q[2 + i].x)
 		places.append([ankle, toe])
+	if plog != null:
+		_plog_suit(n, q, m, now)
 	# (joints 0 / 2: the left foot, drawn from the right one's sprite mirrored: its print mirrored too)
 	_feet(n, st, q, places, "s%d" % suit, m, now, func() -> Dictionary: return _sole_shape(suit, false),
 			"s%dm" % suit, func() -> Dictionary: return _sole_shape(suit, true))
+
+
+# Where the game's newest state puts a suit it poses. The units are eased (viewer.gd _smooth_capture): the node is
+# drawn a little behind that state while pose_last is already its pose; the two together, a planted foot seemed to
+# slide by the easing's lag at each look (0.1 to 0.8 units a second, never under STILL but by chance: walking mates
+# left no prints). Its own steps are posed where it is drawn: the node's place.
+func _posed_at(n: Node3D) -> Transform3D:
+	if bool(n.get_meta("own", false)) or n.has_meta("gait") or not n.has_meta("sm") \
+			or int(n.get_meta("sm_n", -1)) != int(v.get("sm_n")):
+		return n.global_transform
+	var t: Array = (n.get_meta("sm") as Array)[1]
+	var xf := Transform3D(Basis(t[1] as Quaternion) * Basis.from_scale(n.scale), t[0])
+	var par := n.get_parent() as Node3D
+	return par.global_transform * xf if par else xf
+
+
+# (tests, with TN_FX_DEBUG: TN_FX_PRINTLOG=<file> logs each look at a suit's feet and each print laid)
+var plog: FileAccess = FileAccess.open(OS.get_environment("TN_FX_PRINTLOG"), FileAccess.WRITE) \
+		if OS.has_environment("TN_FX_DEBUG") and OS.has_environment("TN_FX_PRINTLOG") else null
+
+func _plog_suit(n: Node3D, q: Array, m: Dictionary, now: float) -> void:
+	var idx := -1
+	for k in v.live_extra:
+		if v.live_extra[k] == n:
+			idx = k
+	if idx < 0:
+		idx = v.live_nodes.find(n) + v.live_off
+	var xt := _posed_at(n)
+	var lag := (n.global_position - xt.origin).length()
+	var row := "S %.4f %d %d %d %d %.4f %.3f %.3f %.3f" % [now, idx, int(bool(n.get_meta("own", false))), int(n.has_meta("gait")),
+			int(n.has_meta("player_body")), lag, n.global_position.x, n.global_position.y, n.global_position.z]
+	for i in 2:
+		var toe_t: Vector3 = xt * Vector3(q[i].z, q[i].y, q[i].x)
+		var ank_t: Vector3 = xt * Vector3(q[2 + i].z, q[2 + i].y, q[2 + i].x)
+		var a: Vector3 = n.to_global(Vector3(q[2 + i].z, q[2 + i].y, q[2 + i].x))   # (the drawn node's place)
+		var to: Vector3 = n.to_global(Vector3(q[i].z, q[i].y, q[i].x))
+		row += " %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f %.4f" % [to.x, to.y, to.z, a.y,
+				toe_t.x, toe_t.y, toe_t.z, ank_t.y, TNData.height_at(m, to.x, to.z), TNData.height_at(m, toe_t.x, toe_t.z),
+				a.x, a.z, ank_t.x, ank_t.z]
+	plog.store_line(row)
+	plog_n += 1
+	if plog_n % 200 == 0:
+		plog.flush()
+
+var plog_n := 0
 
 
 func _mech(n: Node3D, m: Dictionary, now: float) -> void:
@@ -720,5 +768,7 @@ func _put(m: Dictionary, pos: Vector3, along: Vector3, half_x: float, half_z: fl
 	mm.set_instance_custom_data(i, Color(float(layer), now, float((i * 37) % 101) / 10.0, s))
 	mm.set_instance_color(i, Color(0, 0, 0, 0))    # (a single mark, not a stretch of ruts)
 	newest = now
+	if plog != null:
+		plog.store_line("P %.4f %.3f %.3f %.3f %.3f" % [now, pos.x, pos.y, pos.z, s])
 	if debug:
 		print("fx track: layer ", layer, " at ", pos, " ", half_x, " x ", half_z, " strength ", s)

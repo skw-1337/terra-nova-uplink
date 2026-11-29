@@ -255,6 +255,22 @@ NUAGES = 0x427E6C if FR else 0x427DBC
 VUE_L = 0x35C798 if FR else 0x35C778
 CAM_FY = 0x38FBE0 if FR else 0x38FB30
 ZOOM_NIV = 0x38FC92 if FR else 0x38FBE2
+skyp_last = [None]
+def skyp(always=False):
+    # Ten times a second, and at once when the helmet zoom or the view's width changes, just before the view's state
+    # (the same picture of the viewer then has both): every tenth of a second only, the Earth was drawn a zoom step
+    # too big, or too small, for up to that long at each step (the view zoomed already, its size not yet).
+    try:
+        fx0, niv = u16(VUE_L) / 2, u16(ZOOM_NIV)
+        if not always and (fx0, niv) == skyp_last[0]: return
+        zr = 1.5 ** niv if niv <= 3 else 1.0
+        fy0 = d32(CAM_FY) / 65536 / zr
+        if not 1.6 < fy0 / max(fx0, 1) < 1.7: fy0 = fx0 * 5 / 3         # (a camera being set up: a 4:3 view's)
+        if 100 <= fx0 <= 170:
+            s.sendto(b'SKYP' + struct.pack('<3f', fx0, fy0, zr), ('127.0.0.1', 47821))
+            skyp_last[0] = (fx0, niv)
+    except BaseException:
+        pass
 # the game's haze table (hazing.py): the k it is drawn with goes to the viewer's fog ('HAZE' + k f32, each second)
 BRUME = hazing.table_address(code, 0x200000)
 brume_t = 0.0
@@ -2801,6 +2817,7 @@ while True:
                -struct.unpack_from('<h', tab, 0x25 * vue + 0x1D)[0] / 65536 * 2 * math.pi)
     if CAM: cam = CAM                         # --cam x,y,z,cap_deg,tangage_deg : camera d'observation fixe (tests)
     alarm = g.read(ALARME, 1)[0] if ALARME else 0
+    skyp()                                    # (the helmet zoom the sky's pictures are sized for: with the view's own)
     if stamp[0] >= 0:
         s.sendto(b'GTIM' + struct.pack('<IdI', stamp[0] & 0xffffffff, stamp[1], stamp[2] & 0xffffffff), ('127.0.0.1', 47821))
     s.sendto(struct.pack('<6f2i', *cam, fov_now(), len(body), pid) + b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
@@ -2884,14 +2901,7 @@ while True:
         s.sendto(pk, ('127.0.0.1', 47821))    # (+ the desert clouds' sway phase, +193 a tick)
         if guest: guest.relay(pk)              # (the coop guest's window too: his sky, waypoint, haze; not the IR view)
         s.sendto(b'IRVW' + bytes([1 if g.read(VISION, 1)[0] in (1, 2) else 0]), ('127.0.0.1', 47821))
-        try:
-            fx0, niv = u16(VUE_L) / 2, u16(ZOOM_NIV)
-            zr = 1.5 ** niv if niv <= 3 else 1.0
-            fy0 = d32(CAM_FY) / 65536 / zr
-            if not 1.6 < fy0 / max(fx0, 1) < 1.7: fy0 = fx0 * 5 / 3     # (a camera being set up: a 4:3 view's)
-            if 100 <= fx0 <= 170: s.sendto(b'SKYP' + struct.pack('<3f', fx0, fy0, zr), ('127.0.0.1', 47821))
-        except BaseException:
-            pass
+        skyp(True)
         if LOOK_DOWN:                          # (Uplink's look past the game's limit, look_down.gd: the head's pitch)
             s.sendto(b'HPIT' + g.read(A_PITCH, 2), ('127.0.0.1', 47821))
         if ordres is None or not ordres.nav_set:     # (not while an order borrows the marker: it is not the player's)

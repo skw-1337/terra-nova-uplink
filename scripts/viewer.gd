@@ -4324,6 +4324,7 @@ const OrderWheel = preload("res://scripts/order_wheel.gd")
 const LGRes = preload("res://scripts/lgres.gd")
 const ORDER_TAP_MS := 200                # held less: the obvious order, no wheel
 const ORDER_SHOW_MS := 2000              # the marker and the line stay that long after an order
+const ORDER_SEL_KEEP_MS := 5000          # no squad for that long (the mission is over): the squadmate picked is forgotten
 const ORDER_DEAD := 48.0                 # the hand within that of where it was (pixels of a 1080-row window): no pane
 const ORDER_REACH := 150.0               # ... and it counts no further than that (a quick way back)
 var order_on := OS.get_environment("TN_ORDER_WHEEL") == "1"
@@ -4344,6 +4345,7 @@ var order_can := false                   # the bridge: there is a squad to give 
 var order_lock := 0                      # the player's locked target (0: none)
 var order_enemies := PackedInt32Array()  # the entities an attack can be ordered on
 var order_news := -100000                # when the bridge last said so
+var order_can_t := -100000               # ... and when it last told of a squad
 var order_n := 0                         # the last order's number (the bridge answers with it)
 var order_rmb := false                   # the right button that cancelled is still down (its release is not the game's)
 var order_mouse := Vector2.ZERO          # where the mouse last was in the window (the cursor mode's aim)
@@ -4398,6 +4400,10 @@ func _order_status(q: PackedByteArray) -> void:
 		return
 	order_news = _ticks()
 	order_can = q[4] & 1 == 1
+	if order_can:
+		order_can_t = order_news
+	elif order_news - order_can_t >= ORDER_SEL_KEEP_MS:    # (the next mission's entities are other people)
+		order_sel = 0
 	order_lock = q.decode_u16(6)
 	order_mates.clear()
 	for k in 3:

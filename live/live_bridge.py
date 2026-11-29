@@ -885,6 +885,22 @@ hud_copies = -1
 COPIES = 0x46613C                          # compteur d'images affichees du code HD
 DESSIN = 0x466104                          # non nul pendant que le jeu dessine son image 3D (81 % du temps)
 joints_net = None                         # (table, {entite: articulations brutes}, instant, image) : la derniere lecture nette
+# Each state with the game's own time ('GTIM', sent before it): the game's picture counter, when the bridge first saw
+# that picture (its own clock, s) and the game's clock (ms: it advances once per mission frame, and the game moves
+# everything by its step, a whole number of its timer's ticks of about 4.3 ms). The bridge reads the game 120 times a
+# second, the game draws 25 to 60 pictures at uneven intervals: a viewer that eases its camera from one state to the
+# next (TN_SMOOTH=2) times each state by the game's clock, not by the read that happened to catch it (up to 8 ms
+# later, never the same) nor by the picture's real time (a tick more or less than the step the game moved by): timed
+# by its arrival, the eased view sped up and slowed down by a third from one frame to the next.
+A_CLOCK = 0x446B98 if FR else 0x446AE8    # (the GOG / Steam executables: Terra Nova Plus's aClock)
+pic = [-1, 0.0]
+
+
+def pic_watch(c):
+    if c != pic[0]:
+        pic[0], pic[1] = c, time.perf_counter()
+
+
 REPRISE = 0.15                            # s : une lecture nette resservie au plus tant
 
 
@@ -914,6 +930,7 @@ def guetter():
     the bridge waits for the next one (never waits itself: a wait for the gap held every packet up to 60 ms)."""
     global joints_net
     c = d32(COPIES)
+    pic_watch(c)
     if joints_net is not None and c == joints_net[3]:
         return                                # (this picture's already read)
     if d32(DESSIN):
@@ -2405,9 +2422,15 @@ while True:
             if fin_t - fin_texte > 1.2:
                 print('the game has ended (back to DOS): closing', flush=True)
                 sys.exit(0)
+    pic_watch(d32(COPIES))
     pid = guest.host_id() if guest else u16(A_PID + 2)   # (never the guest's suit: coop_guest.host_entity)
     e = A_MASTER + pid * 0x25
-    x, y, z = i32(e + 0x0F) / 65536, i32(e + 0x13) / 65536, i32(e + 0x17) / 65536
+    for _ in range(3):                        # (the place and the clock of the same frame: read again if it ticked meanwhile)
+        clk = d32(A_CLOCK)
+        x, y, z = i32(e + 0x0F) / 65536, i32(e + 0x13) / 65536, i32(e + 0x17) / 65536
+        if d32(A_CLOCK) == clk:
+            break
+    stamp = (pic[0], pic[1], clk)             # ('GTIM')
     eye = oeil(e, z)
     # cap de la vue principale = cap du joueur + tete, comme le jeu le calcule : la variable cap camera sert aussi aux
     # vues laterales (triple camera, cockpit) et la lire au mauvais moment faisait sauter la vue de 52 deg
@@ -2758,6 +2781,8 @@ while True:
                -struct.unpack_from('<h', tab, 0x25 * vue + 0x1D)[0] / 65536 * 2 * math.pi)
     if CAM: cam = CAM                         # --cam x,y,z,cap_deg,tangage_deg : camera d'observation fixe (tests)
     alarm = g.read(ALARME, 1)[0] if ALARME else 0
+    if stamp[0] >= 0:
+        s.sendto(b'GTIM' + struct.pack('<IdI', stamp[0] & 0xffffffff, stamp[1], stamp[2] & 0xffffffff), ('127.0.0.1', 47821))
     s.sendto(struct.pack('<6f2i', *cam, fov_now(), len(body), pid) + b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
              struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<i', vue if sonde else pid) +
              struct.pack('<i', alarm) + struct.pack('<i', len(refs)) + b''.join(refs), ('127.0.0.1', 47821))

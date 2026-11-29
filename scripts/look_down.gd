@@ -481,7 +481,12 @@ func _trace() -> void:
 		trace_f = FileAccess.open(OS.get_environment(TRACE) + ("_guest.csv" if guest else "_host.csv"), FileAccess.WRITE)
 		if trace_f == null:
 			return
-		trace_f.store_line("unix,ms,body,cx,cy,cz,bx,by,bz,ez,gait,gait_y,extra,cyaw,bh,own")
+		var cols := "unix,ms,body,cx,cy,cz,bx,by,bz,ez,gait,gait_y,extra,cyaw,bh,own"
+		for j in 8:                                  # (his legs' joints as drawn, world: toes, ankles, knees, hips)
+			cols += ",j%dx,j%dy,j%dz" % [j, j, j]
+		cols += ",tx,ty,tz,pkx,pkz,gc,gt,gg"          # (the game's newest eye and his suit's newest place, as they
+		                                              # came; the bridge's stamp of the game's picture, viewer.gd gt_c)
+		trace_f.store_line(cols)
 	if guest:                                    # (tests: the guest's own body as before, viewer.gd own_body_on)
 		v.own_body_on = not FileAccess.file_exists(OS.get_environment(TRACE) + ".old")
 	if FileAccess.file_exists(OS.get_environment(TRACE) + ".down"):   # (tests: the view held 70 degrees down meanwhile)
@@ -490,8 +495,17 @@ func _trace() -> void:
 	var c: Vector3 = v.camera.global_position
 	var ok := b != null and is_instance_valid(b)
 	var p: Vector3 = b.global_position if ok else Vector3.ZERO
+	var js := ""
+	if ok and b.has_meta("soldier"):
+		var jn: Dictionary = v._joints_now(b)
+		for j in 8:
+			var w: Vector3 = jn.get(j, Vector3.ZERO)
+			js += ",%.4f,%.4f,%.4f" % [w.x, w.y, w.z]
+		var ct: Vector3 = v.cam_to[0]
+		var pk: Vector2 = b.get_meta("pkt", Vector2.ZERO)
+		js += ",%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.3f,%d" % [ct.x, ct.y, ct.z, pk.x, pk.y, v.gt_c, v.gt_t, v.gt_clock]
 	trace_f.store_line("%.3f,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.4f,%.4f,%.4f,%.4f,%d" % [Time.get_unix_time_from_system(), Time.get_ticks_msec(), v.live_player, c.x, c.y, c.z,
 			p.x, p.y, p.z, float(b.get_meta("ez", 0.0)) if ok else 0.0, 1 if ok and b.has_meta("gait") else 0,
 			float(b.get_meta("gait_y", 0.0)) if ok else 0.0, extra, float(v.yaw), b.rotation.y if ok else 0.0,
-			1 if ok and b.has_meta("own_to") else 0])
+			1 if ok and b.has_meta("own_to") else 0] + js)
 	trace_f.flush()

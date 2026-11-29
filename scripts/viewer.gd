@@ -6241,6 +6241,10 @@ func _live_update() -> void:
 			_live_weather(q)                                # snow / rain (live_bridge.py, meteo)
 		elif q.size() > 6 and q.slice(0, 4).get_string_from_ascii() == "TEXL":
 			_live_tiles(q)                                  # the ground tiles as the game holds them (its snow)
+		elif q.size() == 20 and q.slice(0, 4).get_string_from_ascii() == "GTIM":
+			gt_c = q.decode_u32(4)                          # the game's picture the state that follows is read in, when the
+			gt_t = q.decode_double(8) * 1000.0              # bridge first saw it, the game's own clock (live_bridge.py)
+			gt_clock = q.decode_u32(16)
 		elif q.size() == 6 and q.slice(0, 4).get_string_from_ascii() == "HPIT":
 			if look_dn != null:
 				look_dn.head_is(q.decode_s16(4))            # the game's head pitch (look_down.gd)
@@ -6263,6 +6267,7 @@ func _live_update() -> void:
 		_live_smooth()
 		return
 	var h := pk.decode_float(12)
+	_state_clock(_ticks())                            # (TN_SMOOTH=2: this state's own time)
 	# game heading 0 = +x, then towards +y (Godot +z)
 	_cam_target(Vector3(pk.decode_float(0), pk.decode_float(8), pk.decode_float(4)), atan2(-cos(h), -sin(h)), pk.decode_float(16))
 	if photo_on:                                    # (the photo mode's camera is its own: the game's field is kept
@@ -6284,7 +6289,7 @@ func _live_update() -> void:
 		# its entities once black, so a third of the way is soon enough, and a short dim (a flash) stops nothing)
 	elif pk.size() >= 32 and not current.is_empty():
 		_live_units(pk)
-		_own_body_capture()                             # (co-op guest: his own body with his camera)
+		_own_body_capture()                             # (an eased camera: his own body with it)
 		_smooth_capture()
 		_pose_flush_all()
 		live_units_seen += 1
@@ -7068,7 +7073,7 @@ func _live_alarm(on: bool) -> void:
 # game frame (its length measured), from where it was drawn: one game frame later, but without the steps. Jumps
 # of more than SMOOTH_JUMP units (a teleport, a new mission) are not eased.
 const SMOOTH_JUMP := 4.0
-var smooth := OS.get_environment("TN_SMOOTH") == "1"   # off by default for now (tried by players: the view felt wrong)
+var smooth := OS.get_environment("TN_SMOOTH") in ["1", "2"]   # off by default for now (tried by players: the view felt wrong)
 var sm_int := 33.0                                   # ms between two game states (measured, eased)
 var sm_last := 0                                     # when the camera last changed
 var cam_from := [Vector3.ZERO, 0.0, 0.0]             # camera: where its easing started (position, yaw, pitch)
@@ -7078,6 +7083,58 @@ var cam_t := -100000
 # game's view. Taken back out where the easing starts from the camera's drawn place (_cam_target): left in, it came
 # back at each new state of the game and eased away again, and the whole picture jerked 25 to 40 times a second.
 var cam_extra := Vector3.ZERO
+# The game's time of a state ('GTIM' before each one, live_bridge.py): its picture counter, when the bridge first saw
+# that picture (ms, the bridge's clock) and the game's own clock (ms, once per mission frame)
+var gt_c := -1
+var gt_t := 0.0
+var gt_clock := 0
+# TN_SMOOTH=2 (for films: a little later, even): each state reached at the game's own time. Eased over the mean gap
+# from the moment it came (TN_SMOOTH=1), the view went a third faster or slower from one frame to the next: the
+# bridge catches a state up to 8 ms after the game made it, never the same, and the game itself moves everything by
+# its clock's step (4 to 8 ticks of 4.3 ms a frame), not by the time its picture took. Here a state is due at its
+# own clock + the least lateness seen so far + CLOCK_DELAY: late enough for the next state to be known before the
+# view gets there, so it never waits; and the easing to a new state starts from where the view is at that instant on
+# its way, not from where it was drawn a frame earlier (a frame's way lost at every state). A player walking straight
+# then moves across the picture at one speed: the step from one picture to the next within 2 % of its mean (30 % before).
+var smooth_clock := OS.get_environment("TN_SMOOTH") == "2"
+const CLOCK_DELAY := 60.0                            # ms (TN_SMOOTH_DELAY: another, tests)
+const CLOCK_DRIFT := 0.1                             # ms a state: the least lateness let go this fast (a game clock
+                                                     # a little slower than ours: measured 0.15 % on the test rig)
+var clock_delay := float(OS.get_environment("TN_SMOOTH_DELAY")) if OS.get_environment("TN_SMOOTH_DELAY") != "" else CLOCK_DELAY
+var clk_last := -1                                   # the game's clock of the last state (-1: none yet, or not a clock)
+var clk_off := INF                                   # our time less the game's clock: the least late state's
+var state_due := 0.0                                 # when the state last received is due (our ms; 0: by its arrival)
+var cam_due := 0.0                                   # when the camera is due at cam_to
+var cam_t0 := -100000.0                              # when its easing started (cam_t, to the microsecond with TN_SMOOTH=2)
+
+
+# our clock for the easing (ms): whole ms as ever; with TN_SMOOTH=2 the frame's own time, taken once at its start (to
+# the microsecond: the camera, the player's body and what else is eased are all placed for the same instant)
+var ease_mode := 2                                   # (tests: 0 whole ms at each call, 1 microseconds at each call)
+var ease_frame := 0.0
+func _now_ease() -> float:
+	if not smooth_clock or ease_mode == 0:
+		return float(_ticks())
+	return ease_frame if ease_mode == 2 else _ticks_usec() / 1000.0
+
+
+# a state came: when it is due (state_due), from the game's clock sent before it
+func _state_clock(now: int) -> void:
+	if not smooth_clock or gt_c < 0:
+		state_due = 0.0
+		return
+	var step := gt_clock - clk_last
+	if clk_last >= 0 and step == 0:
+		return                                           # (the same state again: due as it was)
+	var ok := clk_last >= 0 and step > 0 and step < 250  # (the first one, a pause, a clock that is not one: by arrival)
+	clk_last = gt_clock
+	if not ok:
+		clk_off = INF
+		state_due = 0.0
+		return
+	clk_off = minf(clk_off + CLOCK_DRIFT, float(now) - float(gt_clock))
+	state_due = float(gt_clock) + clk_off + clock_delay
+
 
 func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	var to: Vector3 = cam_to[0]
@@ -7088,9 +7145,16 @@ func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	if gap > 4 and gap < 200:
 		sm_int = lerpf(sm_int, float(gap), 0.1)
 	sm_last = now
-	cam_from = [camera.position - cam_extra, yaw, pitch] if smooth and not photo_on and p.distance_to(to) < SMOOTH_JUMP else [p, y, pt]
+	var nowf := _now_ease()
+	if smooth_clock and state_due > 0.0 and smooth and not photo_on and p.distance_to(to) < SMOOTH_JUMP:
+		var a := clampf((nowf - cam_t0) / maxf(cam_due - cam_t0, 1.0), 0.0, 1.0)   # (where it is now on its way)
+		cam_from = [(cam_from[0] as Vector3).lerp(cam_to[0], a), lerp_angle(cam_from[1], cam_to[1], a), lerpf(cam_from[2], cam_to[2], a)]
+	else:
+		cam_from = [camera.position - cam_extra, yaw, pitch] if smooth and not photo_on and p.distance_to(to) < SMOOTH_JUMP else [p, y, pt]
 	cam_to = [p, y, pt]
 	cam_t = now
+	cam_t0 = nowf
+	cam_due = maxf(state_due, nowf + 1.0) if state_due > 0.0 else nowf + sm_int
 
 
 # The view's own body with its camera. The co-op guest's camera is eased from one view of the host to the next
@@ -7101,7 +7165,7 @@ func _own_body_follow() -> void:
 	var n: Node3D = live_player_node
 	if n == null or not is_instance_valid(n):
 		return
-	if n.has_meta("own_to"):                         # (the co-op guest's own body: placed as his camera is, below)
+	if n.has_meta("own_to"):                         # (his own body placed as his eased camera is, below)
 		for k in ["follow_off", "follow_at"]:
 			if n.has_meta(k):
 				n.remove_meta(k)
@@ -7127,18 +7191,22 @@ func _own_body_follow() -> void:
 # legs step at the speed he is drawn moving (the last OWN_VEL ms of his frames), not at the jerky arrival of the views.
 # (Before: his place moved by the camera's easing offset, his heading and height only as views came, his legs' speed
 # from the views' arrival times. TN_COOP_OWN_BODY=0: that.) What the host sends stays the truth: only its picture eases.
+# The same for the host's own body when his camera is eased (TN_SMOOTH=1): moved by the camera's easing offset after its
+# steps were taken, his walk was worked out at the game's raw place the frames a state came and at the eased one the
+# others: his planted feet jumped back and forth by a game frame's way (0.03 unit walking, 20 to 80 points of the
+# picture looking down at them), 25 to 40 times a second.
 var own_body_on := OS.get_environment("TN_COOP_OWN_BODY") != "0"
 var own_node: Node3D                              # the suit eased so (its metas cleared when it is no longer his)
 var own_cam_t := -1                               # the camera's easing start the suit's last view was taken with
 const OWN_VEL := 150                              # ms of his drawn moves for his legs' speed
-const OWN_KEYS := ["own_from", "own_to", "own_drawn", "own_vh", "ez_own", "own_eye", "own_t"]
+const OWN_KEYS := ["own_from", "own_to", "own_drawn", "own_vh", "ez_own", "own_eye", "own_t", "own_t0", "own_due"]
 const AIR_FROM := 0.35                            # (his entity this far over the ground: in the air)
 const AIR_SPAN := 0.4
 const AIR_HANG := 0.05
 
 
 func _own_body_mode(n: Node3D) -> bool:
-	return own_body_on and guest_win and smooth and not photo_on and n != null and is_instance_valid(n) \
+	return own_body_on and smooth and not photo_on and n != null and is_instance_valid(n) \
 			and n.has_meta("soldier") and n.has_meta("player_body")
 
 
@@ -7155,6 +7223,8 @@ func _own_body_capture() -> void:
 		return
 	var to := [n.get_meta("pkt", Vector2(n.position.x, n.position.z)), float(n.get_meta("ez", n.position.y)), n.rotation.y]
 	var last = n.get_meta("own_drawn") if n.has_meta("own_drawn") else null     # (get_meta with a null default says an error)
+	if smooth_clock and state_due > 0.0 and last != null and n.has_meta("own_to") and n.has_meta("own_from"):
+		last = _own_body_at(n, _now_ease())          # (TN_SMOOTH=2: where it is now on its way, as the camera, _cam_target)
 	# from where it is drawn (unless the camera jumped with this view, or the suit did), over the camera's easing; a
 	# view that changed nothing of the camera (the game turns the suit a picture after its view) eased as long from now
 	var cam_new := cam_t != own_cam_t
@@ -7166,8 +7236,19 @@ func _own_body_capture() -> void:
 	n.set_meta("own_from", last if eased else to)
 	n.set_meta("own_to", to)
 	n.set_meta("own_t", cam_t if cam_new else _ticks())
+	n.set_meta("own_t0", cam_t0 if cam_new else _now_ease())
+	n.set_meta("own_due", cam_due if cam_new else _now_ease() + sm_int)
 	own_cam_t = cam_t
 	own_node = n
+
+
+# his suit where its easing has it at that time, eased as the camera is (_live_smooth): [place, height, heading]
+func _own_body_at(n: Node3D, nowf: float) -> Array:
+	var t0 := float(n.get_meta("own_t0", cam_t0))
+	var a := clampf((nowf - t0) / maxf(float(n.get_meta("own_due", t0 + sm_int)) - t0, 1.0), 0.0, 1.0)
+	var f: Array = n.get_meta("own_from")
+	var t: Array = n.get_meta("own_to")
+	return [(f[0] as Vector2).lerp(t[0], a), lerpf(float(f[1]), float(t[1]), a), lerp_angle(float(f[2]), float(t[2]), a)]
 
 
 # every frame, before its steps (_gait_update): his suit where his camera's easing has it
@@ -7176,12 +7257,10 @@ func _own_body_place() -> void:
 	if n == null or not is_instance_valid(n) or n != live_player_node or not n.has_meta("own_to") or not _own_body_mode(n):
 		return
 	var now := _ticks()
-	var a := clampf(float(now - int(n.get_meta("own_t", cam_t))) / sm_int, 0.0, 1.0)   # (the camera's, _live_smooth)
-	var f: Array = n.get_meta("own_from")
-	var t: Array = n.get_meta("own_to")
-	var p: Vector2 = (f[0] as Vector2).lerp(t[0], a)
-	var ez := lerpf(float(f[1]), float(t[1]), a)
-	var h := lerp_angle(float(f[2]), float(t[2]), a)
+	var at := _own_body_at(n, _now_ease())
+	var p: Vector2 = at[0]
+	var ez: float = at[1]
+	var h: float = at[2]
 	# in the air, under his eye as on the ground: his eye is the game's from his suit's own pose (coop_guest.py EYE_K),
 	# which rises over the suit as it goes up (0.06 at 4 units a second: his legs hung 0.53 to 0.67 under his eye in
 	# jets, the host's own 0.53 all the way). Off the ground (from AIR_FROM, fully AIR_SPAN higher) his height is his
@@ -7191,7 +7270,7 @@ func _own_body_place() -> void:
 	n.set_meta("own_drawn", [p, ez, h])               # (the next view eased from here)
 	var o := camera.position.y - ez
 	var up := ez - TNData.height_at(current["map"], p.x, p.y) if current.has("map") else 0.0
-	var w := clampf((up - AIR_FROM) / AIR_SPAN, 0.0, 1.0)
+	var w := clampf((up - AIR_FROM) / AIR_SPAN, 0.0, 1.0) if guest_win else 0.0   # (the host's eye is the game's own)
 	if w <= 0.0 or not n.has_meta("own_eye"):
 		n.set_meta("own_eye", o)
 	else:
@@ -7220,7 +7299,7 @@ func _own_body_vel(n: Node3D) -> Vector2:
 
 func _live_smooth() -> void:
 	var now := _ticks()
-	var a := clampf(float(now - cam_t) / sm_int, 0.0, 1.0)
+	var a := clampf((_now_ease() - cam_t0) / maxf(cam_due - cam_t0, 1.0), 0.0, 1.0)
 	yaw = lerp_angle(cam_from[1], cam_to[1], a)
 	pitch = lerpf(cam_from[2], cam_to[2], a)
 	if not photo_on:                                  # (the photo mode flies its own camera, _photo_update)
@@ -7291,7 +7370,7 @@ func _smooth_capture() -> void:
 				p0.y = (to[0] as Vector3).y
 				from[0] = p0
 				node.set_meta("y_off", [float(node.get_meta("gait_y", (to[0] as Vector3).y)) - (to[0] as Vector3).y, now])
-			sm = [from, to, now, gap, gait, now, lead]
+			sm = [from, to, now, _unit_span(gap, now), gait, now, lead]
 			node.set_meta("sm_same", 0)
 		elif sm.size() > 6 and bool(sm[6]) and now - int(sm[2]) > int(sm[3]):
 			# (led past its place: a second view in a row with it there, it stopped: back to it over a gap)
@@ -7304,6 +7383,14 @@ func _smooth_capture() -> void:
 		node.set_meta("sm_n", sm_n)
 		smooth_nodes.append(node)
 	_live_smooth()                                   # drawn eased from this frame on
+
+
+# TN_SMOOTH=2: a unit's new state is from the same picture of the game as the camera's: reached when the camera's is
+# (state_due), later by what its own states come apart beyond the camera's (a far unit, moved less often)
+func _unit_span(gap: float, now: int) -> float:
+	if state_due <= float(now):
+		return gap
+	return maxf(state_due - float(now) + maxf(gap - sm_int, 0.0), UNIT_GAP.x)
 
 
 # a suit's height between the game's pose and its own steps (each puts its feet a little differently): the step
@@ -9125,6 +9212,7 @@ func _half_len(cls: int, sub: int) -> float:
 
 
 func _process(delta: float) -> void:
+	ease_frame = _ticks_usec() / 1000.0               # (TN_SMOOTH=2: this frame's time, _now_ease)
 	if not live:
 		_oldschool_palette()
 	if guest_win and look_off != Vector2.ZERO:

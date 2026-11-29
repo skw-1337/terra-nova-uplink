@@ -49,7 +49,7 @@ const THIGH_CAP := 0.9                        # ... their hip ends closed by a r
 # keep those ends under the lower edge of what the view shows (the screen's, or the cockpit's 3D window's): the legs
 # then come out from under the picture's edge. Worked out each frame from the view's own lower edge, whatever the
 # suit, the field of view and the view's size.
-const HIP_CLEAR := 1.8                        # ... by this many of the thigh's half widths
+const HIP_CLEAR := 1.1                        # ... by this many of the thigh's half sizes (its hip end: 0.7 of one from the joint)
 const EYE_FWD_MAX := 0.16                     # ... at most this far (units)
 var eye_fwd := 0.0                            # how far it stands forward now (eased)
 var hip_rel := Vector2.ZERO                   # his hips from the eye: x ahead (< 0: behind), y up; eased over about a

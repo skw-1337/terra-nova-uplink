@@ -20,10 +20,42 @@ uniform float gain = 1.0;
 const float HORIZON_GLOW = 0.3;                   // sky.gdshader's
 const float LOW_DIM = 0.55;                       // the share of the picture's light left at the horizon (modern look)
 
+// Geometry (a 1 x 1 quad, viewer.gd _sky_items_place): size = the picture's width and height in tangent units, at
+// dist. game_place (live): placed in the main camera's view as the game's routine does (EN 0x2A80FC): its middle at
+// fx tan(azimuth - heading) across and fy (tan(elevation - pitch) + drop) down from the view's centre (drop: the
+// list's pictures, (eye's height + 64) / 384; 0 for the one on the light's side), in pixels of the game's
+// 320x400 display whose 3D draws fx and fy times 1.1 per unit of tangent (0x29EB6F): 1 / 1.1 of those tangents
+// here; not drawn more than 0x3000 (67.5 deg) to the side. Else (the map viewer): a billboard where the node is.
+uniform bool game_place = false;
+uniform vec2 size = vec2(0.29, 0.28);
+uniform float dist = 2400.0;
+uniform vec2 dir = vec2(0.0);                     // azimuth (Godot: from +x towards +z), elevation (up), radians
+uniform float drop = 0.0;
+const float GAME_K = 1.1;
+const float SIDE_MAX = 1.1780972;                 // 0x3000
+
 void vertex() {
-	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(MAIN_CAM_INV_VIEW_MATRIX[0], MAIN_CAM_INV_VIEW_MATRIX[1],
-			MAIN_CAM_INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
-	MODELVIEW_NORMAL_MATRIX = mat3(MODELVIEW_MATRIX);
+	if (game_place) {
+		mat4 c = MAIN_CAM_INV_VIEW_MATRIX;
+		vec2 right = normalize(c[0].xz);              // (the camera does not roll: its x axis stays level)
+		vec2 fwd = vec2(right.y, -right.x);
+		float pitch = asin(clamp(-c[2].y, -1.0, 1.0));
+		vec2 d = vec2(cos(dir.x), sin(dir.x));
+		float side = atan(dot(d, right), dot(d, fwd));
+		float up = dir.y - pitch;
+		MODELVIEW_MATRIX = VIEW_MATRIX * c;
+		MODELVIEW_NORMAL_MATRIX = mat3(MODELVIEW_MATRIX);
+		if (abs(side) < SIDE_MAX && abs(up) < 1.48) {
+			VERTEX = (vec3(tan(side), tan(up) - drop, -GAME_K) + vec3(VERTEX.xy * size * GAME_K, 0.0)) * (dist / GAME_K);
+		} else {
+			VERTEX = vec3(0.0, 0.0, dist);            // behind the eye: nothing drawn
+		}
+	} else {
+		VERTEX.xy *= size * dist;
+		MODELVIEW_MATRIX = VIEW_MATRIX * mat4(MAIN_CAM_INV_VIEW_MATRIX[0], MAIN_CAM_INV_VIEW_MATRIX[1],
+				MAIN_CAM_INV_VIEW_MATRIX[2], MODEL_MATRIX[3]);
+		MODELVIEW_NORMAL_MATRIX = mat3(MODELVIEW_MATRIX);
+	}
 }
 
 void fragment() {

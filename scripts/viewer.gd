@@ -24,12 +24,6 @@ const SPRITE = preload("res://sprite.gdshader")
 const SNOW = preload("res://snow.gdshader")
 const SKY_SHADER = preload("res://sky.gdshader")
 const SKY_DISTANCE := 2400.0             # sky sprites: far away, following the camera
-const SKY_PIXEL := 0.0024                # their angular size per image pixel (radians)
-# ... and 1.2 times that down the picture: they were drawn for the game's 320 x 200 screen, whose pixels are 1.2 times
-# taller than wide (SKY3's Earth and SKY4's moon: discs of 47 x 41 pixels, round on that screen; with square pixels
-# they were flattened balls). The game itself, in high resolution, draws them 1 pixel wide and 2 tall per pixel
-# whatever the resolution (0x2A81A2, 0x2A81BB): a small egg.
-const SKY_ASPECT := 1.2
 const SKY_ITEM = preload("res://sky_item.gdshader")
 const DEFAULT_SUN := Vector3(-52, -35, 0)
 const SMOKE_WIDTH := 1.4                # world width of a smoke column
@@ -3330,12 +3324,13 @@ func _set_sky(path: String, light: Vector2) -> void:
 	for it in sprites:
 		var az: float = it["az"]
 		var el: float = it["el"]
-		var dir := Vector3(cos(el) * cos(az), sin(el), cos(el) * sin(az))
-		var q := QuadMesh.new()
-		q.size = Vector2(it["size"].x, it["size"].y * SKY_ASPECT) * SKY_PIXEL * SKY_DISTANCE
+		var q := QuadMesh.new()                         # (1 x 1: sized and placed by sky_item.gdshader)
 		# (sky_item.gdshader: the game's colours whatever the view's adjustments, behind the modern look's horizon glow)
 		var m3 := ShaderMaterial.new()
 		m3.shader = SKY_ITEM
+		m3.set_shader_parameter("dir", Vector2(az, el))
+		m3.set_shader_parameter("dist", SKY_DISTANCE)
+		m3.set_shader_parameter("game_place", live)
 		m3.set_shader_parameter("tex", it["tex"])
 		m3.set_shader_parameter("haze", Vector3(haze.r, haze.g, haze.b))
 		m3.set_shader_parameter("modern", _is_modern())
@@ -3345,11 +3340,10 @@ func _set_sky(path: String, light: Vector2) -> void:
 		mi.mesh = q
 		mi.material_override = m3
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.position = dir * SKY_DISTANCE
+		mi.custom_aabb = AABB(Vector3.ONE * -SKY_DISTANCE * 2.0, Vector3.ONE * SKY_DISTANCE * 4.0)   # (moved in the shader)
 		sky_root.add_child(mi)
-		if not it.get("moon", false):
-			sky_items.append([mi, az, el, q.size.y / SKY_DISTANCE * 0.5])
-	sky_items_y = INF
+		sky_items.append([mi, az, el, 0.0 if it.get("moon", false) else 1.0, it["size"]])
+	sky_items_key = Vector4.INF
 	_sky_items_place()
 
 
@@ -3385,31 +3379,44 @@ func _mean_ground(m: Dictionary, pl: Dictionary) -> Color:
 	return Color(acc.x, acc.y, acc.z)
 
 
-# The sky's own pictures (resource 153's list, not the moon) are drawn lower the higher the eye (0x2A816C: (eye's
-# height + 64) / 384 in tangent units, the eye's height 0x41EB70): at the eye's usual height, half hidden by the
-# horizon. The game moves them with the eye (as if they stood 384 units away: the Earth went down when the player
-# jumped, up when he fell); here they sit at infinity, at the game's angle for the eye at the drop zone (sky_ref_y)
-var sky_items := []          # [node, azimuth, elevation, half its height (tangent)]
-var sky_items_y := INF
+# The sky's pictures as the game draws them (EN 0x2A80FC, called by 0x2A6C40 for the one on the light's side and for
+# resource 153's list): in the main view's own frame, not at a place in the world. Their middle (0x2A8244: minus half
+# the width and height) at fx tan(azimuth - heading) across from the view's centre and fy tan(elevation - pitch) up
+# (fx, fy: the view's pixels per unit of tangent, 0x41EBCC / 0x41EBD0), the list's pictures then (eye's height + 64) /
+# 384 fy lower (0x2A816C, the eye's height 0x41EB70: the Earth went down when the player jumped); their size the
+# picture's pixels, twice its rows, in the game's 320x400 display at any zoom (0x2A81A2, 0x2A81B9: 51 x 82 for the
+# 51 x 41 Earth). The game's 3D draws fx and fy times 1.1 per unit of tangent (0x29EB6F): those pixels are turned into
+# that 3D's angles (sky_item.gdshader), so they keep the angles of the game's 320x400 view in every display and do not
+# grow on the screen when zooming. Live: for the game's eye, its view's width (320 full view, 298 or 318 the cockpit)
+# and helmet zoom (the bridge's SKYP); the map viewer: a world direction for the eye at the drop zone (sky_ref_y).
+var sky_items := []          # [node, azimuth, elevation, 1: the list's (0: the light's side), picture size]
+var sky_items_key := Vector4.INF
 var sky_ref_y := 0.0         # the eye's height the sky's pictures are placed for (_load)
+var sky_view := Vector3(160.0, 265.97, 1.0)   # 320x400: half the view's width, fy at the normal zoom, helmet zoom
 const SKY_EYE := 0.4         # the eye above the ground (entity z + 0x38FB1C + 0x3000, 0x2752C4: 0.39 measured)
+const SKY_GAME_K := 1.1
 
 
 func _sky_items_place() -> void:
-	if sky_items_y == sky_ref_y:
+	var eye: float = (cam_to[0] as Vector3).y if live and cam_t > 0 else sky_ref_y
+	var key := Vector4((eye + 64.0) / 384.0, sky_view.x, sky_view.y, sky_view.z)
+	if key.is_equal_approx(sky_items_key):
 		return
-	sky_items_y = sky_ref_y
-	var drop := (sky_ref_y + 64.0) / 384.0
+	sky_items_key = key
 	var keep := []
 	for it in sky_items:
 		if not is_instance_valid(it[0]):
 			continue
 		keep.append(it)
-		var az: float = it[1]
-		# the game's point is the picture's foot (MISS1's moon: rows 56-77 of 196 drawn, its foot at the computed
-		# row 92, behind the hills; centred there it was hidden whole): the billboard's middle half its height above
-		var el: float = atan(tan(it[2]) - drop + it[3])
-		(it[0] as Node3D).position = Vector3(cos(el) * cos(az), sin(el), cos(el) * sin(az)) * SKY_DISTANCE
+		var m3 := (it[0] as MeshInstance3D).material_override as ShaderMaterial
+		var drop: float = key.x * it[3]
+		var px: Vector2 = it[4]
+		m3.set_shader_parameter("size", Vector2(px.x / sky_view.x, 2.0 * px.y / sky_view.y) / (SKY_GAME_K * sky_view.z))
+		m3.set_shader_parameter("drop", drop)
+		if not live:                                 # (the map viewer: centred where the game puts it, heading on)
+			var az: float = it[1]
+			var el: float = atan((tan(it[2]) - drop) / SKY_GAME_K)
+			(it[0] as Node3D).position = Vector3(cos(el) * cos(az), sin(el), cos(el) * sin(az)) * SKY_DISTANCE
 	sky_items = keep
 
 
@@ -6261,6 +6268,8 @@ func _live_update() -> void:
 			if q.size() >= 16:
 				cloud_sway = q.decode_u32(12)            # its cloud sway's phase ([0x427DB0], +193 a tick)
 			cloud_live_t = _ticks()
+		elif q.size() == 16 and q.slice(0, 4).get_string_from_ascii() == "SKYP":
+			sky_view = Vector3(q.decode_float(4), q.decode_float(8), q.decode_float(12))   # (_sky_items_place)
 		else:
 			pk = q
 	if pk.size() < 24:

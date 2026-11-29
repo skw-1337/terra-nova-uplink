@@ -248,6 +248,13 @@ brule_prev, brule_t, brule_sent = None, 0.0, 0.0
 # s'y ajoute a l'affichage (plafond a la hauteur de la mission, 1 texel par unite) ; 0xC plus bas, la phase du
 # balancement des nuages du desert (+193 par tic)
 NUAGES = 0x427E6C if FR else 0x427DBC
+# Sky pictures (the Earth, the moon: EN 0x2A80FC) keep the pixels they have in the game's own 320x400 display: what the
+# viewer needs to give them the same angles ('SKYP' + f32 x 3, with SKYO): the main view's half width in that display
+# (word 0x35C778: 320 full view, 298 or 318 the cockpit's 3D window), its rows per unit of tangent at the normal zoom
+# (the main camera's fy, +0xC, over the helmet zoom) and the helmet zoom (1.5 ** level, high word of 0x38FBE0)
+VUE_L = 0x35C798 if FR else 0x35C778
+CAM_FY = 0x38FBE0 if FR else 0x38FB30
+ZOOM_NIV = 0x38FC92 if FR else 0x38FBE2
 # the game's haze table (hazing.py): the k it is drawn with goes to the viewer's fog ('HAZE' + k f32, each second)
 BRUME = hazing.table_address(code, 0x200000)
 brume_t = 0.0
@@ -2855,6 +2862,14 @@ while True:
         s.sendto(pk, ('127.0.0.1', 47821))    # (+ the desert clouds' sway phase, +193 a tick)
         if guest: guest.relay(pk)              # (the coop guest's window too: his sky, waypoint, haze; not the IR view)
         s.sendto(b'IRVW' + bytes([1 if g.read(VISION, 1)[0] in (1, 2) else 0]), ('127.0.0.1', 47821))
+        try:
+            fx0, niv = u16(VUE_L) / 2, u16(ZOOM_NIV)
+            zr = 1.5 ** niv if niv <= 3 else 1.0
+            fy0 = d32(CAM_FY) / 65536 / zr
+            if not 1.6 < fy0 / max(fx0, 1) < 1.7: fy0 = fx0 * 5 / 3     # (a camera being set up: a 4:3 view's)
+            if 100 <= fx0 <= 170: s.sendto(b'SKYP' + struct.pack('<3f', fx0, fy0, zr), ('127.0.0.1', 47821))
+        except BaseException:
+            pass
         if LOOK_DOWN:                          # (Uplink's look past the game's limit, look_down.gd: the head's pitch)
             s.sendto(b'HPIT' + g.read(A_PITCH, 2), ('127.0.0.1', 47821))
         if ordres is None or not ordres.nav_set:     # (not while an order borrows the marker: it is not the player's)

@@ -173,7 +173,7 @@ static partial class Uplink
         }
         Build();
         form.Shown += delegate { RefreshUi(); new Thread(CheckUpdates) { IsBackground = true }.Start(); };
-        form.FormClosing += delegate { AdoptNow(); loading = false; SaveOptions(); stopping = true; quitting = true; };
+        form.FormClosing += delegate { AdoptNow(); loading = false; SaveOptions(); stopping = true; quitting = true; UpdPrepStop(); };
         Application.Run(form);
     }
 
@@ -6936,6 +6936,8 @@ static partial class Uplink
         updPrepWaited = false;
         Progress(0);
     }
+    // the window closes during the background download: it stops (stopping) and takes its unfinished file away first
+    static void UpdPrepStop() { updPrepDone.WaitOne(3000); }
     static void UpdOfferDone()
     {
         RelChan t = updOffered;

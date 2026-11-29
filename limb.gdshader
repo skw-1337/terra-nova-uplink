@@ -8,6 +8,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, fog_disabled;
 
 #include "res://tn_haze.gdshaderinc"
+#include "res://limb_light.gdshaderinc"
 
 uniform sampler2DArray views : source_color, filter_linear_mipmap, repeat_disable;
 uniform int view_count = 16;      // 16 views all around, or 9 from back to front (torso)
@@ -54,6 +55,7 @@ const float FOOT_LIFT = 0.25;             // a foot's points lifted onto the gro
 varying flat int layer;
 varying flat float flip;
 varying flat vec3 factor;
+varying flat int light_row;   // >= 0: lit on this row of the shade table, per colour (limb_light.gdshaderinc)
 
 // a limb laid out on the screen of the view VM (its view space: x right, y up, -z ahead), the sprite's corner vtx
 vec3 lay(mat4 VM, vec3 origin, vec3 ax, float s, float wx, vec2 vtx) {
@@ -177,6 +179,7 @@ void vertex() {
 	vec3 c = to_cam - ax * dot(to_cam, ax);
 	float ang = atan(dot(c, side), dot(c, front));      // > 0 = camera on the limb's right
 	factor = vec3(shade);
+	light_row = -1;
 	if (lit) {
 		vec3 n = length(c) < 1e-5 ? vec3(0.0, 0.0, 1.0) : normalize(c);
 		float amb = deep > 0.5 ? 2.0 * light_amb - 1.0 : light_amb;
@@ -184,6 +187,7 @@ void vertex() {
 		float li = min(amb + dif * max(0.0, dot(n, light_dir)), 1.5);
 		int row = clamp(int(floor(16.0 * li)), 0, 15);
 		factor = row >= 15 ? vec3(1.0) : light_rows[row];
+		light_row = row >= 15 ? -1 : row;
 	}
 	if (mirror > 0.5) {
 		ang = -ang;
@@ -249,6 +253,7 @@ void fragment() {
 		ALBEDO = tn_game_colour(tn_haze_srgb(texture(views_ir, vec3(uv, float(layer))).rgb));
 	} else {
 		vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-		ALBEDO = tn_haze(col.rgb * factor * (1.0 + tn_shot_light(wp)), wp, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);
+		vec3 f = light_row >= 0 ? limb_gain(col.rgb, light_row) : factor;
+		ALBEDO = tn_haze(col.rgb * f * (1.0 + tn_shot_light(wp)), wp, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);
 	}
 }

@@ -7,6 +7,7 @@ shader_type spatial;
 render_mode unshaded, cull_back, fog_disabled;
 
 #include "res://tn_haze.gdshaderinc"
+#include "res://limb_light.gdshaderinc"
 
 uniform sampler2DArray views : source_color, filter_linear_mipmap, repeat_disable;
 uniform float front = 8.0;        // the limb's front picture
@@ -46,7 +47,7 @@ void fragment() {
 	if (lit) {
 		float li = min(light_amb + light_dif * max(0.0, dot(normalize(wn), light_dir)), 1.5);
 		int row = clamp(int(floor(16.0 * li)), 0, 15);
-		f = row >= 15 ? vec3(1.0) : light_rows[row];
+		f = row >= 15 ? vec3(1.0) : limb_gain(c.rgb, row);
 	}
 	vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	ALBEDO = tn_haze(c.rgb * f * (1.0 + tn_shot_light(wp)), wp, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);

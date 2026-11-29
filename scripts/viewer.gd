@@ -2913,6 +2913,9 @@ func _limb_light(m: Dictionary) -> void:
 	var rows := PackedVector3Array()
 	rows.resize(16)
 	rows.fill(Vector3.ONE)
+	var cls := PackedVector3Array()
+	cls.resize(112)
+	cls.fill(Vector3.ONE)
 	var sr: PackedByteArray = (m.get("planet_data", {}) as Dictionary).get("shade_rows", PackedByteArray())
 	if sr.size() >= 16 * 256 and objects_ok:
 		var hist := objects.limb_histogram()
@@ -2930,8 +2933,27 @@ func _limb_light(m: Dictionary) -> void:
 			for i in 256:
 				acc += lin[sr[fo + i]] * hist[i]
 			rows[r] = Vector3(acc.x / maxf(base.x, 1e-6), acc.y / maxf(base.y, 1e-6), acc.z / maxf(base.z, 1e-6))
+		# per colour class (limb_light.gdshaderinc): the same gains over the colours of each class alone
+		var cw := []
+		for i in 256:
+			cw.append(_limb_class(lin[i]))
+		for c in 7:
+			var cb := Vector3.ZERO
+			for i in 256:
+				cb += lin[i] * (hist[i] * cw[i][c])
+			for r in 15:
+				var g := rows[r]
+				if cb.length() > 1e-4:
+					var fo := 256 * (15 - r)
+					var acc := Vector3.ZERO
+					for i in 256:
+						if cw[i][c] > 0.0:
+							acc += lin[sr[fo + i]] * (hist[i] * cw[i][c])
+					g = Vector3(acc.x / maxf(cb.x, 1e-6) if cb.x > 1e-5 else g.x, acc.y / maxf(cb.y, 1e-6) if cb.y > 1e-5 else g.y,
+							acc.z / maxf(cb.z, 1e-6) if cb.z > 1e-5 else g.z)
+				cls[7 * r + c] = g
 	limb_light = {"dir": dir, "amb": (float(m.get("light_amb", 0.3)) + 1.0) * 0.5, "dif": float(m.get("light_dif", 0.7)),
-			"rows": rows}
+			"rows": rows, "cls": cls}
 	for k in mats:
 		if mats[k] is ShaderMaterial and (mats[k] as ShaderMaterial).has_meta("lit"):
 			_limb_light_set(mats[k])
@@ -2945,6 +2967,31 @@ func _limb_light_set(sm: ShaderMaterial) -> void:
 	sm.set_shader_parameter("light_amb", limb_light["amb"])
 	sm.set_shader_parameter("light_dif", limb_light["dif"])
 	sm.set_shader_parameter("light_rows", limb_light["rows"])
+	sm.set_shader_parameter("light_cls", limb_light["cls"])
+
+
+# a colour's weights over the 7 classes of limb_light.gdshaderinc (the same sums: neutral, then the six hues)
+static func _limb_class(c: Vector3) -> Array:
+	var mx := maxf(c.x, maxf(c.y, c.z))
+	var mn := minf(c.x, minf(c.y, c.z))
+	var d := mx - mn
+	var sat := d / maxf(mx, 1e-4)
+	var h := 0.0
+	if d > 1e-5:
+		if mx == c.x:
+			h = fposmod((c.y - c.z) / d, 6.0)
+		elif mx == c.y:
+			h = (c.z - c.x) / d + 2.0
+		else:
+			h = (c.x - c.y) / d + 4.0
+	var t := clampf((sat - 0.15) / 0.2, 0.0, 1.0)
+	var wn := 1.0 - t * t * (3.0 - 2.0 * t)
+	var k := int(floorf(h)) % 6
+	var f := h - floorf(h)
+	var w := [wn, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	w[1 + k] += (1.0 - wn) * (1.0 - f)
+	w[1 + (k + 1) % 6] += (1.0 - wn) * f
+	return w
 
 
 func _add_zone(m: Dictionary, z: Dictionary) -> MeshInstance3D:

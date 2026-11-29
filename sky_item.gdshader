@@ -12,7 +12,8 @@ render_mode unshaded, cull_disabled, fog_disabled;
 
 #include "res://tn_haze.gdshaderinc"
 
-uniform sampler2D tex : filter_linear_mipmap;     // the palette's values (sRGB), alpha 0 outside the picture
+uniform sampler2D tex : filter_linear_mipmap, repeat_disable;   // the palette's values (sRGB), alpha 0 outside the picture
+// (not repeated: the picture's bottom rows showed as a thin line over its top)
 uniform vec3 haze : source_color = vec3(0.0);     // the sky's haze colour, modern, desat, gain: as sky.gdshader's
 uniform bool modern = false;
 uniform float desat = 1.0;

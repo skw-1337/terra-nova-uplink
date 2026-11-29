@@ -3333,7 +3333,7 @@ func _set_sky(path: String, light: Vector2) -> void:
 		m3.set_shader_parameter("game_place", live)
 		# held at its place in the sky (TN_SKY_EXACT=1: in the screen's frame as the game's routine does, where it
 		# slides against the ground and the stars as the view turns)
-		m3.set_shader_parameter("pinned", OS.get_environment("TN_SKY_EXACT") != "1")
+		m3.set_shader_parameter("pinned", not sky_exact)
 		m3.set_shader_parameter("tex", it["tex"])
 		m3.set_shader_parameter("haze", Vector3(haze.r, haze.g, haze.b))
 		m3.set_shader_parameter("modern", _is_modern())
@@ -3393,11 +3393,13 @@ func _mean_ground(m: Dictionary, pl: Dictionary) -> Color:
 # grow on the screen when zooming. Live: for the game's eye, its view's width (320 full view, 298 or 318 the cockpit)
 # and helmet zoom (the bridge's SKYP); the map viewer: a world direction for the eye at the drop zone (sky_ref_y).
 # Live they are then held at one place in the sky (sky_item.gdshader pinned): the direction the game shows them in when
-# the view is level and turned to them, for the eye's height as the game counts it. Left in the screen's frame as the
-# game's routine has them, they slid against the ground and the stars each time the view turned or tilted (the game's
-# own pictures do: its sky routine's focal length is 1.1 times shorter than its 3D's). TN_SKY_EXACT=1: as the game.
+# the view is level and turned to them, for an eye standing at the drop zone (sky_ref_y). Left in the screen's frame
+# as the game's routine has them, they slid against the ground and the stars each time the view turned or tilted (the
+# game's own pictures do: its sky routine's focal length is 1.1 times shorter than its 3D's), and with the eye's own
+# height they went down each time the player jumped or climbed. TN_SKY_EXACT=1: both as the game.
 var sky_items := []          # [node, azimuth, elevation, 1: the list's (0: the light's side), picture size]
 var sky_items_key := Vector4.INF
+var sky_exact := OS.get_environment("TN_SKY_EXACT") == "1"
 var sky_ref_y := 0.0         # the eye's height the sky's pictures are placed for (_load)
 var sky_view := Vector3(160.0, 265.97, 1.0)   # 320x400: half the view's width, fy at the normal zoom, helmet zoom
 const SKY_EYE := 0.4         # the eye above the ground (entity z + 0x38FB1C + 0x3000, 0x2752C4: 0.39 measured)
@@ -3405,7 +3407,7 @@ const SKY_GAME_K := 1.1
 
 
 func _sky_items_place() -> void:
-	var eye: float = (cam_to[0] as Vector3).y if live and cam_t > 0 else sky_ref_y
+	var eye: float = (cam_to[0] as Vector3).y if live and cam_t > 0 and sky_exact else sky_ref_y
 	var key := Vector4((eye + 64.0) / 384.0, sky_view.x, sky_view.y, sky_view.z)
 	if key.is_equal_approx(sky_items_key):
 		return

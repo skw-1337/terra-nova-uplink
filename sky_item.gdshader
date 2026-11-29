@@ -31,9 +31,10 @@ const float LOW_DIM = 0.55;                       // the share of the picture's 
 // with a focal length 1.1 times shorter than its 3D's: as the view turns or tilts, its pictures slide against the
 // ground and, here, against the stars (measured: the night planet's moon 1 to 3 degrees among the stars in a 30
 // degree tilt, the Earth 1.3 degrees against the moon base in a 24 degree turn). Pinned, the picture stays in the
-// direction the game shows it in when the view is level and turned to it
-// (the same height over the horizon, the eye's height counted as the game does), at the game's size anywhere on the
-// screen; away from the view's middle it is then up to a few degrees from where the game draws it.
+// direction the game shows it in when the view is level and turned to it, for an eye standing at the mission's drop
+// zone (viewer.gd gives that height's drop: with the eye's own height the picture went down each time the player
+// jumped or climbed, 4 degrees for 30 units), at the game's size anywhere on the screen; away from the view's middle
+// or from the drop zone's height it is then up to a few degrees from where the game draws it.
 uniform bool game_place = false;
 uniform bool pinned = true;
 uniform vec2 size = vec2(0.29, 0.28);

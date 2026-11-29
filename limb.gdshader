@@ -49,6 +49,7 @@ instance uniform float bone_px = 0.0;   // > 0: the sprite pixels between its tw
 // STEEP.y, at the same distance and bearing, then put where it is on the screen, its up along its own up there
 instance uniform vec4 pivot = vec4(0.0);
 const vec2 STEEP = vec2(0.87, 1.05);      // radians: from 50 degrees up, at most 60
+const float FOOT_LIFT = 0.25;             // a foot's points lifted onto the ground come at most this much nearer (vertex)
 
 varying flat int layer;
 varying flat float flip;
@@ -213,7 +214,10 @@ void vertex() {
 		float g = min(origin.y, origin.y + ax.y * s * bone_px) + 0.012;
 		float wy = (INV_VIEW_MATRIX * vec4(v, 1.0)).y;
 		if (wy < g && CAMERA_POSITION_WORLD.y > g + 0.02) {
-			v *= (CAMERA_POSITION_WORLD.y - g) / (CAMERA_POSITION_WORLD.y - wy);
+			// ... but no more than FOOT_LIFT nearer: seen from almost level with the foot (the eye 0.04 above a toe
+			// 8 units away, a squad walking off over a low rise), the ray only reached the toe's height half way to the
+			// camera, and the foot was drawn in front of the rise that hid the suit's legs: feet through the ground
+			v *= max((CAMERA_POSITION_WORLD.y - g) / (CAMERA_POSITION_WORLD.y - wy), 1.0 - FOOT_LIFT / max(length(v), 1e-3));
 		}
 	}
 	float l = length(v);

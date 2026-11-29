@@ -37,6 +37,7 @@ static func colour(mate: int) -> Color:
 
 func _draw() -> void:
 	var y := foot.y
+	var room := get_viewport_rect().size.x - 16.0      # (the window's width: this Control's own size is not set under its layer)
 	for i in range(lines.size() - 1, -1, -1):
 		var l: Array = lines[i]
 		var who := str(l[0]) + ":"
@@ -44,8 +45,8 @@ func _draw() -> void:
 		# the chosen size, smaller for a line that would not fit in the window (a long one, Larger, a small window)
 		var kk := k * big
 		var w := _width(who, said, kk)
-		if w > size.x - 16.0 and w > 0.0:
-			kk *= maxf(0.4, (size.x - 16.0) / w)
+		if w > room and w > 0.0:
+			kk *= maxf(0.4, room / w)
 			w = _width(who, said, kk)
 		var fs := maxi(10, roundi(SIZE * kk))
 		var h := roundf(ROW * kk)

@@ -30,8 +30,8 @@ const EYE_BACK := 0.0                        # (model) at the lowest: the eye th
 const EYE_BACK_STAND := 0.0                  # ... and this much more while he stands (his feet in view)
 const EYE_DOWN := 0.0                       # ... and this much lower (< 0: higher: the knees and feet in view)
 var down_max := float(OS.get_environment("TN_LOOK_DOWN_CAP")) if OS.get_environment("TN_LOOK_DOWN_CAP") != "" else DOWN_MAX   # (tests: another cap)
-const DOWN_MAX := 76.0                       # (model) how far down the view goes in all (degrees): further, the eye behind the legs
-                                             # looked past them
+const DOWN_MAX := 88.0                       # (model) how far down the view goes in all (degrees): straight down at his feet. (76
+                                             # while the eye stayed over the hips: further, it looked past the legs from behind)
 const FOV_LOW := 0.0                         # ... the view this wide (degrees across)
 const BELLY_FROM := 0.25                      # (model) the torso's lowest 30 %: the belly joining the thighs
 const BELLY_W := 20.0                        # ... held to this half width (its pictures hold the arms too)
@@ -44,6 +44,14 @@ const THIGH_SLIM := 0.72                      # (model) the thighs this slim, th
 const THIGH_TOP := 0.6
 const THIGH_DARK := 0.6                       # ... their back and side pictures this much towards the armour's grey
 const THIGH_CAP := 0.9                        # ... their hip ends closed by a round cap this high (BodyModel.mesh's cap)
+# (model) The eye stands right over the hips, where the torso would be: looking down, the thighs were seen from their
+# hip ends, as no one sees his own legs. The eye comes forward, as a head bent over them, just as far as it takes to
+# keep those ends under the lower edge of what the view shows (the screen's, or the cockpit's 3D window's): the legs
+# then come out from under the picture's edge. Worked out each frame from the view's own lower edge, whatever the
+# suit, the field of view and the view's size.
+const HIP_CLEAR := 1.8                        # ... by this many of the thigh's half widths
+const EYE_FWD_MAX := 0.16                     # ... at most this far (units)
+var eye_fwd := 0.0                            # how far it stands forward now (eased)
 var stand_k := 1.0                            # how much he stands (eased)
 var last_pos := Vector3.ZERO
 var size_set := -1.0                          # the camera's width last set here (another: the viewer's own again)
@@ -143,6 +151,8 @@ func _process(dt: float) -> void:
 	if extra < 0.0 and (v.menu_mode or v.current.is_empty()):
 		extra = 0.0                              # one of the game's screens: the view as the game's
 	var on := extra < -0.001
+	if not on:
+		eye_fwd = 0.0
 	if on and body_mode == "model":
 		_model_eye(dt)
 	elif on:
@@ -183,6 +193,7 @@ func _model_eye(dt: float) -> void:
 		stand_k = lerpf(stand_k, 1.0 if sp < 0.08 else 0.0, 1.0 - exp(-dt * 4.0))
 	var fwd := Vector3(-sin(v.yaw), 0.0, -cos(v.yaw))
 	v.camera.position += fwd * (-(EYE_BACK + EYE_BACK_STAND * stand_k) * ks) + Vector3(0.0, -EYE_DOWN * ks, 0.0)
+	_hips_under(dt, fwd)
 	if FOV_LOW > 0.0 and v.camera.projection == Camera3D.PROJECTION_FRUSTUM and v.camera.near > 0.0:
 		if size_set < 0.0 or not is_equal_approx(v.camera.size, size_set):
 			size_base = v.camera.size                  # (the viewer's own width, set again by it)
@@ -190,6 +201,46 @@ func _model_eye(dt: float) -> void:
 		var want := lerpf(fov, deg_to_rad(FOV_LOW), ks)
 		size_set = size_base * tan(want * 0.5) / tan(fov * 0.5)
 		v.camera.size = size_set
+
+
+# (model) the eye forward of the hips (HIP_CLEAR): how far the thighs' hip ends are from the plane of the view's lower
+# edge, and how far forward the eye has to stand for them to be under it
+func _hips_under(dt: float, fwd: Vector3) -> void:
+	var cam: Camera3D = v.camera
+	if v.photo_on:                                # (the photo mode flies its own camera, from where this one stood)
+		eye_fwd = 0.0
+		return
+	var want := 0.0
+	if body_on:
+		var vs := cam.get_viewport().get_visible_rect().size
+		var row := vs.y - 1.0
+		if v.hud_win.size.y > 0:                  # the game's 3D window in its cockpit
+			row = minf(row, (v.hud_win.position.y + v.hud_win.size.y) / 400.0 * vs.y)
+		var edge := cam.project_ray_normal(Vector2(vs.x * 0.5, row))
+		var n := cam.global_basis.x.cross(edge).normalized()
+		if n.dot(cam.global_basis.y) > 0.0:
+			n = -n                                # (out of the view: under its lower edge)
+		var gain := -fwd.dot(n)                   # how much a step forward of the eye lowers them in the view
+		if gain > 0.05:
+			# the middle of his two hips (each alone goes back and forth as he walks, and the eye would with it)
+			var mid := Vector3.ZERO
+			var rad_max := 0.0
+			var k := 0
+			for l in legs:
+				if is_instance_valid(l) and l.get_meta("thigh", false):
+					var seg := l.get_parent() as Node3D
+					if seg != null:
+						mid += seg.global_position
+						rad_max = maxf(rad_max, float(l.get_meta("radius", 0.04)))
+						k += 1
+			if k > 0:
+				var under := (mid / k - cam.global_position).dot(n) - rad_max * HIP_CLEAR
+				want = clampf(-under / gain, 0.0, EYE_FWD_MAX)
+	if want > eye_fwd:
+		eye_fwd = minf(want, eye_fwd + dt * 2.0)  # (forward at once: the hip ends never show; back, eased)
+	else:
+		eye_fwd = lerpf(eye_fwd, want, 1.0 - exp(-dt * 5.0))
+	cam.position += fwd * eye_fwd
 
 
 # (old) The player's own legs and feet (joints 0 to 7: toes, ankles, knees, hips) for the main view while it looks past the
@@ -276,6 +327,7 @@ func _build(node: Node3D) -> void:
 			mi.set_meta("from", BELLY_FROM if belly else 0.0)
 			mi.set_instance_shader_parameter("mirror", 0.0 if belly else seg.get_instance_shader_parameter("mirror"))
 			mi.set_meta("belly", belly)
+			mi.set_meta("thigh", thigh)
 			mi.set_instance_shader_parameter("gain", BODY_GAIN)
 		else:
 			if not ld.has("solid"):

@@ -27,7 +27,15 @@ const float LOW_DIM = 0.55;                       // the share of the picture's 
 // list's pictures, (eye's height + 64) / 384; 0 for the one on the light's side), in pixels of the game's
 // 320x400 display whose 3D draws fx and fy times 1.1 per unit of tangent (0x29EB6F): 1 / 1.1 of those tangents
 // here; not drawn more than 0x3000 (67.5 deg) to the side. Else (the map viewer): a billboard where the node is.
+// pinned (live, the default): held at one place in the sky instead. The game's routine works in the screen's frame
+// with a focal length 1.1 times shorter than its 3D's: as the view turns or tilts, its pictures slide against the
+// ground and, here, against the stars (measured: the night planet's moon 1 to 3 degrees among the stars in a 30
+// degree tilt, the Earth 1.3 degrees against the moon base in a 24 degree turn). Pinned, the picture stays in the
+// direction the game shows it in when the view is level and turned to it
+// (the same height over the horizon, the eye's height counted as the game does), at the game's size anywhere on the
+// screen; away from the view's middle it is then up to a few degrees from where the game draws it.
 uniform bool game_place = false;
+uniform bool pinned = true;
 uniform vec2 size = vec2(0.29, 0.28);
 uniform float dist = 2400.0;
 uniform vec2 dir = vec2(0.0);                     // azimuth (Godot: from +x towards +z), elevation (up), radians
@@ -36,7 +44,18 @@ const float GAME_K = 1.1;
 const float SIDE_MAX = 1.1780972;                 // 0x3000
 
 void vertex() {
-	if (game_place) {
+	if (game_place && pinned) {
+		mat4 c = MAIN_CAM_INV_VIEW_MATRIX;
+		vec3 w = vec3(cos(dir.x), (tan(dir.y) - drop) / GAME_K, sin(dir.x));   // its direction in the world
+		vec3 v = vec3(dot(w, c[0].xyz), dot(w, c[1].xyz), dot(w, c[2].xyz));   // ... and in the view
+		MODELVIEW_MATRIX = VIEW_MATRIX * c;
+		MODELVIEW_NORMAL_MATRIX = mat3(MODELVIEW_MATRIX);
+		if (v.z < -0.2 * length(v)) {                 // (in front, up to 78 degrees from the view's axis)
+			VERTEX = (vec3(v.xy / -v.z, -1.0) + vec3(VERTEX.xy * size, 0.0)) * dist;
+		} else {
+			VERTEX = vec3(0.0, 0.0, dist);            // behind the eye: nothing drawn
+		}
+	} else if (game_place) {
 		mat4 c = MAIN_CAM_INV_VIEW_MATRIX;
 		vec2 right = normalize(c[0].xz);              // (the camera does not roll: its x axis stays level)
 		vec2 fwd = vec2(right.y, -right.x);

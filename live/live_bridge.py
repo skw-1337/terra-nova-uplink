@@ -1468,6 +1468,11 @@ def glisser(now):
 
 hud_rate, hud_rect, hud_fixe = None, None, {}
 hud_mobile = None                         # the HUD's pixels of the last picture that are not the frame's
+# the colours of the game's brackets on the units it drew (0x26A188, colour from 0x27D458: coop_guest.py SQUAD_COL): the
+# squadmates' (the table's entries 1-3; 0, the player's own, is the white of the HUD's dots), the hostiles', the
+# vehicles', the buildings', the mission's special one, all-units mode and the target's green
+SQUAD_COL = 0x35B3ED + (A_MASTER - 0x3C3240)
+hud_cadres = None
 hud_last = None
 
 
@@ -1506,7 +1511,10 @@ def hud_places(win):
 
 def send_hud():
     import numpy as np
-    global hud_n, hud_copies, hud_rate, hud_rect, hud_mobile, hud_carte_n
+    global hud_n, hud_copies, hud_rate, hud_rect, hud_mobile, hud_carte_n, hud_cadres
+    if hud_cadres is None:
+        hud_cadres = np.zeros(256, bool)
+        hud_cadres[[c for c in g.read(SQUAD_COL + 1, 3) if c] + [0x44, 0x6E, 0x22, 0x63, 0x50, 0x4B, 0x36, 0x84]] = True
     sbuf = d32(SB)
     if sbuf <= 0: return False
     # l'ecran du jeu et l'image HD doivent etre de la MEME image : juste apres un affichage (compteur qui avance),
@@ -1587,6 +1595,10 @@ def send_hud():
             y0, y1, x0, x1 = np.clip(ys - 1, 0, fh), np.clip(ys + 2, 0, fh), np.clip(xs - 12, 0, fw), np.clip(xs + 13, 0, fw)
             pres = (sat[y1, x1] - sat[y0, x1] - sat[y1, x0] + sat[y0, x0]) == 0      # (no moving element near: as before)
             v = win[ys, xs]; ic = np.clip(idx, 0, fww - 1)
+            # ... nor a bracket's colour: the brackets on a squadmate running close by move more than a row each picture
+            # and were held back in every one of them (none shown while he ran past). Shown at once like the rest when
+            # their colour is not in the 3D right around them
+            pres &= ~hud_cadres[v]
             for dy in range(-3, 4):
                 yy = np.clip(ys + dy, 0, fh - 1)
                 for dx in range(-3, 4):

@@ -1345,6 +1345,10 @@ def quitter():
     os._exit(0)                                         # (the atexit handlers write into the game: it is gone)
 
 
+# The look mode's cursor: when the mouse last turned the head ('M'), the middle last written, when it was last looked at
+regard = {'t': 0.0, 'centre': None, 'vu': 0.0}
+
+
 def handle_input():
     global guest
     look = False
@@ -1372,15 +1376,18 @@ def handle_input():
             if dy:
                 g.write(A_PITCH, struct.pack('<h', max(PITCH_MIN, min(PITCH_MAX, s16(A_PITCH) + dy * SENS_Y))))
             look = True
+            regard['t'] = time.time()
         elif pk[:1] == b'B' and len(pk) >= 3:
             btn, down = pk[1], pk[2]
             if btn == 1: mouse_evt(2 if down else 4, 1 if down else 0)
             elif btn == 2: mouse_evt(8 if down else 16, 2 if down else 0)
         elif pk[:1] == b'P' and len(pk) >= 5:
+            regard['t'] = 0.0                           # (the mouse is free: the cursor is the player's)
             g.write(m_cur, pk[1:5]); g.write(m_warp, b'\x01')
             with trace_lock: trace.append((time.time(), bytes(pk[1:5])))
         elif pk[:1] == b'F' and len(pk) == 2:
             curseur['libre'] = time.time() if pk[1] else 0.0
+            if pk[1]: regard['t'] = 0.0
         elif pk[:1] == b'X' and len(pk) == 2:
             if bool(pk[1]) != photo['want']:
                 photo['want'], photo['end'] = bool(pk[1]), time.time()
@@ -1417,6 +1424,16 @@ def handle_input():
     if look:                                  # le curseur du jeu reste au centre : on vise ou on regarde
         x, y = centre()
         g.write(m_cur, struct.pack('<hh', x, y)); g.write(m_warp, b'\x01')
+        regard['centre'] = (x, y)
+    elif time.time() - regard['t'] < 60.0 and time.time() - regard['vu'] > 0.05:
+        # ... and when the 3D window changes with the mouse still (G pressed: the cockpit view to the full view or
+        # back): the crosshair stayed at the old window's middle, 3 rows in 10 above the middle of the full view,
+        # until the mouse moved again. Looked at 20 times a second for a minute after the mouse last turned the head
+        regard['vu'] = time.time()
+        c = centre()
+        if c != regard['centre']:
+            g.write(m_cur, struct.pack('<hh', *c)); g.write(m_warp, b'\x01')
+            regard['centre'] = c
 
 
 # The right button held with the mouse free (the viewer's 'C' down ... 'C' up). On a map the game then keeps its

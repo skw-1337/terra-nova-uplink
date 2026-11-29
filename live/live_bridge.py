@@ -1134,6 +1134,17 @@ if PLAY and os.environ.get('TN_ORDER_WHEEL') == '1':   # (the launcher's "Order 
     except Exception as ex:
         print('orders: %r' % (ex,), flush=True)
 ordres_t = 0.0
+# Strict orders (strict.py): the squad's last order kept in force against the game's own changes of mind, on unless
+# TN_STRICT_ORDERS=0 (with the order wheel only: it needs the wheel's reading of the game)
+strict = None
+if ordres is not None and os.environ.get('TN_STRICT_ORDERS', '1') != '0':
+    try:
+        import strict as strict_orders
+        strict = strict_orders.Strict(ordres, log=lambda *a: print(*a, flush=True),
+                                      human=lambda: guest.gid if guest and guest.state == 0 else 0)   # (co-op's guest)
+    except Exception as ex:
+        print('strict orders: %r' % (ex,), flush=True)
+strict_t = [0.0, -1, False]               # its last look, the game's clock then, an error already told
 
 # The order wheel on the game's map shown in the HUD (carte_hud: the full screen map): where the map is on the game's
 # screen and what it shows, for the viewer to turn a click on it into a place of the world or a unit.
@@ -1422,8 +1433,10 @@ def handle_input():
             glisse['du'][0] += dx; glisse['du'][1] += dy
         elif pk[:1] == b'O' and len(pk) == 15 and ordres is not None:
             num, order, who, kind, ent, ox, oy = struct.unpack('<4BH2f', pk[1:])
-            ordres.send(order, who, kind, ent, ox, oy,
-                        lambda res, oc, num=num: s.sendto(b'ORDR' + struct.pack('<BBH', num, res, oc), ('127.0.0.1', 47821)))
+            def ordre_fini(res, oc, num=num, o=(order, who, ox, oy)):
+                s.sendto(b'ORDR' + struct.pack('<BBH', num, res, oc), ('127.0.0.1', 47821))
+                if strict is not None and res == 0: strict.given(*o)      # (taken by the game: now kept in force)
+            ordres.send(order, who, kind, ent, ox, oy, ordre_fini)
         elif pk[:4] == b'CHAT' and guest is not None:          # the host window's lobby chat
             guest.lobby.say('host', pk[4:].decode('utf-8', 'ignore'))
             guest.lobby_t = 0.0
@@ -2836,6 +2849,15 @@ while True:
                 s.sendto(ordres.status(tab, NENT, x + y > 0 and not curseur['menu']), ('127.0.0.1', 47821))
             except Exception as ex:
                 if os.environ.get('TN_DEBUG'): print('orders:', repr(ex), flush=True)
+        if strict is not None and time.time() - strict_t[0] > 0.1:               # the squad's last order kept in force
+            ck = d32(A_CLOCK)
+            try:
+                if ck < strict_t[1]: strict.back()                               # (a save loaded, the mission begun again)
+                strict.tick(time.time(), x + y > 0, not curseur['menu'] and ck != strict_t[1])
+            except Exception as ex:
+                if not strict_t[2] or os.environ.get('TN_DEBUG'): print('strict orders: %r' % (ex,), flush=True)
+                strict_t[2] = True
+            strict_t[0], strict_t[1] = time.time(), ck
         if ordres is not None and ordres.ok and time.time() - carte_t > 0.05:   # ... and the map in the HUD, for its orders
             carte_t = time.time()
             try:

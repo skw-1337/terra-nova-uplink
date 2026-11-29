@@ -33,6 +33,8 @@ jobs:
         run: timeout 300 "$RUNNER_TEMP/godot" --headless --path . --script res://live/test_coop_lobby.gd
       - name: Co-op view
         run: GODOT="$RUNNER_TEMP/godot" timeout 600 python3 live/test_coop_view.py
+      - name: Strict orders
+        run: python3 live/test_strict.py
       - name: Python compiles
         run: python3 -m compileall -q live tools
 

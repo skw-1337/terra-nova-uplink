@@ -4337,6 +4337,8 @@ var order_t := 0                         # when the button went down
 var order_ptr := Vector2.ZERO            # how far the hand went since
 var order_aim := {}                      # what was aimed at then: "ent" (-1: none), "point" (game x, y; null: none)
 var order_who := 0                       # 0 the entire squad, else the place in order_mates + 1
+var order_sel := 0                       # the squadmate picked by a short press on him (his entity; 0: none): the
+                                         # orders that follow are his alone, until a short press on him again
 var order_mates := []                    # the squadmates, from the bridge: [the game's F key number, entity, pilot]
 var order_can := false                   # the bridge: there is a squad to give orders to
 var order_lock := 0                      # the player's locked target (0: none)
@@ -4426,6 +4428,16 @@ func _order_name(mate: Array) -> String:
 	if pilot < 33 and pilot < order_names.size() and order_names[pilot].strip_edges() != "":
 		return order_names[pilot].strip_edges().to_upper()
 	return "SQUADMATE %d" % int(mate[0])
+
+
+# the place (1..) in order_mates of the squadmate picked by a short press on him; 0: none (gone: forgotten)
+func _order_sel_place() -> int:
+	if order_sel != 0:
+		for i in order_mates.size():
+			if int(order_mates[i][1]) == order_sel:
+				return i + 1
+		order_sel = 0
+	return 0
 
 
 func _order_who_name() -> String:
@@ -4557,6 +4569,21 @@ func _order_pick() -> Dictionary:
 		if r < best and _order_sight(m, from, p + Vector3(0, 0.3, 0)):   # (its head in sight is enough)
 			best = r
 			ent = id
+	var mate := -1                                         # a squadmate nearer the ray than any enemy: the sight on
+	for mt in order_mates:                                 # his suit itself (they often stand in the way of the aim)
+		var e = live_ents.get(int(mt[1]))
+		if e == null or int(e[2]) & 1 == 0:
+			continue
+		var p := Vector3(e[3], e[5] + 0.2, e[4])
+		var d := from.distance_to(p)
+		if d < 0.3:
+			continue
+		var r := dir.angle_to(p - from) / maxf(deg_to_rad(1.0), atan(0.45 / d))
+		if r < best and _order_sight(m, from, p + Vector3(0, 0.3, 0)):
+			best = r
+			mate = int(mt[1])
+	if mate >= 0:
+		return {"ent": -1, "point": null, "mate": mate}
 	var point = null                                       # the ground under the ray, inside the map
 	var t := 0.0
 	var wall := _order_wall(from, dir, 300.0) if order_walls else 1e9
@@ -4624,16 +4651,28 @@ func _order_button(down: bool) -> void:
 		order_aim = _order_pick()
 		order_t = _ticks()
 		order_ptr = Vector2.ZERO
-		order_who = 0
+		order_who = _order_sel_place()                     # (the squadmate picked by a short press, else the squad)
+		if int(order_aim.get("mate", -1)) >= 0:              # held on a squadmate: the wheel is his, this once
+			for i in order_mates.size():
+				if int(order_mates[i][1]) == int(order_aim["mate"]):
+					order_who = i + 1
 		order_state = 1
 		return
 	var was := order_state
 	order_state = 0
 	if was == 1:                                           # a short press: the obvious order
-		if int(order_aim.get("ent", -1)) >= 0:
-			_order_send(int(order_tap[0]), 0)
+		if int(order_aim.get("mate", -1)) >= 0:              # ... on a squadmate: the orders that follow are his alone
+			var e := int(order_aim["mate"])                   # (once more on him: the entire squad again)
+			order_sel = 0 if order_sel == e else e
+			order_who = _order_sel_place()
+			order_line = "ORDERS TO: %s" % _order_who_name()
+			order_line_bad = false
+			order_mark = {}
+			order_mark_end = _ticks() + ORDER_SHOW_MS
+		elif int(order_aim.get("ent", -1)) >= 0:
+			_order_send(int(order_tap[0]), _order_sel_place())
 		elif order_aim.get("point") != null:
-			_order_send(int(order_tap[1]), 0)
+			_order_send(int(order_tap[1]), _order_sel_place())
 	elif was == 2:
 		var pane := OrderWheel.pane_at(order_ptr, order_dead * _order_scale())
 		if pane >= 0 and not _order_off().has(pane):
@@ -4748,8 +4787,9 @@ func _order_update() -> void:
 	if now >= order_mark_end:
 		order_line = ""
 		order_mark = {}
+	var sel := _order_sel_place() if order_can else 0      # (0 once he is gone, or out of a mission)
 	if order_wheel == null:
-		if order_state != 2 and order_line == "" and order_mark.is_empty():
+		if order_state != 2 and order_line == "" and order_mark.is_empty() and sel == 0:
 			return
 		var ol := CanvasLayer.new()
 		ol.layer = 5                                       # over the game's HUD and the old school look, under its screens
@@ -4784,7 +4824,16 @@ func _order_update() -> void:
 	w.marker_at = mark[1]
 	w.line = "" if menu_mode else order_line
 	w.line_bad = order_line_bad
-	w.visible = w.shown or w.marker != 0 or w.line != ""
+	# the squadmate picked by a short press: his name under the sight, a mark over him when he is in view
+	w.sel = "" if sel == 0 or menu_mode or not _order_ready() else _order_name(order_mates[sel - 1])
+	w.sel_at = null
+	if w.sel != "" and not _map_on():
+		var u = live_ents.get(order_sel)
+		if u != null:
+			var top := Vector3(u[3], u[5] + 0.75, u[4])
+			if not camera.is_position_behind(top):
+				w.sel_at = _order_pixel(top)
+	w.visible = w.shown or w.marker != 0 or w.line != "" or w.sel != ""
 	w.queue_redraw()
 
 

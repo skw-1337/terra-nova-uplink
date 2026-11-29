@@ -37,6 +37,8 @@ var marker_at := Vector2.ZERO          # where it is on the screen
 var marker_k := 1.0                    # its size (smaller on the game's map)
 var line := ""                         # the short line after an order ("ORDER: ... > ...")
 var line_bad := false
+var sel := ""                          # the squadmate picked by a short press on him: the next orders are his alone
+var sel_at = null                      # ... and where his head is on the screen (null: not in view)
 var bold: Font
 var semi: Font
 
@@ -139,6 +141,8 @@ func _draw() -> void:
 						marker_at + Vector2(sx * 30, sy * 30) * m], RED, 3.2)
 	if line != "" and not shown:
 		_draw_line()
+	if sel != "" and not shown:
+		_draw_sel()
 
 
 func _draw_wheel() -> void:
@@ -211,3 +215,22 @@ func _draw_line() -> void:
 	_box(Rect2(x0 - 7.0 * k, y0 - 7.0 * k, bw + 14.0 * k, h + 14.0 * k), METAL, METAL_LO)
 	_box(Rect2(x0, y0, bw, h), NAVY, RED if line_bad else GREEN)
 	_text(bold, line, x0 + bw * 0.5, y0 + 5.0 * k, 22.0, RED if line_bad else GREEN)
+
+
+# a squadmate picked by a short press: a green mark over him, and his name in a small COMM box under the sight
+func _draw_sel() -> void:
+	if sel_at != null:
+		var a: Vector2 = (sel_at as Vector2).round() - Vector2(0, 10.0 * k)
+		_fill(PackedVector2Array([a + Vector2(-11.0, -15.0) * k, a + Vector2(11.0, -15.0) * k, a]), NAVY)
+		_stroke([a + Vector2(-11.0, -15.0) * k, a + Vector2(11.0, -15.0) * k, a, a + Vector2(-11.0, -15.0) * k], GREEN, 3.2)
+	if line != "":                                        # (the line of an order just given has the place)
+		return
+	var t := "TO: " + sel
+	var fs := maxi(8, roundi(17.0 * k))
+	var w := semi.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var bw := roundf(w + 22.0 * k)
+	var h := roundf(26.0 * k)
+	var x0 := roundf(centre.x - bw * 0.5)
+	var y0 := roundf(centre.y + 44.0 * k)
+	_box(Rect2(x0, y0, bw, h), Color(NAVY, 0.82), Color(GREEN, 0.9))
+	_text(semi, t, x0 + bw * 0.5, y0 + 4.0 * k, 17.0, GREEN)

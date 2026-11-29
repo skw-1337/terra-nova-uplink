@@ -170,6 +170,14 @@ look(1.5, 6)
 check('... and once more', len(o.sent) == 2)
 look(1.5, 8)
 check('... then they stay where the nearest is, no order more', len(o.sent) == 2 and state() == 4 and held() == (340, 300) and s.want[64][0] == HOLD)
+# a move kept before an attack starts afresh once the target is down (not "no way there" at once)
+del o.sent[:]
+g.write(o.master + 0x25 * 9, b'\x01')
+s.given(MOVE, 0, 350.0, 300.0); look(0.0); look(1.5, 9)
+g.write(o.order, struct.pack('<7H', 0x13, 0x200, 0, 0, 9, 0, 0)); s.given(ATTACK, 0); look()
+g.write(o.master + 0x25 * 9, b'\x00'); look(); look()
+check('move there back after an attack: on its way again', s.want[63][0] == MOVE and s.want[63][6] == 0 and state() == 5)
+g.write(o.master + 0x25 * 9, b'\x01')
 # co-op: the squadmate the guest plays is left out (no order kept for him, never called back)
 del o.sent[:]
 s.human = lambda: 63

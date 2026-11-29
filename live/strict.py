@@ -207,6 +207,7 @@ class Strict:
             if o.u8(a + 7) != 1:                        # (not on the player's side: never touched)
                 continue
             w = self.want[ents[0]]
+            ents = [e for e in ents if self.want[e][0] == w[0]]      # (a group has one state: the first one's order)
             st, fol = o.u8(a + 0xCB), o.u16(a + 0xA9)
             fixed = False
             if w[0] == ATTACK:                          # free to attack until the target is down, then the order before
@@ -217,6 +218,8 @@ class Strict:
                     was = self.want[e][4] if self.want[e][0] == ATTACK else None
                     if was:
                         was[3] = now
+                        if was[0] == MOVE:              # (on its way again from here: nothing counted yet)
+                            was[4:7] = [1e9, now, 0]
                         self.want[e] = was
                     else:
                         del self.want[e]

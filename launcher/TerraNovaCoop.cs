@@ -6705,7 +6705,7 @@ static partial class Uplink
         if (t == null) UpdLabel("Uplink " + VerFull(inst) + chan, CDim);
         else if (Cfg("uplink_sha") == t.Uplink.Ref && (Cfg("upd_version") == t.Version || Cfg("upd_version") == "")) UpdLabel("Uplink " + VerFull(inst) + chan + ", up to date", CGreen);
         else if (Cfg("upd_skip") == t.Version) UpdLabel("Uplink " + VerFull(inst) + chan + " (" + t.V.Short + " skipped)", CDim);
-        else UpdLabel("Uplink " + t.V.Full + " ready: Update now, or PLAY", CAmber);
+        else UpdLabel("Uplink " + t.V.Full + " ready to install", CAmber);
         UpdOffer(t);
         UpdInviteCheck(true);
         UpdFinalCheck();

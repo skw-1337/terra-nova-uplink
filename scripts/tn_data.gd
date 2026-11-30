@@ -56,7 +56,8 @@ func setup(game_root: String) -> bool:
 
 # The data folder everything reads: the game's, or the mission editor's sandbox copy of it (editor_sandbox.gd) when
 # that is in use (the map viewer with the editor on, or a game the launcher started on the copy). The maps, the
-# demos and the CD image are always the game's (root).
+# demos and the CD image are always the game's (root), except a mission's own ground made with the editor: resolve()
+# finds it in the copy's MAPS beside its DATA.
 func data_dir() -> String:
 	return sandbox.path_join("TNOVA/DATA") if sandbox != "" else game_data_dir()
 

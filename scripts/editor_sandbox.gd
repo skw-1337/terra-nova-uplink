@@ -1,6 +1,7 @@
 # The mission editor's sandbox: a copy of the game's TNOVA\DATA that the editor reads and writes, so the game itself
 # is never changed. Laid out as <sandbox>/TNOVA/DATA: the launcher lays that folder over the game in DOSBox to play a
-# mission of it ("Play this mission"). The maps, the demos and the CD image stay read from the game.
+# mission of it ("Play this mission"). The maps, the demos and the CD image stay read from the game; the grounds the
+# editor's ground tool makes go into <sandbox>/TNOVA/MAPS (editor_terrain.gd), which nothing here ever touches.
 # <sandbox>/uplink-sandbox.json remembers, for each file copied from the game, the game's file as it was (size, time)
 # and the copy as it was made (md5). At the next start a game file that changed (an update, a repair, franciser) is
 # copied again, unless the player changed the copy since: then the copy is kept and said. A game file that is gone

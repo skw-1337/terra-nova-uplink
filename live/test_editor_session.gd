@@ -551,9 +551,9 @@ func _polish_part(code: String, n0: int) -> void:
 	var label: String = viewer.current["entry"]["label"]
 	_check(lab.contains(file.get_file().get_basename()) and lab.contains(label.get_slice("  ", 1).strip_edges()) and lab.ends_with("the game's own mission")
 		and ed.menu.discard_btn.disabled, "the menu's MISSION lines, a fresh copy: \"%s\" (Discard greyed)" % lab.replace("\n", " / "))
-	_check(ed._k(KEY_1) == "1" and ed._k(KEY_4) == "4" and ed.tool_labels[0].text.begins_with("1 ") and ed._help().contains("1-4: tools")
-		and ed._help().contains("15° steps") and ed._help().contains("Wheel: push / pull") and ed._hint().contains("1-4: tools"),
-		"the tools' keys are digits (never \"Ampersand\"), the help names E + mouse, Shift, the wheel and 1-4")
+	_check(ed._k(KEY_1) == "1" and ed._k(KEY_5) == "5" and ed.tool_labels[0].text.begins_with("1 ") and ed.tool_labels[4].text.begins_with("5 ")
+		and ed._help().contains("1-5: tools") and ed._help().contains("15° steps") and ed._help().contains("Wheel: push / pull") and ed._hint().contains("1-5: tools"),
+		"the tools' keys are digits (never \"Ampersand\"), the help names E + mouse, Shift, the wheel and 1-5")
 	# a value typed in the properties panel, the field not left: Ctrl+S saves it too
 	var i := n0 - 1
 	ed._open_props(ed.uids[i])

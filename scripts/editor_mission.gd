@@ -592,6 +592,21 @@ func _mine(keep_like: int, keep_name: String) -> void:
 	row.add_child(like_opt)
 	fields["new_like"] = like_opt
 	body.add_child(row)
+	# the look: the ground (that map's, or one made anew on its planet), the sky, the weather
+	var row3 := HBoxContainer.new()
+	row3.add_child(_small("Ground"))
+	var go := _pick(GROUNDS, keep_look.get("ground", 0))
+	fields["new_ground"] = go
+	row3.add_child(go)
+	row3.add_child(_small("Sky"))
+	var so := _pick(SKIES, keep_look.get("sky", 0))
+	fields["new_sky"] = so
+	row3.add_child(so)
+	row3.add_child(_small("Weather"))
+	var wo := _pick(WEATHERS, keep_look.get("weather", 0))
+	fields["new_weather"] = wo
+	row3.add_child(wo)
+	body.add_child(row3)
 	var row2 := HBoxContainer.new()
 	name_edit = LineEdit.new()
 	name_edit.placeholder_text = "Its name (40 characters at most)"
@@ -607,7 +622,48 @@ func _mine(keep_like: int, keep_name: String) -> void:
 	row2.add_child(nb)
 	fields["new_create"] = nb
 	body.add_child(row2)
+	_text("The planet (ground tiles, colours, plants) is the chosen map's. Ground: its own relief, or flat or rolling hills made anew on that planet (then changed with the Ground tool, 5). Sky and weather: that mission's unless another is picked.", DIM)
 	_text("A new mission takes the map, sky and weather of the mission chosen, with nothing on it: a drop zone (0) and a pickup zone (31) to place, and one objective to start with (destroy every unit labelled 2). It is made in your sandbox copy: the game itself is not changed.", DIM)
+
+
+const GROUNDS := [["Its relief", "map"], ["Flat (made anew)", "flat"], ["Rolling hills (made anew)", "hills"]]
+const SKIES := [["As that mission", ""], ["Day (SKY0)", "SKY0.RES"], ["Storm (SKY0S)", "SKY0S.RES"], ["Ice (SKY1)", "SKY1.RES"],
+	["Desert (SKY2)", "SKY2.RES"], ["Night, stars (SKY3)", "SKY3.RES"], ["Red (SKY4)", "SKY4.RES"]]
+const WEATHERS := [["As that mission", null], ["Clear", [0, 0]], ["Rain", [2, 60]], ["Snow", [1, 60]]]
+var keep_look := {}
+
+
+func _pick(items: Array, cur: int) -> OptionButton:
+	var o := OptionButton.new()
+	o.focus_mode = Control.FOCUS_NONE
+	o.fit_to_longest_item = false
+	o.clip_text = true
+	o.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for it in items:
+		o.add_item(str(it[0]))
+	o.select(clampi(cur, 0, items.size() - 1))
+	return o
+
+
+# the look chosen for a new mission: {"ground": "map" / "flat" / "hills", "sky": file (when chosen), "weather": [kind,
+# amount] (when chosen)}
+func look() -> Dictionary:
+	var out := {"ground": "map"}
+	var g = fields.get("new_ground")
+	var sk = fields.get("new_sky")
+	var w = fields.get("new_weather")
+	if g is OptionButton and is_instance_valid(g):
+		out["ground"] = GROUNDS[g.selected][1]
+		keep_look["ground"] = g.selected
+	if sk is OptionButton and is_instance_valid(sk):
+		keep_look["sky"] = sk.selected
+		if SKIES[sk.selected][1] != "":
+			out["sky"] = SKIES[sk.selected][1]
+	if w is OptionButton and is_instance_valid(w):
+		keep_look["weather"] = w.selected
+		if WEATHERS[w.selected][1] != null:
+			out["weather"] = WEATHERS[w.selected][1]
+	return out
 
 
 # ---- small parts

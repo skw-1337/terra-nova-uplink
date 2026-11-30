@@ -15,6 +15,8 @@
 #                                                                       replaced in place, or the script rebuilt from
 #                                                                       blocks (scripts/mission_build.gd, which checks
 #                                                                       and installs it: set_mission_script())
+#    "terrain": {"map": "MAP37.RES", "pts": ..., "veg": ...},           (optional) the ground changed or made anew
+#                                                                       (scripts/map_edit.gd): changes only
 #    "new":    {"slot": 18, "like": "MISS37.RES", ...}}                 (optional) a brand new mission in one of the
 #                                                                       game's two empty slots (scripts/mission_new.gd):
 #                                                                       base.file is then MISS18.RES or MISS28.RES
@@ -174,7 +176,8 @@ static func make(file: String, orig: Array, orig_zones: PackedByteArray, st: Dic
 
 static func is_empty(mod: Dictionary) -> bool:
 	return mod.get("remove", []).is_empty() and mod.get("edit", []).is_empty() and mod.get("add", []).is_empty() \
-		and mod.get("zones", []).is_empty() and script_of(mod).is_empty() and not (mod.get("new") is Dictionary)
+		and mod.get("zones", []).is_empty() and script_of(mod).is_empty() and not (mod.get("new") is Dictionary) \
+		and not (mod.get("terrain") is Dictionary and not mod["terrain"].is_empty())
 
 
 # (hook: mission scripts) the script part of a creation, {} when it has none: what mission_build.gd's
@@ -206,6 +209,9 @@ static func summary(mod: Dictionary) -> String:
 		parts.append("script rebuilt" if not sc["build"].is_empty() else "%d script number%s changed" % [n, "" if n == 1 else "s"])
 	if mod.get("new") is Dictionary:
 		parts.append("a new mission")
+	var tr = mod.get("terrain")
+	if tr is Dictionary and not tr.is_empty():
+		parts.append(("a new %s ground" % str(tr["gen"].get("kind", ""))) if tr.get("gen") is Dictionary else "the ground changed")
 	return ", ".join(parts) if not parts.is_empty() else "no change"
 
 
@@ -310,6 +316,11 @@ static func check(mod: Dictionary) -> String:
 			return "its script part can't be read"
 	if mod.has("new") and not (mod["new"] is Dictionary):
 		return "its new mission can't be read"
+	if mod.has("terrain"):                           # (map_edit.gd checks what it holds)
+		var t = mod["terrain"]
+		if not (t is Dictionary) or not (t.get("map", "") is String) or (t.has("pts") and not (t["pts"] is String)) \
+				or (t.has("veg") and not (t["veg"] is Array)) or (t.has("gen") and not (t["gen"] is Dictionary)):
+			return "its ground can't be read"
 	return ""
 
 

@@ -59,6 +59,8 @@ const MissionNew = preload("res://scripts/mission_new.gd")
 const ResFile = preload("res://scripts/res_file.gd")
 const EditorSandbox = preload("res://scripts/editor_sandbox.gd")
 const AtomicFile = preload("res://scripts/atomic_file.gd")
+const GroundTool = preload("res://scripts/editor_terrain.gd")
+const MapEdit = preload("res://scripts/map_edit.gd")
 const NEW_INFO := ".uplink-new.json"
 const REC := 50
 const BACKUP := ".uplink-original"
@@ -78,8 +80,9 @@ const PHYSGUN := 0
 const REMOVER := 1
 const DUPLICATOR := 2
 const TEAM := 3
-const TOOL_NAMES := ["Physgun", "Remover", "Duplicator", "Team"]
-const TOOL_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4]
+const TERRAIN := 4
+const TOOL_NAMES := ["Physgun", "Remover", "Duplicator", "Team", "Ground"]
+const TOOL_KEYS := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5]
 const BEAM := Color(0.35, 0.75, 1.0)
 const HOT := Color(1.0, 0.78, 0.3)
 const BAD := Color(1.0, 0.45, 0.4)
@@ -192,6 +195,7 @@ var legacy_box: PanelContainer       # an earlier beta changed the game's own fi
 var legacy := false
 var kept_said := false               # the copies kept though the game's file changed: said once, at the first entry
 var games_own := false               # the sandbox's file is the game's own mission, untouched (the menu's status line)
+var terrain                          # the ground tool (editor_terrain.gd)
 
 
 class Crosshair extends Control:
@@ -384,6 +388,9 @@ func _ready() -> void:
 	thumbs.viewer = viewer
 	thumbs.made.connect(func(k, tex): menu.set_thumb(k, tex))
 	add_child(thumbs)
+	terrain = GroundTool.new()
+	add_child(terrain)
+	terrain.setup(self)
 
 
 func _chip(t: String, col: Color, size: int) -> PanelContainer:
@@ -660,6 +667,8 @@ func _poll() -> void:
 
 
 func _load_mission() -> void:
+	if terrain != null:
+		terrain.loaded()
 	recs.clear()
 	uids.clear()
 	nodes.clear()
@@ -893,6 +902,8 @@ static func _same_but_units(b, cur) -> bool:
 	if b.order != cur.order:
 		return false
 	for rid in b.order:
+		if rid == 170 and MapEdit.is_ours(cur.data(170).get_string_from_ascii()):
+			continue                                 # (the mission on a ground of its own: editor_terrain.gd)
 		if rid != 173 and rid != 176 and b.data(rid) != cur.data(rid):
 			return false
 	return true
@@ -1371,6 +1382,8 @@ func _key(e: InputEventKey) -> bool:
 		return true
 	if menu_open:
 		return pk in [KEY_R, KEY_DELETE, KEY_TAB]   # (nothing under the crosshair is seen behind the menu)
+	if tool == TERRAIN and held.is_empty() and terrain.key(e):
+		return true
 	if pk == KEY_R:
 		var t := held if not held.is_empty() else aim
 		if t.get("kind", "") == "unit":
@@ -1428,6 +1441,8 @@ func _button(e: InputEventMouseButton) -> void:
 					held["wheel"] = true
 				var f := 1.12 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / 1.12
 				held["dist"] = clampf(float(held["dist"]) * f, HOLD_MIN, HOLD_MAX)
+		elif e.pressed and tool == TERRAIN and not cursor:
+			terrain.wheel(e.button_index == MOUSE_BUTTON_WHEEL_UP, e.shift_pressed)
 		elif e.pressed:                              # (not holding: the viewer's flying speed)
 			viewer.speed = clampf(viewer.speed * (1.25 if e.button_index == MOUSE_BUTTON_WHEEL_UP else 0.8), 2.0, 400.0)
 		return
@@ -1481,6 +1496,8 @@ func _button(e: InputEventMouseButton) -> void:
 					_regroup(int(aim["uid"]), team_group)
 				else:
 					notify("Aim at a unit to put it in group %d" % team_group, HOT)
+			TERRAIN:
+				terrain.press(MOUSE_BUTTON_LEFT)
 	elif e.button_index == MOUSE_BUTTON_RIGHT and e.pressed:
 		if cursor or props.visible or mpanel.visible:
 			var t := _pick_at(e.position)
@@ -1500,6 +1517,8 @@ func _button(e: InputEventMouseButton) -> void:
 				if tu:
 					team_group = recs[_index(int(aim["uid"]))][7]
 					notify("Group picked: " + _group_text(team_group))
+			TERRAIN:
+				terrain.press(MOUSE_BUTTON_RIGHT)
 
 
 # A number typed in a field of the properties or Mission panel counts only on Enter or once the field is left: taken
@@ -1535,7 +1554,8 @@ func _tool_list() -> Array:
 	return [[TOOL_NAMES[0], "Grab, move and turn units and zone posts", _k(KEY_1)],
 		[TOOL_NAMES[1], "Remove a unit (the mission's own too)", _k(KEY_2)],
 		[TOOL_NAMES[2], "Right: copy a unit · Left: place the copy", _k(KEY_3)],
-		[TOOL_NAMES[3], "Put units in a group (their side)", _k(KEY_4)]]
+		[TOOL_NAMES[3], "Put units in a group (their side)", _k(KEY_4)],
+		[TOOL_NAMES[4], "Raise, lower, flatten, smooth and paint the ground, plants", _k(KEY_5)]]
 
 
 func _help() -> String:
@@ -1544,8 +1564,10 @@ func _help() -> String:
 		"%s: the mission (objectives, orders, play)\n" +
 		"%s: undo · %s: turn (Shift+%s: back) · Del: remove\n" +
 		"%s held + mouse: turn the unit held (Shift: 15° steps)\nWheel: push / pull the unit held, else flying speed\n" +
-		"%s-%s: tools · F2: every unit's name\nAlt: free the mouse · Ctrl+S: save · Esc: leave") % [_k(KEY_Q), _fly_keys(), _k(KEY_C), _k(KEY_P), "M",
-		_k(KEY_Z), _k(KEY_R), _k(KEY_R), _k(KEY_E), _k(KEY_1), _k(KEY_4)]
+		"%s-%s: tools · F2: every unit's name\n" +
+		"Ground (%s): left / right held: the brush · %s: brush · %s: material, plants · Wheel: size (Shift: strength)\n" +
+		"Alt: free the mouse · Ctrl+S: save · Esc: leave") % [_k(KEY_Q), _fly_keys(), _k(KEY_C), _k(KEY_P), "M",
+		_k(KEY_Z), _k(KEY_R), _k(KEY_R), _k(KEY_E), _k(KEY_1), _k(KEY_5), _k(KEY_5), _k(KEY_R), _k(KEY_T)]
 
 
 func _hint() -> String:
@@ -1574,8 +1596,10 @@ func _hint() -> String:
 			return "Right: copy the unit aimed at   ·   Left: place the copy   (%s)" % c
 		TEAM:
 			return "Left: put the unit aimed at in %s   ·   Right: take its group" % _group_text(team_group)
+		TERRAIN:
+			return terrain.hint()
 	return "Left (hold): grab   ·   %s: spawn menu   ·   %s: cursor   ·   %s: properties   ·   M: mission   ·   %s-%s: tools   ·   %s: undo   ·   Ctrl+S: save   ·   Alt: free the mouse   ·   Esc: leave" % [
-		_k(KEY_Q), _k(KEY_C), _k(KEY_P), _k(KEY_1), _k(KEY_4), _k(KEY_Z)]
+		_k(KEY_Q), _k(KEY_C), _k(KEY_P), _k(KEY_1), _k(KEY_5), _k(KEY_Z)]
 
 
 # ---- menus
@@ -2066,6 +2090,9 @@ func creation() -> Dictionary:
 			mod["script"] = script_part.duplicate(true)
 		if not new_part.is_empty():
 			mod["new"] = new_part.duplicate(true)
+		var tp: Dictionary = terrain.part() if terrain != null else {}
+		if not tp.is_empty():
+			mod["terrain"] = tp
 	return mod
 
 
@@ -2120,6 +2147,10 @@ func _import_mod(mod: Dictionary) -> String:
 			return e
 	_drop()
 	var before := _snapshot()
+	before["terrain"] = terrain.snapshot()
+	var terr: String = terrain.import_part(mod.get("terrain", {}))
+	if terr != "":
+		return terr
 	_restore(st)
 	script_part = sp
 	_script_changed(true)
@@ -2337,6 +2368,8 @@ func _push(op: Dictionary) -> void:
 
 
 func _undo() -> void:
+	if terrain != null and terrain.stroke != 0:      # (a ground stroke still held: it ends here, its own step)
+		terrain._end_stroke()
 	_drop()
 	if undo.is_empty():
 		notify("Nothing to undo", HOT)
@@ -2359,6 +2392,8 @@ func _undo() -> void:
 				_set_rec(i, op["rec"])
 				notify("Undone: %s of %s" % [PROP_NAMES.get(str(op.get("tag", "")), "a property"), viewer.data.type_name(recs[i][0], recs[i][1])])
 		"state":
+			if op["st"].has("terrain"):
+				terrain.restore(op["st"]["terrain"])
 			_restore(op["st"])
 			notify("Undone: " + str(op.get("what", "the change")))
 		"move":
@@ -2373,6 +2408,8 @@ func _undo() -> void:
 		"group":
 			_set_group(int(op["uid"]), int(op["g"]))
 			notify("Undone: group change")
+		"terrain":
+			terrain.undo(op)
 		"script":
 			script_part = op["part"]
 			new_part = op["new"]
@@ -2732,11 +2769,18 @@ func save() -> void:
 	if not lg.set_data(173, LGRes.compose(recs)) or not lg.set_data(176, zones.duplicate()):
 		notify("Not saved: %s has no units or zones resource" % path.get_file(), BAD)
 		return
+	var te: String = terrain.before_save(path, lg)  # the ground: a map of its own, named in resource 170
+	if te != "":
+		notify("Not saved: the ground: " + te, BAD)
+		return
 	var e: String = lg.save(path)
 	if e != "":
 		notify("Not saved: " + e, BAD)
 		return
-	if with_script:                                  # RESBABL2.RES, from the game's own with every mission's part
+	e = terrain.after_save(path)                     # (its own ground file, now that the mission no longer names it)
+	if e != "":
+		notify("The mission is saved, but its old ground file was not removed: " + e, HOT)
+	if with_script:                                 # RESBABL2.RES, from the game's own with every mission's part
 		e = MissionBuild.set_mission_script(dir, path.get_file(), script_part)
 		if e != "":
 			notify("The units are saved, but the mission's script was not installed: " + e, BAD)
@@ -2794,6 +2838,7 @@ func _revert() -> void:
 		err = MissionBuild.set_mission_script(path.get_base_dir(), file, {})
 		if err != "":
 			notify("The mission is the game's again, but its script part was not taken out: " + err, BAD)
+	terrain.reverted(path)
 	_close_menu()
 	dirty = false
 	notify("Back to the game's mission: " + file, GOOD)
@@ -3209,6 +3254,10 @@ func new_mission(like: String, mission_name: String) -> void:
 		"name": mission_name if mission_name != "" else "MY MISSION %d" % slot,
 		"objectives": ["Destroy every enemy unit", "", ""],
 		"briefing": "A mission made with Terra Nova Uplink's mission editor.", "note": ""})
+	var look: Dictionary = mpanel.look() if mpanel.has_method("look") else {}
+	for k in ["sky", "weather"]:
+		if look.has(k):
+			np[k] = look[k]
 	var err := MissionNew.install(dir, np)
 	if err == "":                                    # (a later step failing: what was written is taken out again)
 		err = MissionBuild.set_mission_script(dir, file, _start_script(slot))
@@ -3218,6 +3267,13 @@ func new_mission(like: String, mission_name: String) -> void:
 				MissionBuild.set_mission_script(dir, file, {})
 		if err != "":
 			MissionNew.remove(dir, slot)
+	if err == "" and str(look.get("ground", "map")) != "map":   # a ground made anew on that map's planet
+		err = terrain.make_ground(dir, file, str(look["ground"]), int(Time.get_unix_time_from_system()) & 0xFFFF)
+		if err != "":
+			terrain.drop_own(dir.path_join(file))
+			MissionBuild.set_mission_script(dir, file, {})
+			MissionNew.remove(dir, slot)
+			DirAccess.remove_absolute(dir.path_join(file) + NEW_INFO)
 	if err != "":
 		_say("No new mission: " + err, BAD)
 		return
@@ -3252,6 +3308,8 @@ func remove_new(slot: int) -> void:
 	var err := MissionBuild.set_mission_script(dir, file, {})
 	if err == "":
 		err = MissionNew.remove(dir, slot)
+	if err == "":                                    # (its own ground, MAPS\UPLnn.RES of the sandbox: editor_terrain.gd)
+		err = terrain.drop_own(p)
 	if err != "":
 		_say("Not removed: " + err, BAD)
 		return

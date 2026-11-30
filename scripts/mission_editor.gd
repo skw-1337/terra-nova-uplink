@@ -148,6 +148,7 @@ var menu_t := 0
 var menu_used := false               # something spawned while it was open: letting go of the key closes it
 var cursor := false                  # C held
 var refocus := false                 # the window came back: the click that brought it only takes the mouse again
+var mouse_out := false               # Alt: the mouse let go (out of the window, to another program); a click in the view takes it again
 var focused := true                  # (the mouse is never taken while another window has the focus)
 var focus_in_t := 0
 var names_all := false               # F2 in the build mode
@@ -440,11 +441,12 @@ func enter() -> void:
 	viewer.status.visible = false
 	hud.visible = true
 	refocus = false
+	mouse_out = false
 	names_all = false
 	_capture(true)
 	_paint_tools()
 	_names(true)
-	notify("Build mode.  %s: spawn menu   ·   Esc: leave   ·   you edit a copy, the game is not changed" % _k(KEY_Q), Color(0.6, 0.85, 1.0))
+	notify("Build mode.  %s: spawn menu   ·   Alt: free the mouse   ·   Esc: leave   ·   you edit a copy, the game is not changed" % _k(KEY_Q), Color(0.6, 0.85, 1.0))
 	var why := _writable(path)
 	if why != "":
 		notify(why, HOT)
@@ -483,7 +485,7 @@ func _capture(on: bool) -> void:
 
 
 func _free_mouse() -> bool:
-	return menu_open or cursor or props.visible or mpanel.visible or unit_menu.visible or confirm.visible 		or unsaved.visible or file_dlg.visible or ask.visible or tell.visible
+	return mouse_out or menu_open or cursor or props.visible or mpanel.visible or unit_menu.visible or confirm.visible 		or unsaved.visible or file_dlg.visible or ask.visible or tell.visible
 
 
 func _recapture() -> void:
@@ -498,6 +500,7 @@ func _notification(what: int) -> void:
 			_drop()                                  # (no release will come from another window)
 			rotating = false
 			refocus = true
+			_capture(false)                          # (the mouse is the other window's)
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
 		focused = true
 		focus_in_t = Time.get_ticks_msec()
@@ -1311,6 +1314,18 @@ func _key(e: InputEventKey) -> bool:
 			cursor = true
 			_capture(false)
 		return true
+	if pk == KEY_ALT:
+		if e.pressed and not e.echo and not e.ctrl_pressed and not e.shift_pressed:
+			if mouse_out:
+				mouse_out = false
+				_recapture()
+			elif viewer.look:
+				_drop()
+				rotating = false
+				mouse_out = true
+				_capture(false)
+				notify("Mouse free: click in the view (or Alt) to look around again", Color(0.6, 0.85, 1.0))
+		return true
 	if pk == KEY_E:
 		if e.pressed and not e.echo and not held.is_empty() and held["kind"] == "unit":
 			rotating = true
@@ -1391,6 +1406,12 @@ func _button(e: InputEventMouseButton) -> void:
 	if menu_open or confirm.visible or unsaved.visible or file_dlg.visible or ask.visible or tell.visible:
 		return
 	_commit_typed()                                  # (a click in the view: the panel's field is done)
+	if mouse_out and e.button_index == MOUSE_BUTTON_LEFT:
+		if e.pressed:                                # (the mouse let go with Alt: this click only takes it again)
+			mouse_out = false
+			refocus = false
+			_recapture()
+		return
 	if refocus and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 		refocus = false
 		if Time.get_ticks_msec() - focus_in_t < 300:  # the click that brought the window back: no tool
@@ -1523,7 +1544,7 @@ func _help() -> String:
 		"%s: the mission (objectives, orders, play)\n" +
 		"%s: undo · %s: turn (Shift+%s: back) · Del: remove\n" +
 		"%s held + mouse: turn the unit held (Shift: 15° steps)\nWheel: push / pull the unit held, else flying speed\n" +
-		"%s-%s: tools · F2: every unit's name\nCtrl+S: save · Esc: leave") % [_k(KEY_Q), _fly_keys(), _k(KEY_C), _k(KEY_P), "M",
+		"%s-%s: tools · F2: every unit's name\nAlt: free the mouse · Ctrl+S: save · Esc: leave") % [_k(KEY_Q), _fly_keys(), _k(KEY_C), _k(KEY_P), "M",
 		_k(KEY_Z), _k(KEY_R), _k(KEY_R), _k(KEY_E), _k(KEY_1), _k(KEY_4)]
 
 
@@ -1553,7 +1574,7 @@ func _hint() -> String:
 			return "Right: copy the unit aimed at   ·   Left: place the copy   (%s)" % c
 		TEAM:
 			return "Left: put the unit aimed at in %s   ·   Right: take its group" % _group_text(team_group)
-	return "Left (hold): grab   ·   %s: spawn menu   ·   %s: cursor   ·   %s: properties   ·   M: mission   ·   %s-%s: tools   ·   %s: undo   ·   Ctrl+S: save   ·   Esc: leave" % [
+	return "Left (hold): grab   ·   %s: spawn menu   ·   %s: cursor   ·   %s: properties   ·   M: mission   ·   %s-%s: tools   ·   %s: undo   ·   Ctrl+S: save   ·   Alt: free the mouse   ·   Esc: leave" % [
 		_k(KEY_Q), _k(KEY_C), _k(KEY_P), _k(KEY_1), _k(KEY_4), _k(KEY_Z)]
 
 

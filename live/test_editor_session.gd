@@ -191,6 +191,18 @@ func _run() -> void:
 	await _tap(KEY_F6)
 	_check(ed.active and ed.hud.visible and viewer.look, "F6 enters the build mode (the mouse looks around)")
 	_check(not viewer.panel.visible, "the viewer's panel is hidden in the build mode")
+	await _tap(KEY_ALT)
+	_check(ed.active and ed.mouse_out and not viewer.look, "Alt lets the mouse go (still in the build mode)")
+	await _click(MOUSE_BUTTON_LEFT)
+	_check(not ed.mouse_out and viewer.look and ed.held.is_empty(), "a click in the view takes it again, and grabs nothing")
+	await _tap(KEY_ALT)
+	await _tap(KEY_ALT)
+	_check(not ed.mouse_out and viewer.look, "Alt twice: looking around again")
+	ed._notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_check(not viewer.look, "another window taken: the mouse is let go")
+	ed._notification(NOTIFICATION_APPLICATION_FOCUS_IN)
+	_check(viewer.look, "back in the window: looking around again")
+	ed.refocus = false                               # (no click brought the window back here)
 
 	# spawn: the menu (Q held), a picture clicked, the unit where the crosshair meets the ground
 	var spot := _pos(0) + Vector2(14, 9)

@@ -22,7 +22,8 @@
 # "edit", "add" and "zones"; a creation that is a brand new mission also has the key "new" (mission_new.gd).
 # RESBABL2.RES is ONE file for every mission: the creations installed on several missions share it. set_mission_script()
 # keeps each mission's script part in data_dir\uplink-scripts.json and writes the file from the game's own with
-# all of them, so installing or removing one mission's creation never loses another's.
+# all of them, so installing or removing one mission's creation never loses another's. The editor's data_dir is
+# its sandbox copy of the game's DATA (editor_sandbox.gd): the game's own folder is never written.
 #
 # What is built is what the game's own compiler wrote for the same things (missions 37, 8, 1 and the scenario
 # builder): the objectives function sets the game's tables (ObjInit, ObjNeedKill, ObjNeedAlive), then lets the
@@ -474,9 +475,9 @@ static func make(data_dir: String, script: Dictionary) -> Dictionary:
 	return {"error": "", "ms": ms, "extra": extra}
 
 
-# ---- a creation's script part written into data_dir\RESBABL2.RES (the game's own file is kept beside it as
-# RESBABL2.RES.uplink-original, and is always what the changes are applied to). An empty script part puts the
-# game's file back. "" or what went wrong (nothing is written then).
+# ---- a creation's script part written into data_dir\RESBABL2.RES (the editor's: its sandbox copy; the file as
+# first found there is kept beside it as RESBABL2.RES.uplink-original, and is always what the changes are applied
+# to). An empty script part puts that file back. "" or what went wrong (nothing is written then).
 static func install(data_dir: String, script: Dictionary) -> String:
 	var path := data_dir.path_join(MissionScript.FILE)
 	if script.get("patch", []).is_empty() and script.get("build", []).is_empty():

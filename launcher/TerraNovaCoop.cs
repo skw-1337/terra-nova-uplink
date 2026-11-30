@@ -485,14 +485,15 @@ static partial class Uplink
         pg.Look = delegate(Graphics g) { Hero(g, heroes[1]); Tape(g, slot); };
     }
 
-    // ---- Maps: the map viewer; its mission editor, a prototype (TN_EDITOR), off unless asked for
+    // ---- Maps: the map viewer; its mission editor, a prototype (TN_EDITOR), off unless asked for. The editor works on
+    // a copy of the game's data (see SandboxDir): the copy's folder can be opened, or the copy started again
     static void BuildMaps(Surface pg)
     {
         pg.Controls.Add(new Txt { Text = "Every map of the game in 3D, without starting the game.", F = F12, Location = new Point(18, 14), Size = new Size(MW - 36, 20) });
         mapBtn = new Big { Text = "MAP VIEWER", Fill = CBlue, Ink = Color.FromArgb(2, 20, 46), F = F19b, Location = new Point(18, MH - 16 - 58), Size = new Size(239, 58) };
         mapBtn.Click += delegate { if (busy) StopNow(); else Start(Mode.Maps); };
         pg.Controls.Add(mapBtn);
-        Surface ed = GhostBox(18 + 239 + 14, MH - 16 - 52, 304, 52, Color.FromArgb(144, CTape), delegate(Graphics g) {
+        Surface ed = GhostBox(18 + 239 + 14, MH - 16 - 86, 304, 86, Color.FromArgb(144, CTape), delegate(Graphics g) {
             using (Brush y = new SolidBrush(CTape)) g.FillPolygon(y, new[] { new PointF(22, 17), new PointF(31, 34), new PointF(13, 34) });
             using (Brush d = new SolidBrush(CTapeInk)) { g.FillRectangle(d, 21, 23, 2, 5.5f); g.FillRectangle(d, 21, 30, 2, 2); }
             Str(g, "Mission editor", F125, CText, 44, 9);
@@ -500,12 +501,19 @@ static partial class Uplink
             using (GraphicsPath p = Round(new RectangleF(x, 10, w + 10, 14), 2))
             using (Brush y = new SolidBrush(CTape)) g.FillPath(y, p);
             Spaced(g, "EXPERIMENTAL", F95b, CTapeInk, x + 5, 11, 1.2f);
-            Str(g, "F6 in the map viewer. Can break a mission.", F11, CSoft, 44, 28);
+            Str(g, "F6 in the map viewer.", F11, CSoft, 44, 28);
+            Str(g, "Edits a copy: your game is never changed.", F11, CSoft, 44, 43);
         });
         pg.Controls.Add(ed);
         editTick = new Switch { Text = "Mission editor", PillOnly = true, Location = new Point(304 - 12 - 34, 16), Size = new Size(34, 20) };
         editTick.CheckedChanged += delegate { SaveOptions(); };
         ed.Controls.Add(editTick);
+        Link openCopy = new Link { Text = "Open the copy", Ink = CBlue, Location = new Point(42, 62), Size = new Size(84, 18) };
+        openCopy.Click += delegate { OpenSandbox(); };
+        ed.Controls.Add(openCopy);
+        Link resetCopy = new Link { Text = "Reset the copy...", Ink = CDim, Location = new Point(42 + 84 + 12, 62), Size = new Size(96, 18) };
+        resetCopy.Click += delegate { ResetSandbox(); };
+        ed.Controls.Add(resetCopy);
         pg.Look = delegate(Graphics g) { Hero(g, heroes[2]); if (!mapBtn.Stop) Glow(g, Rectangle.Round(Logical(mapBtn)), CBlue); };
     }
 
@@ -2690,7 +2698,8 @@ static partial class Uplink
     }
 
     // what is going on: said in the toast (top right of the page), and kept in the log
-    static void Status(string s, Color c) { Ui(delegate { if (toast != null) toast.Say(s, c); }); Log("== " + s); }
+    static void Status(string s, Color c) { statusRed = c.ToArgb() == CRed.ToArgb(); Ui(delegate { if (toast != null) toast.Say(s, c); }); Log("== " + s); }
+    static bool statusRed;                                     // (the last line said why something did not happen)
     static void Progress(int pct) { Ui(delegate { barFill.Size = new Size(bar.Width * Math.Max(0, Math.Min(100, pct)) / 100, bar.Height); bar.Visible = pct > 0; }); }
 
     // the session line (co-op only), at the top of the Co-op page while a session runs
@@ -3114,13 +3123,42 @@ static partial class Uplink
     }
 
     // PLAY and HOST A GAME: the game through TN+ (its co-op build to host), then the bridge, which opens Uplink live
-    // playMission > 0 (the mission editor's "Play this mission", see Maps): the game is then taken into that mission
-    static void Live(bool host, int playMission)
+    // playMission > 0 (the mission editor's "Play this mission", see Maps): the game is then taken into that mission,
+    // on the editor's sandbox copy laid over the game (sandbox: its folder, see SandboxPlay)
+    static void Live(bool host, int playMission, string sandbox = null)
     {
         Status("Getting things ready...", CAmber);
         Install(host ? Mode.Host : Mode.Play);
         bool running;
         if (!Preflight(host, out running) || (host && !SteamUp())) return;
+        if (sandbox == null && !host && Procs("Name = 'dosbox-staging.exe'").Exists(p => Mine(p) && p.Cmd.IndexOf("uplink_sandbox.conf", StringComparison.OrdinalIgnoreCase) >= 0))
+        {   // a game left on the sandbox copy runs its edited files: Uplink would read the game's own
+            if (!Ask("The game is running on your sandbox copy. Close it and start it again on the game's own files?"))
+            { Status("Close the game first.", CRed); return; }
+            CloseOurGame();
+            if (Procs("Name = 'dosbox-staging.exe'").Exists(p => Mine(p)))
+            { Status("The game could not be closed: close it, then click PLAY again.", CRed); return; }
+            List<Proc> his = Procs("Name = 'dosbox-staging.exe'").FindAll(PlayersGame);   // (as Preflight: the player's own is attached to)
+            ownGame = false;
+            running = his.Count > 0;
+            attachPid = running ? his[0].Id : 0;
+        }
+        if (sandbox != null)
+        {   // the copy needs a game started from here, with it laid over the game: one of ours is closed first (asked).
+            // Another DOSBox can't be: TN+ would only attach to it, and the mission would run on the game's own files
+            List<Proc> dos = Procs("Name = 'dosbox-staging.exe'");
+            if (dos.Exists(p => !Mine(p)))
+            { Status("A game started outside Uplink is running (DOSBox): close it, then press Play this mission again.", CRed); return; }
+            if (dos.Count > 0)
+            {
+                if (!Ask("Close the game and start mission " + playMission + " on your sandbox copy?")) return;
+                CloseOurGame();
+                if (Procs("Name = 'dosbox-staging.exe'").Count > 0)
+                { Status("The game could not be closed: close it, then press Play this mission again.", CRed); return; }
+            }
+            running = false;
+            attachPid = 0;
+        }
         string dir = host ? TnpCoopDir : TnpDir, exe = host ? TnpCoopExe : TnpExe;
         wholeMenus = !running || (ownGame && WholeMenusIni(dir));   // (see Env)
         string load = null;
@@ -3135,16 +3173,17 @@ static partial class Uplink
         {
             WriteTnpIni(dir, Game());
             if (host) SyncKeys();
-            Status("Starting the game (Terra Nova Plus" + (host ? ", co-op build" : "") + ")...", CAmber);
+            string conf = null;
+            if (sandbox != null && (conf = SandboxPlay(playMission, sandbox)) == null) return;    // (said why)
+            Status("Starting the game (Terra Nova Plus" + (host ? ", co-op build" : "") + (sandbox != null ? ", on your sandbox copy" : "") + ")...", CAmber);
             if (host) Session("Starting the game...", CAmber);
-            // the game windowed, Uplink's size (the editions start DOSBox fullscreen, and a fullscreen DOSBox comes back
-            // over Uplink at each video mode change): on the menus the bridge reads the game's screen from this window
-            string conf = Path.Combine(dir, host ? "coop_host.conf" : "uplink_live.conf");
-            File.WriteAllLines(conf, new[] { "# Terra Nova Uplink: the game in a window behind Uplink's (Uplink draws it)",
-                // (drawn by software: with Direct3D or OpenGL NVIDIA's overlay hooked this hidden window, and its notification
-                // came out in the picture Uplink copies, pixelated. The output is named too: TN+'s own conf says opengl when
-                // its scaling is "sharp", and the texture renderer is then ignored)
-                "[sdl]", "fullscreen = false", "output = texturenb", "texture_renderer = software", "windowresolution = " + (Cfg("window") == "native" || Cfg("window") == "" ? "1696x960" : Cfg("window")) });
+            if (conf == null)
+            {
+                conf = Path.Combine(dir, host ? "coop_host.conf" : "uplink_live.conf");
+                List<string> lines = new List<string> { "# Terra Nova Uplink: the game in a window behind Uplink's (Uplink draws it)" };
+                lines.AddRange(LiveSdl());
+                File.WriteAllLines(conf, lines);
+            }
             PruneMstat(Game(), host);
             tnp = Run(exe, "--launch --conf \"" + conf + "\"", dir, null, false);
         }
@@ -3158,10 +3197,13 @@ static partial class Uplink
             if ((tnp == null || tnp.HasExited) && !GameOpen())
             { Status("The game was closed.", CText); Session("No session.", CDim); return; }
             if ((DateTime.Now - t0).TotalMinutes > 5)
-            { Status("The game didn't load in 5 minutes: see the log (Help, Show the log).", CRed); return; }
+            {   // (a game on the sandbox copy is not left behind: a later PLAY would attach to it)
+                if (sandbox != null && tnp != null) CloseOurGame();
+                Status("The game didn't load in 5 minutes: see the log (Help, Show the log).", CRed); return;
+            }
             Thread.Sleep(3000);
             if (stopping) break;
-            bridge = Bridge(host, dir);
+            bridge = Bridge(host, dir, sandbox);
             DateTime b0 = DateTime.Now;
             while (!stopping && !bridge.HasExited && (DateTime.Now - b0).TotalSeconds < 12) Thread.Sleep(250);
             if (!bridge.HasExited) break;
@@ -3181,7 +3223,7 @@ static partial class Uplink
             Proc game = TheGame(dir);
             playError = "";
             starter = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "mission_play.py") + "\" --game \"" + Game() +
-                "\" --mission " + playMission + " --start" + (game != null ? " --pid " + game.Id : ""), UplinkDir, penv, true);
+                "\" --mission " + playMission + " --start" + (game != null ? " --pid " + game.Id : "") + (sandbox != null ? SandboxArgs(sandbox) : ""), UplinkDir, penv, true);
         }
         else if (host)
             Status(load != null ? "Uplink is open. In the game: Load Game, then \"" + load + "\". Invite your friend from Uplink's list (top right)." :
@@ -3198,7 +3240,7 @@ static partial class Uplink
             if (starter != null && starter.HasExited)
             {
                 if (starter.ExitCode == 0)
-                    Status("Mission " + playMission + " started." + (playMission == 18 || playMission == 28 ?
+                    Status("Mission " + playMission + (sandbox != null ? " started on your sandbox copy (your game is not changed)." : " started.") + (playMission == 18 || playMission == 28 ?
                         " (In a mission of your own the game drops the player alone, in a standard suit.)" : ""), CGreen);
                 else Status(playError != "" ? playError : "The mission could not be started: see the log (Help, Show the log).", CRed);
                 starter = null;
@@ -3266,11 +3308,16 @@ static partial class Uplink
         return ours[key] = b;
     }
 
-    static Process Bridge(bool host, string dir)
+    static Process Bridge(bool host, string dir, string sandbox = null)
     {
         Dictionary<string, string> env = Env();
         env["PYTHONIOENCODING"] = "utf-8";
         env["PYTHONUNBUFFERED"] = "1";
+        if (sandbox != null)
+        {   // the mission editor's mission played on its copy: Uplink (started by the bridge) reads the missions there
+            env["TN_SANDBOX_DIR"] = sandbox;
+            env["TN_SANDBOX_PLAY"] = "1";
+        }
         // the game this launcher started: with another DOSBox open too, the bridge would not know which one to read
         // (always named: the bridge's own fallback, "the only DOSBox open", would pick any DOSBox of the PC)
         Proc game = TheGame(dir);
@@ -3309,8 +3356,8 @@ static partial class Uplink
         Status("Opening the map viewer...", CAmber);
         string size = Cfg("window");
         string win = size == "native" ? "" : "--resolution " + size + " ";
-        // the mission editor's "Play this mission": the map viewer writes the mission's number in this file; the game
-        // is then started from here as PLAY does and taken into that mission
+        // the mission editor's "Play this mission": the map viewer writes the mission's number and file in this file; the
+        // game is then started from here as PLAY does, with the editor's copy laid over it, and taken into that mission
         Dictionary<string, string> env = Env();
         string req = Path.Combine(Comp, "play_request.txt");
         try { File.Delete(req); } catch { }
@@ -3322,28 +3369,241 @@ static partial class Uplink
         while (!stopping && !g.HasExited)
         {
             Thread.Sleep(500);
-            int play = PlayRequest(req);
+            string path;
+            int play = PlayRequest(req, out path);
             if (play <= 0) continue;
-            Live(false, play);
-            if (!stopping && !g.HasExited) Status(open, CGreen);
+            string sandbox = SandboxDir(Game()), why = SandboxRefusal(play, path, sandbox);
+            if (why != null) Status(why, CRed);
+            else Live(false, play, sandbox);
+            if (!stopping && !g.HasExited && !statusRed) Status(open, CGreen);    // (a refusal stays said)
         }
         if (!stopping) Status("Uplink was closed.", CText);
     }
 
-    // the mission the map viewer asked to play (first line of the request file, which is taken away), else 0
+    // the mission the map viewer asked to play (first line of the request file, which is taken away), else 0; path:
+    // its file (second line), "" when not given
     static string playError = "";
 
-    static int PlayRequest(string req)
+    static int PlayRequest(string req, out string path)
     {
+        path = "";
         try
         {
             if (!File.Exists(req)) return 0;
             string[] l = File.ReadAllLines(req);
             File.Delete(req);
             int n;
+            if (l.Length > 1) path = l[1].Trim();
             return l.Length > 0 && int.TryParse(l[0].Trim(), out n) && n > 0 && n < 128 ? n : 0;
         }
         catch { return 0; }
+    }
+
+    // ---- the mission editor's sandbox: a copy of the game's TNOVA\DATA that the editor reads and writes (Godot makes
+    // and refreshes it at the map viewer's start, scripts\tn_data.gd), one per game folder:
+    // components\editor_sandbox\<key>\TNOVA\DATA. The editor never writes the game. "Play this mission" lays the copy's
+    // changed files over the game with a DOSBox overlay (components\editor_play, emptied and filled at each play)
+    static string SandboxKey(string game)
+    {
+        if (string.IsNullOrEmpty(game)) return null;
+        if (game.IndexOf("steamapps", StringComparison.OrdinalIgnoreCase) >= 0) return "steam";
+        if (game.IndexOf("gog", StringComparison.OrdinalIgnoreCase) >= 0) return "gog";
+        // (another folder: "game-" and the first 8 hex digits of the md5 of its full path in lower case, UTF-8)
+        string full = Path.GetFullPath(game).TrimEnd('\\', '/').ToLowerInvariant();
+        using (System.Security.Cryptography.MD5 h = System.Security.Cryptography.MD5.Create())
+            return "game-" + Hex(h.ComputeHash(Encoding.UTF8.GetBytes(full))).Substring(0, 8);
+    }
+
+    static string SandboxDir(string game)
+    {
+        string key = SandboxKey(game);
+        return key == null ? null : Path.Combine(Comp, "editor_sandbox", key);
+    }
+
+    static string SandboxData(string sandbox) { return Path.Combine(sandbox, "TNOVA", "DATA"); }
+    static string EditorPlayDir { get { return Path.Combine(Comp, "editor_play"); } }
+
+    // mission_play.py's arguments for the copy: the save goes into the overlay, the mission is looked for in the copy
+    static string SandboxArgs(string sandbox)
+    {
+        return " --out \"" + Path.Combine(EditorPlayDir, "TNOVA") + "\" --data \"" + SandboxData(sandbox) + "\" --overlay";
+    }
+
+    // Uplink's own side files beside the missions: never laid over the game
+    static bool SandboxSideFile(string name)
+    {
+        string n = name.ToLowerInvariant();
+        return n.Contains(".uplink-") || n == "uplink-scripts.json" || n.EndsWith(".tmp") || n.EndsWith(".old");
+    }
+
+    // why the map viewer's request can't be played (null: it can): only a mission file of the copy is
+    static string SandboxRefusal(int mission, string path, string sandbox)
+    {
+        if (sandbox == null) return "No game found: pick it on the Play page (Change).";
+        string data = Path.GetFullPath(SandboxData(sandbox)).TrimEnd('\\') + "\\", full = null;
+        try { if (path != "") full = Path.GetFullPath(path); } catch { }
+        if (full == null || !full.StartsWith(data, StringComparison.OrdinalIgnoreCase) || full.IndexOf('\\', data.Length) >= 0 ||
+            !string.Equals(Path.GetFileName(full), "MISS" + mission + ".RES", StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
+        {
+            Log("play request refused: " + (path == "" ? "no file given" : path) + " is not a mission of " + data);
+            return "Mission " + mission + " not started: only the mission editor's copy can be played from here (open the map viewer again).";
+        }
+        return null;
+    }
+
+    // a folder of ours deleted whole: only components\editor_play or one sandbox, never anything else nor a link out of
+    // them. True when it is gone
+    static bool DeleteOwnDir(string dir)
+    {
+        try
+        {
+            string full = Path.GetFullPath(dir).TrimEnd('\\'), comp = Path.GetFullPath(Comp).TrimEnd('\\');
+            bool ok = string.Equals(full, comp + "\\editor_play", StringComparison.OrdinalIgnoreCase) ||
+                (string.Equals(Path.GetDirectoryName(full), comp + "\\editor_sandbox", StringComparison.OrdinalIgnoreCase) &&
+                 Regex.IsMatch(Path.GetFileName(full), "^(steam|gog|game-[0-9a-f]{8})$"));
+            if (!ok) { Log("not deleted, not the mission editor's folder: " + full); return false; }
+            if (!Directory.Exists(full)) return true;
+            if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) { Log("not deleted, a link: " + full); return false; }
+            DeleteTree(full);
+            return !Directory.Exists(full);
+        }
+        catch (Exception e) { Log("could not delete " + dir + ": " + e.Message); return false; }
+    }
+
+    static void DeleteTree(string dir)
+    {
+        foreach (string d in Directory.GetDirectories(dir))
+            if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) Directory.Delete(d);    // (a link: itself only)
+            else DeleteTree(d);
+        foreach (string f in Directory.GetFiles(dir)) { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); }
+        Directory.Delete(dir);
+    }
+
+    static bool SameBytes(string a, string b)
+    {
+        FileInfo fa = new FileInfo(a), fb = new FileInfo(b);
+        if (fa.Length != fb.Length) return false;
+        using (FileStream sa = File.OpenRead(a), sb = File.OpenRead(b))
+        {
+            byte[] x = new byte[1 << 16], y = new byte[1 << 16];
+            int n;
+            while ((n = sa.Read(x, 0, x.Length)) > 0)
+            {
+                int m = 0;
+                while (m < n) { int k = sb.Read(y, m, n - m); if (k <= 0) return false; m += k; }
+                for (int i = 0; i < n; i++) if (x[i] != y[i]) return false;
+            }
+        }
+        return true;
+    }
+
+    // "Play this mission" on the copy, before the game starts. 1. components\editor_play emptied, then filled with the
+    // copy's files that differ from the game's (or that the game lacks), and the marker UPLINKSB.TXT. 2. Our save made
+    // there (live\mission_play.py --overlay: before DOSBox starts, which reads the overlay's folder once). 3. The DOSBox
+    // conf TN+ is given last: TN+'s own confs are read first, and with autoexec_section = overwrite only this conf's
+    // [autoexec] runs. It mounts the game, lays editor_play over it (DOSBox needs the absolute path for an overlay),
+    // and stops if the marker is not seen. Returns the conf, or null when a step failed (said: the game is not started)
+    static string SandboxPlay(int mission, string sandbox)
+    {
+        string game = Path.GetFullPath(Game()).TrimEnd('\\'), play = Path.GetFullPath(EditorPlayDir), step = "the copy's files";
+        try
+        {
+            if (!DeleteOwnDir(play)) throw new Exception("components\\editor_play could not be emptied");
+            string to = Path.Combine(play, "TNOVA", "DATA"), real = Path.Combine(game, "TNOVA", "DATA");
+            Directory.CreateDirectory(to);
+            int n = 0;
+            foreach (string f in Directory.GetFiles(SandboxData(sandbox)))
+            {
+                string name = Path.GetFileName(f), r = Path.Combine(real, name), o = Path.Combine(to, name);
+                if (SandboxSideFile(name) || (File.Exists(r) && SameBytes(f, r))) continue;
+                File.Copy(f, o);
+                if (!SameBytes(f, o)) throw new IOException(name + " was not copied whole (disk full?)");
+                n++;
+            }
+            File.WriteAllText(Path.Combine(play, "UPLINKSB.TXT"), "Terra Nova Uplink: the mission editor's copy, laid over the game by DOSBox.\r\n");
+            Log("sandbox play: " + n + " file(s) of the copy laid over the game");
+
+            step = "the save";
+            Status("Making the save of mission " + mission + "...", CAmber);
+            playError = "";
+            Dictionary<string, string> penv = new Dictionary<string, string>();
+            penv["PYTHONIOENCODING"] = "utf-8";
+            Process mp = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "mission_play.py") + "\" --game \"" + Game() + "\" --mission " + mission +
+                SandboxArgs(sandbox), UplinkDir, penv, true);
+            if (!mp.WaitForExit(60000)) { try { mp.Kill(); } catch { } throw new Exception("live\\mission_play.py did not answer"); }
+            mp.WaitForExit();                                   // (its last lines read)
+            if (mp.ExitCode != 0) throw new Exception(playError != "" ? playError : "live\\mission_play.py failed, see the log (Help, Show the log)");
+
+            step = "the game's conf";
+            List<string> cd = new List<string>();               // the edition's CD (Steam _ISO, GOG CD), its path made whole
+            foreach (string l in File.ReadAllLines(Path.Combine(game, "_DOSBOX", "dosbox_terranova_windows_launch.conf")))
+                if (Regex.IsMatch(l, @"^\s*imgmount\s", RegexOptions.IgnoreCase))
+                    cd.Add(Regex.Replace(Regex.Replace(l.Trim(), @"""\.\.\\", ("\"" + game + "\\").Replace("$", "$$")),
+                        @"(?<=\s)\.\.\\(\S+)", ("\"" + game + "\\").Replace("$", "$$") + "$1\""));
+            if (cd.Count == 0) throw new Exception("no imgmount line in _DOSBOX\\dosbox_terranova_windows_launch.conf");
+            bool mixer = false;                                 // TN+'s stereo fix (off when its TNPlus.ini does not say)
+            string ini = Path.Combine(TnpDir, "TNPlus.ini");
+            if (File.Exists(ini))
+                foreach (string l in File.ReadAllLines(ini))
+                {
+                    Match m = Regex.Match(l, @"^\s*stereo_fix\s*=(.*)$", RegexOptions.IgnoreCase);
+                    if (m.Success) mixer = m.Groups[1].Value.Trim() != "0";
+                }
+            List<string> conf = new List<string> { "# Terra Nova Uplink: the mission editor's copy laid over the game (a DOSBox overlay: the game's folder is not written)" };
+            conf.AddRange(LiveSdl());
+            conf.AddRange(new[] { "[dosbox]", "autoexec_section = overwrite", "[autoexec]" });
+            if (mixer) conf.Add("mixer sb reverse /noshow");
+            conf.Add("mount C \"" + game + "\"");
+            conf.Add("mount -t overlay C \"" + play.TrimEnd('\\') + "\"");
+            conf.Add("IF NOT EXIST C:\\UPLINKSB.TXT EXIT");
+            conf.AddRange(cd);
+            conf.AddRange(new[] { "C:", "CD \\TNOVA", "CALL TN.BAT", "EXIT" });
+            string path = Path.Combine(TnpDir, "uplink_sandbox.conf");
+            File.WriteAllLines(path, conf);
+            return path;
+        }
+        catch (Exception e)
+        {
+            Log("sandbox play, " + step + ": " + e);
+            Status("Mission " + mission + " not started (" + step + "): " + e.Message.TrimEnd('.') + ".", CRed);
+            return null;
+        }
+    }
+
+    // the [sdl] lines of the game's conf in live mode: the game windowed, Uplink's size (the editions start DOSBox
+    // fullscreen, and a fullscreen DOSBox comes back over Uplink at each video mode change): on the menus the bridge
+    // reads the game's screen from this window
+    static string[] LiveSdl()
+    {
+        // (drawn by software: with Direct3D or OpenGL NVIDIA's overlay hooked this hidden window, and its notification
+        // came out in the picture Uplink copies, pixelated. The output is named too: TN+'s own conf says opengl when
+        // its scaling is "sharp", and the texture renderer is then ignored)
+        return new[] { "[sdl]", "fullscreen = false", "output = texturenb", "texture_renderer = software",
+            "windowresolution = " + (Cfg("window") == "native" || Cfg("window") == "" ? "1696x960" : Cfg("window")) };
+    }
+
+    static void OpenSandbox()
+    {
+        string sb = SandboxDir(Game());
+        if (sb == null) { Status("No game found: pick it on the Play page (Change).", CRed); return; }
+        try
+        {
+            Directory.CreateDirectory(sb);
+            if (!Directory.Exists(SandboxData(sb))) Status("The copy is made when the map viewer opens with the mission editor on.", CText);
+            Process.Start("explorer.exe", "\"" + sb + "\"");
+        }
+        catch (Exception e) { Status("The copy's folder could not be opened: " + e.Message, CRed); }
+    }
+
+    static void ResetSandbox()
+    {
+        string sb = SandboxDir(Game());
+        if (sb == null) { Status("No game found: pick it on the Play page (Change).", CRed); return; }
+        if (busy) { Status("Close the map viewer and the game first, then reset the copy.", CRed); return; }
+        if (!Ask("Reset the mission editor's copy? Every mission you changed or made in the editor is lost.\n\n" +
+                 "Your game is not touched, and the .tnmod files you exported are kept.")) return;
+        bool ok = DeleteOwnDir(EditorPlayDir) & DeleteOwnDir(sb);
+        Status(ok ? "Copy reset: the map viewer makes a new one from your game." : "The copy could not be reset (a file in use?): close the game, then try again.", ok ? CGreen : CRed);
     }
 
     // The game's menus come whole in its picture when this launcher started the game (wide_menus = 1 in its TNPlus.ini,
@@ -3382,6 +3642,11 @@ static partial class Uplink
         env["TN_KEY_MENU"] = MenuKey();
         env["TN_HUD_COLOURS"] = Cfg("hud_colours") == "0" ? "0" : "1";
         env["TN_EDITOR"] = Cfg("mission_editor") == "1" ? "1" : "0";
+        // the editor's copy of the game's data (see SandboxDir): its folder made here, Godot fills it
+        string sandbox = Cfg("mission_editor") == "1" ? SandboxDir(Game()) : null;
+        if (sandbox != null)
+            try { Directory.CreateDirectory(sandbox); env["TN_SANDBOX_DIR"] = sandbox; }
+            catch (Exception e) { Log("the mission editor's copy: " + e.Message); }
         env["TN_SKIP_INTRO"] = Cfg("skip_intro") == "1" ? "1" : "0";
         env["TN_BINDS"] = Binds();
         env["TN_CROSSHAIR"] = Cfg("crosshair");
@@ -3693,7 +3958,8 @@ static partial class Uplink
         // cleanup off, it never counts nor closes anything)
         if (string.IsNullOrEmpty(game) || Process.GetProcessesByName("dosbox-staging").Length > 0) return;
         int n = 0;
-        foreach (string dir in new[] { Path.Combine(game, "TNOVA"), coop ? Path.Combine(TnpCoopDir, "coop_overlay", "TNOVA") : null })
+        foreach (string dir in new[] { Path.Combine(game, "TNOVA"), coop ? Path.Combine(TnpCoopDir, "coop_overlay", "TNOVA") : null,
+                                       Path.Combine(EditorPlayDir, "TNOVA") })     // (the mission editor's play: see SandboxPlay)
             try
             {
                 if (dir == null || !Directory.Exists(dir)) continue;
@@ -5444,7 +5710,7 @@ static partial class Uplink
     static void Uninstall()
     {
         if (busy) return;
-        if (!Ask("Remove everything Terra Nova Uplink installed in this folder (about 300 MB)? Your game is not touched.")) return;
+        if (!Ask("Remove everything Terra Nova Uplink installed in this folder (about 300 MB)? The missions made in the mission editor are removed too. Your game is not touched.")) return;
         StopAll();
         try { Directory.Delete(Comp, true); } catch (Exception e) { Log(e.Message); }
         try { File.Delete(Ini); } catch { }

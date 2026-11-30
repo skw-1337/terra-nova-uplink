@@ -8,6 +8,7 @@
 #   ResFile.keep_original(path)            # path + ".uplink-original" made once, never overwritten
 extends RefCounted
 
+const AtomicFile := preload("res://scripts/atomic_file.gd")
 const SIGN := "LG Res File v2"
 const ORIGINAL := ".uplink-original"
 
@@ -169,19 +170,7 @@ static func strings(list: Array) -> PackedByteArray:
 static func write(path: String, d: PackedByteArray) -> String:
 	if parse(d).is_empty():
 		return "%s: what was about to be written is not a whole LG Res file" % path.get_file()
-	var tmp := path + ".tmp"
-	var fa := FileAccess.open(tmp, FileAccess.WRITE)
-	if fa == null:
-		return "%s could not be written (is the folder write-protected?)" % tmp.get_file()
-	fa.store_buffer(d)
-	fa.close()
-	if FileAccess.get_file_as_bytes(tmp) != d:
-		DirAccess.remove_absolute(tmp)
-		return "%s was not written whole (disk full?)" % tmp.get_file()
-	if DirAccess.copy_absolute(tmp, path) != OK or FileAccess.get_file_as_bytes(path) != d:
-		return "%s could not be replaced (the new version is in %s)" % [path.get_file(), tmp.get_file()]
-	DirAccess.remove_absolute(tmp)
-	return ""
+	return AtomicFile.replace(path, d)                 # (renamed onto it, never copied over it)
 
 
 # the game's own file kept beside it, once: "" or what went wrong
@@ -194,7 +183,7 @@ static func keep_original(path: String) -> String:
 	var d := FileAccess.get_file_as_bytes(path)
 	if parse(d).is_empty():
 		return "%s is not a whole LG Res file" % path.get_file()
-	if DirAccess.copy_absolute(path, o) != OK or FileAccess.get_file_as_bytes(o) != d:
+	if AtomicFile.replace(o, d) != "":
 		return "%s could not be kept as %s" % [path.get_file(), o.get_file()]
 	return ""
 
@@ -212,6 +201,6 @@ static func restore(path: String) -> String:
 	var d := FileAccess.get_file_as_bytes(o)
 	if parse(d).is_empty():
 		return "%s is damaged" % o.get_file()
-	if DirAccess.copy_absolute(o, path) != OK or FileAccess.get_file_as_bytes(path) != d:
+	if AtomicFile.replace(path, d) != "":
 		return "%s could not be put back" % path.get_file()
 	return ""

@@ -8,6 +8,7 @@
 # its new size (an LZW one is kept as read).
 extends RefCounted
 
+const AtomicFile := preload("res://scripts/atomic_file.gd")
 const CP850 := "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00AD±‗¾¶§÷¸°¨·¹³²■\u00A0"
 
 var resources := {}   # id -> {"type": int, "flags": int, "data": PackedByteArray, "size": int}
@@ -84,21 +85,9 @@ func save(path: String) -> String:
 		dir.encode_u32(p + 6, (stored & 0xFFFFFF) | (e["type"] << 24))
 		p += 10
 	out.append_array(dir)
-	# written beside it first and read back (a write cut short by a full disk or a lock says nothing), then put in
-	# place and read back again; the good copy stays beside it if that last step fails
-	var tmp := path + ".tmp"
-	var f := FileAccess.open(tmp, FileAccess.WRITE)
-	if f == null:
-		return "%s could not be written" % tmp.get_file()
-	f.store_buffer(out)
-	f.close()
-	if FileAccess.get_file_as_bytes(tmp) != out:
-		DirAccess.remove_absolute(tmp)
-		return "%s was not written whole (disk full?)" % tmp.get_file()
-	if DirAccess.copy_absolute(tmp, path) != OK or FileAccess.get_file_as_bytes(path) != out:
-		return "%s could not be written (the saved version is in %s)" % [path.get_file(), tmp.get_file()]
-	DirAccess.remove_absolute(tmp)
-	return ""
+	# written beside it first and read back (a write cut short by a full disk or a lock says nothing), then renamed
+	# onto it (atomic_file.gd)
+	return AtomicFile.replace(path, out)
 
 
 # A compound resource from its items (the inverse of frames()).

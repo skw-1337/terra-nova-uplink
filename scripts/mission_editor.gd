@@ -31,15 +31,18 @@
 # the order of the records: the numbers at +2 / +4 are only kept tidy. A new unit is a copy of a record of the
 # same type from one of the game's missions (its weapons), whole, with the next numbers, after the mission's own.
 # Zones: 176, x, y (16.16) by zone number, names in 177.
-# Saved in the file itself (written beside it first and checked), the original kept once as
-# <file>.uplink-original (Revert puts it back), and the changes as a creation in <file>.uplink-edit: that is how a
-# later session knows the mission's own units from the added ones, and what was removed. Unsaved changes are
-# asked about before another mission loads or the window closes.
+# The editor never writes into the game: it works on the sandbox, a copy of the game's TNOVA\DATA
+# (editor_sandbox.gd; the viewer's data_dir() is that copy), and refuses to save anything outside it (_writable).
+# The launcher lays the copy over the game to play one of its missions. Saved in the copy's file (written beside it
+# first and checked), the copy's first version kept once as <file>.uplink-original, and the changes as a creation in
+# <file>.uplink-edit: that is how a later session knows the mission's own units from the added ones, and what was
+# removed. Reset copies the game's own file back over the copy. Unsaved changes are asked about before another
+# mission loads or the window closes.
 # The mission's logic is the "script part" of the creation (mission_build.gd): the game's numbers changed in place,
 # or a script rebuilt from blocks. It is undone like the rest, saved with the mission (set_mission_script: the
-# game's RESBABL2.RES rewritten from its own with every mission's part) and taken out by Revert. A mission of the
-# player's own in slot 18 or 28 (mission_new.gd) also has a "new" part: its map, name and lines, kept beside its
-# file (<file>.uplink-new.json).
+# copy's RESBABL2.RES rewritten from its first version with every mission's part) and taken out by Reset. A mission
+# of the player's own in slot 18 or 28 (mission_new.gd) also has a "new" part: its map, name and lines, kept beside
+# its file (<file>.uplink-new.json).
 extends CanvasLayer
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -53,6 +56,9 @@ const MissionPanel = preload("res://scripts/editor_mission.gd")
 const MissionScript = preload("res://scripts/mission_script.gd")
 const MissionBuild = preload("res://scripts/mission_build.gd")
 const MissionNew = preload("res://scripts/mission_new.gd")
+const ResFile = preload("res://scripts/res_file.gd")
+const EditorSandbox = preload("res://scripts/editor_sandbox.gd")
+const AtomicFile = preload("res://scripts/atomic_file.gd")
 const NEW_INFO := ".uplink-new.json"
 const REC := 50
 const BACKUP := ".uplink-original"
@@ -181,6 +187,10 @@ var ask_then := Callable()
 var tell: AcceptDialog
 var file_dlg: FileDialog
 var dlg_import := false
+var legacy_box: PanelContainer       # an earlier beta changed the game's own files: the way to put them back
+var legacy := false
+var kept_said := false               # the copies kept though the game's file changed: said once, at the first entry
+var games_own := false               # the sandbox's file is the game's own mission, untouched (the menu's status line)
 
 
 class Crosshair extends Control:
@@ -211,7 +221,7 @@ func _ready() -> void:
 	toolbar.position = Vector2(12, 12)
 	toolbar.add_theme_constant_override("separation", 4)
 	hud.add_child(toolbar)
-	toolbar.add_child(_chip("BUILD MODE", Color(0.3, 0.62, 0.95), 15))
+	toolbar.add_child(_chip("BUILD MODE · SANDBOX", Color(0.3, 0.62, 0.95), 15))
 	for i in TOOL_NAMES.size():
 		var b := Button.new()
 		b.focus_mode = Control.FOCUS_NONE
@@ -264,6 +274,30 @@ func _ready() -> void:
 	open_btn.pressed.connect(toggle)
 	open_btn.visible = false
 	add_child(open_btn)
+	# under it: an earlier beta saved missions into the game itself (its side files are in the game's DATA)
+	legacy_box = PanelContainer.new()
+	legacy_box.anchor_left = 1.0
+	legacy_box.anchor_right = 1.0
+	legacy_box.offset_left = -400
+	legacy_box.offset_right = -12
+	legacy_box.offset_top = 58
+	legacy_box.add_theme_stylebox_override("panel", Menu._box(Color(0.3, 0.2, 0.05, 0.92), HOT, 1, 8, 6))
+	var lv := VBoxContainer.new()
+	legacy_box.add_child(lv)
+	var ll := Label.new()
+	ll.text = "An earlier Uplink beta changed this game's own files."
+	ll.add_theme_font_size_override("font_size", 14)
+	lv.add_child(ll)
+	var lb := Button.new()
+	lb.text = "Put the game's files back"
+	lb.focus_mode = Control.FOCUS_NONE
+	lb.tooltip_text = "Your missions from the beta are copied into your sandbox first, then the game gets its own files back"
+	lb.pressed.connect(_ask_restore_game)
+	lv.add_child(lb)
+	legacy_box.visible = false
+	add_child(legacy_box)
+	var sb: String = viewer.data.sandbox
+	legacy = sb != "" and not EditorSandbox.legacy_files(viewer.data.game_data_dir()).is_empty()
 	# the spawn menu, the unit menu, the questions
 	menu = Menu.new()
 	menu.visible = false
@@ -273,6 +307,7 @@ func _ready() -> void:
 	menu.group_picked.connect(func(g): new_group = g)
 	menu.save_pressed.connect(save)
 	menu.revert_pressed.connect(_ask_revert)
+	menu.discard_pressed.connect(_ask_discard)
 	menu.leave_pressed.connect(leave)
 	menu.export_file_pressed.connect(_on_export_file)
 	menu.copy_code_pressed.connect(_on_copy_code)
@@ -283,8 +318,8 @@ func _ready() -> void:
 	unit_menu.id_pressed.connect(_on_unit_menu)
 	add_child(unit_menu)
 	confirm = ConfirmationDialog.new()
-	confirm.title = "Revert"
-	confirm.dialog_text = "Put the original mission back? Every change saved by the editor is lost."
+	confirm.title = "Reset to the game's mission"
+	confirm.dialog_text = "Reset this mission to the game's? Your saved changes to it in the sandbox are lost."
 	confirm.confirmed.connect(_revert)
 	add_child(confirm)
 	unsaved = ConfirmationDialog.new()
@@ -362,6 +397,8 @@ func _chip(t: String, col: Color, size: int) -> PanelContainer:
 
 # the key at that position on the player's keyboard (Q is A on AZERTY)
 static func _k(phys: Key) -> String:
+	if phys >= KEY_0 and phys <= KEY_9:              # (the digit row: on AZERTY its keys give & é " ' without Shift)
+		return str(phys - KEY_0)
 	if DisplayServer.get_name() == "headless":       # (no keyboard to ask: the tests)
 		return OS.get_keycode_string(phys)
 	var s := OS.get_keycode_string(DisplayServer.keyboard_get_keycode_from_physical(phys))
@@ -407,7 +444,16 @@ func enter() -> void:
 	_capture(true)
 	_paint_tools()
 	_names(true)
-	notify("Build mode.  %s: spawn menu   ·   Esc: leave" % _k(KEY_Q), Color(0.6, 0.85, 1.0))
+	notify("Build mode.  %s: spawn menu   ·   Esc: leave   ·   you edit a copy, the game is not changed" % _k(KEY_Q), Color(0.6, 0.85, 1.0))
+	var why := _writable(path)
+	if why != "":
+		notify(why, HOT)
+	if not kept_said:
+		kept_said = true
+		for k in viewer.data.sandbox_info.get("kept", []):
+			notify(str(k), HOT)
+	if legacy:
+		notify("An earlier Uplink beta changed this game's own files: leave (Esc) for the button that puts them back", HOT)
 
 
 func leave() -> void:
@@ -476,7 +522,7 @@ func allow_load(index: int) -> bool:
 
 
 func _ask_unsaved() -> void:
-	unsaved.dialog_text = "%s has unsaved changes." % path.get_file()
+	unsaved.dialog_text = "%s has unsaved changes. Save them in your sandbox copy?" % _mission_title()
 	if active:
 		_capture(false)
 	unsaved.popup_centered()
@@ -562,6 +608,7 @@ func _process(_dt: float) -> void:
 		seen = viewer.current
 		_load_mission()
 	open_btn.visible = not active and _can_edit() and lg != null
+	legacy_box.visible = legacy and not active
 	_fade_notes()
 	if check_due:
 		check_due = false
@@ -662,6 +709,7 @@ func _load_mission() -> void:
 	groups = LGRes.names16(lg.data(172))
 	sides = lg.data(174)
 	mission_n = MissionScript.mission_of_file(path)
+	menu.set_reset(not (mission_n in MissionNew.SLOTS))   # (a mission of one's own has no game version)
 	var inst = MissionBuild.installed(path.get_base_dir()).get(path.get_file().to_upper())   # what RESBABL2.RES holds
 	if inst is Dictionary:
 		script_part = _ints(Mod.script_of({"script": inst}))
@@ -670,6 +718,7 @@ func _load_mission() -> void:
 		if nj is Dictionary:
 			new_part = _ints(nj)
 			new_saved = new_part.duplicate(true)
+	games_own = _games_own()
 	refs = _mission_refs(path.get_file())
 	_make_markers()
 	last_problems = _problems()
@@ -764,6 +813,16 @@ func _mission_path(f: String) -> String:
 	return mission_files.get(f.to_upper(), "")
 
 
+# a mission of the player's own (slot 18 / 28, or a file Uplink's editor made): no unit is taken from it
+func _players_own(f: String) -> bool:
+	var u := f.to_upper()
+	for sl in MissionNew.SLOTS:
+		if u == MissionNew.file_name(sl):
+			return true
+	var p: String = mission_files.get(u, "")
+	return p != "" and FileAccess.file_exists(p + MissionNew.MARK)
+
+
 static func _original_units(p: String) -> Array:
 	var out := []
 	if p == "":
@@ -786,6 +845,8 @@ func _guess_source(r: PackedByteArray) -> Dictionary:
 	var names := mission_files.keys()
 	names.sort()
 	for f in names:
+		if _players_own(f):
+			continue
 		for i in 400:
 			var b := _source(f, i)
 			if b.is_empty():
@@ -943,6 +1004,8 @@ func _build_catalog() -> void:
 	var names := mission_files.keys()
 	names.sort()
 	for f in names:
+		if _players_own(f):
+			continue                                 # (a creation must name units every game has)
 		if not src_cache.has(f) and f != path.get_file().to_upper():
 			src_cache[f] = _original_units(mission_files[f])
 		var per := {}
@@ -1327,9 +1390,7 @@ func _ctrl_shortcut(e: InputEventKey) -> void:
 func _button(e: InputEventMouseButton) -> void:
 	if menu_open or confirm.visible or unsaved.visible or file_dlg.visible or ask.visible or tell.visible:
 		return
-	var typed := get_viewport().gui_get_focus_owner()
-	if typed != null and (props.is_ancestor_of(typed) or mpanel.is_ancestor_of(typed)):   # (a click in the view: the
-		typed.release_focus()                                                              # panel's field is done)
+	_commit_typed()                                  # (a click in the view: the panel's field is done)
 	if refocus and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
 		refocus = false
 		if Time.get_ticks_msec() - focus_in_t < 300:  # the click that brought the window back: no tool
@@ -1420,6 +1481,17 @@ func _button(e: InputEventMouseButton) -> void:
 					notify("Group picked: " + _group_text(team_group))
 
 
+# A number typed in a field of the properties or Mission panel counts only on Enter or once the field is left: taken
+# now (before a click in the view, a save, Play; the buttons take no focus, Ctrl+S never reaches the field)
+func _commit_typed() -> void:
+	var typed := get_viewport().gui_get_focus_owner()
+	if typed == null or not (props.is_ancestor_of(typed) or mpanel.is_ancestor_of(typed)):
+		return
+	if typed.get_parent() is SpinBox:
+		(typed.get_parent() as SpinBox).apply()
+	typed.release_focus()
+
+
 func _set_tool(i: int) -> void:
 	_drop()
 	tool = i
@@ -1449,8 +1521,10 @@ func _help() -> String:
 	return ("%s held: this menu (tap: it stays open)\nMouse: look · %s: fly\nSpace / Ctrl: up / down · Shift: fast\n" +
 		"%s held: cursor (drag, right click a unit)\n%s: properties of the unit aimed at\n" +
 		"%s: the mission (objectives, orders, play)\n" +
-		"%s: undo · %s: turn · Del: remove\nF2: every unit's name\n" +
-		"Ctrl+S: save · Esc: leave") % [_k(KEY_Q), _fly_keys(), _k(KEY_C), _k(KEY_P), "M", _k(KEY_Z), _k(KEY_R)]
+		"%s: undo · %s: turn (Shift+%s: back) · Del: remove\n" +
+		"%s held + mouse: turn the unit held (Shift: 15° steps)\nWheel: push / pull the unit held, else flying speed\n" +
+		"%s-%s: tools · F2: every unit's name\nCtrl+S: save · Esc: leave") % [_k(KEY_Q), _fly_keys(), _k(KEY_C), _k(KEY_P), "M",
+		_k(KEY_Z), _k(KEY_R), _k(KEY_R), _k(KEY_E), _k(KEY_1), _k(KEY_4)]
 
 
 func _hint() -> String:
@@ -1479,8 +1553,8 @@ func _hint() -> String:
 			return "Right: copy the unit aimed at   ·   Left: place the copy   (%s)" % c
 		TEAM:
 			return "Left: put the unit aimed at in %s   ·   Right: take its group" % _group_text(team_group)
-	return "Left (hold): grab   ·   %s: spawn menu   ·   %s: cursor   ·   %s: properties   ·   M: mission   ·   %s: undo   ·   Esc: leave" % [
-		_k(KEY_Q), _k(KEY_C), _k(KEY_P), _k(KEY_Z)]
+	return "Left (hold): grab   ·   %s: spawn menu   ·   %s: cursor   ·   %s: properties   ·   M: mission   ·   %s-%s: tools   ·   %s: undo   ·   Ctrl+S: save   ·   Esc: leave" % [
+		_k(KEY_Q), _k(KEY_C), _k(KEY_P), _k(KEY_1), _k(KEY_4), _k(KEY_Z)]
 
 
 # ---- menus
@@ -1491,7 +1565,7 @@ func _open_menu() -> void:
 	menu_used = false
 	menu_t = Time.get_ticks_msec()
 	aim = {}                                         # (what was under the crosshair is hidden behind the menu)
-	menu.set_file(path.get_file(), dirty)
+	_paint_file()
 	menu.visible = true
 	notes.visible = false                            # (they would show through its bottom right corner)
 	var want := []
@@ -1560,7 +1634,7 @@ func _on_menu_spawn(i: int) -> void:
 	else:
 		menu.flash(i, "Spawned %s  (%d here)" % [c["name"], n], GOOD)
 		notify("Spawned " + c["name"])
-	menu.set_file(path.get_file(), dirty)
+	_paint_file()
 	menu_used = true
 	if menu_sticky:                                  # opened with a tap: closed, the new unit right under the crosshair
 		_close_menu()
@@ -1672,10 +1746,95 @@ func _on_unit_menu(id: int) -> void:
 
 
 func _ask_revert() -> void:
-	if not FileAccess.file_exists(path + BACKUP):
-		notify("Nothing to revert: this mission was never saved by the editor", HOT)
+	if lg == null:
 		return
+	var why := _reset_error()
+	if why != "":
+		notify(why, HOT)
+		return
+	confirm.dialog_text = "Reset %s to the game's mission? Your saved changes to it in the sandbox are lost (SHARE exports them first)." % path.get_file()
+	if active:
+		_capture(false)
 	confirm.popup_centered()
+
+
+# "" when Reset can do something here, else why not
+func _reset_error() -> String:
+	if mission_n in MissionNew.SLOTS:
+		return "A mission of your own has no game version to go back to: remove it in the Mission panel (My missions)"
+	var why := _writable(path)
+	if why != "":
+		return why
+	var game := ResFile.original_path(viewer.data.game_data_dir().path_join(path.get_file()))
+	if not FileAccess.file_exists(game):
+		return "The game has no %s to go back to" % path.get_file()
+	if _games_own():
+		return "Nothing to reset: this mission is the game's own"
+	return ""
+
+
+# the mission's file is the game's own as it shipped, untouched by the editor (a file outside the sandbox, a demo,
+# is the game's itself)
+func _games_own() -> bool:
+	if _writable(path) != "":
+		return true
+	if FileAccess.file_exists(path + MissionNew.MARK):
+		return false
+	var game := ResFile.original_path(viewer.data.game_data_dir().path_join(path.get_file()))
+	return FileAccess.file_exists(game) and FileAccess.get_file_as_bytes(game) == FileAccess.get_file_as_bytes(path) \
+		and not FileAccess.file_exists(path + EDIT) and not FileAccess.file_exists(path + BACKUP) \
+		and not MissionBuild.installed(path.get_base_dir()).has(path.get_file().to_upper())
+
+
+# the mission's name and file, as the player knows it: "OPERATION ... (MISS37)"
+func _mission_title() -> String:
+	var n := ""
+	if not new_part.is_empty():
+		n = str(new_part.get("name", ""))
+	elif not viewer.current.is_empty():
+		var l := str(viewer.current["entry"].get("label", ""))
+		n = l.get_slice("  ", 1).strip_edges() if l.contains("  ") else l
+	var f := path.get_file().get_basename()
+	return f if n == "" or n.to_upper() == f.to_upper() else "%s (%s)" % [n, f]
+
+
+# the spawn menu's MISSION lines: the name, and the game's own / changed, saved in the sandbox / unsaved changes
+func _paint_file() -> void:
+	menu.set_file(_mission_title(), 2 if dirty else 0 if games_own else 1)
+
+
+# Discard changes: the mission read again from its file in the sandbox (what is not saved is lost)
+func _ask_discard() -> void:
+	if lg == null or not dirty:
+		return
+	ask.title = "Discard changes"
+	ask.ok_button_text = "Discard"
+	ask.dialog_text = "Throw away your unsaved changes on %s? It goes back to how it is saved in your sandbox copy." % _mission_title()
+	ask_then = _discard
+	if active:
+		_capture(false)
+	ask.popup_centered()
+
+
+func _discard() -> void:
+	if lg == null or not dirty:
+		return
+	_close_menu()
+	dirty = false
+	notify("Unsaved changes thrown away: %s as it is saved" % _mission_title(), GOOD)
+	viewer._load_by_label(path.get_file())
+
+
+# The editor writes into the sandbox copy only (editor_sandbox.gd), never into the game: "" or why not, said as is
+func _writable(p: String) -> String:
+	if p.replace("\\", "/").to_upper().contains("/TNDEMO"):
+		return "Demo missions can't be edited."
+	if viewer.data.sandbox == "":
+		return "No sandbox copy of the game's data (%s): the editor saves nothing" % str(viewer.data.sandbox_info.get("error", "not made"))
+	var dd: String = viewer.data.data_dir()
+	if p.get_base_dir().replace("\\", "/").simplify_path().to_lower() != dd.replace("\\", "/").simplify_path().to_lower():
+		return "%s is not in your sandbox copy: the editor changes nothing else" % p.get_file()
+	return ""
 
 
 # ---- limits: the game's tables
@@ -1683,14 +1842,16 @@ static func _is_ai(r: PackedByteArray) -> bool:
 	return r[0] in [1, 2, 3] or (r[0] == 4 and (r[7] != 0 or r[30] != 0 or r[31] != 0))
 
 
-func _ai_count() -> int:
+# rs: these units instead of the mission's; later: another file's resource 181
+func _ai_count(rs = null, later = null) -> int:
 	var n := SQUAD
-	var later: PackedByteArray = lg.data(181) if lg != null else PackedByteArray()
+	if later == null:
+		later = lg.data(181) if lg != null else PackedByteArray()
 	if later.size() >= 4:                            # the units the script brings in later: a bit a slot
-		var m := later.decode_u32(0)
+		var m: int = later.decode_u32(0)
 		for k in 32:
 			n += (m >> k) & 1
-	for r in recs:
+	for r in (recs if rs == null else rs):
 		if _is_ai(r):
 			n += 1
 	return n
@@ -1703,6 +1864,36 @@ func _no_room(r: PackedByteArray) -> String:
 	if _is_ai(r) and _ai_count() + 1 > MAX_AI:
 		return "the game drives %d units at most (soldiers, vehicles, probes, armed buildings, your squad): %d here" % [
 			MAX_AI, _ai_count()]
+	return ""
+
+
+# What an import puts on the mission (a Mod.apply state, on the units `base`), against the same limits as a spawn:
+# "" or why not (only when it has more than the mission had: a game's mission over a limit stays as it is). Units
+# put off the playable square are brought back on it, as the physgun keeps them; how many is in st["clamped"].
+func _import_room(st: Dictionary, base: Array, later: PackedByteArray) -> String:
+	var rs: Array = st["recs"]
+	if rs.size() + SQUAD > MAX_ENTITIES and rs.size() > base.size():
+		return "it puts %d units on the mission: the game has %d places for everything on the map (your squad's %d included)" % [
+			rs.size(), MAX_ENTITIES, SQUAD]
+	var ai := _ai_count(rs, later)
+	if ai > MAX_AI and ai > _ai_count(base, later):
+		return "the game drives %d units at most (soldiers, vehicles, probes, armed buildings, your squad): it would make %d" % [MAX_AI, ai]
+	var n := 0
+	for i in rs.size():
+		var r: PackedByteArray = rs[i]
+		var o := int(st["origin"][i])
+		if o >= 0 and o < base.size() and r.slice(8, 16) == PackedByteArray(base[o]).slice(8, 16):
+			continue                                 # (where the mission has it)
+		var off := false
+		for at in [8, 12]:
+			var v := r.decode_s32(at)
+			if v < 2 << 16 or v > 510 << 16:
+				r.encode_s32(at, clampi(v, 2 << 16, 510 << 16))
+				off = true
+		if off:
+			rs[i] = r
+			n += 1
+	st["clamped"] = n
 	return ""
 
 
@@ -1898,6 +2089,9 @@ func _import_mod(mod: Dictionary) -> String:
 	var st := Mod.apply(mod, path, orig_recs, orig_zones, _source)
 	if st.has("error"):
 		return str(st["error"])
+	var room := _import_room(st, orig_recs, lg.data(181))
+	if room != "":
+		return room
 	var sp: Dictionary = _ints(Mod.script_of(mod))
 	if not sp.is_empty():
 		var e := MissionBuild.check_for(path.get_base_dir(), path.get_file(), sp)
@@ -1909,11 +2103,13 @@ func _import_mod(mod: Dictionary) -> String:
 	script_part = sp
 	_script_changed(true)
 	_push({"op": "state", "st": before, "what": "the import"})
+	if int(st["clamped"]) > 0:
+		notify("%d units were off the map: put on its edge" % int(st["clamped"]), HOT)
 	return ""
 
 
-# A creation that is a new mission: installed in its slot (mission_new.gd: the mission file and the game's texts
-# are written, nothing else), then loaded, and the rest of the creation put on it as unsaved changes. "here": this
+# A creation that is a new mission: installed in its slot of the sandbox copy (mission_new.gd: the mission file and
+# the copy's texts are written, nothing else), then loaded, and the rest of the creation put on it as unsaved changes. "here": this
 # very mission is the one loaded; "": it is being loaded; else why not.
 func _import_new(mod: Dictionary) -> String:
 	var np: Dictionary = _ints(mod["new"])
@@ -1925,10 +2121,15 @@ func _import_new(mod: Dictionary) -> String:
 		return "this creation's new mission and its mission file do not match"
 	var dir: String = viewer.data.data_dir()
 	var p := dir.path_join(file)
+	var why := _writable(p)
+	if why != "":
+		return why
 	var have := FileAccess.file_exists(p)
+	if not have and _beta_slot(slot):
+		return "slot %d still holds your mission from an earlier beta in the game: put the game's files back first" % slot
 	if have:
 		if not FileAccess.file_exists(p + MissionNew.MARK):
-			return "%s is already in the game and is not one of Uplink's: left as it is" % file
+			return "%s is already in your sandbox copy and is not one of Uplink's: left as it is" % file
 		var cur = JSON.parse_string(FileAccess.get_file_as_string(p + NEW_INFO)) if FileAccess.file_exists(p + NEW_INFO) else null
 		if not (cur is Dictionary) or _ints(cur) != np:
 			return "slot %d already holds a mission of yours: remove it first (Mission panel, My missions), then import again" % slot
@@ -1937,14 +2138,38 @@ func _import_new(mod: Dictionary) -> String:
 	if dirty:
 		return "save or undo your changes first: this creation is a new mission, it opens in its own slot"
 	if not have:
+		var room := _new_room(mod, np, dir, file)
+		if room != "":
+			return room
 		var err := MissionNew.install(dir, np)
 		if err != "":
 			return err
-		_write_new_info(p, np)
+		err = _write_new_info(p, np)
+		if err != "":
+			MissionNew.remove(dir, slot)
+			return "the new mission could not be kept whole (%s): nothing was added" % err
 	start_with = {"file": file, "mod": mod, "panel": false}
 	_refresh_list()
 	viewer._load_by_label.call_deferred(file)
 	return ""
+
+
+# the new mission as install() would write it, with the rest of the creation on it, against the game's limits
+# before anything is written: "" or why not
+func _new_room(mod: Dictionary, np: Dictionary, dir: String, file: String) -> String:
+	var made := MissionNew.mission_file(dir, np)
+	if str(made["error"]) != "":
+		return str(made["error"])
+	var nf := ResFile.parse(made["bytes"])
+	var base := ResFile.items(ResFile.data(nf, 173))
+	var from := func(f: String, i: int) -> PackedByteArray:
+		if f.to_upper() == file:
+			return PackedByteArray(base[i]) if i >= 0 and i < base.size() else PackedByteArray()
+		return _source(f, i)
+	var st := Mod.apply(mod, file, base, ResFile.data(nf, 176), from)
+	if st.has("error"):
+		return str(st["error"])
+	return _import_room(st, [], ResFile.data(nf, 181))   # (none of it is the game's: all counted)
 
 
 func _snapshot() -> Dictionary:
@@ -2004,7 +2229,7 @@ func _say(t: String, col: Color) -> void:
 	notify(t, col)
 	if menu_open:
 		menu.flash(-1, t, col)
-		menu.set_file(path.get_file(), dirty)
+		_paint_file()
 
 
 func _on_export_file() -> void:
@@ -2032,7 +2257,7 @@ func _on_file_picked(p: String) -> void:
 		if f == null or f.get_length() > Mod.MAX_TEXT:
 			_say("Not imported: %s can't be read (or is too big to be a creation)" % p.get_file(), BAD)
 		else:
-			_import_report(import_text(f.get_as_text()))
+			_import_asked(f.get_as_text())
 	else:
 		if p.get_extension().to_lower() != Mod.EXT:
 			p += "." + Mod.EXT
@@ -2052,16 +2277,33 @@ func _on_copy_code() -> void:
 
 
 func _on_paste_code() -> void:
-	_import_report(import_text(DisplayServer.clipboard_get()))
+	_import_asked(DisplayServer.clipboard_get())
+
+
+# an import replaces what is on the mission: unsaved changes are asked about first (a new mission for another slot
+# is refused by import_text without replacing anything)
+func _import_asked(t: String) -> void:
+	var mod := Mod.from_text(t)
+	var elsewhere: bool = mod.get("new") is Dictionary and str(mod.get("base", {}).get("file", "")).to_upper() != path.get_file().to_upper()
+	if lg == null or not dirty or mod.has("error") or elsewhere:
+		_import_report(import_text(t))
+		return
+	ask.title = "Import"
+	ask.ok_button_text = "Replace"
+	ask.dialog_text = "Replace your changes on %s with this creation? (%s undoes it)" % [_mission_title(), _k(KEY_Z)]
+	ask_then = func(): _import_report(import_text(t))
+	if active:
+		_capture(false)
+	ask.popup_centered()
 
 
 func _import_report(err: String) -> void:
 	if err != "":
 		_say("Not imported: " + err, BAD)
 	elif not start_with.is_empty():
-		_say("A new mission: installed in its slot (%s), opening it..." % str(start_with["file"]), GOOD)
+		_say("A new mission: added to your sandbox copy in its slot (%s), opening it..." % str(start_with["file"]), GOOD)
 	else:
-		_say("Imported (%s). Nothing is written until you save; %s undoes it" % [Mod.summary(creation()), _k(KEY_Z)], GOOD)
+		_say("Imported (%s). Nothing is saved until you save; %s undoes it" % [Mod.summary(creation()), _k(KEY_Z)], GOOD)
 
 
 # ---- changes (each undoable)
@@ -2427,9 +2669,14 @@ func _fade_notes() -> void:
 func save() -> void:
 	if lg == null:
 		return
+	_commit_typed()
 	_drop()
+	var why := _writable(path)
+	if why != "":
+		notify(why, BAD)
+		return
 	if not _whole(lg):
-		notify("Not saved: %s is damaged (no units or zones in it): Revert puts the original back" % path.get_file(), BAD)
+		notify("Not saved: %s is damaged (no units or zones in it): Reset puts the game's mission back" % path.get_file(), BAD)
 		return
 	for r in recs:
 		if r.size() != REC or r[7] > MAX_GROUP:
@@ -2478,10 +2725,14 @@ func save() -> void:
 		if e != "":
 			notify("The mission is saved, but its texts were not: " + e, BAD)
 			return
-		_write_new_info(path, new_part)
+		e = _write_new_info(path, new_part)
+		if e != "":
+			notify("The mission is saved, but its name and lines were not kept beside it: " + e, BAD)
+			return
 		new_saved = new_part.duplicate(true)
 	dirty = false
-	menu.set_file(path.get_file(), dirty)
+	games_own = false
+	_paint_file()
 	var noted := false
 	if not mod.has("error"):                         # the changes beside it: the next session's memory
 		mod["saved"] = Mod.base_sum(recs, zones)
@@ -2492,54 +2743,40 @@ func save() -> void:
 			noted = true
 	if not noted:
 		DirAccess.remove_absolute(path + EDIT)       # (a stale one would not match the file anyway)
-	notify("Saved %s  (the original: %s)" % [path.get_file(), bak.get_file()], GOOD)
+	notify("Saved in your sandbox copy: %s (the game itself is not changed)" % path.get_file(), GOOD)
 
 
-# a copy written beside, checked byte for byte, then put in place; "" or what went wrong
+# a copy written beside, checked byte for byte, then renamed into place (atomic_file.gd); "" or what went wrong
 func _copy_checked(from: String, to: String) -> String:
 	var want := FileAccess.get_file_as_bytes(from)
 	if want.is_empty():
 		return "%s could not be read" % from.get_file()
-	var tmp := to + ".tmp"
-	var f := FileAccess.open(tmp, FileAccess.WRITE)
-	if f == null:
-		return "%s could not be written" % tmp.get_file()
-	f.store_buffer(want)
-	f.close()
-	if FileAccess.get_file_as_bytes(tmp) != want:
-		DirAccess.remove_absolute(tmp)
-		return "%s was not written whole" % tmp.get_file()
-	if DirAccess.copy_absolute(tmp, to) != OK or FileAccess.get_file_as_bytes(to) != want:
-		return "%s could not be written (a good copy is in %s)" % [to.get_file(), tmp.get_file()]
-	DirAccess.remove_absolute(tmp)
-	return ""
+	return AtomicFile.replace(to, want)
 
 
+# Reset to the game's mission: the game's own file copied over the sandbox's (its kept original when an earlier
+# beta changed it in the game), the mission's script part taken out, its side files gone
 func _revert() -> void:
-	var bak := path + BACKUP
-	var b = LGRes.open(bak)
-	if not _whole(b):
-		notify("Not reverted: %s can't be read whole" % bak.get_file(), BAD)
+	var why := _reset_error()
+	if why != "" and not why.begins_with("Nothing to reset"):
+		notify("Not reset: " + why, BAD)
 		return
-	var cur = LGRes.open(path)                       # (a damaged file: the original goes back whatever it is)
-	if _whole(cur) and not (adopted and _same_but_units(b, cur)):
-		notify("Not reverted: %s is not this file's original (the file was made anew since); both kept" % bak.get_file(), BAD)
-		return
-	var err := _copy_checked(bak, path)
+	var file := path.get_file()
+	var err := EditorSandbox.reset_file(viewer.data.sandbox, viewer.data.game_data_dir(), file)
 	if err != "":
-		notify("Not reverted: %s; the original is still in %s" % [err, bak.get_file()], BAD)
+		notify("Not reset: " + err, BAD)
 		return
-	DirAccess.remove_absolute(bak)
-	DirAccess.remove_absolute(path + EDIT)
-	# the script too: the game's own back (a mission of the player's own: the script it started with)
-	var back := _start_script(mission_n) if mission_n in MissionNew.SLOTS and FileAccess.file_exists(path + MissionNew.MARK) else {}
-	err = MissionBuild.set_mission_script(path.get_base_dir(), path.get_file(), back)
-	if err != "":
-		notify("The mission's script was not put back: " + err, BAD)
+	for ext in [BACKUP, EDIT]:
+		if FileAccess.file_exists(path + ext):
+			DirAccess.remove_absolute(path + ext)
+	if MissionBuild.installed(path.get_base_dir()).has(file.to_upper()):
+		err = MissionBuild.set_mission_script(path.get_base_dir(), file, {})
+		if err != "":
+			notify("The mission is the game's again, but its script part was not taken out: " + err, BAD)
 	_close_menu()
 	dirty = false
-	notify("Original mission back: " + path.get_file(), GOOD)
-	viewer._load_by_label(path.get_file())
+	notify("Back to the game's mission: " + file, GOOD)
+	viewer._load_by_label(file)
 
 
 # ---- the mission's script (read by mission_script.gd, built by mission_build.gd)
@@ -2680,7 +2917,7 @@ func _script_changed(redraw: bool) -> void:
 		else:
 			mpanel.refresh(_mission_info())
 	if menu_open:
-		menu.set_file(path.get_file(), dirty)
+		_paint_file()
 
 
 # a change of the script part or of the new mission's texts: one undo step (a value typed in a row: one step)
@@ -2898,11 +3135,9 @@ static func _start_script(slot: int) -> Dictionary:
 		"orders": [], "debrief": ["Mission complete.", "Mission complete.", "Mission complete.", "Mission failed."]}]})
 
 
-func _write_new_info(mission_path: String, np: Dictionary) -> void:
-	var f := FileAccess.open(mission_path + NEW_INFO, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(np, "", false))
-		f.close()
+# the new mission's part beside its file (without it the mission is an ordinary one at the next load): "" or why not
+func _write_new_info(mission_path: String, np: Dictionary) -> String:
+	return AtomicFile.replace(mission_path + NEW_INFO, JSON.stringify(np, "", false).to_utf8_buffer())
 
 
 # the viewer's list read again (a mission came or went), the mission being edited still picked in it
@@ -2924,12 +3159,17 @@ func new_mission(like: String, mission_name: String) -> void:
 		_ask_unsaved()
 		return
 	var dir: String = viewer.data.data_dir()
+	var why := _writable(dir.path_join(like))
+	if why != "":
+		_say("No new mission: " + why, BAD)
+		return
 	var slot := 0
 	for sl in MissionNew.SLOTS:
-		if slot == 0 and not FileAccess.file_exists(dir.path_join(MissionNew.file_name(sl))):
+		if slot == 0 and not FileAccess.file_exists(dir.path_join(MissionNew.file_name(sl))) and not _beta_slot(sl):
 			slot = sl
 	if slot == 0:
-		_say("No new mission: both slots (18 and 28) are in use, remove one of your missions first", BAD)
+		_say("No new mission: both slots (18 and 28) are in use, remove one of your missions first" if not _beta_slot(18) and not _beta_slot(28)
+			else "No new mission: a free slot still holds your mission from an earlier beta in the game (Put the game's files back first)", BAD)
 		return
 	var file := MissionNew.file_name(slot)
 	# the drop and pickup zones start where that mission has its own (to be moved)
@@ -2949,25 +3189,28 @@ func new_mission(like: String, mission_name: String) -> void:
 		"objectives": ["Destroy every enemy unit", "", ""],
 		"briefing": "A mission made with Terra Nova Uplink's mission editor.", "note": ""})
 	var err := MissionNew.install(dir, np)
-	if err == "":
+	if err == "":                                    # (a later step failing: what was written is taken out again)
 		err = MissionBuild.set_mission_script(dir, file, _start_script(slot))
+		if err == "":
+			err = _write_new_info(dir.path_join(file), np)
+			if err != "":
+				MissionBuild.set_mission_script(dir, file, {})
 		if err != "":
 			MissionNew.remove(dir, slot)
 	if err != "":
 		_say("No new mission: " + err, BAD)
 		return
-	_write_new_info(dir.path_join(file), np)
 	_close_menu()
 	start_with = {"file": file, "panel": true}
 	_refresh_list()
 	viewer._load_by_label(file)
-	notify("New mission in slot %d (%s): place its drop zone (0) and pickup zone (31), spawn units, give the targets label 2" % [slot, file], GOOD)
+	notify("New mission in slot %d (%s) of your sandbox copy: place its drop zone (0) and pickup zone (31), spawn units, give the targets label 2" % [slot, file], GOOD)
 
 
 func _ask_remove_new(slot: int) -> void:
 	ask.title = "Remove my mission"
 	ask.ok_button_text = "Remove"
-	ask.dialog_text = "Take mission %d out of the game? Its file, its script and its texts are removed, and the game's own files come back as they were.\nExport it first (spawn menu, SHARE) if you want to keep it." % slot
+	ask.dialog_text = "Take mission %d out of your sandbox copy? Its file, its script and its texts are removed there (the game itself is not changed).\nExport it first (spawn menu, SHARE) if you want to keep it." % slot
 	ask_then = func(): remove_new(slot)
 	if active:
 		_capture(false)
@@ -2978,6 +3221,10 @@ func remove_new(slot: int) -> void:
 	var dir: String = viewer.data.data_dir()
 	var file := MissionNew.file_name(slot)
 	var p := dir.path_join(file)
+	var why := _writable(p)
+	if why != "":
+		_say("Not removed: " + why, BAD)
+		return
 	if not MissionNew.SLOTS.has(slot) or not FileAccess.file_exists(p + MissionNew.MARK):
 		_say("Not removed: %s is not one of Uplink's missions" % file, BAD)
 		return
@@ -2995,7 +3242,7 @@ func remove_new(slot: int) -> void:
 		dirty = false
 		undo.clear()
 	_refresh_list()
-	notify("Mission %d removed: the game's files are as they were" % slot, GOOD)
+	notify("Mission %d removed from your sandbox copy" % slot, GOOD)
 	if here:
 		if active:
 			leave()
@@ -3006,11 +3253,12 @@ func remove_new(slot: int) -> void:
 
 
 # ---- play this mission
-# The game is started by the launcher, as its PLAY does (Terra Nova Plus, then the bridge), then taken into this
-# mission by live/mission_play.py. The launcher's MAP VIEWER button gives the map viewer a request file to write
-# (TN_PLAY_REQUEST); without it nothing here knows where the game's programs are: a save of ours set on the mission
-# is made instead when a Python is at hand (mission_play.py's save alone), and the player starts the game himself.
+# The game is started by the launcher on the sandbox copy (laid over the game in DOSBox: the game's own folder is not
+# written), as its PLAY does (Terra Nova Plus, then the bridge), then taken into this mission by live/mission_play.py.
+# The launcher's MAP VIEWER button gives the map viewer a request file to write (TN_PLAY_REQUEST: the mission's
+# number, then its file). Without it nothing here can start the game on the copy, and no save is made anywhere.
 const ALONE := "In a mission of your own (slots 18 and 28) the game drops the player alone, in a standard suit."
+const NO_LAUNCHER := "Open the map viewer from the launcher (MAP VIEWER) to play your sandbox missions."
 
 
 func _play_state() -> Dictionary:
@@ -3021,33 +3269,22 @@ func _play_state() -> Dictionary:
 	if not known or path.get_base_dir() != viewer.data.data_dir():
 		out["why"] = "Only the campaign's missions, the two training missions and your own missions (slots 18 and 28) can be started from here."
 		return out
-	out["ok"] = true
+	var why := _writable(path)
+	if why != "":
+		out["why"] = why
+		return out
 	out["launcher"] = OS.get_environment("TN_PLAY_REQUEST") != ""
 	if not out["launcher"]:
-		out["why"] = "Saves if needed, then makes a save that starts on this mission: you start the game and load it. (Opened with the MAP VIEWER button of Terra Nova Uplink's launcher, this button starts the game itself.)"
+		out["why"] = NO_LAUNCHER
+		return out
+	out["ok"] = true
 	return out
-
-
-# without the launcher: a save of ours set on this mission (live/mission_play.py, the save alone): its name in the
-# game's list, or "" and why not in `why`
-func _play_save(why: Array) -> String:
-	var py := OS.get_environment("TN_PYTHON")
-	var script := ProjectSettings.globalize_path("res://live/mission_play.py")
-	var out := []
-	var code := OS.execute(py if py != "" else "python", [script, "--game", viewer.data.root, "--mission", str(mission_n)], out, true)
-	var text := "\n".join(out)
-	var at := text.find("save \"")
-	if code == 0 and at >= 0:
-		return text.substr(at + 6, text.find("\"", at + 6) - at - 6)
-	at = text.find("ERROR: ")
-	why.append(text.substr(at + 7).get_slice("\n", 0).strip_edges() if at >= 0 else
-		"Python was not found (it is what makes the save); the launcher has its own.")
-	return ""
 
 
 func play() -> void:
 	if lg == null:
 		return
+	_commit_typed()                                  # (a number still being typed: saved with the rest)
 	var st := _play_state()
 	if not st["ok"]:
 		_tell(str(st["why"]))
@@ -3056,16 +3293,6 @@ func play() -> void:
 		save()
 		if dirty:
 			return                                   # (not saved: said by save())
-	if not st["launcher"]:
-		var why := []
-		var label := _play_save(why)
-		var how := "To have the game started from here, open the map viewer with the MAP VIEWER button of Terra Nova Uplink's launcher: the launcher is what starts the game (Terra Nova Plus and the bridge)."
-		if label != "":
-			_tell("The mission is saved, and the save \"%s\" now starts on it: start the game, choose Load Game and pick that save.%s\n\n%s" % [
-				label, "\n\n" + ALONE if st["alone"] else "", how])
-		else:
-			_tell("The mission is saved, but the game was not started and no save could be made for it: %s\n\n%s" % [why[0], how])
-		return
 	var req := OS.get_environment("TN_PLAY_REQUEST")
 	if FileAccess.file_exists(req):
 		_say("The launcher was already asked to start this mission: watch its status line", HOT)
@@ -3076,7 +3303,7 @@ func play() -> void:
 		return
 	f.store_string("%d\n%s\n" % [mission_n, path])
 	f.close()
-	_say("Mission %d: the launcher starts the game and takes it into the mission (watch its status line)" % mission_n, GOOD)
+	_say("Mission %d: the launcher starts the game on your sandbox copy and takes it into the mission (watch its status line)" % mission_n, GOOD)
 	if st["alone"]:
 		_say(ALONE, HOT)
 
@@ -3086,3 +3313,46 @@ func _tell(t: String) -> void:
 	if active:
 		_capture(false)
 	tell.popup_centered()
+
+
+# ---- an earlier beta's changes in the game itself (editor_sandbox.gd restore_game)
+# a slot whose mission an earlier beta made in the game itself: kept free in the sandbox until it is copied there
+func _beta_slot(slot: int) -> bool:
+	var gd: String = viewer.data.game_data_dir()
+	if gd == viewer.data.data_dir():
+		return false
+	var g := gd.path_join(MissionNew.file_name(slot))
+	return FileAccess.file_exists(g) and FileAccess.file_exists(g + MissionNew.MARK)
+
+
+func _ask_restore_game() -> void:
+	if lg != null and dirty:                         # (else Save afterwards would write over the beta's version just copied)
+		pending = _ask_restore_game
+		_ask_unsaved()
+		return
+	ask.title = "Put the game's files back"
+	ask.ok_button_text = "Put them back"
+	ask.dialog_text = "An earlier Uplink beta saved missions into the game itself.\nThey are copied into your sandbox first (your work is kept there), then the game gets its own files back. Go on?"
+	ask_then = _restore_game
+	if active:
+		_capture(false)
+	ask.popup_centered()
+
+
+func _restore_game() -> void:
+	if viewer.data.sandbox == "":
+		notify("No sandbox copy: nothing was changed", BAD)
+		return
+	var r := EditorSandbox.restore_game(viewer.data.sandbox, viewer.data.game_data_dir())
+	legacy = not EditorSandbox.legacy_files(viewer.data.game_data_dir()).is_empty()
+	script_dir = "?"                                 # (the copy's scripts may have changed: read again)
+	mission_files.clear()
+	if str(r["error"]) != "":
+		notify("Not everything was put back: " + str(r["error"]), BAD)
+	else:
+		notify("The game has its own files back; your missions from the beta are in your sandbox copy", GOOD)
+	if not r["kept"].is_empty():
+		notify("Kept in your sandbox as they are (changed there since): " + ", ".join(r["kept"]), HOT)
+	_refresh_list()
+	if lg != null and not viewer.current.is_empty():
+		viewer._load_by_label(path.get_file())

@@ -39,6 +39,7 @@ const RES_NAMES := 0x6AA
 const RES_BRIEFING := 0x5AF        # RESPTERM.RES: string mission = the text briefing, mission + 48 = the outfitting note
 const FIELDS := [["g", 7, 1], ["x", 8, 4], ["y", 12, 4], ["z", 16, 4], ["h", 20, 2], ["p", 22, 2], ["l", 26, 1], ["label", 26, 1]]
 const MAX_UNITS := 300              # the game's entity table
+const TEXT_FILES := ["RESGAME.RES", "RESMISS.RES", "RESPTERM.RES"]
 
 
 static func _is_int(v) -> bool:
@@ -245,7 +246,8 @@ static func _set_strings(path: String, rid: int, changes: Dictionary) -> String:
 
 
 # the new mission written into data_dir (the game's TNOVA\DATA or a copy): its file, its name and its objective
-# lines (the game's RESMISS.RES and RESGAME.RES kept beside as .uplink-original). "" or what went wrong.
+# lines (the game's RESMISS.RES and RESGAME.RES kept beside as .uplink-original). "" or what went wrong; a failure
+# half way puts back what was already written (the texts, the mark), so nothing of it is left.
 static func install(data_dir: String, new) -> String:
 	var made := mission_file(data_dir, new)
 	if made["error"] != "":
@@ -254,15 +256,34 @@ static func install(data_dir: String, new) -> String:
 	var path := data_dir.path_join(file_name(slot))
 	if FileAccess.file_exists(path) and not FileAccess.file_exists(path + MARK):
 		return "%s is already there and is not one of Uplink's: left as it is" % file_name(slot)
+	var before := {}                                 # the texts' files as they are: put back on a failure
+	for t in TEXT_FILES:
+		var tp := data_dir.path_join(t)
+		if FileAccess.file_exists(tp):
+			before[tp] = [FileAccess.get_file_as_bytes(tp), FileAccess.file_exists(tp + ResFile.ORIGINAL)]
+	var had := FileAccess.file_exists(path)
+	var had_mark := FileAccess.file_exists(path + MARK)
 	var err := set_texts(data_dir, new)
-	if err != "":
-		return err
-	var mk := FileAccess.open(path + MARK, FileAccess.WRITE)
-	if mk == null:
-		return "%s could not be written (is the folder write-protected?)" % (file_name(slot) + MARK)
-	mk.store_string("written by Terra Nova Uplink's mission editor\n")
-	mk.close()
-	return ResFile.write(path, made["bytes"])
+	if err == "":
+		var mk := FileAccess.open(path + MARK, FileAccess.WRITE)
+		if mk == null:
+			err = "%s could not be written (is the folder write-protected?)" % (file_name(slot) + MARK)
+		else:
+			mk.store_string("written by Terra Nova Uplink's mission editor\n")
+			mk.close()
+			err = ResFile.write(path, made["bytes"])
+	if err == "":
+		return ""
+	if not had:
+		DirAccess.remove_absolute(path)
+	if not had_mark:
+		DirAccess.remove_absolute(path + MARK)
+	for tp in before:
+		if FileAccess.get_file_as_bytes(tp) != before[tp][0] and ResFile.write(tp, before[tp][0]) != "":
+			err += "; and %s could not be put back as it was" % tp.get_file()
+		elif not before[tp][1] and FileAccess.file_exists(tp + ResFile.ORIGINAL):
+			DirAccess.remove_absolute(tp + ResFile.ORIGINAL)
+	return err
 
 
 # the new mission's texts alone (its name, objective lines, briefing and outfitting note) written where the game

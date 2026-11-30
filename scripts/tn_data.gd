@@ -1,5 +1,6 @@
 # Terra Nova game data: install detection, mission list, maps, planet colors.
-# Everything is read straight from the player's own install (nothing is copied).
+# Everything is read straight from the player's own install, except the DATA folder when the mission editor's
+# sandbox copy is in use (data_dir()).
 extends RefCounted
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -24,6 +25,8 @@ const BASE_PALETTE := [0, 0, 0, 156, 189, 189, 135, 163, 163, 103, 135, 131, 87,
 		24, 41, 30, 23, 37, 28, 7, 28, 16]
 
 var root := ""               # game folder (contains TNOVA)
+var sandbox := ""            # the mission editor's copy of TNOVA\DATA (<sandbox>/TNOVA/DATA), "": none in use
+var sandbox_info := {}       # what preparing it said (editor_sandbox.gd prepare()), {}: not prepared here
 var type_names := {}         # class -> PackedStringArray
 var mission_names := PackedStringArray()
 var planet_cache := {}
@@ -51,7 +54,15 @@ func setup(game_root: String) -> bool:
 	return true
 
 
+# The data folder everything reads: the game's, or the mission editor's sandbox copy of it (editor_sandbox.gd) when
+# that is in use (the map viewer with the editor on, or a game the launcher started on the copy). The maps, the
+# demos and the CD image are always the game's (root).
 func data_dir() -> String:
+	return sandbox.path_join("TNOVA/DATA") if sandbox != "" else game_data_dir()
+
+
+# the game's own DATA folder, whatever data_dir() is
+func game_data_dir() -> String:
 	return root.path_join("TNOVA/DATA")
 
 

@@ -1,6 +1,6 @@
 @echo off
 rem Terra Nova Uplink, map viewer with its mission editor (prototype): F6 or the EDIT MISSION button.
-rem The editor saves into the mission file, the original kept beside it as <file>.uplink-original (Revert puts it back).
+rem The editor works on a copy of the game's data (Godot's user folder, editor_sandbox\<game>): the game is never changed.
 rem Looks for Godot in: the GODOT variable, next to this folder, in the PATH, in C:\Tools\Godot.
 setlocal
 set "TN_EDITOR=1"

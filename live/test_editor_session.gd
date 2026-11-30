@@ -1,21 +1,35 @@
 # A session in the mission editor, driven as a player would (real key and button events: the editor reads their
 # real state), on a COPY of the game: spawn, move with the physgun, turn, duplicate, team, undo, the properties
 # panel, one of the mission's own units removed, the creation exported (code and file), save, reload, revert,
-# import on the fresh original. Then the Mission panel (M): a game mission's script in sentences and its numbers
+# import on the fresh original (asked first over unsaved changes), a number still being typed when Ctrl+S or PLAY is
+# pressed, an import over the game's limits refused or brought onto the map, Discard changes. Then the Mission panel (M): a game mission's script in sentences and its numbers
 # changed, the script part's round trip through export / import / save / revert (RESBABL2.RES byte for byte), a
 # mission of one's own made in a free slot, built with the blocks, saved, removed, imported back, and PLAY THIS
-# MISSION's request to the launcher. Not one of the stable channel's checks (it needs the game's data):
-#   set TN_EDITOR_SANDBOX=<a folder holding a copy of TNOVA\DATA and TNOVA\MAPS>     (never the game itself)
-#   godot --headless --path . --script res://live/test_editor_session.gd [-- --mission MISS5.RES]
+# MISSION's request to the launcher. The editor works on its sandbox (editor_sandbox.gd), a copy of the game's DATA:
+# every file of the game folder must be byte for byte as before the session, the edits in the sandbox; then the
+# sandbox brought up to date after the game's files changed, Reset to the game's mission, a demo mission refused.
+# With -- --legacy: a game whose DATA an earlier beta edited in place (MISS37 and its .uplink-original, a MISS18 of
+# its own): the editor's notice, its work seeded into the sandbox, the game's files put back after the confirm.
+# Not one of the stable channel's checks (it needs the game's data):
+#   set TN_GAME_DIR=<a FAKE game: a copy holding TNOVA\DATA and TNOVA\MAPS>     (never the game itself: it is written
+#                   by the refresh and legacy checks)
+#   set TN_SANDBOX_DIR=<an empty folder, made fresh for each run>
+#   godot --headless --path . --script res://live/test_editor_session.gd [-- --legacy]
 # It refuses to run on a real game folder, and checks before every save that the file is inside the sandbox.
 extends SceneTree
 
 const LGRes := preload("res://scripts/lgres.gd")
 const Mod := preload("res://scripts/mission_mod.gd")
+const ES := preload("res://scripts/editor_sandbox.gd")
 
 var fails := 0
 var checks := 0
-var sandbox := ""
+var sandbox := ""                    # TN_SANDBOX_DIR
+var game := ""                       # TN_GAME_DIR: the fake game
+var game_sums := {}                  # every file of the fake game before the session
+var legacy_run := false
+var legacy_orig := PackedByteArray()
+var legacy_edit := PackedByteArray()
 var viewer: Node
 var ed: Node
 var file := ""
@@ -29,19 +43,52 @@ func _check(ok: bool, what: String) -> void:
 	print(("ok   " if ok else "FAIL ") + what)
 
 
+static func _real(p: String) -> bool:
+	var low := p.to_lower()
+	return p == "" or low.contains("program files") or low.contains("steamapps") or low.contains("gog")
+
+
 func _initialize() -> void:
-	sandbox = OS.get_environment("TN_EDITOR_SANDBOX").replace("\\", "/").trim_suffix("/")
-	var low := sandbox.to_lower()
-	if sandbox == "" or low.contains("program files") or low.contains("steamapps") or low.contains("gog") \
-			or not FileAccess.file_exists(sandbox.path_join("TNOVA/DATA/RESMISS.RES")):
-		print("TN_EDITOR_SANDBOX must be a COPY of the game's data (TNOVA/DATA, TNOVA/MAPS), not the game: nothing done")
+	game = OS.get_environment("TN_GAME_DIR").replace("\\", "/").trim_suffix("/")
+	sandbox = OS.get_environment("TN_SANDBOX_DIR").replace("\\", "/").trim_suffix("/")
+	if _real(game) or not FileAccess.file_exists(game.path_join("TNOVA/DATA/RESMISS.RES")):
+		print("TN_GAME_DIR must be a COPY of the game's data (TNOVA/DATA, TNOVA/MAPS), not the game: nothing done")
 		quit(2)
 		return
-	OS.set_environment("TN_GAME_DIR", sandbox)
+	if _real(sandbox) or DirAccess.dir_exists_absolute(sandbox.path_join("TNOVA")) or ES.place_error(sandbox, game) != "":
+		print("TN_SANDBOX_DIR must be a new folder, outside the game's: nothing done")
+		quit(2)
+		return
+	legacy_run = "--legacy" in OS.get_cmdline_user_args()
+	if legacy_run:
+		_make_legacy()
+	game_sums = _all_sums(game)
 	OS.set_environment("TN_EDITOR", "1")
+	OS.set_environment("TN_PLAY_REQUEST", "")
 	viewer = load("res://main.tscn").instantiate()
 	root.add_child(viewer)
-	_run.call_deferred()
+	(_run_legacy if legacy_run else _run).call_deferred()
+
+
+# every file under a folder: path -> sha256
+func _all_sums(dir: String) -> Dictionary:
+	var out := {}
+	for f in DirAccess.get_files_at(dir):
+		out[dir.path_join(f)] = FileAccess.get_sha256(dir.path_join(f))
+	for d in DirAccess.get_directories_at(dir):
+		out.merge(_all_sums(dir.path_join(d)))
+	return out
+
+
+func _put(p: String, d: PackedByteArray) -> void:
+	var f := FileAccess.open(p, FileAccess.WRITE)
+	f.store_buffer(d)
+	f.close()
+
+
+func _last_note() -> String:
+	var n: Node = ed.notes.get_child(ed.notes.get_child_count() - 1) if ed.notes.get_child_count() > 0 else null
+	return n.get_child(0).text if n != null else ""
 
 
 func _frames(n: int = 2) -> void:
@@ -123,6 +170,18 @@ func _run() -> void:
 	if not _safe():
 		_end()
 		return
+	var gd := game.path_join("TNOVA/DATA")
+	var n_data := 0
+	for f in DirAccess.get_files_at(gd):
+		n_data += 0 if ES.is_side_file(f) else 1
+	var info: Dictionary = viewer.data.sandbox_info
+	_check(viewer.data.sandbox == sandbox and viewer.data.data_dir() == ES.data_of(sandbox) and viewer.data.game_data_dir() == gd
+		and info.get("error", "?") == "" and int(info.get("copied", 0)) == n_data and FileAccess.file_exists(sandbox.path_join(ES.MANIFEST)),
+		"the sandbox is made: the game's %d DATA files copied, a manifest, the editor reads it (%s)" % [n_data, str(info)])
+	_check(FileAccess.get_file_as_bytes(file) == FileAccess.get_file_as_bytes(gd.path_join(file.get_file())) and not info.get("legacy", true),
+		"its copy of %s is the game's, byte for byte" % file.get_file())
+	_check(viewer.status.text.contains("on a copy: the game is not changed") and ed.toolbar.get_child(0).get_child(0).text.contains("SANDBOX"),
+		"the viewer's help line and the build mode say it is a copy")
 	pristine = FileAccess.get_file_as_bytes(file)
 	_check(not FileAccess.file_exists(file + ".uplink-original"), "a fresh copy: no original kept beside it yet")
 	var n0: int = ed.recs.size()
@@ -360,6 +419,10 @@ func _run() -> void:
 	_key(KEY_CTRL, false)
 	await _frames(2)
 	_check(not ed.dirty, "Ctrl+S saves")
+	var gfile := game.path_join("TNOVA/DATA").path_join(file.get_file())
+	_check(FileAccess.get_file_as_bytes(file) != pristine and FileAccess.get_sha256(gfile) == game_sums.get(gfile, "?")
+		and not FileAccess.file_exists(gfile + ".uplink-original") and _last_note().begins_with("Saved in your sandbox copy"),
+		"saved in the sandbox; the game's %s is as it was, nothing beside it (\"%s\")" % [file.get_file(), _last_note()])
 	_check(FileAccess.get_file_as_bytes(file + ".uplink-original") == pristine, "the original is kept beside it, byte for byte")
 	_check(FileAccess.file_exists(file + ".uplink-edit"), "and the changes, as a creation, beside it")
 	var saved := _units(file)
@@ -400,7 +463,7 @@ func _run() -> void:
 		return
 	ed.confirm.confirmed.emit()
 	await _reload(n0)
-	_check(FileAccess.get_file_as_bytes(file) == pristine, "Revert: the mission file is the original again, byte for byte")
+	_check(FileAccess.get_file_as_bytes(file) == pristine, "Reset: the mission file is the game's again, byte for byte")
 	_check(not FileAccess.file_exists(file + ".uplink-original") and not FileAccess.file_exists(file + ".uplink-edit"), "and the kept original and the note are gone")
 	_check(ed.recs.size() == n0 and not ed.adopted, "the editor shows the original's %d units" % n0)
 
@@ -432,6 +495,11 @@ func _run() -> void:
 	ed.dlg_import = true
 	ed._on_file_picked(tn)
 	await _frames(3)
+	_check(ed.ask.visible and ed.ask.dialog_text.begins_with("Replace your changes on ") and ed.recs == fresh,
+		"importing over unsaved changes asks first: \"%s\"" % ed.ask.dialog_text)
+	ed.ask.hide()
+	ed.ask.confirmed.emit()
+	await _frames(3)
 	_check(ed.recs == want and ed.zones == want_z, "import from the file: the very same units and zones")
 	_check(ed.import_text(code.substr(0, code.length() - 9)) != "" and ed.recs == want, "a code cut short is refused, nothing changes")
 	if not _safe():
@@ -444,6 +512,10 @@ func _run() -> void:
 	# a creation for another mission is refused, with its name
 	ed.confirm.confirmed.emit()
 	await _reload(n0)
+	await _polish_part(code, n0)
+	if not _safe():
+		_end()
+		return
 	var other_file := "MISS6.RES" if file.get_file().to_upper() != "MISS6.RES" else "MISS7.RES"
 	viewer._load_by_label(other_file)
 	for i in 600:
@@ -456,6 +528,82 @@ func _run() -> void:
 	_check(err.contains(file.get_file().to_upper()) and ed.recs.size() == n_other and not ed.dirty, "on another mission: \"%s\"" % err)
 	await _mission_part()
 	_end()
+
+
+# ---- the spawn menu's MISSION lines, a number still being typed, the game's limits on an import, Discard changes
+func _polish_part(code: String, n0: int) -> void:
+	if not ed.active:
+		await _tap(KEY_F6)
+	ed._paint_file()
+	var lab: String = ed.menu.file_label.text
+	var label: String = viewer.current["entry"]["label"]
+	_check(lab.contains(file.get_file().get_basename()) and lab.contains(label.get_slice("  ", 1).strip_edges()) and lab.ends_with("the game's own mission")
+		and ed.menu.discard_btn.disabled, "the menu's MISSION lines, a fresh copy: \"%s\" (Discard greyed)" % lab.replace("\n", " / "))
+	_check(ed._k(KEY_1) == "1" and ed._k(KEY_4) == "4" and ed.tool_labels[0].text.begins_with("1 ") and ed._help().contains("1-4: tools")
+		and ed._help().contains("15° steps") and ed._help().contains("Wheel: push / pull") and ed._hint().contains("1-4: tools"),
+		"the tools' keys are digits (never \"Ampersand\"), the help names E + mouse, Shift, the wheel and 1-4")
+	# a value typed in the properties panel, the field not left: Ctrl+S saves it too
+	var i := n0 - 1
+	ed._open_props(ed.uids[i])
+	await _frames(2)
+	var sb: SpinBox = ed.props.fields["x"]
+	var x1 := snappedf(_pos(i).x + 2.5, 0.01)
+	sb.get_line_edit().grab_focus()                  # (clicked into: the field shows its value, then the player types)
+	await _frames(1)
+	sb.get_line_edit().text = str(x1)
+	await _frames(2)
+	_check(not ed.dirty and absf(_pos(i).x - x1) > 1.0, "X typed in the properties panel, not yet taken (Enter not pressed)")
+	_check(ed.get_viewport().gui_get_focus_owner() == sb.get_line_edit() and sb.get_line_edit().text == str(x1), "(the field still has the focus and the text typed)")
+	_key(KEY_CTRL, true)
+	await _frames(1)
+	await _tap(KEY_S, true)
+	_key(KEY_CTRL, false)
+	await _frames(2)
+	var on_disk: Array = _units(file)
+	_check(not ed.dirty and absf(_pos(i).x - x1) < 0.011 and on_disk.size() == ed.recs.size() and absf(on_disk[i].decode_s32(8) / 65536.0 - x1) < 0.011,
+		"Ctrl+S takes the typed X first, and saves it (%.2f)" % (on_disk[i].decode_s32(8) / 65536.0 if on_disk.size() > i else -1.0))
+	ed._close_props()
+	ed._paint_file()
+	_check(ed.menu.file_label.text.ends_with("changed, saved in your sandbox"), "the MISSION lines: \"%s\"" % ed.menu.file_label.text.get_slice("\n", 1))
+	var saved_now := FileAccess.get_file_as_bytes(file)
+	var before := []
+	for r in ed.recs:
+		before.append(r.duplicate())
+	# the game's limits on an import: more than 60 units the game drives is refused, nothing changes
+	var many: Dictionary = Mod.from_text(code)
+	var one: Dictionary = many["add"][0]
+	var ai_now: int = ed._ai_count()
+	for k in 61 - ai_now + 2:
+		var a: Dictionary = one.duplicate(true)
+		a["x"] = float(int(one["x"]) + (k % 10) * 65536)
+		many["add"].append(a)
+	var err: String = ed.import_text(Mod.to_json(many))
+	_check(err.contains("drives 60 units at most") and ed.recs == before and not ed.dirty, "a creation with %d added soldiers: refused (\"%s\")" % [many["add"].size(), err])
+	# a unit off the map: brought back on its edge, as the physgun keeps them
+	var off: Dictionary = Mod.from_text(code)
+	off["add"][0]["x"] = float(600 * 65536)
+	off["add"][0]["y"] = float(-40 * 65536)
+	err = ed.import_text(Mod.to_json(off))
+	var last: PackedByteArray = ed.recs[ed.recs.size() - 1]
+	_check(err == "" and last.decode_s32(8) == 510 << 16 and last.decode_s32(12) == 2 << 16 and _last_note().contains("off the map"),
+		"a creation with a unit off the map: put on its edge (510, 2): \"%s\"" % _last_note())
+	# Discard changes: the mission as it is saved in the sandbox
+	ed._paint_file()
+	_check(not ed.menu.discard_btn.disabled and ed.menu.file_label.text.ends_with("unsaved changes"), "unsaved changes: Discard changes can be pressed")
+	ed.menu.discard_btn.pressed.emit()
+	await _frames(2)
+	_check(ed.ask.visible and ed.ask.title == "Discard changes" and ed.dirty, "it asks first: \"%s\"" % ed.ask.dialog_text)
+	ed.ask.hide()
+	ed.ask.confirmed.emit()
+	await _reload(before.size())
+	_check(not ed.dirty and ed.recs == before and FileAccess.get_file_as_bytes(file) == saved_now and ed.undo.is_empty(),
+		"discarded: the mission read again from its saved file (%d units), the file untouched" % ed.recs.size())
+	ed._paint_file()
+	_check(ed.menu.discard_btn.disabled, "and Discard changes is greyed again")
+	# back to the game's mission for what follows
+	ed.confirm.confirmed.emit()
+	await _reload(n0)
+	_check(FileAccess.get_file_as_bytes(file) == pristine, "(Reset: the game's mission again)")
 
 
 func _reload(n: int) -> void:
@@ -635,6 +783,24 @@ func _mission_part() -> void:
 	if not mp.visible:
 		await _tap(KEY_M)
 	_check(mp.fields.has("new_create") and mp.info["slots"].size() == 2 and mp.info["slots"][0]["state"] == "free", "MY MISSIONS: both slots free, a map to pick (%d)" % mp.fields["new_like"].item_count)
+	# a creation that fails half way leaves nothing of it: the mission file can't be written, then its details can't
+	var p18f := dir.path_join("MISS18.RES")
+	for block in [".tmp", ".uplink-new.json.tmp"]:
+		DirAccess.make_dir_absolute(p18f + block)            # (a folder where the file's temporary copy goes)
+		var cur = viewer.current
+		mp.fields["new_create"].pressed.emit()
+		await _frames(4)
+		var left := []
+		for ext in ["", ".uplink-new", ".uplink-new.json"]:
+			if FileAccess.file_exists(p18f + ext):
+				left.append("MISS18.RES" + ext)
+		for f in texts0:
+			if FileAccess.get_file_as_bytes(dir.path_join(f)) != texts0[f]:
+				left.append(f)
+		_check(left.is_empty() and is_same(viewer.current, cur) and _last_note().begins_with("No new mission:") and not MB.installed(dir).has("MISS18.RES")
+			and FileAccess.get_file_as_bytes(babl) == babl1, "Create fails at %s: nothing of it is left (%s), said: \"%s\"" % [
+			"the mission file" if block == ".tmp" else "its details", str(left), _last_note()])
+		DirAccess.remove_absolute(p18f + block)
 	mp.fields["new_name"].text = "OPERATION TEST"
 	var lk: OptionButton = mp.fields["new_like"]
 	for k in lk.item_count:
@@ -818,31 +984,16 @@ func _mission_part() -> void:
 	var out_dir := sandbox.get_base_dir().path_join("out")
 	var tn := out_dir.path_join("mission18." + Mod.EXT)
 	_check(ed.export_file(tn) == "", "exported to %s" % tn.get_file())
-	# play this mission
+	# play this mission: without the launcher nothing can start the game on the sandbox, and no save is made anywhere
 	OS.set_environment("TN_PLAY_REQUEST", "")
+	var saves0 := _saves()
 	ed._show_mission()
 	mp.fields["play"].pressed.emit()
 	await _frames(3)
-	_check(ed.tell.visible and ed.tell.dialog_text.contains("MAP VIEWER") and mp.fields["play_note"].text.contains("alone, in a standard suit"),
-		"PLAY THIS MISSION without the launcher: what is missing is said (and the known limit of a new mission)")
-	# (a save of the player's in the sandbox, and a Python: the save that starts on the mission is made instead)
-	var tnova := sandbox.path_join("TNOVA")
-	if FileAccess.file_exists(tnova.path_join("SAVE01.RES")):
-		var made := false
-		for f in DirAccess.get_files_at(tnova):
-			if f.to_upper().begins_with("SAVE") and f.to_upper() != "SAVE01.RES":
-				made = made or _find(FileAccess.get_file_as_bytes(tnova.path_join(f)), "UPLINK Mission new 18".to_ascii_buffer())
-		_check(made and ed.tell.dialog_text.contains("\"UPLINK Mission new 18\""), "a save named \"UPLINK Mission new 18\" is made in the sandbox, and the player told to load it")
-	else:
-		print("     (no SAVE01.RES in the sandbox: the save made without the launcher is not checked)")
+	_check(ed.tell.visible and ed.tell.dialog_text == ed.NO_LAUNCHER and mp.fields["play_note"].text.contains("MAP VIEWER")
+		and mp.fields["play_note"].text.contains("alone, in a standard suit") and mp.fields["play"].disabled and _saves() == saves0,
+		"PLAY THIS MISSION without the launcher: \"%s\", no save made (and the known limit of a new mission)" % ed.tell.dialog_text)
 	ed.tell.hide()
-	OS.set_environment("TN_PYTHON", sandbox.path_join("no_python_here.exe"))
-	mp.fields["play"].pressed.emit()
-	await _frames(3)
-	_check(ed.tell.visible and ed.tell.dialog_text.contains("no save could be made") and ed.tell.dialog_text.contains("Python was not found"),
-		"without a Python either: said, with what to do")
-	ed.tell.hide()
-	OS.set_environment("TN_PYTHON", "")
 	var req := out_dir.path_join("play_request.txt")
 	DirAccess.remove_absolute(req)
 	OS.set_environment("TN_PLAY_REQUEST", req)
@@ -854,9 +1005,37 @@ func _mission_part() -> void:
 	ed._show_mission()
 	mp.fields["play"].pressed.emit()
 	await _frames(3)
-	_check(not ed.dirty and FileAccess.get_file_as_string(req).begins_with("18\n") and FileAccess.get_file_as_bytes(babl) == babl2,
-		"PLAY THIS MISSION with the launcher's request file: saved first, then mission 18 asked for")
+	_check(not ed.dirty and FileAccess.get_file_as_string(req) == "18\n%s\n" % p18 and FileAccess.get_file_as_bytes(babl) == babl2,
+		"PLAY THIS MISSION with the launcher's request file: saved first, then mission 18 asked for, with its sandbox file")
 	DirAccess.remove_absolute(req)
+	# a percentage still being typed (the field not left) when PLAY is pressed: taken, saved, then played
+	var le: LineEdit = mp.fields["pct0_0"].get_line_edit()
+	le.grab_focus()
+	await _frames(1)
+	le.text = "40"
+	await _frames(2)
+	_check(not ed.dirty and ed._spec_of(ed.script_part)["objectives"][0][0]["pct"] == 50 and le.text == "40" and le.has_focus(),
+		"40 typed in objective 1's percentage, not yet taken")
+	mp.fields["play"].pressed.emit()
+	await _frames(3)
+	_check(not ed.dirty and ed._spec_of(ed.script_part)["objectives"][0][0]["pct"] == 40 and FileAccess.get_file_as_string(req) == "18\n%s\n" % p18
+		and str(MS.open(dir).summary(18)["objectives"][0]["what"]) == "destroy 40 % of the units labelled 2",
+		"PLAY takes the typed 40 %% first: saved (the installed script says \"%s\"), then played" % str(MS.open(dir).summary(18)["objectives"][0]["what"]))
+	DirAccess.remove_absolute(req)
+	mp.fields["pct0_0"].value = 50
+	await _frames(2)
+	ed.save()
+	await _frames(2)
+	_check(not ed.dirty and FileAccess.get_file_as_bytes(babl) == babl2, "(back to 50 %, saved: RESBABL2.RES as before)")
+	# the spawn menu never takes a unit from a mission of one's own (an export would name it: other games lack it)
+	ed.catalog.clear()
+	ed.mission_files.clear()
+	ed._build_catalog()
+	var from_own := 0
+	for c in ed.catalog:
+		from_own += 1 if str(c["f"]).to_upper() in ["MISS18.RES", "MISS28.RES"] else 0
+	_check(from_own == 0 and ed.catalog.size() > 50 and ed._players_own("MISS18.RES") and not ed._players_own("MISS37.RES"),
+		"the unit types come from the game's missions only, never MISS18 (%d types)" % ed.catalog.size())
 	OS.set_environment("TN_PLAY_REQUEST", "")
 	# remove my mission: everything of it goes, the game's files come back
 	mp.fields["remove18"].pressed.emit()
@@ -890,12 +1069,10 @@ func _mission_part() -> void:
 	await _frames(2)
 	_check(not ed.dirty and FileAccess.get_file_as_bytes(p18) == m18 and FileAccess.get_file_as_bytes(babl) == babl2,
 		"saved: MISS18.RES and RESBABL2.RES are the ones of before the removal, byte for byte")
-	was = viewer.current
-	ed.confirm.confirmed.emit()
-	await _changed(was, "MISS18.RES")
-	inst = MS.open(dir)
-	_check(ed.recs.is_empty() and str(inst.summary(18)["objectives"][0]["what"]) == "destroy 100 % of the units labelled 2" and ed._spec_of(ed.script_part).get("orders", [0]).is_empty(),
-		"Revert on a mission of one's own: the empty mission and its starting script")
+	ed._ask_revert()
+	await _frames(2)
+	_check(not ed.confirm.visible and not ed.menu.reset_btn.visible and _last_note().contains("no game version") and FileAccess.get_file_as_bytes(p18) == m18,
+		"a mission of one's own: no Reset (\"%s\"), the file as saved" % _last_note())
 	# everything back as the game was
 	was = viewer.current
 	ed.remove_new(18)
@@ -913,6 +1090,166 @@ func _mission_part() -> void:
 		back = back and FileAccess.get_file_as_bytes(dir.path_join(f)) == texts0[f]
 	_check(back and _sums(dir) == all0 and MB.installed(dir).is_empty() and not FileAccess.file_exists(dir.path_join("uplink-scripts.json")),
 		"my mission removed and mission 37 reverted: RESBABL2.RES, the texts and every mission file are the game's, byte for byte")
+	await _sandbox_part()
+
+
+# SAVEnn.RES of the game and of the sandbox
+func _saves() -> Dictionary:
+	var out := {}
+	for d in [game.path_join("TNOVA"), sandbox.path_join("TNOVA")]:
+		for f in DirAccess.get_files_at(d):
+			if f.to_upper().begins_with("SAVE"):
+				out[d.path_join(f)] = FileAccess.get_sha256(d.path_join(f))
+	return out
+
+
+# ---- the sandbox itself: a demo refused, the game untouched, brought up to date, Reset to the game's mission
+func _sandbox_part() -> void:
+	var gd := game.path_join("TNOVA/DATA")
+	var sd := ES.data_of(sandbox)
+	var demo := game.path_join("TNDEMO1/DATA/MISS1D.RES")
+	if FileAccess.file_exists(demo):
+		await _load_wait("MISS1D.RES")
+		ed.save()
+		await _frames(2)
+		_check(ed.path == demo and _last_note() == "Demo missions can't be edited." and not ed._play_state()["ok"],
+			"a demo mission (in the game's TNDEMO1): \"%s\", nothing written" % _last_note())
+		_check(ed._reset_error() == "Demo missions can't be edited." and ed._writable(gd.path_join("MISS37.RES")) != "", "nor reset; and the game's DATA is no place to write")
+	else:
+		print("     (no TNDEMO1/DATA/MISS1D.RES in the fake game: the demo check is skipped)")
+	# the whole session: the game folder as it was
+	var now := _all_sums(game)
+	var changed := []
+	for p in now:
+		if now[p] != game_sums.get(p, ""):
+			changed.append(p.get_file())
+	for p in game_sums:
+		if not now.has(p):
+			changed.append(p.get_file() + " (gone)")
+	_check(changed.is_empty(), "after the whole session every file of the game folder is byte for byte as before (%d files): %s" % [now.size(), str(changed)])
+	var stray := []
+	for f in DirAccess.get_files_at(gd):
+		if f.to_lower().contains(".uplink-") or f.to_upper() in ["MISS18.RES", "MISS28.RES"] or f.to_lower() == "uplink-scripts.json":
+			stray.append(f)
+	_check(stray.is_empty(), "no .uplink-* file, no MISS18/28, no registry in the game's DATA")
+
+	# the game's files change (an update, a repair): an unchanged copy follows, an edited one is kept and said
+	await _load_wait("MISS37.RES")
+	if not ed.active:
+		await _tap(KEY_F6)
+	ed._remove(ed.uids[0])
+	ed.save()
+	await _frames(2)
+	var edited37 := FileAccess.get_file_as_bytes(sd.path_join("MISS37.RES"))
+	_check(not ed.dirty and edited37 != FileAccess.get_file_as_bytes(gd.path_join("MISS37.RES")), "MISS37 edited and saved in the sandbox")
+	var new6 := _other_size(gd, "MISS6.RES")
+	var new37 := _other_size(gd, "MISS37.RES")
+	_put(gd.path_join("MISS6.RES"), new6)
+	_put(gd.path_join("MISS37.RES"), new37)
+	var r := ES.prepare(sandbox, gd)
+	_check(r["error"] == "" and FileAccess.get_file_as_bytes(sd.path_join("MISS6.RES")) == new6 and r["recopied"] == 1 and r["copied"] == 0,
+		"the game's MISS6.RES changed: the sandbox's unchanged copy is the new one (%s)" % str(r))
+	_check(FileAccess.get_file_as_bytes(sd.path_join("MISS37.RES")) == edited37 and r["kept"].size() == 1 and str(r["kept"][0]).begins_with("MISS37.RES"),
+		"the game's MISS37.RES changed too: the edited copy is kept, and said: \"%s\"" % (r["kept"][0] if not r["kept"].is_empty() else ""))
+	r = ES.prepare(sandbox, gd)
+	_check(r["recopied"] == 0 and r["kept"].size() == 1, "the next start: nothing to copy, the edited copy still said")
+	DirAccess.remove_absolute(gd.path_join("MISSWILD.RES"))
+	r = ES.prepare(sandbox, gd)
+	_check(r["removed"] == 1 and not FileAccess.file_exists(sd.path_join("MISSWILD.RES")), "a file gone from the game: its unchanged copy goes too")
+	# Reset to the game's mission: the game's (new) file, the script part and the side files gone
+	var was = viewer.current
+	ed._ask_revert()
+	await _frames(2)
+	_check(ed.confirm.visible and ed.confirm.dialog_text.contains("game's mission"), "Reset asks first: \"%s\"" % ed.confirm.dialog_text)
+	ed.confirm.hide()
+	ed.confirm.confirmed.emit()
+	await _changed(was, "MISS37.RES")
+	_check(FileAccess.get_file_as_bytes(sd.path_join("MISS37.RES")) == new37 and not FileAccess.file_exists(sd.path_join("MISS37.RES.uplink-original"))
+		and not FileAccess.file_exists(sd.path_join("MISS37.RES.uplink-edit")), "Reset to the game's mission: the sandbox's MISS37.RES is the game's, byte for byte, nothing beside it")
+	r = ES.prepare(sandbox, gd)
+	_check(r["kept"].is_empty() and r["recopied"] == 0, "and the next start has nothing to say")
+	ed._ask_revert()
+	await _frames(2)
+	_check(not ed.confirm.visible and _last_note().begins_with("Nothing to reset"), "Reset again: \"%s\"" % _last_note())
+
+
+# the bytes of another mission file of the game with another size than `name`'s (the game's file "changed")
+func _other_size(gd: String, name: String) -> PackedByteArray:
+	var size := FileAccess.get_file_as_bytes(gd.path_join(name)).size()
+	for f in ["MISS38.RES", "MISS7.RES", "MISS5.RES", "MISS8.RES", "MISS9.RES"]:
+		var d := FileAccess.get_file_as_bytes(gd.path_join(f))
+		if f != name and not d.is_empty() and d.size() != size:
+			return d
+	return PackedByteArray()
+
+
+# ---- an earlier beta edited the game in place
+func _make_legacy() -> void:
+	var gd := game.path_join("TNOVA/DATA")
+	legacy_orig = FileAccess.get_file_as_bytes(gd.path_join("MISS37.RES"))
+	legacy_edit = _other_size(gd, "MISS37.RES")
+	_put(gd.path_join("MISS37.RES.uplink-original"), legacy_orig)
+	_put(gd.path_join("MISS37.RES"), legacy_edit)
+	_put(gd.path_join("MISS37.RES.uplink-edit"), "{}".to_utf8_buffer())
+	_put(gd.path_join("MISS18.RES"), legacy_orig)
+	_put(gd.path_join("MISS18.RES.uplink-new"), "written by Terra Nova Uplink's mission editor\n".to_utf8_buffer())
+	# (the shared script file, kept as it was, and the registry of the missions' script parts)
+	_put(gd.path_join("RESBABL2.RES.uplink-original"), FileAccess.get_file_as_bytes(gd.path_join("RESBABL2.RES")))
+	_put(gd.path_join("uplink-scripts.json"), "{}".to_utf8_buffer())
+
+
+func _run_legacy() -> void:
+	for i in 600:
+		await process_frame
+		if viewer.editor != null and viewer.editor.lg != null and not viewer.current.is_empty():
+			break
+	ed = viewer.editor
+	await _frames(3)
+	var gd := game.path_join("TNOVA/DATA")
+	var sd := ES.data_of(sandbox)
+	_check(ed != null and viewer.data.sandbox == sandbox and viewer.data.sandbox_info.get("legacy", false), "the sandbox is made; the game's DATA has an earlier beta's files")
+	_check(FileAccess.get_file_as_bytes(sd.path_join("MISS37.RES")) == legacy_orig and not FileAccess.file_exists(sd.path_join("MISS18.RES"))
+		and not FileAccess.file_exists(sd.path_join("MISS37.RES.uplink-original")), "its copy of MISS37 is the game's own (the kept original), no MISS18, no side file")
+	_check(ed.legacy and ed.legacy_box.visible, "the editor shows the notice and its button")
+	var btn: Button = ed.legacy_box.get_child(0).get_child(1)
+	_check(ed._beta_slot(18) and not ed._beta_slot(28), "slot 18 holds the beta's mission in the game: a new mission would take 28")
+	ed.dirty = true                                  # (unsaved changes first: Save afterwards would write over the beta's version)
+	btn.pressed.emit()
+	await _frames(2)
+	_check(ed.unsaved.visible and not ed.ask.visible, "with unsaved changes the button asks about them first")
+	ed.unsaved.hide()
+	ed._unsaved_cancel()
+	ed.dirty = false
+	await _frames(2)
+	btn.pressed.emit()
+	await _frames(2)
+	_check(ed.ask.visible and ed.ask.title == "Put the game's files back" and _all_sums(game) == game_sums, "the button asks first; nothing changed yet")
+	ed.ask.hide()
+	ed.ask.confirmed.emit()
+	for i in 60:
+		await process_frame
+	_check(FileAccess.get_file_as_bytes(sd.path_join("MISS37.RES")) == legacy_edit and FileAccess.get_file_as_bytes(sd.path_join("MISS37.RES.uplink-original")) == legacy_orig
+		and FileAccess.file_exists(sd.path_join("MISS37.RES.uplink-edit")), "the beta's MISS37 is in the sandbox, with its original and its note")
+	_check(FileAccess.get_file_as_bytes(sd.path_join("MISS18.RES")) == legacy_orig and FileAccess.file_exists(sd.path_join("MISS18.RES.uplink-new")), "and its MISS18, marked as Uplink's")
+	_check(FileAccess.file_exists(sd.path_join("RESBABL2.RES.uplink-original")) and FileAccess.file_exists(sd.path_join("uplink-scripts.json")),
+		"and RESBABL2's kept original with the registry of the script parts")
+	var left := ES.legacy_files(gd)
+	_check(FileAccess.get_file_as_bytes(gd.path_join("MISS37.RES")) == legacy_orig and not FileAccess.file_exists(gd.path_join("MISS18.RES")) and left.is_empty(),
+		"the game has its own MISS37 back, no MISS18, no side file left (%s)" % str(left))
+	_check(not ed.legacy and not ed.legacy_box.visible, "the notice is gone")
+	var listed := false
+	for m in viewer.missions:
+		listed = listed or m["file"] == sd.path_join("MISS18.RES")
+	_check(listed, "the beta's MISS18 is in the list (from the sandbox)")
+	var r := ES.prepare(sandbox, gd)
+	_check(r["kept"].is_empty() and r["recopied"] == 0 and not r["legacy"] and FileAccess.get_file_as_bytes(sd.path_join("MISS37.RES")) == legacy_edit,
+		"the next start: the beta's work stays in the sandbox, nothing to say (%s)" % str(r))
+	await _load_wait("MISS37.RES")
+	var was = viewer.current
+	ed.confirm.confirmed.emit()
+	await _changed(was, "MISS37.RES")
+	_check(FileAccess.get_file_as_bytes(sd.path_join("MISS37.RES")) == legacy_orig, "Reset: the game's own MISS37 in the sandbox")
+	_end()
 
 
 func _find(hay: PackedByteArray, needle: PackedByteArray) -> bool:

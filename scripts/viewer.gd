@@ -2,6 +2,7 @@
 extends Node3D
 
 const TNData = preload("res://scripts/tn_data.gd")
+const EditorSandbox = preload("res://scripts/editor_sandbox.gd")
 const Terrain = preload("res://scripts/terrain.gd")
 const TNObjects = preload("res://scripts/tn_objects.gd")
 const SuitGait = preload("res://scripts/suit_gait.gd")
@@ -329,12 +330,13 @@ func _ready() -> void:
 	cfg.load(CFG)
 	var given := OS.get_environment("TN_GAME_DIR").replace("\\", "/")   # the launcher (Uplink or Coop): its game
 	var root := TNData.find_root(given if given != "" else cfg.get_value("game", "root", ""))
+	var args := OS.get_cmdline_user_args()
+	_use_sandbox(root, args)
 	if root == "" or not data.setup(root):
 		_ask_path("Terra Nova folder not found. Paste the game folder (the one containing TNOVA):")
 		return
 	objects_ok = objects.setup(data.data_dir())
 	_fill_list()
-	var args := OS.get_cmdline_user_args()
 	if "--live" in args:
 		live = true
 		if "--native" in args:                          # the screen's own resolution: fullscreen on the main screen
@@ -480,7 +482,8 @@ func _ready() -> void:
 	if not live and (OS.get_environment("TN_EDITOR") == "1" or "--editor" in args):
 		editor = load("res://scripts/mission_editor.gd").new()   # the mission editor: an option, off unless asked for
 		add_child(editor)
-		status.text += "   F6 or the EDIT MISSION button: mission editor"
+		status.text += "   F6 or the EDIT MISSION button: mission editor (%s)" % ("on a copy: the game is not changed"
+			if data.sandbox != "" else "no copy of the game's data: nothing can be saved")
 	if OS.get_environment("TN_LAB") != "" and not ("--coop-guest" in args or "--coop-hud" in args):
 		add_child(load("res://scripts/lab.gd").new())   # live graphics lab (lab.gd): only with the lab shortcut
 	if "--all" in args:                       # test: load every mission, then quit
@@ -595,6 +598,32 @@ func _build_ui() -> void:
 	ui.add_child(status)
 
 
+# The mission editor works on a copy of the game's DATA folder, never on the game (editor_sandbox.gd): with the
+# editor on (map viewer), the copy is made or brought up to date here, before anything is read, and data_dir() is
+# the copy's. The launcher gives its folder (TN_SANDBOX_DIR); without it, Uplink's user folder holds it. A game the
+# launcher started on the copy (Play this mission: TN_SANDBOX_PLAY=1) is read from it too, as it is.
+func _use_sandbox(root: String, args: PackedStringArray) -> void:
+	data.sandbox = ""
+	data.sandbox_info = {}
+	if root == "":
+		return
+	var dir := OS.get_environment("TN_SANDBOX_DIR").replace("\\", "/").trim_suffix("/")
+	if "--live" in args:
+		if OS.get_environment("TN_SANDBOX_PLAY") == "1" and dir != "" and EditorSandbox.place_error(dir, root) == "" \
+				and FileAccess.file_exists(EditorSandbox.data_of(dir).path_join("RESMISS.RES")):
+			data.sandbox = dir
+		return
+	if not (OS.get_environment("TN_EDITOR") == "1" or "--editor" in args):
+		return
+	if dir == "":
+		dir = EditorSandbox.default_dir(root)
+	var e := EditorSandbox.place_error(dir, root)
+	data.sandbox_info = {"error": e, "kept": [], "legacy": false} if e != "" else \
+		EditorSandbox.prepare(dir, root.path_join("TNOVA/DATA"))
+	if data.sandbox_info["error"] == "":
+		data.sandbox = dir
+
+
 func _ask_path(msg: String) -> void:
 	info.text = msg
 	path_edit.visible = true
@@ -602,6 +631,7 @@ func _ask_path(msg: String) -> void:
 
 func _on_path(t: String) -> void:
 	var root := TNData.find_root(t.strip_edges().replace("\\", "/"))
+	data.sandbox = ""                             # (the game's own: no editor is made from here)
 	if root == "" or not data.setup(root):
 		info.text = "Still not found: pick the folder that contains TNOVA."
 		return
@@ -621,6 +651,14 @@ func _fill_list() -> void:
 	for m in missions:
 		list.add_item(m["label"])
 	info.text = "%d missions found in\n%s" % [missions.size(), data.root]
+	var sb: Dictionary = data.sandbox_info
+	if not sb.is_empty():                         # (the mission editor's copy)
+		if data.sandbox != "":
+			info.text += "\nMission editor: on your sandbox copy (the game is not changed)"
+		else:
+			info.text += "\nMission editor: no sandbox copy (%s): nothing can be saved" % str(sb.get("error", ""))
+		if not sb.get("kept", []).is_empty():
+			info.text += "\n" + "\n".join(sb["kept"])
 
 
 func _load_by_label(t: String) -> void:

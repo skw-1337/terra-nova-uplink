@@ -160,7 +160,7 @@ func _play_rows() -> void:
 	b.add_theme_stylebox_override("normal", Menu._box(Color(0.12, 0.38, 0.2, 0.95), Color(0.45, 0.85, 0.5), 1, 6, 8))
 	body.add_child(b)
 	fields["play"] = b
-	var t := "Saves if needed, then starts the game on this mission."
+	var t := "Saves in your sandbox copy if needed, then the launcher starts the game on it, in this mission."
 	if str(pl.get("why", "")) != "":
 		t = str(pl["why"])
 	if pl.get("alone", false):
@@ -566,7 +566,7 @@ func _mine(keep_like: int, keep_name: String) -> void:
 				h.add_child(ob)
 				fields["open%d" % slot] = ob
 			var rb := _button("Remove my mission", func(): remove_pressed.emit(slot), 13)
-			rb.tooltip_text = "Takes this mission out of the game again: its file, its script, its texts. The game's own files come back as they were."
+			rb.tooltip_text = "Takes this mission out of your sandbox copy: its file, its script, its texts. The game itself is never changed."
 			h.add_child(rb)
 			fields["remove%d" % slot] = rb
 		elif st == "free":
@@ -607,7 +607,7 @@ func _mine(keep_like: int, keep_name: String) -> void:
 	row2.add_child(nb)
 	fields["new_create"] = nb
 	body.add_child(row2)
-	_text("A new mission takes the map, sky and weather of the mission chosen, with nothing on it: a drop zone (0) and a pickup zone (31) to place, and one objective to start with (destroy every unit labelled 2). No campaign mission is touched.", DIM)
+	_text("A new mission takes the map, sky and weather of the mission chosen, with nothing on it: a drop zone (0) and a pickup zone (31) to place, and one objective to start with (destroy every unit labelled 2). It is made in your sandbox copy: the game itself is not changed.", DIM)
 
 
 # ---- small parts

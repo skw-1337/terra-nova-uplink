@@ -341,7 +341,7 @@ func _speech_res(sound: int):
 		speech[n] = null
 		var vp := _viewer()
 		if vp and "data" in vp:
-			var f: String = vp.data.data_dir().get_base_dir().path_join("SPEECH").path_join("RESBRK%02d.RES" % n)
+			var f: String = vp.data.game_data_dir().get_base_dir().path_join("SPEECH").path_join("RESBRK%02d.RES" % n)   # (never in a sandbox copy)
 			if FileAccess.file_exists(f):
 				speech[n] = LGRes.open(f)
 	return speech[n]

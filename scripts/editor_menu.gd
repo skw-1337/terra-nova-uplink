@@ -1,6 +1,7 @@
 # The mission editor's spawn menu (held key, as in Garry's Mod): the unit types as pictures, by kind, with a
-# search field; the tools; the group new units go to; the mission file (save, revert) and the way out of the
-# build mode. The editor (mission_editor.gd) fills it and listens to its signals.
+# search field; the tools; the group new units go to; the mission file (save in the sandbox copy, reset to the
+# game's mission, discard what is not saved) and the way out of the build mode. The editor (mission_editor.gd) fills it and listens to its
+# signals.
 extends PanelContainer
 
 signal spawn(index: int)
@@ -8,6 +9,7 @@ signal tool_picked(id: int)
 signal group_picked(id: int)
 signal save_pressed
 signal revert_pressed
+signal discard_pressed
 signal leave_pressed
 signal export_file_pressed
 signal copy_code_pressed
@@ -25,6 +27,8 @@ const FOLD := {"à": "a", "â": "a", "ä": "a", "é": "e", "è": "e", "ê": "e",
 const ACCENT := Color(0.3, 0.62, 0.95)
 const BG := Color(0.085, 0.095, 0.115, 0.97)
 const CARD := Color(0.14, 0.155, 0.18)
+const FILE_STATES := [["the game's own mission", Color(0.7, 0.74, 0.78)], ["changed, saved in your sandbox", Color(0.6, 0.85, 0.6)],
+	["● unsaved changes", Color(1.0, 0.75, 0.3)]]
 
 var catalog := []
 var buttons := []                # catalog index -> its Button
@@ -39,6 +43,8 @@ var file_label: Label
 var help: Label
 var mission_btn: Button
 var play_btn: Button
+var reset_btn: Button
+var discard_btn: Button
 var placeholders := {}           # class -> Texture2D
 var busy := false
 var flash_t := 0                 # the last spawn's line in the top bar, until then
@@ -128,18 +134,25 @@ func _ready() -> void:
 	right.add_child(fr)
 	var save := _flat("Save", 15)
 	save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	save.tooltip_text = "Saves in your sandbox copy (Ctrl+S): the game itself is never changed"
 	save.pressed.connect(func(): save_pressed.emit())
 	fr.add_child(save)
-	var revert := _flat("Revert", 15)
-	revert.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	revert.pressed.connect(func(): revert_pressed.emit())
-	fr.add_child(revert)
+	reset_btn = _flat("Reset", 15)
+	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reset_btn.tooltip_text = "Back to the game's own mission: your saved changes to it in the sandbox are lost"
+	reset_btn.pressed.connect(func(): revert_pressed.emit())
+	fr.add_child(reset_btn)
+	discard_btn = _flat("Discard changes", 14)
+	discard_btn.tooltip_text = "Throws away what is not saved: the mission as it is in your sandbox copy"
+	discard_btn.disabled = true
+	discard_btn.pressed.connect(func(): discard_pressed.emit())
+	right.add_child(discard_btn)
 	mission_btn = _flat("Objectives, orders, new mission...", 14)
 	mission_btn.tooltip_text = "The Mission panel: what the mission asks and what its groups do, the zones, your own missions"
 	mission_btn.pressed.connect(func(): mission_pressed.emit())
 	right.add_child(mission_btn)
 	play_btn = _flat("▶  Play this mission", 14)
-	play_btn.tooltip_text = "Saves if needed, then starts the game on this mission"
+	play_btn.tooltip_text = "Saves in your sandbox copy if needed, then the launcher starts the game on it, in this mission"
 	play_btn.pressed.connect(func(): play_pressed.emit())
 	right.add_child(play_btn)
 	right.add_child(HSeparator.new())
@@ -149,8 +162,8 @@ func _ready() -> void:
 	right.add_child(sh)
 	for it in [["Export to a file...", export_file_pressed, "Your changes to this mission as a small .tnmod file"],
 			["Copy as a code", copy_code_pressed, "The same as a text code, copied: paste it in a chat or a forum"],
-			["Import a file...", import_file_pressed, "Put a .tnmod creation on this mission (nothing is written until you save)"],
-			["Paste a code", paste_code_pressed, "Put the creation whose code you copied on this mission (nothing is written until you save)"]]:
+			["Import a file...", import_file_pressed, "Put a .tnmod creation on this mission: kept when you save. A creation that is a new mission is added to your sandbox copy at once"],
+			["Paste a code", paste_code_pressed, "Put the creation whose code you copied on this mission: kept when you save. A creation that is a new mission is added to your sandbox copy at once"]]:
 		var b := _flat(str(it[0]), 14)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.tooltip_text = str(it[2])
@@ -206,9 +219,16 @@ func set_groups(items: Array, current: int) -> void:
 	busy = false
 
 
-func set_file(file_name: String, dirty: bool) -> void:
-	file_label.text = file_name +("\n● unsaved changes" if dirty else "\nsaved")
-	file_label.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3) if dirty else Color(0.6, 0.85, 0.6))
+# the mission's name and file, and its state: 0 the game's own, 1 changed and saved in the sandbox, 2 unsaved changes
+func set_file(title: String, state: int) -> void:
+	file_label.text = "%s\n%s" % [title, FILE_STATES[state][0]]
+	file_label.add_theme_color_override("font_color", FILE_STATES[state][1])
+	discard_btn.disabled = state != 2
+
+
+# a mission of the player's own (slot 18 / 28) has no game version: no Reset
+func set_reset(on: bool) -> void:
+	reset_btn.visible = on
 
 
 func set_help(t: String) -> void:

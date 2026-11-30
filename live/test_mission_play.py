@@ -82,5 +82,75 @@ with tempfile.TemporaryDirectory() as tmp:
         check('9 save slots' in str(e) and md5s(tnova) == before, 'nine slots used: refused, nothing written')
     lst = MP.saves(tnova)
     check(len(lst) == 9 and [s['ours'] for s in lst].count(True) == 1 and MP.ROW_Y(5) == 232 and MP.ROW_Y(9) == 393, 'the list of saves, and their rows')
+
+
+def all_md5(top):
+    return {os.path.relpath(os.path.join(d, f), top): hashlib.md5(open(os.path.join(d, f), 'rb').read()).hexdigest()
+            for d, _, fs in os.walk(top) for f in fs}
+
+
+# --overlay: the save goes into a folder laid over the game (the launcher's sandbox play); the game is never written
+with tempfile.TemporaryDirectory() as tmp:
+    tnova = os.path.join(tmp, 'game', 'TNOVA')
+    os.makedirs(os.path.join(tnova, 'DATA'))
+    open(os.path.join(tnova, 'DATA', 'MISS37.RES'), 'wb').write(b'x')
+    sand = os.path.join(tmp, 'sandbox', 'TNOVA', 'DATA')       # the editor's copy: it has the new mission 18
+    os.makedirs(sand)
+    for n in (37, 18):
+        open(os.path.join(sand, 'MISS%d.RES' % n), 'wb').write(b'y')
+    over = os.path.join(tmp, 'editor_play', 'TNOVA')
+    os.makedirs(over)
+    for slot in (1, 2, 3, 5):
+        save(tnova, slot, 'Mine %d' % slot, 37, slot)
+    real = all_md5(os.path.join(tmp, 'game'))
+    try:
+        MP.make_save(tnova, 18, overlay=True, data_dir=sand)
+        check(False, 'overlay with no folder: refused')
+    except MP.PlayError as e:
+        check('No overlay folder' in str(e), 'overlay with no folder: refused (%s)' % e)
+    try:
+        MP.make_save(tnova, 18, out_dir=tnova, overlay=True, data_dir=sand)
+        check(False, 'overlay on the game\'s own folder: refused')
+    except MP.PlayError as e:
+        check('No overlay folder' in str(e), 'overlay on the game\'s own folder: refused')
+    label, path = MP.make_save(tnova, 18, out_dir=over, data_dir=sand, overlay=True)
+    check(path == os.path.join(over, 'SAVE04.RES') and label == 'UPLINK Mission new 18', 'overlay: the first free slot of the game (%s, %s)' % (label, os.path.basename(path)))
+    h = struct.unpack('<6i', lgres.load(path)[1776][2])
+    check(h[1] == 18 and h[2] == 5, 'overlay: its header is on mission 18, from the most advanced save: %s' % (h[:3],))
+    label2, path2 = MP.make_save(tnova, 18, out_dir=over, data_dir=sand, overlay=True)
+    check(path2 == path, 'overlay: the second run (--start) takes the same slot')
+    check(all_md5(os.path.join(tmp, 'game')) == real, 'overlay: the game\'s files are untouched, byte for byte')
+    os.remove(path)
+    for slot in (4, 7, 8, 9):
+        save(tnova, slot, 'Mine %d' % slot, 37, 3)
+    save(tnova, 6, 'COOP Mission 05', 3, 7)
+    real = all_md5(os.path.join(tmp, 'game'))
+    label, path = MP.make_save(tnova, 37, out_dir=over, data_dir=sand, overlay=True)
+    check(os.path.basename(path) == 'SAVE06.RES' and os.path.dirname(path) == over, 'overlay, nine slots used, one of ours: our slot (%s)' % os.path.basename(path))
+    check(all_md5(os.path.join(tmp, 'game')) == real, 'overlay: the game\'s save in that slot is untouched')
+    os.remove(path)
+    save(tnova, 6, 'Mine 6', 37, 3)
+    real = all_md5(os.path.join(tmp, 'game'))
+    label, path = MP.make_save(tnova, 37, out_dir=over, data_dir=sand, overlay=True)
+    check(os.path.basename(path) == 'SAVE09.RES', 'overlay, nine slots of the player: slot 9 (%s)' % os.path.basename(path))
+    save(over, 9, 'COOP Mission 02', 1, 3)
+    label, path = MP.make_save(tnova, 37, out_dir=over, data_dir=sand, overlay=True)
+    check(lgres.load(path)[1775][2].startswith(b'UPLINK Mission 01'), 'overlay: a save of ours in the folder is replaced')
+    rc = MP.main(['--game', os.path.join(tmp, 'game'), '--mission', '18', '--out', over, '--data', sand, '--overlay'])
+    check(rc == 0 and lgres.load(path)[1775][2].startswith(b'UPLINK Mission new 18') and all_md5(os.path.join(tmp, 'game')) == real,
+          'overlay: the command line the launcher runs (--out --data --overlay)')
+    save(over, 9, 'Saved while testing', 37, 3)
+    before = all_md5(tmp)
+    try:
+        MP.make_save(tnova, 37, out_dir=over, data_dir=sand, overlay=True)
+        check(False, 'overlay: the folder\'s save that is not ours: refused')
+    except MP.PlayError as e:
+        check('not ours' in str(e) and all_md5(tmp) == before, 'overlay: the folder\'s save that is not ours: refused, nothing written')
+    check(all_md5(os.path.join(tmp, 'game')) == real, 'overlay: the game\'s files are untouched at the end, byte for byte')
+    try:
+        MP.make_save(tnova, 18, out_dir=over, overlay=True)
+        check(False, 'overlay: mission 18 looked for in the game when no --data: refused')
+    except MP.PlayError as e:
+        check('install the new mission first' in str(e), 'overlay: mission 18 looked for in the game when no --data: refused')
 print('%d failed' % fails)
 sys.exit(1 if fails else 0)

@@ -395,6 +395,8 @@ func _options(col: VBoxContainer) -> void:
 		_head(left, "SQUAD")
 		_switch(left, "Order wheel  (next start)", OS.get_environment("TN_ORDER_WHEEL") == "1", func(on: bool):
 			_later("TN_ORDER_WHEEL", "order_wheel", on))
+		_switch(left, "Strict orders  (next start)", OS.get_environment("TN_STRICT_ORDERS") != "0", func(on: bool):
+			_later("TN_STRICT_ORDERS", "strict_orders", on))
 	_head(right, "CONTROLS")
 	_slider(right, "Mouse speed", 0.2, 3.0, float(v.mouse_sens), func(x: float):
 		v.mouse_sens = x

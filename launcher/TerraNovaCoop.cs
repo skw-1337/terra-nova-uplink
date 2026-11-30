@@ -204,7 +204,7 @@ static partial class Uplink
     static Surface[] pages;
     static Surface side;
     static Nav[] navs;
-    static Switch fpsBox, oldBox, runTick, introBox, wheelTick, subsTick, invertBox, padBox, hudTick, editTick;
+    static Switch fpsBox, oldBox, runTick, introBox, wheelTick, strictTick, subsTick, invertBox, padBox, hudTick, editTick;
     static Btn wheelKeyBtn, photoKeyBtn, shotKeyBtn, oldKeyBtn, sharpKeyBtn, gameBtn, gameBtn2, toolsBtn, keysBtn, checkBtn;
     static Big playBtn, mapBtn;
     static CoopTile hostBtn, joinBtn;
@@ -560,7 +560,10 @@ static partial class Uplink
         Btn custom = Key(c, X + 296 - 38 - 92 - 8 - 74, 32, 74);
         custom.Text = "Customise"; custom.Line = CBlue; custom.Ink = Color.FromArgb(156, 196, 255);
         custom.Click += delegate { ShowPage(P_WHEEL); };
-        Link subsLink = new Link { Text = "Subtitles: Settings > Accessibility", Ink = CBlue, Location = new Point(X + 296 + 26, 37), Size = new Size(230, 18) };
+        // the squad keeps the last order until the next one (live\strict.py; with the wheel only: TN_STRICT_ORDERS,
+        // on unless turned off)
+        strictTick = Row(c, "Strict orders", X + 296 + 26, 32, MW - 36 - 13 - (X + 296 + 26), CBlue, save);
+        Link subsLink = new Link { Text = "Subtitles: Settings > Accessibility", Ink = CBlue, Location = new Point(MW - 36 - 13 - 212, 9), Size = new Size(212, 18) };
         subsLink.Click += delegate { ShowPage(P_SETTINGS); ScrollTo(accCard); };
         c.Controls.Add(subsLink);
 
@@ -2768,6 +2771,7 @@ static partial class Uplink
         introBox.Checked = Cfg("skip_intro") == "1";
         oldBox.Checked = Cfg("old_school") == "1";          // off unless the player turned it on (2.8: new installs start modern)
         wheelTick.Checked = Cfg("order_wheel") == "1";           // (off unless asked for)
+        strictTick.Checked = Cfg("strict_orders") != "0";        // (on unless turned off; it needs the wheel)
         AccessLoad();
         for (int i = 0; i < FX.Length; i++) fxTicks[i].Checked = Cfg("fx_" + FX[i]) != "0";   // (the extras: on unless turned off)
         // the graphics preset: none saved yet, Custom over an earlier launcher's switches (kept as they are), a new
@@ -2810,6 +2814,7 @@ static partial class Uplink
         Set("skip_intro", introBox.Checked ? "1" : "0");
         Set("old_school", oldBox.Checked ? "1" : "0");
         Set("order_wheel", wheelTick.Checked ? "1" : "0");
+        Set("strict_orders", strictTick.Checked ? "1" : "0");
         AccessSave();
         for (int i = 0; i < FX.Length; i++) Set("fx_" + FX[i], fxTicks[i].Checked ? "1" : "0");
         Set("fps_cap", capValue > 0 ? Math.Max(20, Math.Min(1000, capValue)).ToString() : "0");
@@ -3387,6 +3392,7 @@ static partial class Uplink
         env["TN_GFX_PRESET"] = PresetNow();                    // (the Esc menu's Graphics page shows it)
         env["TN_NO_PAD"] = Cfg("gamepad") == "1" ? "0" : "1";
         env["TN_ORDER_WHEEL"] = Cfg("order_wheel") == "1" ? "1" : "0";
+        env["TN_STRICT_ORDERS"] = Cfg("strict_orders") == "0" ? "0" : "1";
         AccessEnv(env);
         // the music device and whether the AWE32 ROM is there: shown by Uplink's menu (Options), changed there for the
         // game's next start (taken over in AdoptGameSettings, which writes it to the TNPlus.ini files)
@@ -4848,7 +4854,7 @@ static partial class Uplink
         string[] allowed = { "mouse", "old_school", "fx_marks", "fx_lights", "fx_cloud_shadows", "fx_look_down", "fx_cliffs", "fx_stars", "fx_tracks", "gfx_preset",
             "key_menu", "key_order", "key_photo", "key_oldschool", "key_sharp", "key_shot", "key_fps",
             "hud_colours", "crosshair", "fps_cap", "fps_counter", "window",          // (its Graphics page)
-            "subtitles", "invert_y", "gamepad", "shift_run", "order_wheel", "skip_intro" };   // (its Options page)
+            "subtitles", "invert_y", "gamepad", "shift_run", "order_wheel", "strict_orders", "skip_intro" };   // (its Options page)
         foreach (string k in allowed)
         {
             string v;

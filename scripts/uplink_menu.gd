@@ -670,7 +670,7 @@ func _set_hud_colours(on: bool) -> void:
 		(v.hud_rect.material as ShaderMaterial).set_shader_parameter("armour", Vector4.ZERO)
 
 
-const PRESET_LINES := ["As in 1996: old school look, no extras", "Old look, small extras", "Everything on",
+const PRESET_LINES := ["As in 1996: old school look, only Look further down kept", "Old look, small extras", "Everything on",
 	"For older PCs: the costliest extras off", "Your own mix"]
 var preset_btns: Array = []
 var preset_line: Label

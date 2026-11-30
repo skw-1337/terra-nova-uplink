@@ -1,5 +1,5 @@
 # Checks of strict.py against a stand-in for the game's memory: what it writes in a squad's AI group when the game
-# changes its mind, and what it never touches.   python live/test_strict.py   (exit 0 = all passed)
+# changes its mind, what it types, and what it never touches.   python live/test_strict.py   (exit 0 = all passed)
 import os
 import struct
 import sys
@@ -31,7 +31,10 @@ class Game:                                   # what strict.py uses of orders.Or
     def u32(self, a): return struct.unpack('<I', g.read(a, 4))[0]
     def squad(self): return (4, [(1, 63, 0), (2, 64, 1), (3, 65, 2)])
     sent = []
-    def send(self, *a): self.sent.append(a[:6])
+    done = None
+    def send(self, *a):
+        self.sent.append(a[:6])
+        Game.done = staticmethod(a[6]) if len(a) > 6 else None
 
 
 o = Game()
@@ -40,84 +43,25 @@ for k, e in enumerate((63, 64, 65)):                                   # three s
     g.write(o.master + 0x25 * e, b'\x01')
     g.write(o.master + 0x25 * e + 0x21, bytes([28 + k]))
     g.write(o.ai + 0x14E * (28 + k) + 6, bytes([14]))
-    g.write(o.master + 0x25 * e + 0xF, struct.pack('<2i', 300 << 16, 300 << 16))
-G = o.groups + 0x170 * 14
-PATH = 0x400000
-g.write(G + 7, b'\x01')                                                # on the player's side
-g.write(G + 0x95, struct.pack('<I', PATH))
+G, G2 = o.groups + 0x170 * 14, o.groups + 0x170 * 15
+g.write(G + 7, b'\x01'); g.write(G2 + 7, b'\x01')                      # on the player's side
 g.write(o.master + 0x25 * 9, b'\x01')                                  # an enemy: entity 9
 g.write(o.master + 0x25 * 9 + 0x21, b'\x05')
 logs = []
 s = strict.Strict(o, log=logs.append, quiet=0.0)
-state = lambda: g.b[G + 0xCB]
-follows = lambda: o.u16(G + 0xA9)
-dest = lambda: struct.unpack('<2H', g.read(G + 0x91, 4))
-held = lambda: struct.unpack('<2H', g.read(G + 0xDA, 4))
-t = time.time()
+state = lambda a=G: g.b[a + 0xCB]
+follows = lambda a=G: o.u16(a + 0xA9)
+dest = lambda a=G: struct.unpack('<2H', g.read(a + 0x91, 4))
+held = lambda a=G: struct.unpack('<2H', g.read(a + 0xDA, 4))
+T = [time.time() + 1000.0]                    # the clock of these checks (ahead of the real one, which callbacks use)
 n = [0]
 
 
 def check(what, ok):
     n[0] += 1
     if not ok:
-        print('FAILED:', what, '| state %d, follows %d, goes to %s, holds %s' % (state(), follows(), dest(), held()))
+        print('FAILED:', what, '| state %d, follows %d, goes to %s, holds %s, typed %s' % (state(), follows(), dest(), held(), o.sent))
         sys.exit(1)
-
-
-# follow me: the game puts the group in state 1
-g.write(G + 0xCB, b'\x08'); g.write(G + 0xA9, struct.pack('<H', 1)); s.given(FOLLOW, 0)
-g.write(G + 0xCB, b'\x01'); s.tick(t, True, True)
-check('follow me is put back', (state(), follows()) == (8, 1))
-# move there: the way is the game's own; whatever it does with its record on the way, nothing is touched
-s.given(MOVE, 0, 354.0, 324.0)
-g.write(G + 0xCB, b'\x01'); g.write(G + 0xA9, bytes(2)); g.write(G + 0x91, struct.pack('<2H', 354, 324)); g.write(G + 0x90, b'\x01')
-s.tick(t + 2.0, True, True)
-g.write(G + 0xCB, b'\x05'); g.write(G + 0x91, struct.pack('<2H', 337, 311)); s.tick(t + 4.0, True, True); s.tick(t + 6.0, True, True)
-check('move there: nothing of the game\'s record is touched', (state(), follows(), dest(), g.b[G + 0xCC]) == (5, 0, (337, 311), 0) and g.b[PATH] == 0)
-# standing still short of the point: not in the order's first 6 seconds, then given again with the game's keys, once
-check('standing still: not given again in the first 6 s', not o.sent)
-s.tick(t + 7.0, True, True); s.tick(t + 8.0, True, True)
-check('standing still for 4 s: given again', o.sent == [(MOVE, 0, 2, 0, 354.0, 324.0)])
-# paused, in a menu, an order being typed: nothing is written
-g.write(G + 0xCB, b'\x01'); s.tick(t, True, False)
-check('nothing while the game is paused', state() == 1)
-o.typing = True; s.tick(t, True, True); o.typing = False
-check('nothing while an order is being typed', state() == 1)
-# two of the three arrive: they are told to stay at the point (and the move kept aside is dropped)
-for e in (63, 64):
-    g.write(o.master + 0x25 * e + 0xF, struct.pack('<2i', 353 << 16, 325 << 16))
-s.tick(t, True, True); s.tick(t, True, True)
-check('arrived: stay at the point', state() == 4 and held() == (354, 324))
-# attack my target: free while it lives, then the order before
-g.write(o.order, struct.pack('<7H', 0x13, 0x200, 0, 0, 9, 0, 0)); s.given(ATTACK, 0)
-g.write(G + 0xCB, b'\x01'); s.tick(t, True, True)
-check('attack: left to the game while the target lives', state() == 1)
-g.write(o.master + 0x25 * 9, b'\x00'); s.tick(t, True, True); s.tick(t, True, True)
-check('target down: back to the point', state() == 4 and held() == (354, 324))
-# ... but a target with no AI of its own (a building locked with the game's keys): the game's own way, nothing kept
-g.write(o.master + 0x25 * 12, b'\x01')
-g.write(o.order, struct.pack('<7H', 0x13, 0x200, 0, 0, 12, 0, 0)); s.tick(t, True, True)
-g.write(G + 0xCB, b'\x01'); s.tick(t, True, True); s.tick(t, True, True)
-check('attack on a building: left to the game, nothing comes back', state() == 1 and not s.want)
-# the player's own keys (the game's order block): stay at location = code 0x0A, parameter 7
-g.write(o.order, struct.pack('<7H', 0x0A, 0x200, 0, 0, 0, 0, 7)); g.write(G + 0xCB, b'\x04'); g.write(G + 0xDA, struct.pack('<2H', 310, 305))
-s.tick(t, True, True); g.write(G + 0xCB, b'\x01'); s.tick(t, True, True)
-check('own keys: the game\'s held point is kept', state() == 4 and held() == (310, 305))
-# an order strict.py leaves to the game (take cover): nothing more is held
-g.write(o.order, struct.pack('<7H', 0x0A, 0x200, 0, 0, 0, 0, 4)); s.tick(t, True, True)
-g.write(G + 0xCB, b'\x01'); s.tick(t, True, True)
-check('take cover: the game\'s own way', state() == 1 and not s.want)
-# a group that is not on the player's side is never written; out of the mission all is forgotten
-s.given(FOLLOW, 0); g.write(G + 7, b'\x02'); g.write(G + 0xCB, b'\x01'); s.tick(t, True, True)
-check('an enemy group is never touched', state() == 1)
-s.tick(t, False, True)
-check('forgotten out of the mission', not s.want)
-# a squadmate who is gone is dropped
-g.write(G + 7, b'\x01'); s.given(HOLD, 0); g.write(o.master + 0x25 * 65, b'\x00'); g.write(G + 0xCB, b'\x04'); s.tick(t, True, True)
-check('a squadmate gone is dropped', 65 not in s.want and 63 in s.want)
-# a squadmate gone astray while the squad follows the player: 10 seconds far without coming nearer, and his order is
-# given to him again, once
-T = [t + 20.0]
 
 
 def look(dt=1.1, times=1):
@@ -130,95 +74,179 @@ def place(e, x, y=300):
     g.write(o.master + 0x25 * e + 0xF, struct.pack('<2i', int(x * 65536), int(y * 65536)))
 
 
-g.write(o.master + 0x25 * 65, b'\x01')
-place(1, 300)                                                                      # the player
-place(63, 340); place(64, 302); place(65, 298)                                     # the first 40 units away
-del o.sent[:]
-s.given(FOLLOW, 0); g.write(G + 0xCB, b'\x08'); g.write(G + 0xA9, struct.pack('<H', 1))
-look(0.0); look(1.1, 9)
-check('astray: not recalled before 10 s', not o.sent)
+def squad_at(x, y=300):
+    place(63, x - 1, y); place(64, x, y); place(65, x + 1, y)
+
+
+def give(order, who=0, x=0.0, y=0.0, typed=None):
+    s.given(order, who, x, y, typed=typed, now=T[0])
+
+
+def own(code, par=0, x=0, y=0):               # the player's own COMM keys: the game's order block
+    g.write(o.order, struct.pack('<7H', code, 0x200, 0, 0, x, y, par))
+
+
+def game(a=G, st=None, out=None, hold=None, fol=None, leg=None):
+    if st is not None: g.write(a + 0xCB, bytes([st]))
+    if out is not None: g.write(a + 0x90, bytes([out]))
+    if hold is not None: g.write(a + 0xDA, struct.pack('<2H', *hold))
+    if fol is not None: g.write(a + 0xA9, struct.pack('<H', fol))
+    if leg is not None: g.write(a + 0x91, struct.pack('<2H', *leg))
+
+
+place(1, 300); squad_at(300)
+# ---------------------------------------------------------------- follow me
+game(st=8, fol=1); give(FOLLOW)
+game(st=1); look()
+check('follow me is put back', (state(), follows()) == (8, 1))
+# a squadmate who lags or wanders: no order is ever typed for him (it would leave him standing for good)
+place(63, 340); look(1.1, 12); place(63, 345, 310); look(1.1, 30)
+check('far from the player he follows, standing or wandering: nothing typed', not o.sent and (state(), follows()) == (8, 1))
+squad_at(300)
+
+# ---------------------------------------------------------------- move there: which keys
+game(out=0)
+check('move there, a squad at rest: the game\'s own "go to nav point"', s.move_keys(0) == MOVE and s.move_keys(2) == MOVE)
+game(out=1)
+check('move there, a squad on the move (a leg out): "hold position"', s.move_keys(0) == HOLD and s.move_keys(2) == HOLD)
+
+# ---------------------------------------------------------------- move there, a squad on the move: the point held
+give(MOVE, 0, 354.0, 324.0, typed=HOLD)
+game(st=4, fol=0, hold=(300, 300), leg=(310, 303)); look()
+check('on the move: the point is written, nothing typed', (state(), follows(), held()) == (4, 0, (354, 324)) and not o.sent)
+game(st=1, leg=(337, 311)); look()
+check('... put back when the game changes its mind, the corner it walks to left alone', (state(), held(), dest()) == (4, (354, 324), (337, 311)))
+# paused, in a menu, an order being typed: nothing is written
+game(st=1); T[0] += 1.1; s.tick(T[0], True, False)
+check('nothing while the game is paused', state() == 1)
+o.typing = True; look(); o.typing = False
+check('nothing while an order is being typed', state() == 1)
 look()
-check('astray: follow me given again to him alone', o.sent == [(FOLLOW, 1, 0, 0, 0.0, 0.0)])
-look(1.1, 14)
-check('astray: called back once only', len(o.sent) == 1)
-# ... one who trails behind but is coming is not astray; he is once he has stopped on the way
+check('... and again once the game runs', (state(), held()) == (4, (354, 324)))
+# squadmates left standing short of the point (a leg still out when the point changed): "follow me" for a moment
+# (written, nothing typed), then the point again; twice at most for one order. Not in the order's first 12 seconds
+give(MOVE, 0, 360.0, 300.0, typed=HOLD); game(st=4, out=1)
+look(1.1, 10)
+check('left standing: nothing in the order\'s first 12 s', (state(), held()) == (4, (360, 300)) and not logs[-1:] == ['x'] and not any('short of the point (360, 300)' in l for l in logs))
+look(1.1, 2)
+check('... then "follow me" for a moment, nothing typed', (state(), follows()) == (8, 1) and not o.sent)
+look(1.1, 3)
+check('... and the point again', (state(), follows(), held()) == (4, 0, (360, 300)))
+look(1.1, 50)
+check('... twice at most for one order', sum(1 for l in logs if 'short of the point (360, 300)' in l) == 2 and state() == 4 and not o.sent)
+# ... squadmates who walk are not left behind
+give(MOVE, 0, 362.0, 300.0, typed=HOLD)
+for i in range(30):
+    squad_at(300 + 0.7 * i); look()
+check('walking to the point: never told "follow me"', not any('short of the point (362, 300)' in l for l in logs) and state() == 4)
+# ... and a squad that was at rest after all (no leg out: the point alone sets nothing walking): the game's own order
+squad_at(300); game(out=0)
+give(MOVE, 0, 364.0, 300.0, typed=HOLD); look(1.1, 2)
+check('held point, at rest far from it: not before 3 s', not o.sent)
+look(1.1, 2)
+check('... then "go to nav point" is typed', o.sent == [(MOVE, 0, 2, 0, 364.0, 300.0)])
+o.done(0, 0x0D); game(st=1); look(1.1, 3)
+check('... and its way is left to the game', state() == 1)
 del o.sent[:]
-place(63, 302); place(64, 340)
-s.given(FOLLOW, 0)
-look(0.0)
+
+# ---------------------------------------------------------------- move there, a squad at rest: the game's own way
+squad_at(300); game(st=1, out=0, hold=(1, 1))
+give(MOVE, 0, 340.0, 300.0, typed=MOVE)
 for i in range(8):
-    place(64, 340 - 1.2 * (i + 1)); look()
-check('trailing but coming: not called back', not o.sent)
-look(1.1, 13)
-check('... stopped on the way: called back', o.sent == [(FOLLOW, 2, 0, 0, 0.0, 0.0)])
-# ... nor is anyone astray because the player himself went off: they are given the time to come
-del o.sent[:]
-place(64, 302)
-s.given(FOLLOW, 0); look(0.0); look(1.1, 4)
-place(1, 330); look(1.1, 5)
-check('the player went off: nobody is called back at once', not o.sent)
-place(1, 300)
-# ... and one gone from the point the squad holds: sent back to it, he alone
-del o.sent[:]
-place(63, 340); place(64, 302)
-g.write(o.order, struct.pack('<7H', 0x0A, 0x200, 0, 0, 0, 0, 7)); g.write(G + 0xCB, b'\x04'); g.write(G + 0xDA, struct.pack('<2H', 300, 300))
-look(0.0); look(1.1, 10)
-check('astray from a held point: sent back to it', o.sent == [(MOVE, 1, 2, 0, 300.0, 300.0)] and s.want[63][0] == MOVE and s.want[64][0] == HOLD)
-# a way round: moving, though no nearer the point, is not standing still; nothing is given again
-del o.sent[:]
-s.given(MOVE, 0, 350.0, 300.0)
-look(0.0)
-for i in range(14):
-    for e, x in ((63, 340), (64, 302), (65, 298)):
-        place(e, x, 300 + 1.6 * (i + 1))
-    look(1.5)
-check('a way round (moving, no nearer): the order is not given again', not o.sent and s.want[63][0] == MOVE)
-for e, x in ((63, 340), (64, 302), (65, 298)):
-    place(e, x)
-# a point they cannot reach: standing still, the order is given again twice, and no more (it stays their order)
-s.given(MOVE, 0, 350.0, 300.0)
-look(0.0); look(1.5, 3)
-check('no way to the point: given again after 4 s', o.sent == [(MOVE, 0, 2, 0, 350.0, 300.0)])
-look(1.5, 6)
+    squad_at(300 + 1.5 * i); look()
+check('at rest: the game\'s way, nothing written nor typed while they walk', (state(), held()) == (1, (1, 1)) and not o.sent)
+look(1.1, 3)
+check('... standing still short of the point: not typed again before 4 s', not o.sent)
+look(1.1, 2)
+check('... then typed again', o.sent == [(MOVE, 0, 2, 0, 340.0, 300.0)])
+o.done(0, 0x0D); look(1.1, 12)
 check('... and once more', len(o.sent) == 2)
-look(1.5, 8)
-look(1.5, 12)
-check('... twice at most: then it stays their order, nothing more is typed', len(o.sent) == 2 and s.want[64][0] == MOVE)
-# the game has put one of them in a group of his own: the order is still given again to the entire squad, once
+o.done(0, 0x0D); look(1.1, 30)
+check('... twice at most, and still nothing written', len(o.sent) == 2 and (state(), held()) == (1, (1, 1)))
+place(63, 338); place(64, 341); look()
+check('... half of them at the point: held from here', (state(), follows(), held()) == (4, 0, (340, 300)))
 del o.sent[:]
-G2 = o.groups + 0x170 * 15
-g.write(G2 + 7, b'\x01'); g.write(o.ai + 0x14E * 30 + 6, bytes([15]))               # (entity 65: group 15)
-s.given(MOVE, 0, 350.0, 300.0); look(0.0); look(1.5, 4)
-check('split in two groups: given again to the entire squad, once for both', o.sent == [(MOVE, 0, 2, 0, 350.0, 300.0)])
-look(1.5, 12)
-check('... twice at most all the same', len(o.sent) == 2)
+# a way round: moving, though no nearer the point, is not standing still
+squad_at(300); game(st=1, out=0)
+give(MOVE, 0, 350.0, 300.0, typed=MOVE)
+for i in range(14):
+    squad_at(300, 300 + 1.6 * i); look(1.5)
+check('a way round (moving, no nearer): not typed again', not o.sent and state() == 1)
+# taken in state 5 after all (a leg came out as it was typed): held as a point at once
+squad_at(300); give(MOVE, 0, 352.0, 300.0, typed=MOVE); game(st=5, out=1); look()
+check('taken in state 5: the point is held at once', (state(), held()) == (4, (352, 300)) and not o.sent)
+
+# ---------------------------------------------------------------- the player's own keys
+squad_at(300); game(st=1, out=0, hold=(2, 2))
+own(0x0D, 0, 350, 300); look(); look()
+check('own keys, go to nav point at rest: the game\'s way', (state(), held()) == (1, (2, 2)))
+squad_at(350); look()
+check('... arrived: held', (state(), held()) == (4, (350, 300)))
+# stay at location = code 0x0A, parameter 7: held where the squad stands (its middle), not the game's own point
+place(63, 352, 326); place(64, 354, 324); place(65, 356, 322)
+own(0x0A, 7); game(st=4, hold=(310, 305)); look(); game(st=1); look()
+check('own keys, hold position: held where the squad stands', (state(), held()) == (4, (354, 324)) and not o.sent)
+# an order strict.py leaves to the game (take cover): nothing more is held
+own(0x0A, 4); look(); game(st=1); look()
+check('take cover: the game\'s own way', state() == 1 and not s.want)
+
+# ---------------------------------------------------------------- hold position (the wheel)
+place(63, 340); place(64, 344); place(65, 342, 303)
+game(st=4, hold=(300, 300)); give(HOLD); look()
+check('hold position: held where the squad stands', (state(), held()) == (4, (342, 301)))
+place(63, 300); game(out=1); look(1.1, 40)
+check('... one of them far from it: nothing typed', not o.sent and held() == (342, 301))
+# ... for one squadmate (the game has given him a group of his own): where he stands
+g.write(o.ai + 0x14E * 30 + 6, bytes([15])); game(G2, st=4)
+place(65, 320, 310); give(HOLD, 3); look()
+check('hold position for one squadmate: where he stands', held(G2) == (320, 310) and held() == (342, 301))
+# the wheel's "move there" for him alone: his point, the others' kept
+game(G2, out=1); give(MOVE, 3, 330.0, 312.0, typed=HOLD); look()
+check('move there for one squadmate: his own point', held(G2) == (330, 312) and held() == (342, 301))
+# a point for the entire squad, in two groups: held in both
+game(out=1); give(MOVE, 0, 352.0, 301.0, typed=HOLD); look()
+check('split in two groups: the point held in both', held() == (352, 301) and held(G2) == (352, 301) and state(G2) == 4)
 g.write(o.ai + 0x14E * 30 + 6, bytes([14]))
-# a move kept before an attack starts afresh once the target is down (not "no way there" at once)
-del o.sent[:]
-g.write(o.master + 0x25 * 9, b'\x01')
-s.given(MOVE, 0, 350.0, 300.0); look(0.0); look(1.5, 9)
-g.write(o.order, struct.pack('<7H', 0x13, 0x200, 0, 0, 9, 0, 0)); s.given(ATTACK, 0); look()
+
+# ---------------------------------------------------------------- attack my target
+squad_at(352, 301)
+own(0x13, 0, 9); give(ATTACK); game(st=1); look()
+check('attack: left to the game while the target lives', state() == 1)
 g.write(o.master + 0x25 * 9, b'\x00'); look(); look()
-check('move there back after an attack: on its way again', s.want[63][0] == MOVE and s.want[63][5] == 0 and len(o.sent) == 2)
+check('target down: back to the point', (state(), held()) == (4, (352, 301)) and not o.sent)
+# ... but a target with no AI of its own (a building locked with the game's keys): the game's own way, nothing kept
+g.write(o.master + 0x25 * 12, b'\x01')
+own(0x13, 0, 12); look(); game(st=1); look(); look()
+check('attack on a building: left to the game, nothing comes back', state() == 1 and not s.want)
 g.write(o.master + 0x25 * 9, b'\x01')
-# co-op: the squadmate the guest plays is left out (no order kept for him, never called back)
-del o.sent[:]
+
+# ---------------------------------------------------------------- what is never touched
+give(FOLLOW); g.write(G + 7, b'\x02'); game(st=1); look()
+check('an enemy group is never touched', state() == 1)
+T[0] += 1.1; s.tick(T[0], False, True)
+check('forgotten out of the mission', not s.want)
+g.write(G + 7, b'\x01'); give(HOLD); g.write(o.master + 0x25 * 65, b'\x00'); game(st=4); look()
+check('a squadmate gone is dropped', 65 not in s.want and 63 in s.want)
+g.write(o.master + 0x25 * 65, b'\x01')
+# co-op: the squadmate the guest plays is left out
 s.human = lambda: 63
-s.given(FOLLOW, 0); g.write(G + 0xCB, b'\x08'); g.write(G + 0xA9, struct.pack('<H', 1))
-look(0.0); look(1.1, 9)
-check('co-op: the squadmate the guest plays is never held nor called back', 63 not in s.want and 64 in s.want and not o.sent)
-s.given(HOLD, 1)
+game(st=8, fol=1, out=1); give(FOLLOW); look()
+check('co-op: no order is kept for the squadmate the guest plays', 63 not in s.want and 64 in s.want)
+give(HOLD, 1)
 check('... an order for him alone keeps nothing', 63 not in s.want)
+place(63, 400); place(64, 300); place(65, 302); give(HOLD); look()
+check('... "hold position": the middle of the others', held() == (301, 300))
+check('... and the keys for "move there" do not look at his group', s.move_keys(1) == MOVE)
 s.human = lambda: 0
 # nothing is written for 1.5 s after an order (the game is taking it in), then it is
 q = strict.Strict(o, log=logs.append)
-g.write(G + 0xCB, b'\x08'); g.write(G + 0xA9, struct.pack('<H', 1)); q.given(FOLLOW, 0)
-q.quiet = T[0]; g.write(G + 0xCB, b'\x01')
+game(st=8, fol=1); q.given(FOLLOW, 0, now=T[0])
+q.quiet = T[0]; game(st=1)
 q.tick(T[0] + 1.0, True, True)
 check('nothing written in the 1.5 s after an order', state() == 1)
 q.tick(T[0] + 1.6, True, True)
 check('... then the order is seen to', (state(), follows()) == (8, 1) and any('put back to "follow me"' in l for l in logs))
 # a save loaded, the mission begun again (the bridge sees the game's clock go back): what was kept is dropped
-s.given(FOLLOW, 0); s.back(); g.write(G + 0xCB, b'\x01'); look()
+give(FOLLOW); s.back(); game(st=1); look()
 check('the clock of the game went back: the orders kept are dropped', state() == 1 and not s.want and any('went back' in l for l in logs))
 print('strict orders: %d checks passed' % n[0])

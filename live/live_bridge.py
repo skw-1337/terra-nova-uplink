@@ -1449,10 +1449,16 @@ def handle_input():
             glisse['du'][0] += dx; glisse['du'][1] += dy
         elif pk[:1] == b'O' and len(pk) == 15 and ordres is not None:
             num, order, who, kind, ent, ox, oy = struct.unpack('<4BH2f', pk[1:])
-            def ordre_fini(res, oc, num=num, o=(order, who, ox, oy)):
+            # strict orders: "move there" for a squad on the move reaches the game as "hold position", and the
+            # point is then written (strict.py, move_keys: the game's own order would end after one stretch)
+            typed = order
+            if strict is not None and order == strict_orders.MOVE and kind == 2 and 10 <= ox <= 502 and 10 <= oy <= 502:
+                typed = strict.move_keys(who)
+            def ordre_fini(res, oc, num=num, o=(order, who, ox, oy), typed=typed):
                 s.sendto(b'ORDR' + struct.pack('<BBH', num, res, oc), ('127.0.0.1', 47821))
-                if strict is not None and res == 0: strict.given(*o)      # (taken by the game: now kept in force)
-            ordres.send(order, who, kind, ent, ox, oy, ordre_fini)
+                if strict is not None and res == 0: strict.given(*o, typed=typed)      # (taken by the game: now kept in force)
+            if typed == order: ordres.send(order, who, kind, ent, ox, oy, ordre_fini)
+            else: ordres.send(typed, who, 0, 0, 0.0, 0.0, ordre_fini)
         elif pk[:4] == b'CHAT' and guest is not None:          # the host window's lobby chat
             guest.lobby.say('host', pk[4:].decode('utf-8', 'ignore'))
             guest.lobby_t = 0.0

@@ -3985,26 +3985,50 @@ func _cv_brackets(d: PackedByteArray, w: Rect2i, col: int) -> PackedVector4Array
 		var y := (at >> 1) / 320
 		if x < w.position.x or x + 10 >= w.end.x:
 			continue
-		var seen := false                                  # (already found from a pixel above or beside)
+		var seen := false                                  # (already found)
 		for b in out:
-			seen = seen or (absf(b.x - x) <= 2.0 and absf(b.y - y) <= 3.0)
+			seen = seen or (b.x == x and b.y == y)
 		if seen:
 			continue
+		# Its four corners, by their shape alone (two arms of 2 pixels or more, 11 pixels apart across, 13 to 18
+		# down): another bracket crossing it puts its own red between them, which must not hide it (two units side
+		# by side: the second one's brackets kept the game's red). A run of red along its whole top or left side is
+		# not a bracket (something of the game's own picture in the old school look).
 		var o := at
-		if _cv_run(d, o, col, 0, 4) < 3 or _cv_run(d, o + 20, col, 0, 4) < 3:
+		if _cv_px(d, o + 2) != col or _cv_px(d, o + 640) != col:                       # top-left: right and down
 			continue
-		if _cv_run(d, o + 6, col, 0, 1) + _cv_run(d, o + 8, col, 0, 1) + _cv_run(d, o + 10, col, 0, 1) + _cv_run(d, o + 12, col, 0, 1) > 1:
+		if _cv_px(d, o + 20) != col or _cv_px(d, o + 18) != col or _cv_px(d, o + 660) != col:   # top-right
 			continue
-		if _cv_run(d, o, col, 6, 5) > 1 or _cv_run(d, o + 20, col, 6, 5) > 1:
+		var top := 0
+		for c in range(1, 10):
+			top += 1 if _cv_px(d, o + 2 * c) == col else 0
+		if top >= 9:
 			continue
 		var bot := -1
-		for r in range(18, 12, -1):
-			if _cv_run(d, o, col, r - 3, 4) >= 3 and _cv_run(d, o + 20, col, r - 3, 4) >= 3 and d[o + r * 640] == col:
+		for r in range(17, 11, -1):
+			var q := o + r * 640
+			if _cv_px(d, q) == col and _cv_px(d, q + 2) == col and _cv_px(d, q - 640) == col 					and _cv_px(d, q + 20) == col and _cv_px(d, q + 18) == col and _cv_px(d, q + 20 - 640) == col:
 				bot = r
 				break
-		if bot > 0:
-			out.append(Vector4(x, y, x + 11, y + bot + 1))
+		if bot < 0:
+			# its bottom corners hidden (the lock's lines and armour bar are drawn over them when it is the target,
+			# another bracket's...): the lowest of its side arms' ends, down to the full 18 rows
+			if _cv_run(d, o, col, 1, 2) < 2 or _cv_run(d, o + 20, col, 1, 2) < 2:
+				continue
+			bot = 17
+			for r in range(17, 11, -1):
+				if (_cv_px(d, o + r * 640) == col and _cv_px(d, o + (r - 1) * 640) == col) 						or (_cv_px(d, o + 20 + r * 640) == col and _cv_px(d, o + 20 + (r - 1) * 640) == col):
+					bot = r
+					break
+		if _cv_run(d, o, col, 1, bot - 1) >= bot - 1:
+			continue
+		out.append(Vector4(x, y, x + 11, y + bot + 1))
 	return out
+
+
+# the palette index at byte offset o of the game's screen (-1 outside it)
+func _cv_px(d: PackedByteArray, o: int) -> int:
+	return d[o] if o >= 0 and o < d.size() else -1
 
 
 # how many of the n pixels from row r down (under byte offset o, in the same column) have colour col

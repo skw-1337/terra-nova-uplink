@@ -1585,6 +1585,41 @@ def hud_places(win):
     return hud_places_last[2]
 
 
+# The colour-blind mode's lock (viewer.gd cv_scan). The game writes one unit's text over its 3D (0x26A188): the lock
+# (a word) or, with none, the unit its cursor is on. It gets that unit's box on the screen (0x29CCE0), keeps it with
+# the unit (box x0, y0, x1, y1 in the 3D window, then the unit, 0: nothing drawn), then writes the name and distance
+# in red, and for the lock a box and an armour bar too, around a point of the unit inside that box (0x29CBA4).
+# Read with each picture, sent at the end of its 'PAL': the lock, that unit (u16), its box on the 320 x 400 screen
+# (i16, the 3D window's corner added: words +8 and +0xA of the region the game keeps a pointer to). English: lock
+# 0x35A93C, box 0x397F20, region 0x389DF4; French 0x35A95C, 0x397FD0, 0x389EA8.
+def _lock_sig(hexes, check, fallback):
+    pat = b''.join(b'(....)' if h is None else re.escape(bytes.fromhex(h)) for h in hexes)
+    for m in re.finditer(pat, code, re.S):
+        v = [struct.unpack('<I', b)[0] for b in m.groups()]
+        if all(0x300000 <= a < 0x500000 for a in v) and check(v): return v[0]
+    return fallback
+#   mov di, [lock] / test di, di / je / mov [esp + 0x30], di / jmp / mov ax, [the unit under the cursor]
+LOCK_WORD = _lock_sig(('668b3d', None, '6685ff740766897c2430eb3266a1'), lambda v: True, 0x35A95C if FR else 0x35A93C)
+#   mov edi, box / mov [unit], ax / sar ebx, 16 / mov [...], ax
+LOCK_TEXT = _lock_sig(('bf', None, '66a3', None, 'c1fb1066a3'), lambda v: v[1] == v[0] + 8,
+                      0x397FD0 if FR else 0x397F20)
+#   mov ecx, [3D window region] / mov eax, [ecx + 6] / mov edx, [ecx + 0xa] / sar eax, 16 / sar edx, 16
+WIN3D = _lock_sig(('8b0d', None, '8b41068b510ac1f810c1fa10'), lambda v: True, 0x389EA8 if FR else 0x389DF4)
+
+
+def hud_lock():
+    try:
+        lk = struct.unpack('<H', g.read(LOCK_WORD, 2))[0]
+        x0, y0, x1, y1, who = struct.unpack('<4hH', g.read(LOCK_TEXT, 10))
+        p = struct.unpack('<I', g.read(WIN3D, 4))[0]
+        if not who or x1 < x0 or y1 < y0 or not 0x300000 <= p < 0x500000:
+            return struct.pack('<HH4h', lk, 0, 0, 0, 0, 0)
+        ox, oy = struct.unpack('<hh', g.read(p + 8, 4))
+        return struct.pack('<HH4h', lk, who, x0 + ox, y0 + oy, x1 + ox, y1 + oy)
+    except (struct.error, OSError, OverflowError):
+        return b''
+
+
 def send_hud():
     import numpy as np
     global hud_n, hud_copies, hud_rate, hud_rect, hud_mobile, hud_carte_n, hud_cadres
@@ -1599,6 +1634,7 @@ def send_hud():
     if c == hud_copies or d32(0x466104): return False
     hud_copies = c                            # une seule tentative par image (elle ne se represente pas)
     scr = np.frombuffer(g.read(sbuf, 640 * 400), np.uint8).reshape(400, 640)[:, :320]
+    lock = hud_lock()                         # (the unit the game wrote its text for in this picture)
     alpha = np.full((400, 320), 255, np.uint8)
     still = None
     fx0, fy0, fw, fh, fww, fside = d32(FX), d32(FY), d32(FWV), d32(FHV), d32(FWWV), d32(FSI)
@@ -1729,8 +1765,8 @@ def send_hud():
     pal = g.read(PAL, 768)
     if pal_fade(pal) < 0.999 and pal_ref is not None:
         pal = pal_ref                         # (fading: the viewer darkens the whole window itself, 'FAD')
-    s.sendto(b'PAL' + struct.pack('<I4h', hud_n, fx0, fy0, fw, fh) + pal + struct.pack('<8h', *hud_places((fx0, fy0, fw, fh))),
-             ('127.0.0.1', 47823))
+    s.sendto(b'PAL' + struct.pack('<I4h', hud_n, fx0, fy0, fw, fh) + pal + struct.pack('<8h', *hud_places((fx0, fy0, fw, fh)))
+             + lock, ('127.0.0.1', 47823))
     # what is clear goes without its colour (the viewer never shows it): in the full view (G) the screen is all 3D, and
     # with its colours the packet went over what one packet holds (66 to 80 KB) as soon as the picture was busy (the
     # player in the air): not sent, the HUD stayed as it was until he landed. 6 KB without them

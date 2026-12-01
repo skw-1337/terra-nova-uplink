@@ -3839,6 +3839,7 @@ func _hud_update() -> void:
 			continue
 		if tag == "PAL" and pk.size() >= 15 + 768:
 			last_pal = pk                               # the bridge sends every game frame: only the latest is shown
+			cv_note(frame, pk)
 		elif tag == "HUZ":
 			last_huz = pk
 		elif tag == "HUD":
@@ -3880,6 +3881,7 @@ func _hud_update() -> void:
 			hud_img.set_data(320, 400, false, Image.FORMAT_RG8, raw)
 			hud_tex.update(hud_img)
 			hud_version += 1
+			cv_game = cv_seen.get(last_huz.decode_u32(3), cv_game)
 			cv_scan()
 
 
@@ -3887,12 +3889,14 @@ func _hud_update() -> void:
 # The game's cockpit is its own picture: the HUD's shader draws the colours that mark something (the lock's green,
 # the hostile red) in the mode's colours, only where they mark: the outline of the game's brackets in the 3D window
 # (found in each new picture: in the old school look the window also shows the game's own 3D pixels, whose reds and
-# greens stay), the lock's lines, the map panel and the armour indicator. Each hostile unit's brackets (0x26A188)
-# also get Uplink's triangle over them (CvCues), so that a shape tells it too.
+# greens stay), the lock's box, armour bar and lines, the map panel and the armour indicator. Each hostile unit's
+# brackets (0x26A188) also get Uplink's triangle over them (CvCues), so that a shape tells it too.
 const ColourVision = preload("res://scripts/colour_vision.gd")
 const MAP_PANEL := Rect2i(112, 256, 96, 124)   # the map panel (118, 264, 84 x 108) and the training suit's 8 lower
 var cv_cues: Control
 var cv_arm := Vector4.ZERO
+var cv_game := [0, 0, Rect2i()]   # the bridge's lock for the picture shown (cv_note)
+var cv_seen := {}                 # ... by picture, until that picture comes
 
 
 class CvCues extends Control:
@@ -3934,9 +3938,23 @@ func cv_places(places: PackedByteArray) -> void:
 		(hud_rect.material as ShaderMaterial).set_shader_parameter("cvd_arm", a)
 
 
+# the end of the bridge's 'PAL' (live_bridge.py hud_lock), read with picture n: the lock, the unit the game wrote its
+# lines for in that picture (0: none) and that unit's box on its 320 x 400 screen (x0, y0, x1, y1)
+func cv_note(n: int, pk: PackedByteArray) -> void:
+	var o := 15 + 768 + 16
+	if pk.size() < o + 12:
+		return
+	var who := pk.decode_u16(o + 2)
+	var a := Vector2i(pk.decode_s16(o + 4), pk.decode_s16(o + 6))
+	var b := Vector2i(pk.decode_s16(o + 8), pk.decode_s16(o + 10))
+	cv_seen[n] = [pk.decode_u16(o), who, Rect2i(a, b - a + Vector2i.ONE) if who > 0 else Rect2i()]
+	while cv_seen.size() > 8:
+		cv_seen.erase(cv_seen.keys()[0])
+
+
 # a new picture of the game: the hostile units' brackets in its 3D window (the game's red, 0x26A380: 11 x 18 pixels
-# of its 400-row screen, corners of 2 or more); the lock's (its green: sized to the unit, found around where the
-# locked unit is), its lines beside them (0x26A7C8: red, from 12 to the right of its middle) and its armour bar under
+# of its 400-row screen, corners of 2 or more) and the lines the game writes for the lock or the unit under its
+# cursor (0x26A7C8: with the lock's box and armour bar), found from what the bridge read with the picture (cv_game)
 func cv_scan() -> void:
 	if cv_cues == null or hud_img == null:
 		return
@@ -3947,73 +3965,387 @@ func cv_scan() -> void:
 			cv_cues.queue_redraw()
 		return
 	var w := Rect2i(hud_win) if hud_win.size.y > 0 else Rect2i(11, 42, 298, 199)
-	var d := hud_img.get_data()
-	var boxes := PackedVector4Array()
-	var areas := PackedVector4Array()
-	var kinds := PackedInt32Array()
-	var cues := PackedVector2Array()
-	var lb := _cv_lock_box(d, w)
-	var text := Rect2i()
-	if lb.size.x > 0:
-		text = Rect2i(lb.end.x + 2, lb.position.y - 6, mini(lb.end.x + 100, 320) - lb.end.x - 2, mini(lb.end.y + 100, w.end.y) - lb.position.y + 6)
-	for b in _cv_brackets(d, w, ColourVision.FOE, text):
-		boxes.append(b)
-		cues.append(Vector2(b.x + 5, b.w - 20))
-	if lb.size.x > 0:
-		boxes.append(Vector4(lb.position.x, lb.position.y, lb.end.x, lb.end.y))
-		var cy := lb.get_center().y
-		areas.append(Vector4(lb.end.x + 2, lb.position.y - 6, mini(lb.end.x + 100, 320), mini(lb.end.y + 100, w.end.y)))
-		kinds.append(2)                                                                          # its lines (red)
-		areas.append(Vector4(lb.position.x - 4, lb.end.y + 1, lb.end.x + 4, lb.end.y + 8))
-		kinds.append(3)                                                                          # its armour bar
+	var mk := _cv_marks(hud_img.get_data(), w, cv_game[0], cv_game[1], cv_game[2])
+	var boxes: PackedVector4Array = mk["boxes"]
+	var areas: PackedVector4Array = mk["areas"]
 	m.set_shader_parameter("cvd_box", boxes)
 	m.set_shader_parameter("cvd_boxes", boxes.size())
 	m.set_shader_parameter("cvd_area", areas)
-	m.set_shader_parameter("cvd_area_kind", kinds)
+	m.set_shader_parameter("cvd_area_kind", mk["kinds"])
 	m.set_shader_parameter("cvd_areas", areas.size())
-	if cues != cv_cues.cues:
-		cv_cues.cues = cues
+	if mk["cues"] != cv_cues.cues:
+		cv_cues.cues = mk["cues"]
 		cv_cues.queue_redraw()
 
 
-# the lock's brackets: the game's green (0x84) around where the unit the game locked is on its screen, as a
-# rectangle (none: size 0)
-func _cv_lock_box(d: PackedByteArray, w: Rect2i) -> Rect2i:
-	var lk := int(order_lock)
-	if lk <= 0 or not live_ents.has(lk) or camera == null:
-		return Rect2i()
-	var e = live_ents[lk]
-	var at := Vector3(e[3], e[5] + 0.2, e[4])
-	if camera.is_position_behind(at):
-		return Rect2i()
-	var c := _order_pixel(at) / get_viewport().get_visible_rect().size * Vector2(320.0, 400.0)
-	var x0 := clampi(int(c.x) - 26, w.position.x, w.end.x - 1)
-	var x1 := clampi(int(c.x) + 27, w.position.x, w.end.x)
-	var y0 := clampi(int(c.y) - 34, w.position.y, w.end.y - 1)
-	var y1 := clampi(int(c.y) + 35, w.position.y, w.end.y)
-	var lo := Vector2i(9999, 9999)
-	var hi := Vector2i(-1, -1)
+# What the mode marks in the game's picture d (index, alpha pairs) whose 3D window is w; lock: the game's lock, who:
+# the unit the game wrote its lines for in that picture (0: none) and box, that unit's box on its screen (the bridge's,
+# hud_lock). "boxes", the hostile brackets (their outline drawn in the mode's colours) and "cues", their triangles'
+# tips; "areas" and "kinds" (the shader's), the lock's box and armour bar (every colour of the mode's) and the lines
+# (their red); "at", the point the game wrote the lines from ((-1, -1): not found), "boxed": the lock's box found
+# there; "skip", where no bracket is taken (the letters, and the doubled box's sides, have corners too).
+func _cv_marks(d: PackedByteArray, w: Rect2i, lock: int, who: int, box: Rect2i) -> Dictionary:
+	var areas := PackedVector4Array()
+	var kinds := PackedInt32Array()
+	var skip: Array[Rect2i] = []
+	var p := Vector2i(-1, -1)
+	var boxed := false
+	if who > 0 and box.size.x > 0 and box.size.y > 0:
+		if who == lock:
+			p = _cv_lock_find(d, w, box)
+			boxed = p.x >= 0
+		if p.x < 0:                               # the unit under the cursor (no lock: no box), or the box hidden
+			p = _cv_text_find(d, w, box)
+	if p.x >= 0:
+		var lines := _cv_text(d, w, p)
+		skip.append_array(lines)
+		if boxed:
+			skip.append(Rect2i(p.x - 7, p.y - 11, 15, 25))
+			areas.append(Vector4(p.x - 7, p.y - 10, p.x + 8, p.y + 13))
+			kinds.append(3)                                                                  # its box and armour bar
+		if not lines.is_empty():
+			var t := lines[0]
+			for r in lines:
+				t = t.merge(r)
+			areas.append(Vector4(t.position.x, t.position.y, t.end.x, t.end.y))
+			kinds.append(2)                                                                  # the lines (red)
+	var found := _cv_brackets(d, w, ColourVision.FOE, skip)
+	var cues := PackedVector2Array()
+	for b in found:
+		cues.append(Vector2(b.x + 5, b.w - 20))
+	return {"boxes": found, "cues": cues, "areas": areas, "kinds": kinds, "at": p, "boxed": boxed, "skip": skip}
+
+
+const CV_ARMOUR := [0x84, 0x4E, 0x44]   # the lock box's sides: the armour on that side, whole, worn, low (0x286994)
+const CV_TICK := 0x1D                   # the white ends of its armour bar
+
+
+# The lock's box (0x26A4F4) around the point P the game writes the lock's lines from (0x29CBA4: a point of the unit,
+# so inside its box on the screen, box): four lines open at the corners, 7 pixels across at P.y - 10 and P.y + 9, 14
+# rows down at P.x - 6 and P.x + 6, each in the colour of the target's armour on that side (red on three sides for a
+# worn-out one), doubled inside when the aim is on it; the armour bar under it on row P.y + 12, white at P.x -/+ 7.
+# Tried from the bar's white ends and from the sides (pixels of those colours 12 apart on a row, the column's run
+# giving the top or the bottom), P in the unit's box: P ((-1, -1): not there, or too much of it hidden).
+func _cv_lock_find(d: PackedByteArray, w: Rect2i, box: Rect2i) -> Vector2i:
+	var r := box.grow(3)
+	var xa := maxi(r.position.x - 7, w.position.x)
+	var xb := mini(r.end.x + 7, w.end.x)
+	var best := Vector2i(-1, -1)
+	if xb - xa < 13:
+		return best
+	var cands: Array[Vector2i] = []
+	# the bar's ends: the game's white, seldom anywhere else in the 3D window (looked for over all the rows at once)
+	var k := d.find(CV_TICK, 2 * 320 * maxi(r.position.y + 12, w.position.y))
+	var stop := 2 * 320 * mini(r.end.y + 12, w.end.y)
+	while k >= 0 and k < stop:
+		var x := (k >> 1) % 320
+		var y := (k >> 1) / 320
+		if x >= xa and x < xb:
+			if CV_ARMOUR.has(_cv_at(d, w, x + 1, y)) and CV_ARMOUR.has(_cv_at(d, w, x + 2, y)):
+				cands.append(Vector2i(x + 7, y - 12))
+			if CV_ARMOUR.has(_cv_at(d, w, x - 1, y)) and CV_ARMOUR.has(_cv_at(d, w, x - 2, y)):
+				cands.append(Vector2i(x - 7, y - 12))
+		k = d.find(CV_TICK, k + 1)
+	var tried := {}
+	var best_n := 0
+	for c in cands:
+		if tried.has(c) or not r.has_point(c):
+			continue
+		tried[c] = _cv_lock_score(d, w, c, best_n)
+		if tried[c] > best_n:
+			best = c
+			best_n = tried[c]
+	if best_n >= 30:                                                      # (most of it there: no need to look further)
+		return best
+	cands.clear()
+	# the sides, on every third row of them
+	var runs := {}                                                        # column -> the run of it last measured
+	for y in range(r.position.y - 6, mini(r.end.y + 7, w.end.y), 3):
+		if y < w.position.y:
+			continue
+		var row := d.slice(2 * (320 * y + xa), 2 * (320 * y + xb))
+		for col: int in CV_ARMOUR:
+			k = row.find(col)
+			while k >= 0:
+				var x := xa + (k >> 1)
+				var was: Vector2i = runs.get(x, Vector2i(9999, -9999))
+				# (both columns going on down or up: letters 12 apart seldom do)
+				if (y < was.x or y > was.y) and CV_ARMOUR.has(_cv_at(d, w, x + 12, y)) and \
+						((CV_ARMOUR.has(_cv_at(d, w, x, y + 1)) and CV_ARMOUR.has(_cv_at(d, w, x + 12, y + 1))) or \
+						(CV_ARMOUR.has(_cv_at(d, w, x, y - 1)) and CV_ARMOUR.has(_cv_at(d, w, x + 12, y - 1)))):
+					var ends := _cv_lock_side(d, w, x, y)
+					runs[x] = ends if ends.x >= 0 else Vector2i(y, y)
+					if ends.x >= 0:
+						cands.append(Vector2i(x + 6, ends.x + 7))
+						cands.append(Vector2i(x + 6, ends.y - 6))
+				k = row.find(col, k + 1)
+	for c in cands:
+		if tried.has(c) or not r.has_point(c):
+			continue
+		tried[c] = _cv_lock_score(d, w, c, best_n)
+		if tried[c] > best_n:
+			best = c
+			best_n = tried[c]
+	return best
+
+
+# the lock's colours in column x around row y (one or two pixels of something else between them: the game's
+# crosshair over it): their first and last rows, if it can be one side of the lock's box (14 rows, fewer where the
+# window's edge or something over it cuts it; more when another mark of those colours goes on from it, one end
+# is still the box's); (-1, -1): not one
+func _cv_lock_side(d: PackedByteArray, w: Rect2i, x: int, y: int) -> Vector2i:
+	var ends := [y, y]
+	var cut := [false, false]
+	for s in 2:
+		var step := -1 if s == 0 else 1
+		var r := y
+		var miss := 0
+		while miss < 3 and absi(r - y) < 16:
+			r += step
+			var v := _cv_at(d, w, x, r)
+			if CV_ARMOUR.has(v):
+				ends[s] = r
+				miss = 0
+			else:
+				cut[s] = cut[s] or (miss == 0 and v != -1)       # (out of the window, or something opaque over it)
+				miss += 1
+	var n: int = ends[1] - ends[0] + 1
+	if n < 5 or (n < 11 and not cut[0] and not cut[1]):
+		return Vector2i(-1, -1)
+	return Vector2i(ends[0], ends[1])
+
+
+# how much of the lock's box around c is there: its outline's pixels in the armour's colours, less those clear (0: not
+# that box, or no more than need; one pixel off, a side or a line falls on the clear 3D). Some may be out of the
+# window, under the game's crosshair or cockpit, a few sent clear by the bridge (equal to the 3D behind them); both
+# sides there, and inside it little of those colours (the armour indicator's rings, letters)
+func _cv_lock_score(d: PackedByteArray, w: Rect2i, c: Vector2i, need: int = 0) -> int:
 	var n := 0
-	for y in range(y0, y1):
-		var o := 2 * (320 * y + x0)
-		for x in range(x0, x1):
-			if d[o] == ColourVision.LOCK and d[o + 1] >= 128:
-				lo = Vector2i(mini(lo.x, x), mini(lo.y, y))
-				hi = Vector2i(maxi(hi.x, x), maxi(hi.y, y))
-				n += 1
-			o += 2
-	if n < 6 or hi.x - lo.x < 4 or hi.y - lo.y < 6:
-		return Rect2i()
-	return Rect2i(lo, hi - lo + Vector2i.ONE)
+	var hit := 0
+	var clear := 0
+	var side := [0, 0, 0, 0]                    # the left side's pixels in the window and those there, the right's
+	for i in 42:
+		var s := 0 if i < 14 else (2 if i < 28 else 4)
+		var v := _cv_at(d, w, c.x - 6 if s == 0 else c.x + 6, c.y - 7 + i % 14) if s < 4 else \
+				_cv_at(d, w, c.x - 3 + i % 7, c.y - 10 if i < 35 else c.y + 9)
+		if v == -2:
+			continue
+		n += 1
+		if s < 4:
+			side[s] += 1
+		if v == -1:
+			clear += 1
+			if clear > 6:
+				return 0
+		elif CV_ARMOUR.has(v):
+			hit += 1
+			if s < 4:
+				side[s + 1] += 1
+	if n < 21 or hit < 20 or clear * 8 > n or side[1] * 2 < mini(side[0], 10) or side[3] * 2 < mini(side[2], 10):
+		return 0
+	if hit - 2 * clear <= need:
+		return 0
+	var inside := 0                             # (on every second row)
+	for y in range(c.y - 8, c.y + 8, 2):
+		for x in range(c.x - 4, c.x + 5):
+			inside += 1 if CV_ARMOUR.has(_cv_at(d, w, x, y)) else 0
+	return hit - 2 * clear if inside <= 10 else 0
+
+
+# the palette index at x, y of the game's screen: -1 clear (the bridge sends the 3D so), -2 out of the window w
+func _cv_at(d: PackedByteArray, w: Rect2i, x: int, y: int) -> int:
+	if x < w.position.x or x >= w.end.x or y < w.position.y or y >= w.end.y:
+		return -2
+	var o := 2 * (320 * y + x)
+	return d[o] if d[o + 1] >= 128 else -1
+
+
+# The point P the game writes a unit's lines from when it draws no box there (0x26A7C8: the unit under its cursor with
+# no lock, or the lock's box hidden): a line's letters from P.x + 12 (an I or a 1 one or two further in) on 10 rows,
+# two rows clear of red over and under them, nothing red in the 5 columns before them (the lock box's side and a
+# bracket's arm are further left), then up to the first of the lines starting there, rows P.y - 3 to P.y + 6; P in
+# the unit's box. Tried from the red pixels with no red in the 5 columns before them, those on the most rows first
+# (the letters' left edge, on every line); of two, the one with more lines under it starting where it does, then
+# more letters. (-1, -1): not found.
+func _cv_text_find(d: PackedByteArray, w: Rect2i, box: Rect2i) -> Vector2i:
+	var r := box.grow(2)
+	var xa := maxi(r.position.x + 10, w.position.x)
+	var xb := mini(r.end.x + 15, w.end.x)
+	var best := Vector2i(-1, -1)
+	if xb <= xa:
+		return best
+	var starts := {}                               # (red with none in the 5 columns before it: column -> rows; the
+	var xs := maxi(xa - 5, w.position.x)          # game's cursor, alpha 254, may hide the first letter's left side)
+	for y in range(maxi(r.position.y - 3, w.position.y), mini(r.end.y + 7, w.end.y)):
+		var row := d.slice(2 * (320 * y + xs), 2 * (320 * y + xb))
+		var k := row.find(ColourVision.FOE)
+		var was := -99
+		while k >= 0:
+			var x := xs + (k >> 1)
+			var at := x
+			while at > xs and at > x - 2 and row[2 * (at - 1 - xs) + 1] == 254:
+				at -= 1
+			if at - was > 5 and at >= xa:
+				starts[at] = starts.get(at, 0) + 1
+			was = x
+			k = row.find(ColourVision.FOE, k + 2)
+	var best_n := -1
+	var y0 := r.position.y - 3                     # (its first row: P.y - 3, P in r)
+	var y1 := r.end.y - 3
+	var order: Array = starts.keys()
+	order.sort_custom(func(a, b): return starts[a] > starts[b])
+	for x: int in order:
+		if starts[x] < 2 or best_n >= 100:
+			break
+		var band := PackedByteArray()               # rows y0 - 2 to y1 + 12: red in the 16 columns from x (1), or
+		band.resize(y1 - y0 + 14)                   # hidden under something drawn over them (2: the cockpit)
+		for i in band.size():
+			var y := y0 - 2 + i
+			if _cv_red(d, w, x, x + 16, y):
+				band[i] = 1
+			elif _cv_at(d, w, x, y) >= 0 and _cv_at(d, w, x + 3, y) >= 0:
+				band[i] = 2
+		for y in range(y0, y1):
+			var i := y - y0 + 2
+			if band[i] != 1 or band[i - 1] == 1 or band[i - 2] == 1 or band[i + 10] == 1 or band[i + 11] == 1:
+				continue
+			var n := 0
+			for j in 10:
+				n += 1 if band[i + j] > 0 else 0
+			if n < mini(9, w.end.y - y):
+				continue
+			if _cv_reds(d, w, x - 5, x, y, 10) > 2 or _cv_span(d, w, x, y) < 3:
+				continue
+			var top := y                            # (the first line: up while the one over it starts at x too)
+			while top - 12 >= y0 and _cv_line_at(d, w, x, top - 12):
+				top -= 12
+			var score := mini(_cv_reds(d, w, x, x + 16, top, 10), 99)    # (the lines under it that start at x too,
+			for k in range(1, 4):                                          # then its letters)
+				score += 100 if _cv_line_at(d, w, x, top + 12 * k) else 0
+			if score > best_n:
+				best = Vector2i(x - 12, top + 3)
+				best_n = score
+			break
+	return best
+
+
+# a line of the game's letters starting at column x, its 10 rows from y: red in its first 4 columns, next to none in
+# the 5 before them
+func _cv_line_at(d: PackedByteArray, w: Rect2i, x: int, y: int) -> bool:
+	if _cv_reds(d, w, x - 5, x, y, 10) > 2:
+		return false
+	for j in 10:
+		if _cv_red(d, w, x, x + 4, y + j):
+			return true
+	return false
+
+
+# anything of the game's red on row y of the 3D window w between x0 and x1
+func _cv_red(d: PackedByteArray, w: Rect2i, x0: int, x1: int, y: int) -> bool:
+	if y < w.position.y or y >= w.end.y:
+		return false
+	x0 = maxi(x0, w.position.x)
+	x1 = mini(x1, w.end.x)
+	return x1 > x0 and d.slice(2 * (320 * y + x0), 2 * (320 * y + x1)).find(ColourVision.FOE) >= 0
+
+
+# how far the letters of a line starting at column x go in its first 16 columns (its 10 rows from y): red columns at
+# most 5 apart (a space leaves 4; the lock box's side is 6 before the letters)
+func _cv_span(d: PackedByteArray, w: Rect2i, x: int, y: int) -> int:
+	var cols := PackedByteArray()
+	cols.resize(16)
+	var xb := mini(x + 16, w.end.x)
+	for r in range(maxi(y, w.position.y), mini(y + 10, w.end.y)):
+		if xb <= x:
+			break
+		var row := d.slice(2 * (320 * r + x), 2 * (320 * r + xb))
+		var k := row.find(ColourVision.FOE)
+		while k >= 0:
+			cols[k >> 1] = 1
+			k = row.find(ColourVision.FOE, k + 2)
+	var last := 0
+	for i in range(1, 16):
+		if cols[i] == 1:
+			if i - last > 5:
+				break
+			last = i
+	return last
+
+
+# how many of the game's red pixels the n rows from y have between x0 and x1 (in the 3D window w)
+func _cv_reds(d: PackedByteArray, w: Rect2i, x0: int, x1: int, y: int, n: int) -> int:
+	x0 = maxi(x0, w.position.x)
+	x1 = mini(x1, w.end.x)
+	var k := 0
+	for r in range(maxi(y, w.position.y), mini(y + n, w.end.y)):
+		if x1 > x0:
+			k += d.slice(2 * (320 * r + x0), 2 * (320 * r + x1)).count(ColourVision.FOE)
+	return k
+
+
+# The lines the game writes for a unit (0x26A7C8: the game's red, font 503, a line every 12 rows from P.x + 12, P.y - 5,
+# its letters on the 10 rows from 2 under it; one word a line, a blank one before the distance, and for the lock one
+# more before LOCKED / Out of Range): each line's letters as a rectangle, with the 2 columns left of them and the 2
+# rows above (a bracket's corner is tried from one pixel off its arms), down to three blank lines running. A line's
+# letters start within 3 of P.x + 12 (an I, a 1 further in) and go on while they are at most 6 apart (a space: 4).
+func _cv_text(d: PackedByteArray, w: Rect2i, p: Vector2i) -> Array[Rect2i]:
+	var out: Array[Rect2i] = []
+	var xa := maxi(p.x + 12, w.position.x)
+	var xb := mini(p.x + 12 + 64, w.end.x)               # (the widest word: 62 pixels)
+	if xb <= xa:
+		return out
+	var blank := 0
+	for k in 16:
+		var y0 := maxi(p.y - 3 + 12 * k, w.position.y)
+		var y1 := mini(p.y + 7 + 12 * k, w.end.y)
+		if y0 >= w.end.y or blank >= 3:
+			break
+		if y1 <= y0:
+			continue
+		var cols := PackedByteArray()
+		cols.resize(xb - xa)
+		for y in range(y0, y1):
+			var row := d.slice(2 * (320 * y + xa), 2 * (320 * y + xb))
+			var j := row.find(ColourVision.FOE)
+			while j >= 0:
+				cols[j >> 1] = 1
+				j = row.find(ColourVision.FOE, j + 2)
+		var first := -1
+		var last := -1
+		for i in cols.size():
+			if cols[i] == 0:
+				continue
+			if first < 0:
+				if xa + i > maxi(p.x + 15, xa + 3):
+					break
+				first = i
+			elif i - last > 6:
+				break
+			last = i
+		if first < 0:
+			blank += 1
+			continue
+		blank = 0
+		out.append(Rect2i(xa + first - 2, y0 - 2, last - first + 3, y1 - y0 + 2))
+	return out
+
+
+func _cv_skipped(skip: Array[Rect2i], x: int, y: int) -> bool:
+	for r in skip:
+		if r.has_point(Vector2i(x, y)):
+			return true
+	return false
 
 
 # the game's brackets of palette colour col in the 3D window w (d: the picture's index, alpha pairs), as rectangles.
 # Found by their corners: thin Ls 10 pixels apart across, 12 to 17 rows down. The bridge leaves out a pixel of them
 # here and there, so a corner is 2 of its 3 pixels across and 2 of its 3 down, nothing inside it; one bottom corner may
 # be broken if the other side's arm reaches down there, and both may be hidden under the game's crosshair or the
-# lock's lines. Two brackets crossing each other are both found (their red between the corners is not looked at). Left
-# out: the lock's text beside it (text: its rectangle, the game's red letters "OUT OF RANGE"... have corners too).
-func _cv_brackets(d: PackedByteArray, w: Rect2i, col: int, text: Rect2i = Rect2i()) -> PackedVector4Array:
+# lock's lines (then nothing between the top arms: the game's red letters and the arms of brackets crossing there
+# have such corners too). Two brackets crossing each other are both found (their red between the corners is not looked
+# at). Left out: what skip covers (the lines the game writes for the lock or the unit under its cursor, "LOCKED",
+# "OUT OF RANGE"..., whose letters have corners too, and the lock's box).
+func _cv_brackets(d: PackedByteArray, w: Rect2i, col: int, skip: Array[Rect2i] = []) -> PackedVector4Array:
 	var out := PackedVector4Array()
 	var tried := {}
 	var from := 2 * 320 * maxi(w.position.y, 1)
@@ -4032,13 +4364,16 @@ func _cv_brackets(d: PackedByteArray, w: Rect2i, col: int, text: Rect2i = Rect2i
 			tried[o] = true
 			var x := (o >> 1) % 320
 			var y := (o >> 1) / 320
-			if x < w.position.x or x + 10 >= w.end.x or y < w.position.y or text.has_point(Vector2i(x, y)):
+			if x < w.position.x or x + 10 >= w.end.x or y < w.position.y or _cv_skipped(skip, x, y):
 				continue
 			if not _cv_corner(d, o, 2, 640, col) or not _cv_corner(d, o + 20, -2, 640, col):
 				continue
 			var top := 0
+			var mid := 0                                   # (between the top arms)
 			for c in range(1, 10):
-				top += 1 if _cv_px(d, o + 2 * c) == col else 0
+				var on := 1 if _cv_px(d, o + 2 * c) == col else 0
+				top += on
+				mid += on if c >= 3 and c <= 7 else 0
 			if top >= 9:                                   # (a solid line, not a bracket)
 				continue
 			var bot := -1
@@ -4051,8 +4386,9 @@ func _cv_brackets(d: PackedByteArray, w: Rect2i, col: int, text: Rect2i = Rect2i
 					break
 			if bot < 0:
 				# its bottom corners hidden (the game's crosshair, the lock's lines and armour bar are drawn over
-				# them): the two top corners and their side arms are enough, at the full 18 rows
-				if _cv_run(d, o, col, 1, 2) < 2 or _cv_run(d, o + 20, col, 1, 2) < 2:
+				# them): the two top corners and their side arms are enough, at the full 18 rows, if nothing is
+				# between the top arms (two letters 10 apart, the tops of the ones between them)
+				if _cv_run(d, o, col, 1, 2) < 2 or _cv_run(d, o + 20, col, 1, 2) < 2 or mid > 0:
 					continue
 				bot = 17
 			if _cv_run(d, o, col, 1, bot - 1) >= bot - 1:  # (a solid column)

@@ -29,7 +29,7 @@ using Microsoft.Win32;
 static partial class Uplink
 {
     const string TITLE = "Terra Nova Uplink";
-    const string VERSION = "2.8.0-beta.1";
+    const string VERSION = "2.8.0-beta.2";
     const string UPLINK_REPO = "skw-1337/terra-nova-uplink", TNPLUS_REPO = "skw-1337/terra-nova-plus";
     // the branches checked by each repo's .github/workflows/stable.yml (main once its checks have passed, never a broken
     // push): Uplink's, TN+'s (PLAY) and TN+'s co-op build (HOST)
@@ -69,6 +69,7 @@ static partial class Uplink
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr h, string app, string ids);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out WRect r);
     [DllImport("user32.dll")] static extern uint MapVirtualKey(uint code, uint type);
@@ -487,13 +488,25 @@ static partial class Uplink
     }
 
     // ---- Maps: the map viewer; its mission editor, a prototype (TN_EDITOR), off unless asked for. The editor works on
-    // a copy of the game's data (see SandboxDir): the copy's folder can be opened, or the copy started again
+    // a copy of the game's data (see SandboxDir): the copy's folder can be opened, or the copy started again. Over
+    // them, when an earlier beta's editor changed the game itself (LegacyEdits): how to put the game's files back
+    static Surface legacyBox;
+
     static void BuildMaps(Surface pg)
     {
         pg.Controls.Add(new Txt { Text = "Every map of the game in 3D, without starting the game.", F = F12, Location = new Point(18, 14), Size = new Size(MW - 36, 20) });
         mapBtn = new Big { Text = "MAP VIEWER", Fill = CBlue, Ink = Color.FromArgb(2, 20, 46), F = F19b, Location = new Point(18, MH - 16 - 58), Size = new Size(239, 58) };
         mapBtn.Click += delegate { if (busy) StopNow(); else Start(Mode.Maps); };
         pg.Controls.Add(mapBtn);
+        legacyBox = GhostBox(18, MH - 16 - 86 - 10 - 46, MW - 36, 46, Color.FromArgb(160, CAmber), delegate(Graphics g) {
+            using (Brush y = new SolidBrush(CAmber)) g.FillPolygon(y, new[] { new PointF(22, 13), new PointF(31, 30), new PointF(13, 30) });
+            using (Brush d = new SolidBrush(CTapeInk)) { g.FillRectangle(d, 21, 19, 2, 5.5f); g.FillRectangle(d, 21, 26, 2, 2); }
+            Str(g, "An earlier beta's mission editor changed your game's files.", F12s, CText, 44, 7);
+            Str(g, (editTick.Checked ? "To put them back: open MAP VIEWER, then click" : "To put them back: turn the editor on, open MAP VIEWER, click") +
+                " \"Put the game's files back\".", F11, CSoft, 44, 26);
+        });
+        legacyBox.Visible = false;
+        pg.Controls.Add(legacyBox);
         Surface ed = GhostBox(18 + 239 + 14, MH - 16 - 86, 304, 86, Color.FromArgb(144, CTape), delegate(Graphics g) {
             using (Brush y = new SolidBrush(CTape)) g.FillPolygon(y, new[] { new PointF(22, 17), new PointF(31, 34), new PointF(13, 34) });
             using (Brush d = new SolidBrush(CTapeInk)) { g.FillRectangle(d, 21, 23, 2, 5.5f); g.FillRectangle(d, 21, 30, 2, 2); }
@@ -503,11 +516,11 @@ static partial class Uplink
             using (Brush y = new SolidBrush(CTape)) g.FillPath(y, p);
             Spaced(g, "EXPERIMENTAL", F95b, CTapeInk, x + 5, 11, 1.2f);
             Str(g, "F6 in the map viewer.", F11, CSoft, 44, 28);
-            Str(g, "Edits a copy: your game is never changed.", F11, CSoft, 44, 43);
+            Str(g, legacyEdits ? "Edits a copy: it no longer changes your game." : "Edits a copy: your game is never changed.", F11, CSoft, 44, 43);
         });
         pg.Controls.Add(ed);
         editTick = new Switch { Text = "Mission editor", PillOnly = true, Location = new Point(304 - 12 - 34, 16), Size = new Size(34, 20) };
-        editTick.CheckedChanged += delegate { SaveOptions(); };
+        editTick.CheckedChanged += delegate { SaveOptions(); if (legacyBox.Visible) legacyBox.Dirty(); };
         ed.Controls.Add(editTick);
         Link openCopy = new Link { Text = "Open the copy", Ink = CBlue, Location = new Point(42, 62), Size = new Size(84, 18) };
         openCopy.Click += delegate { OpenSandbox(); };
@@ -565,12 +578,13 @@ static partial class Uplink
         // squadmates' subtitles are on the Settings page (Accessibility)
         c = Card(pg, "SQUAD", CBlue, null, 18, 220, MW - 36, 74);
         wheelTick = Row(c, "Order wheel", X, 32, 296, CBlue, save);
+        wheelTick.CheckedChanged += delegate { StrictUi(); };
         wheelKeyBtn = Key(c, X + 296 - 38 - 92, 32, 92); wheelKeyBtn.Click += delegate { AskOrderKey(); };
         Btn custom = Key(c, X + 296 - 38 - 92 - 8 - 74, 32, 74);
         custom.Text = "Customise"; custom.Line = CBlue; custom.Ink = Color.FromArgb(156, 196, 255);
         custom.Click += delegate { ShowPage(P_WHEEL); };
         // the squad keeps the last order until the next one (live\strict.py; with the wheel only: TN_STRICT_ORDERS,
-        // on unless turned off)
+        // on unless turned off; greyed while the wheel is off, see StrictUi)
         strictTick = Row(c, "Strict orders", X + 296 + 26, 32, MW - 36 - 13 - (X + 296 + 26), CBlue, save);
         Link subsLink = new Link { Text = "Subtitles: Settings > Accessibility", Ink = CBlue, Location = new Point(MW - 36 - 13 - 212, 9), Size = new Size(212, 18) };
         subsLink.Click += delegate { ShowPage(P_SETTINGS); ScrollTo(accCard); };
@@ -2075,7 +2089,7 @@ static partial class Uplink
         }
     }
 
-    // a switch: its name on the left, the pill on the right (PillOnly: the pill alone)
+    // a switch: its name on the left, the pill on the right (PillOnly: the pill alone); greyed when not Enabled
     class Switch : Drawn
     {
         bool on;
@@ -2093,15 +2107,19 @@ static partial class Uplink
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = Begin(e);
+            bool lit = Enabled;
             if (!PillOnly)
             {
-                StrIn(g, Text, F, CText, new RectangleF(0, 0, W - 36, H), TFLeft);
-                if (Em != null) StrIn(g, Em, F11, CDim, new RectangleF(StrW(g, Text, F) + 8, 1, W, H), TFLeft);
+                StrIn(g, Text, F, lit ? CText : Mix(CText, CBack, 0.55f), new RectangleF(0, 0, W - 36, H), TFLeft);
+                float x = StrW(g, Text, F) + 8;                   // (the word after it stops before the pill)
+                if (Em != null) StrIn(g, Em, F11, CDim, new RectangleF(x, 1, Math.Max(0, W - 36 - x), H), TFLeft);
             }
             RectangleF r = new RectangleF(W - 32, (H - 16) / 2f, 30, 16);
+            Color fill = on ? Accent : over && lit ? Mix(COff, CKnob, 0.25f) : COff, knob = on ? Color.White : CKnob;
+            if (!lit) { fill = Mix(fill, CBack, 0.6f); knob = Mix(knob, CBack, 0.55f); }
             using (GraphicsPath p = Round(r, 8))
-            using (Brush b = new SolidBrush(on ? Accent : over ? Mix(COff, CKnob, 0.25f) : COff)) g.FillPath(b, p);
-            using (Brush b = new SolidBrush(on ? Color.White : CKnob)) g.FillEllipse(b, r.X + (on ? 16 : 2), r.Y + 2, 12, 12);
+            using (Brush b = new SolidBrush(fill)) g.FillPath(b, p);
+            using (Brush b = new SolidBrush(knob)) g.FillEllipse(b, r.X + (on ? 16 : 2), r.Y + 2, 12, 12);
             Ring(g, RectangleF.Inflate(r, 1.5f, 1.5f), 9.5f);
         }
     }
@@ -2699,7 +2717,14 @@ static partial class Uplink
     }
 
     // what is going on: said in the toast (top right of the page), and kept in the log
-    static void Status(string s, Color c) { statusRed = c.ToArgb() == CRed.ToArgb(); Ui(delegate { if (toast != null) toast.Say(s, c); }); Log("== " + s); }
+    static void Status(string s, Color c)
+    {
+        statusRed = c.ToArgb() == CRed.ToArgb();
+        Ui(delegate { if (toast != null) toast.Say(s, c); });
+        Log("== " + s);
+        int m = playing;
+        if (m > 0) PlayStatus(m, s, c);                       // (a mission played on the copy: the map viewer is told too)
+    }
     static bool statusRed;                                     // (the last line said why something did not happen)
     static void Progress(int pct) { Ui(delegate { barFill.Size = new Size(bar.Width * Math.Max(0, Math.Min(100, pct)) / 100, bar.Height); bar.Visible = pct > 0; }); }
 
@@ -2742,6 +2767,7 @@ static partial class Uplink
         foreach (Control c in new Control[] { playBtn, mapBtn, hostBtn, joinBtn }) c.Invalidate();
         UpdNowUi();                                           // (Update now: greyed while something runs)
         LoadHeroes();                                         // (a first installation: the pictures have just come)
+        LegacyUi();                                           // (the map viewer may have put the game's files back)
     }
 
     // ------------------------------------------------------------------ settings
@@ -2807,6 +2833,18 @@ static partial class Uplink
         string start = Cfg("start_at") != "" ? Cfg("start_at") : Cfg("lab_mission");   // (1.x: the lab's selector)
         missionBox.Selected = int.TryParse(start, out mi) && mi >= 0 && mi < missionBox.Items.Count ? mi : 0;
         ReadSharp();
+        StrictUi();
+    }
+
+    // Strict orders only work with the order wheel (the bridge makes them with it, live_bridge.py): while the wheel is
+    // off their switch is greyed and says so (its own setting is kept for when the wheel is on). ("needs the order
+    // wheel" is cut short there: the wheel's switch is on the same line)
+    static void StrictUi()
+    {
+        bool wheel = wheelTick.Checked;
+        strictTick.Enabled = wheel;
+        strictTick.Em = wheel ? null : "needs the wheel";
+        strictTick.Invalidate();
     }
 
     // every option of the pages into the ini (at each change, before each start, when the window closes)
@@ -2989,6 +3027,7 @@ static partial class Uplink
         gameLine.Dir = gameLine2.Dir = Game();
         gameLine.Invalidate(); gameLine2.Invalidate();
         if (!loading) MusicUi();                              // (a ROM dump kept in that game's folder)
+        LegacyUi();                                           // (an earlier beta's editor changed that game: Maps page)
     }
 
     // Change (and a click on the folder's line): every Terra Nova found on the PC, looked for again each time, the
@@ -3100,6 +3139,7 @@ static partial class Uplink
     static void Start(Mode m)
     {
         if (busy) return;
+        if (stopper != null && stopper.IsAlive) { Status("Still stopping: click again in a moment.", CAmber); return; }
         AdoptNow();                                          // (what Uplink's menu changed: before the options are given)
         SaveOptions();
         if (Game() == null) { PickGame(); if (Game() == null) return; }
@@ -3235,6 +3275,7 @@ static partial class Uplink
                 "Uplink is open: click in its window to take the mouse, Esc for Uplink's menu, " + ScanName(FreelookScan()) + " for the game's cursor, " + KeyName(OldKey()) +
                 " for the old school look" + (SharpKey() != "" ? " (" + KeyName(SharpKey()) + ": finer pixels)." : "."), CGreen);
         int n = 0;
+        bool again = false;
         while (!stopping && !bridge.HasExited)
         {
             Thread.Sleep(500);
@@ -3247,6 +3288,18 @@ static partial class Uplink
                 else Status(playError != "" ? playError : "The mission could not be started: see the log (Help, Show the log).", CRed);
                 starter = null;
             }
+            if (sandbox != null && PlayAgain(sandbox)) { again = true; break; }
+        }
+        if (again)
+        {   // Play this mission again: the game closed as STOP closes it (its window asked first), the bridge and its Uplink
+            // end with it; Maps then takes the request, left in place, and starts the game afresh on the copy
+            Status("Play this mission again: closing the game to start it with your changes...", CAmber);
+            try { if (starter != null && !starter.HasExited) { starter.Kill(); starter.WaitForExit(3000); } } catch { }
+            CloseOurGame();
+            try { if (!bridge.WaitForExit(8000)) { Log("the bridge did not end with the game: closed"); bridge.Kill(); bridge.WaitForExit(3000); } } catch { }
+            foreach (Proc p in Procs())
+                if (IsLive(p) && Mine(p)) Kill(p.Id);
+            return;
         }
         if (!stopping)
         {
@@ -3361,11 +3414,13 @@ static partial class Uplink
         // the mission editor's "Play this mission": the map viewer writes the mission's number and file in this file; the
         // game is then started from here as PLAY does, with the editor's copy laid over it, and taken into that mission
         Dictionary<string, string> env = Env();
-        string req = Path.Combine(Comp, "play_request.txt");
+        string req = PlayRequestFile;
         try { File.Delete(req); } catch { }
+        try { File.Delete(PlayStatusFile); } catch { }
         env["TN_PLAY_REQUEST"] = req;
         env["TN_OLDSCHOOL"] = "0";                             // ("Old school look" is the live game's: here its key turns it on)
         Process g = Run(GodotExe, "--path \"" + UplinkDir + "\" " + win + (size == "native" ? "-- --native" : ""), UplinkDir, env, true);
+        viewerNow = g;                                         // (STOP asks it first: ViewerAnswer)
         string open = "Map viewer open: right mouse button to look, WASD to move, Tab for the mission list." + (editor ? " F6: the mission editor." : "");
         Status(open, CGreen);
         while (!stopping && !g.HasExited)
@@ -3375,30 +3430,75 @@ static partial class Uplink
             int play = PlayRequest(req, out path);
             if (play <= 0) continue;
             string sandbox = SandboxDir(Game()), why = SandboxRefusal(play, path, sandbox);
-            if (why != null) Status(why, CRed);
-            else Live(false, play, sandbox);
+            if (why != null) { Status(why, CRed); PlayStatus(play, why, CRed); }
+            else
+            {
+                playing = play;
+                try { Live(false, play, sandbox); }
+                catch (Exception e) { PlayStatus(play, "Stopped: " + e.Message, CRed); throw; }
+                finally { playing = 0; }
+            }
             if (!stopping && !g.HasExited && !statusRed) Status(open, CGreen);    // (a refusal stays said)
         }
         if (!stopping) Status("Uplink was closed.", CText);
     }
 
-    // the mission the map viewer asked to play (first line of the request file, which is taken away), else 0; path:
-    // its file (second line), "" when not given
+    // the mission the map viewer asked to play (first line of the request file, which is taken away unless only looked
+    // at: take false), else 0; path: its file (second line), "" when not given
     static string playError = "";
+    static string PlayRequestFile { get { return Path.Combine(Comp, "play_request.txt"); } }
 
-    static int PlayRequest(string req, out string path)
+    static int PlayRequest(string req, out string path, bool take = true)
     {
         path = "";
         try
         {
             if (!File.Exists(req)) return 0;
             string[] l = File.ReadAllLines(req);
-            File.Delete(req);
+            if (take) File.Delete(req);
             int n;
             if (l.Length > 1) path = l[1].Trim();
             return l.Length > 0 && int.TryParse(l[0].Trim(), out n) && n > 0 && n < 128 ? n : 0;
         }
         catch { return 0; }
+    }
+
+    // "Play this mission" pressed again while the game runs on the copy: the copy's files are laid over the game when it
+    // starts, so a change since needs a new start. True: a request that can be played, left for Maps (the game is then
+    // closed and started again). One that can't is said and taken away, and the game goes on
+    static bool PlayAgain(string sandbox)
+    {
+        string req = PlayRequestFile, path;
+        int play = PlayRequest(req, out path, false);
+        if (play <= 0) return false;
+        string why = SandboxRefusal(play, path, sandbox);
+        if (why == null) { Log("Play this mission again (mission " + play + ") while the game runs on the copy"); return true; }
+        try { File.Delete(req); } catch { }
+        Status(why, CRed);
+        PlayStatus(play, why, CRed);
+        return false;
+    }
+
+    // What became of the map viewer's last request, for the mission editor to show (components\play_status.txt): the
+    // first line "<state> <mission>" (state: wait, ok, no, end), the second this launcher's line. Each line said while a
+    // mission is being played on the copy (playing: its number) goes there too, see Status
+    static volatile int playing;
+    static readonly object playLock = new object();
+    static string PlayStatusFile { get { return Path.Combine(Comp, "play_status.txt"); } }
+
+    static void PlayStatus(int mission, string line, Color c)
+    {
+        string state = c.ToArgb() == CRed.ToArgb() ? "no" : c.ToArgb() == CAmber.ToArgb() ? "wait" : c.ToArgb() == CGreen.ToArgb() ? "ok" : "end";
+        try
+        {
+            lock (playLock)
+            {
+                string tmp = PlayStatusFile + ".tmp";
+                File.WriteAllText(tmp, state + " " + mission + "\r\n" + line + "\r\n");
+                if (File.Exists(PlayStatusFile)) File.Replace(tmp, PlayStatusFile, null); else File.Move(tmp, PlayStatusFile);
+            }
+        }
+        catch (Exception e) { Log("play_status.txt: " + e.Message); }
     }
 
     // ---- the mission editor's sandbox: a copy of the game's TNOVA\DATA that the editor reads and writes (Godot makes
@@ -3436,6 +3536,40 @@ static partial class Uplink
     {
         string n = name.ToLowerInvariant();
         return n.Contains(".uplink-") || n == "uplink-scripts.json" || n.EndsWith(".tmp") || n.EndsWith(".old");
+    }
+
+    // An earlier beta's mission editor saved into the game itself: Uplink's side files in the game's TNOVA\DATA
+    // (MISSn.RES.uplink-original beside the changed MISSn.RES, uplink-scripts.json...: editor_sandbox.gd legacy_files).
+    // Only read here. The map viewer's editor puts the game's files back ("Put the game's files back")
+    static bool legacyEdits;
+
+    static bool LegacyEdits(string game)
+    {
+        try
+        {
+            string data = Path.Combine(game, "TNOVA", "DATA");
+            if (!Directory.Exists(data)) return false;
+            foreach (string f in Directory.EnumerateFiles(data))
+            {
+                string n = Path.GetFileName(f).ToLowerInvariant();
+                if (n.Contains(".uplink-") || n == "uplink-scripts.json") return true;
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    // the Maps page's line about it and the editor's own text, as the game in use is (looked at again at a change of
+    // game and after each session: the map viewer may have put the files back)
+    static void LegacyUi()
+    {
+        string g = Cfg("game_dir");
+        bool now = IsGame(g) && LegacyEdits(g);
+        if (legacyBox == null || (now == legacyEdits && legacyBox.Visible == now)) return;
+        if (now != legacyEdits) Log(now ? "the game's DATA holds files of an earlier beta's mission editor (" + Edition(g) + ")" : "the game's DATA has no editor files now");
+        legacyEdits = now;
+        legacyBox.Visible = now;
+        pages[2].Dirty();
     }
 
     // why the map viewer's request can't be played (null: it can): only a mission file of the copy is
@@ -3603,7 +3737,8 @@ static partial class Uplink
         if (sb == null) { Status("No game found: pick it on the Play page (Change).", CRed); return; }
         if (busy) { Status("Close the map viewer and the game first, then reset the copy.", CRed); return; }
         if (!Ask("Reset the mission editor's copy? Every mission you changed or made in the editor is lost.\n\n" +
-                 "Your game is not touched, and the .tnmod files you exported are kept.")) return;
+                 (legacyEdits ? "Your game is not touched: what an earlier beta's editor changed in it stays as it is. The .tnmod files you exported are kept."
+                              : "Your game is not touched, and the .tnmod files you exported are kept."))) return;
         bool ok = DeleteOwnDir(EditorPlayDir) & DeleteOwnDir(sb);
         Status(ok ? "Copy reset: the map viewer makes a new one from your game." : "The copy could not be reset (a file in use?): close the game, then try again.", ok ? CGreen : CRed);
     }
@@ -4318,39 +4453,113 @@ static partial class Uplink
     // (with no window) until everything it started is closed. Closing the window also cuts the waits short (quitting)
     static Thread stopper;
     static volatile bool quitting;
+    static volatile Process viewerNow;                        // the map viewer MAP VIEWER started (Maps), while it runs
+    static volatile bool viewerAsks;                          // STOP waits for its answer (ViewerAnswer)
+    static DateTime viewerAsked;
 
     static void StopNow()
     {
-        if (stopper != null && stopper.IsAlive) return;
-        stopper = new Thread(StopAll) { IsBackground = false };
+        if (stopper != null && stopper.IsAlive)
+        {   // STOP again while the map viewer asks (after a Cancel there): it is asked again, and waited for afresh
+            Process v = viewerNow;
+            if (viewerAsks && v != null)
+                try { v.CloseMainWindow(); Front(v); viewerAsked = DateTime.Now; Status("Uplink asks about your unsaved changes: answer it there.", CAmber); } catch { }
+            return;
+        }
+        stopper = new Thread(delegate () { StopAll(true); }) { IsBackground = false };
         stopper.Start();
     }
 
-    static void StopAll()
+    // patient (STOP): the map viewer first, given the time to ask about unsaved changes (ViewerAnswer); Repair and
+    // Uninstall give everything 1.5 s. The list is copied first: Log takes the same lock
+    static void StopAll(bool patient = false)
     {
+        Process keep = null;
+        if (patient && !ViewerAnswer(out keep)) return;
+        int was = playing;                                    // (a mission played on the copy: the map viewer is told it stopped)
         stopping = true;
         Log("stopping what this launcher started");
-        lock (mine)
-        {
-            foreach (Process p in mine)
-                try
-                {
-                    if (p.HasExited) continue;
-                    p.CloseMainWindow();
-                    for (int t = 0; t < 1500 && !quitting && !p.WaitForExit(100); t += 100) { }
-                    if (!p.HasExited) { p.Kill(); p.WaitForExit(2000); }
-                }
-                catch { }
-            mine.Clear();
-        }
+        List<Process> list;
+        lock (mine) { list = new List<Process>(mine); mine.Clear(); }
+        foreach (Process p in list)
+            try
+            {
+                if (p == keep || p.HasExited) continue;
+                p.CloseMainWindow();
+                for (int t = 0; t < 1500 && !quitting && !p.WaitForExit(100); t += 100) { }
+                if (!p.HasExited) { p.Kill(); p.WaitForExit(2000); }
+            }
+            catch { }
         // and what those had started in turn: this launcher's Uplink (opened by the bridge) and its game (opened by
         // Terra Nova Plus). Without them STOP left both open, with nothing driving them any more
         // (and after a launcher closed and opened again, the bridge it had started: known by started.txt / its folder)
+        int kept = keep != null ? keep.Id : 0;
         foreach (Proc p in Procs())
-            if ((p.Name.StartsWith("Godot") || p.Name == "python.exe") && Mine(p)) Kill(p.Id);
+            if ((p.Name.StartsWith("Godot") || p.Name == "python.exe") && p.Id != kept && Mine(p)) Kill(p.Id);
         CloseOurGame();
         Status("Stopped.", CText);
+        if (was > 0) PlayStatus(was, "Stopped.", CText);
         Session("No session.", CDim);
+    }
+
+    // STOP with the map viewer open: it is asked to close first. With unsaved changes in the mission editor it asks the
+    // player (Save, Don't save, Cancel), often behind this window: brought up and waited for, 2 minutes at most, and
+    // ended only if it no longer answers Windows. False: still open after that (Cancel there, or no answer): nothing
+    // is stopped, and said. keep: left open with its question, the launcher's window being closed meanwhile
+    static bool ViewerAnswer(out Process keep)
+    {
+        keep = null;
+        Process v = viewerNow;
+        try
+        {
+            if (v == null || v.HasExited) return true;
+            v.CloseMainWindow();
+            if (v.WaitForExit(1500)) return true;
+            Log("the map viewer asks before it closes (unsaved changes): waiting for the answer");
+            Status("Uplink asks about your unsaved changes: answer it there.", CAmber);
+            viewerAsked = DateTime.Now;
+            viewerAsks = true;
+            Front(v);
+            using (Process w = Process.GetProcessById(v.Id))           // (its own object: Maps watches v meanwhile)
+            {
+                DateTime alive = DateTime.Now;
+                while (!w.WaitForExit(250))
+                {
+                    if (quitting) { keep = v; Log("the launcher was closed: the map viewer is left open with its question"); return true; }
+                    w.Refresh();
+                    if (w.Responding) alive = DateTime.Now;
+                    else if ((DateTime.Now - alive).TotalSeconds > 15)
+                    {
+                        Log("the map viewer no longer answers Windows: ended");
+                        w.Kill(); w.WaitForExit(3000);
+                        return true;
+                    }
+                    if ((DateTime.Now - viewerAsked).TotalMinutes >= 2)
+                    {
+                        Log("the map viewer is still open after 2 minutes: nothing stopped");
+                        Status("Uplink is still open: save your changes there, then click STOP again.", CAmber);
+                        return false;
+                    }
+                }
+            }
+            Log("the map viewer closed");
+            return true;
+        }
+        catch (Exception e) { Log("the map viewer: " + e.Message); return true; }
+        finally { viewerAsks = false; }
+    }
+
+    // a window of ours brought to the front (the player's own click made this launcher the foreground one)
+    static void Front(Process p)
+    {
+        try
+        {
+            IntPtr h = p.MainWindowHandle;
+            if (h == IntPtr.Zero) return;
+            if (IsIconic(h)) ShowWindow(h, 9);                     // (SW_RESTORE)
+            SetForegroundWindow(h);
+        }
+        catch { }
     }
 
     // ------------------------------------------------------------------ bug report: one zip on the desktop
@@ -5713,7 +5922,9 @@ static partial class Uplink
     static void Uninstall()
     {
         if (busy) return;
-        if (!Ask("Remove everything Terra Nova Uplink installed in this folder (about 300 MB)? The missions made in the mission editor are removed too. Your game is not touched.")) return;
+        if (!Ask("Remove everything Terra Nova Uplink installed in this folder (about 300 MB)? The missions made in the mission editor are removed too. " +
+                 (legacyEdits ? "Your game is not touched: what an earlier beta's editor changed in it stays (to put its files back first, see the Maps page)."
+                              : "Your game is not touched."))) return;
         StopAll();
         try { Directory.Delete(Comp, true); } catch (Exception e) { Log(e.Message); }
         try { File.Delete(Ini); } catch { }

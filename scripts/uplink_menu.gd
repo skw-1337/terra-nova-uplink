@@ -66,6 +66,7 @@ var capture := {}                  # a key being asked for: {id, column ("key" /
 var search: LineEdit
 var rows_box: VBoxContainer
 var note_label: Label
+var strict_btn: CheckButton        # Options' strict orders (greyed while the order wheel is off: _strict_look)
 var leaving := false
 var esc_menu := true               # solo / host: Esc opens this menu in a mission (viewer.cfg [launcher] esc_menu = 0: the game's)
 var esc_eat := false               # the Esc that opened or closed the menu: its release is not the game's
@@ -209,6 +210,7 @@ func _build() -> void:
 	th.default_font_size = _px(19)
 	for t in ["Label", "Button", "LineEdit", "CheckButton"]:
 		th.set_color("font_color", t, TEXT)
+	th.set_color("font_disabled_color", "CheckButton", Color(DIM, 0.75))   # (a switch that can't be used now: strict orders)
 	th.set_color("font_hover_color", "Button", Color.WHITE)
 	th.set_color("font_focus_color", "Button", Color.WHITE)
 	th.set_color("font_pressed_color", "Button", Color.WHITE)
@@ -394,9 +396,11 @@ func _options(col: VBoxContainer) -> void:
 		_music(left)
 		_head(left, "SQUAD")
 		_switch(left, "Order wheel  (next start)", OS.get_environment("TN_ORDER_WHEEL") == "1", func(on: bool):
-			_later("TN_ORDER_WHEEL", "order_wheel", on))
-		_switch(left, "Strict orders  (next start)", OS.get_environment("TN_STRICT_ORDERS") != "0", func(on: bool):
+			_later("TN_ORDER_WHEEL", "order_wheel", on)
+			_strict_look(on))
+		strict_btn = _switch(left, "Strict orders  (next start)", OS.get_environment("TN_STRICT_ORDERS") != "0", func(on: bool):
 			_later("TN_STRICT_ORDERS", "strict_orders", on))
+		_strict_look(OS.get_environment("TN_ORDER_WHEEL") == "1")
 	_head(right, "CONTROLS")
 	_slider(right, "Mouse speed", 0.2, 3.0, float(v.mouse_sens), func(x: float):
 		v.mouse_sens = x
@@ -457,6 +461,15 @@ func _rom_line(l: Label, i: int) -> void:
 func _later(env: String, key: String, on: bool) -> void:
 	OS.set_environment(env, "1" if on else "0")
 	_keep("launcher", key, "1" if on else "0")
+
+
+# strict orders only work with the order wheel (the bridge makes them with it): while the wheel is off their switch is
+# greyed and says so, its own setting kept (as the launcher's In game page shows it)
+func _strict_look(wheel: bool) -> void:
+	if strict_btn == null or not is_instance_valid(strict_btn):
+		return
+	strict_btn.disabled = not wheel
+	strict_btn.text = "Strict orders  (next start)" if wheel else "Strict orders  (needs the order wheel)"
 
 
 # ---------------------------------------------------------------- accessibility
@@ -856,12 +869,13 @@ func _slider(col: Control, text: String, lo: float, hi: float, val: float, fn: C
 		fn.call(x))
 
 
-func _switch(col: Control, text: String, on: bool, fn: Callable) -> void:
+func _switch(col: Control, text: String, on: bool, fn: Callable) -> CheckButton:
 	var c := CheckButton.new()
 	c.text = text
 	c.button_pressed = on
 	c.toggled.connect(fn)
 	col.add_child(c)
+	return c
 
 
 # ---------------------------------------------------------------- controls

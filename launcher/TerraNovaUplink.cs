@@ -173,7 +173,7 @@ static partial class Uplink
         }
         Build();
         form.Shown += delegate { RefreshUi(); new Thread(CheckUpdates) { IsBackground = true }.Start(); };
-        form.FormClosing += delegate { AdoptNow(); loading = false; SaveOptions(); stopping = true; quitting = true; };
+        form.FormClosing += delegate { AdoptNow(); loading = false; SaveOptions(); stopping = true; quitting = true; UpdPrepStop(); };
         Application.Run(form);
     }
 
@@ -389,6 +389,7 @@ static partial class Uplink
         Link help = new Link { Text = "Help", Ink = CDim, Location = new Point(20, 461), Size = new Size(60, 18) };
         help.Click += delegate { HelpMenu().Show(help, new Point(0, 0), ToolStripDropDownDirection.AboveRight); };
         side.Controls.Add(help);
+        UpdNowAt(side, 10, 361);                             // Update now, when an update is ready (RELEASE CHANNELS)
         UpdBadgeAt(side, 18, 404);                           // the beta's badge (RELEASE CHANNELS)
 
         BuildPlay(pages[0]);
@@ -2739,6 +2740,7 @@ static partial class Uplink
         gameBtn.Enabled = gameBtn2.Enabled = gameLine.Enabled = gameLine2.Enabled = toolsBtn.Enabled = keysBtn.Enabled = checkBtn.Enabled = !b;
         if (glow) { pages[0].Dirty(); pages[2].Dirty(); }
         foreach (Control c in new Control[] { playBtn, mapBtn, hostBtn, joinBtn }) c.Invalidate();
+        UpdNowUi();                                           // (Update now: greyed while something runs)
         LoadHeroes();                                         // (a first installation: the pictures have just come)
     }
 
@@ -5584,6 +5586,7 @@ static partial class Uplink
     static void Install(Mode mode)
     {
         int upd = UpdInstall(mode);                        // release.json (RELEASE CHANNELS, at the end): 1 = Uplink, TN+, the launcher done there
+        UpdOfferDone();                                    // (installed by this pass: no Update now button any more)
         Dictionary<string, string> heads = upd == 0 ? Heads() : new Dictionary<string, string>();
         string up = Get(heads, Head(UPLINK_REPO, UPLINK_BRANCH));
         if (upd == 0 && (!File.Exists(Path.Combine(UplinkDir, "project.godot")) || (up != null && up != Cfg("uplink_sha"))))
@@ -6160,7 +6163,7 @@ static partial class Uplink
                     if (progress)
                     {
                         int pct = total > 0 ? (int)(got * 100 / total) : (int)(got / 1000000 % 100);
-                        if (pct != last) { last = pct; Progress(Math.Max(1, pct)); }
+                        if (pct != last) { last = pct; UProgress(Math.Max(1, pct)); }
                     }
                 }
                 if (total > 0 && got != total) throw new UpdNetError("the download was cut (" + got + " of " + total + " bytes)", 0);
@@ -6178,7 +6181,15 @@ static partial class Uplink
                 e.Status == WebExceptionStatus.Timeout ? "no answer (timeout)" : e.Message, code);
         }
         catch (IOException e) { if (DiskFull(e)) throw new UpdFail("disk", DiskText()); throw new UpdNetError(e.Message, 0); }
-        finally { if (progress) Progress(0); if (part != null) try { if (File.Exists(part)) File.Delete(part); } catch { } }
+        finally { if (progress) UProgress(0); if (part != null) try { if (File.Exists(part)) File.Delete(part); } catch { } }
+    }
+    // a download's progress: the bar at the foot of the page; the update's background download: its button
+    static void UProgress(int pct)
+    {
+        if (!updQuiet) { Progress(pct); return; }
+        if (pct > 0) updPrepPct = pct;
+        if (updPrepWaited) Progress(pct);
+        UpdNowUi();
     }
 
     // ---- files
@@ -6322,6 +6333,7 @@ static partial class Uplink
     static int UpdInstall(Mode mode)
     {
         if (NoUpdate) return 0;
+        UpdPrepWait();                                        // (the update's background download: its files are this pass's)
         bool have = File.Exists(Path.Combine(UplinkDir, "project.godot"));
         bool resume = Cfg("upd_resume") != "";
         if (!RelLoad())
@@ -6576,7 +6588,7 @@ static partial class Uplink
     {
         string dir = Path.Combine(UpdDir, "s-" + p.Ref.Substring(0, 12)), zip = dir + ".zip", tmp = dir + ".x";   // (short: deep paths stay under 260)
         if (Directory.Exists(dir)) { if (TreeOk(dir, p)) return dir; UDel(dir); }
-        Status("Downloading " + what + "...", CAmber);
+        if (!updQuiet) Status("Downloading " + what + "...", CAmber);
         UFetch(p.Url, zip, 30000, true, 2L << 30);
         UDel(tmp);
         try { UUnzip(zip, tmp); }
@@ -6820,6 +6832,7 @@ static partial class Uplink
     {
         string back = PrevVersion(), now = Installed;
         if (back == null || !Directory.Exists(Path.Combine(PrevDir, "uplink"))) throw new Exception("no previous version is kept in this folder");
+        UpdPrepWait();
         if (!UpdTakeLock(3000)) throw new Exception("another Uplink launcher is updating this folder");
         List<string[]> done = new List<string[]>();
         try
@@ -6941,12 +6954,14 @@ static partial class Uplink
         if (say != "") { Set("upd_say", ""); SaveCfg(); Status(say, CGreen); }
         if (!RelLoad())
         {
+            UpdOffer(null);
             if (relCode == 404 && Cfg("upd_channel") == "") return false;
             UpdLabel("Couldn't check for updates (offline?)", CDim);
             return true;
         }
         if (Cfg("upd_resume") != "")
         {
+            UpdOffer(null);
             Ui(delegate {
                 Background(delegate {
                     Status("Finishing the update to Uplink " + VerShort(Cfg("upd_resume")) + "...", CAmber);
@@ -6962,7 +6977,8 @@ static partial class Uplink
         if (t == null) UpdLabel("Uplink " + VerFull(inst) + chan, CDim);
         else if (Cfg("uplink_sha") == t.Uplink.Ref && (Cfg("upd_version") == t.Version || Cfg("upd_version") == "")) UpdLabel("Uplink " + VerFull(inst) + chan + ", up to date", CGreen);
         else if (Cfg("upd_skip") == t.Version) UpdLabel("Uplink " + VerFull(inst) + chan + " (" + t.V.Short + " skipped)", CDim);
-        else UpdLabel("Uplink " + t.V.Full + " ready: installed when you press PLAY", CAmber);
+        else UpdLabel("Uplink " + t.V.Full + " ready to install", CAmber);
+        UpdOffer(t);
         UpdInviteCheck(true);
         UpdFinalCheck();
         return true;
@@ -7054,6 +7070,7 @@ static partial class Uplink
                 else Status("Beta updates on: Uplink " + relBeta.V.Short + " is installed the next time you press PLAY.", CGreen);
             }
             else Status("Beta updates on: you get the next beta as soon as there is one.", CGreen);
+            UpdOfferRefresh();
             return;
         }
         if (SemVer.Parse(Installed) != null && SemVer.Parse(Installed).IsPre && relStable != null)
@@ -7064,6 +7081,7 @@ static partial class Uplink
         }
         else Status("Beta updates off.", CGreen);
         UpdInviteCheck(false);
+        UpdOfferRefresh();
     }
     // a beta tester whose beta became the stable version: once, keep getting betas or not
     static void UpdFinalCheck()
@@ -7082,6 +7100,7 @@ static partial class Uplink
             UpdToggle(keep);
             Status(keep ? "You keep getting betas. Uplink " + s.V.Short + " is installed the next time you press PLAY."
                 : "Stable only from now on. Uplink " + s.V.Short + " is installed the next time you press PLAY.", CGreen);
+            UpdOfferRefresh();
         });
     }
     // Tools: Check for updates now (a version rolled back from comes back), Roll back to previous version
@@ -7098,6 +7117,156 @@ static partial class Uplink
             CheckUpdates();
         });
     }
+    // ---- Update now: an update that is ready shows a button at the foot of the side bar as soon as the window opens.
+    // Its files are downloaded and checked in the background meanwhile (components\updates, as an install stages them:
+    // nothing replaced), so that the click only builds and swaps. Nothing is installed without the click (or PLAY, as
+    // before), never while something runs from components\ (the button waits greyed). PLAY during the download waits
+    // for it and takes its files
+    static RelChan updOffered;                                // what the button installs (null: no button)
+    static Thread updPrep;                                    // the background download, while it runs
+    [ThreadStatic] static bool updQuiet;                      // (on that thread: no toast, its progress on the button)
+    static volatile int updPrepPct;
+    static volatile bool updPrepWaited, updNowRunning;
+    static volatile string updPrepState = "", updPrepFor = "", updInUseBy;   // state: "", downloading, ready, failed
+
+    // what bringing this folder to t changes, as UpdApply decides it (with the TN+ builds that are here): the trees to download
+    static bool UpdPending(RelChan t, out bool tree, List<RelPart> parts)
+    {
+        SemVer me = SemVer.Parse(VERSION), lv = SemVer.Parse(t.Launcher);
+        bool game = !File.Exists(Path.Combine(UplinkDir, "project.godot")) || Cfg("uplink_sha") != t.Uplink.Ref;
+        bool launcher = me == null || lv == null || lv.CompareTo(me) > 0 || (lv.CompareTo(me) < 0 && game);
+        tree = game || launcher;
+        foreach (string k in new[] { "tnplus", "tnplus_coop" })
+        {
+            RelPart p = k == "tnplus" ? t.Tnp : t.TnpCoop;
+            if (p == null || string.IsNullOrEmpty(p.Tree) || !File.Exists(k == "tnplus" ? TnpExe : TnpCoopExe)) continue;
+            if (Cfg(k + "_sha") != p.Ref) parts.Add(p);
+        }
+        return tree || parts.Count > 0;
+    }
+    // after each check: the button for t (null: none), and its download started
+    static void UpdOffer(RelChan t)
+    {
+        bool tree = false;
+        List<RelPart> parts = new List<RelPart>();
+        if (t != null && (NoUpdate || form == null || !File.Exists(Path.Combine(UplinkDir, "project.godot")) || Cfg("upd_skip") == t.Version ||
+            Cfg("upd_resume") != "" || !UpdPending(t, out tree, parts))) t = null;
+        updOffered = t;
+        if (t != null) Log("update ready: Uplink " + t.Version + " (" + t.Name + ")");
+        UpdNowUi();
+        if (t != null) UpdPrepStart(t, tree, parts);
+    }
+    // the button's target again (Beta updates switched, the final question answered), when nothing else is going on
+    static void UpdOfferRefresh()
+    {
+        if (busy || NoUpdate) return;
+        new Thread(delegate () { if (!busy && RelLoad()) UpdOffer(relTarget); }) { IsBackground = true }.Start();
+    }
+    // (once per version and run: a failed one is not tried again by itself, the click or PLAY downloads it in full view)
+    static readonly ManualResetEvent updPrepDone = new ManualResetEvent(true);
+    static void UpdPrepStart(RelChan t, bool tree, List<RelPart> parts)
+    {
+        if (!updPrepDone.WaitOne(0)) return;
+        if (updPrepFor == t.Version && (updPrepState == "ready" || updPrepState == "failed")) return;
+        updPrepDone.Reset();                                  // (from here an install pass waits for it: UpdPrepWait)
+        updPrepFor = t.Version; updPrepState = "downloading"; updPrepPct = 0;
+        Thread th = new Thread(delegate () {
+            updQuiet = true;
+            bool locked = false;
+            try
+            {
+                locked = UpdTakeLock(0);
+                if (!locked) { updPrepState = ""; Log("update download: another Uplink launcher is updating this folder"); return; }
+                UpdCanWrite(200L << 20);
+                // a download staged for another version is not kept
+                HashSet<string> want = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                if (tree) want.Add("s-" + t.Uplink.Ref.Substring(0, 12));
+                foreach (RelPart p in parts) want.Add("s-" + p.Ref.Substring(0, 12));
+                foreach (string d in Directory.GetDirectories(UpdDir, "s-*"))
+                    if (!want.Contains(Path.GetFileName(d))) try { UDel(d); Log("update download: " + Path.GetFileName(d) + " removed (not this version's)"); } catch (Exception e) { Log(e.Message); }
+                Log("update download: Uplink " + t.Version + "...");
+                if (tree) StageTree(t.Uplink, "Uplink " + VerShort(t.Version));
+                foreach (RelPart p in parts) StageTree(p, "Terra Nova Plus");
+                updPrepState = "ready";
+                Log("update download: Uplink " + t.Version + " is ready to install");
+            }
+            catch (Exception e) { updPrepState = "failed"; Log("update download: " + e.Message); }
+            finally { if (locked) UpdReleaseLock(); updPrepDone.Set(); UpdNowUi(); }
+        }) { IsBackground = true, Name = "update download" };
+        updPrep = th;
+        UpdNowUi();
+        try { th.Start(); } catch { updPrepState = ""; updPrepDone.Set(); }
+    }
+    // an install pass (PLAY, Check now, Update now...) while the background download runs: it waits for it
+    static void UpdPrepWait()
+    {
+        if (updPrepDone.WaitOne(0) || updPrep == Thread.CurrentThread) return;
+        updPrepWaited = true;
+        Status("Downloading Uplink " + VerShort(updPrepFor) + "...", CAmber);
+        Progress(Math.Max(1, updPrepPct));
+        updPrepDone.WaitOne();
+        updPrepWaited = false;
+        Progress(0);
+    }
+    // the window closes during the background download: it stops (stopping) and takes its unfinished file away first
+    static void UpdPrepStop() { updPrepDone.WaitOne(3000); }
+    static void UpdOfferDone()
+    {
+        RelChan t = updOffered;
+        bool tree;
+        if (t != null && !UpdPending(t, out tree, new List<RelPart>())) { updOffered = null; UpdNowUi(); }
+    }
+    // the click: what is offered, installed now (the launcher restarts when it changes, as at PLAY)
+    static void UpdNowClick()
+    {
+        RelChan t = updOffered;
+        if (t == null) return;
+        if (busy) { Status(running != null ? "Close the game first, then Update now." : "Wait a moment: the launcher is busy.", CAmber); return; }
+        Background(delegate {
+            string by = UpdInUse();
+            updInUseBy = by;
+            if (by != null) { Status("Close the game and Uplink first (" + by + " is running): nothing was installed.", CAmber); return; }
+            updNowRunning = true;
+            UpdNowUi();
+            Status("Updating to Uplink " + t.V.Full + "...", CAmber);
+            updAuto = true;
+            try { Install(Mode.Maps); }                       // (Uplink, the launcher and the TN+ builds that are here)
+            finally { updAuto = false; updNowRunning = false; }
+            UpdCheck();
+        });
+    }
+    // what runs from components\, looked at every few seconds while the button shows (in the background)
+    static volatile bool updPolling;
+    static void UpdPoll()
+    {
+        if (updOffered == null || busy || updPolling) return;
+        updPolling = true;
+        ThreadPool.QueueUserWorkItem(delegate {
+            try { string by = UpdInUse(); if (by != updInUseBy) { updInUseBy = by; UpdNowUi(); } }
+            finally { updPolling = false; }
+        });
+    }
+    // the button: hidden, "2.8 beta 2  ·  42 %" while its files come, "· ready", greyed while the game runs
+    static void UpdNowUi()
+    {
+        Ui(delegate {
+            UNow b = nowBtn;
+            if (b == null) return;
+            RelChan t = updOffered;
+            b.Visible = t != null;
+            if (t == null) return;
+            string v = t.V.Full, s = v;
+            bool on = true;
+            if (updNowRunning) { s = "installing..."; on = false; }
+            else if (running != null || updInUseBy != null) { s = "close the game first"; on = false; }
+            else if (busy) on = false;
+            else if (updPrepFor == t.Version && updPrepState == "downloading") s = v + "  ·  " + updPrepPct + " %";
+            else if (updPrepFor == t.Version && updPrepState == "ready") s = v + "  ·  ready";
+            else if (updPrepFor == t.Version && updPrepState == "failed") s = "download failed";
+            if (b.Sub != s || b.Enabled != on) { b.Sub = s; b.Enabled = on; b.Invalidate(); }
+        });
+    }
+
     static void UpdToolsItems(ContextMenuStrip m)
     {
         string back = PrevVersion();
@@ -7551,5 +7720,35 @@ static partial class Uplink
     {
         badge = new UBadge { Location = new Point(x, y), Size = new Size(114, 26) };
         bar.Controls.Add(badge);
+    }
+
+    // Update now, on the side bar under the pages: the orange of PLAY, the version and how far its download is under it
+    static UNow nowBtn;
+    class UNow : Drawn
+    {
+        public string Sub = "";
+        public UNow() : base(true) { F = F12s; Visible = false; Name = "update_now"; Text = "Update now"; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = Begin(e);
+            Color fill = Enabled ? (over ? Mix(COrange, Color.White, 0.12f) : COrange) : Color.FromArgb(19, 38, 34), ink = Enabled ? Color.FromArgb(30, 14, 0) : CDim;
+            using (GraphicsPath p = Round(new RectangleF(0.5f, 0.5f, W - 1, H - 1), 5))
+            {
+                using (Brush b = new SolidBrush(fill)) g.FillPath(b, p);
+                if (!Enabled) using (Pen l = new Pen(CButtonLine)) g.DrawPath(l, p);
+                else if (Cue) using (Pen l = new Pen(Color.White, 1.5f)) g.DrawPath(l, p);
+            }
+            StrIn(g, Text, F, ink, new RectangleF(12, 4, W - 16, 17), TFLeft);
+            StrIn(g, Sub, F10, Enabled ? Mix(Color.FromArgb(30, 14, 0), COrange, 0.3f) : CDim, new RectangleF(12, 20, W - 16, 14), TFLeft);
+        }
+    }
+    static void UpdNowAt(Control bar, int x, int y)
+    {
+        nowBtn = new UNow { Location = new Point(x, y), Size = new Size(SB - 20, 38) };
+        nowBtn.Click += delegate { UpdNowClick(); };
+        bar.Controls.Add(nowBtn);
+        System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval = 4000 };
+        poll.Tick += delegate { UpdPoll(); };
+        poll.Start();
     }
 }

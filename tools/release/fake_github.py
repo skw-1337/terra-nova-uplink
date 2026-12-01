@@ -7,7 +7,8 @@ https://raw.githubusercontent.com/X -> /raw/X, https://codeload.github.com/X -> 
 /api/X, https://github.com/X -> /gh/X (and python.org / pypi). WORLD_DIR/files/<that path> is served as it is (a file
 named <path>.json or the path itself). WORLD_DIR/faults.json, read at each request, breaks chosen requests:
     [{"match": "codeload/", "mode": "truncate"}, ...]   modes: 404 403 429 500 slow (waits 60 s) truncate (half the
-    body, then closes) drop (closes without answering) corrupt (a byte changed)
+    body, then closes) drop (closes without answering) corrupt (a byte changed) throttle (sent at "kbps" KB/s, 2000
+    unless given: a download that takes a while)
 Every request is written to WORLD_DIR/requests.log.
 """
 import json, os, sys, threading, time
@@ -17,15 +18,19 @@ WORLD, PORT = sys.argv[1], int(sys.argv[2])
 lock = threading.Lock()
 
 
-def fault(path):
+def fault_rule(path):
     try:
         rules = json.load(open(os.path.join(WORLD, 'faults.json'), encoding='utf-8'))
     except (OSError, ValueError):
-        return None
+        return {}
     for r in rules:
         if r.get('match', '') in path:
-            return r.get('mode')
-    return None
+            return r
+    return {}
+
+
+def fault(path):
+    return fault_rule(path).get('mode')
 
 
 class H(BaseHTTPRequestHandler):
@@ -73,6 +78,20 @@ class H(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.send_header('Content-Type', 'application/json' if f.endswith('.json') else 'application/octet-stream')
         self.end_headers()
+        if mode == 'throttle':
+            rate = max(1, int(fault_rule(path).get('kbps', 2000))) * 1024
+            sent = 0
+            try:
+                while sent < len(data):
+                    self.wfile.write(data[sent:sent + rate // 4])
+                    self.wfile.flush()
+                    sent += rate // 4
+                    time.sleep(0.25)
+            except OSError:
+                self.note(200, 'throttled, cut at %d of %d' % (sent, len(data)))
+                return
+            self.note(200, '%d bytes throttled' % len(data))
+            return
         if mode == 'truncate':
             self.wfile.write(data[:len(data) // 2])
             self.wfile.flush()

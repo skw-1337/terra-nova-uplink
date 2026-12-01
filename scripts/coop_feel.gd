@@ -6,9 +6,10 @@ extends RefCounted
 # while he moved, and from one picture to the next the scenery went 20 to 50 % faster or slower (each view eased from
 # when it came, over the mean gap: views come unevenly, and with the game's pictures caught at another rhythm).
 # With a host that stamps his views (live/coop_guest.py stamp):
-#  - his mouse turns his view at once: each 'M' he sends is numbered; his view is the last view's turned by his moves
-#    not yet in it, as the host's bridge turns his suit by them (the same counts, the same limits). A turn that is not
-#    his own (his gamepad, a move lost on the way) is eased away over CORR_TAU. TN_COOP_LOOK=0: off.
+#  - his mouse turns his view at once: each 'M' he sends is numbered and carries his moves' totals so far; his view is
+#    the last view's turned by his moves not yet in it, as the host's bridge turns his suit by them (the same counts,
+#    the same limits; online a lost 'M' is taken with the next by its totals, as nothing of his turn is lost). A turn
+#    that is not his own (his gamepad) is eased away over CORR_TAU. TN_COOP_LOOK=0: off.
 #  - each picture of the game is placed at the game's own time (viewer.gd's TN_SMOOTH=2 way, the game's clock in the
 #    stamp), as late as all the views of the last 1.5 s needed to come before they were due (+ DELAY_MARGIN), so the
 #    view goes at the game's pace; that delay changes the pace by at most 4 % (more) / 2 % (less) while it moves (a
@@ -37,6 +38,7 @@ var v: Node                        # the viewer
 var look_on := OS.get_environment("TN_COOP_LOOK") != "0"
 var clock_on := OS.get_environment("TN_COOP_CLOCK") != "0"
 var seq := 0                       # his last numbered move
+var tot := Vector2i.ZERO           # his moves' totals since his window came (int32, as in each 'M')
 var pend: Array = []               # [number, dx, dy] sent and not yet in a view
 var acked := false                 # the host's views tell which of his moves they hold
 var own := false                   # ... and the view is his suit's own: turned here
@@ -64,16 +66,23 @@ static func stamp_of(pk: PackedByteArray) -> Dictionary:
 			"k": Vector2(pk.decode_float(n - 8), pk.decode_float(n - 4))}
 
 
-# his 'M' (5 bytes) numbered; older bridges read its first 5 bytes only
+# his 'M' (5 bytes) numbered, with his totals: 'M' dx dy (i16) number (u16) totals (2 i32); older bridges read 5 bytes
 func look_sent(b: PackedByteArray, dx: int, dy: int) -> PackedByteArray:
 	seq = (seq + 1) & 0xFFFF
-	b.resize(7)
+	tot = Vector2i(_wrap32(tot.x + dx), _wrap32(tot.y + dy))
+	b.resize(15)
 	b.encode_u16(5, seq)
+	b.encode_s32(7, tot.x)
+	b.encode_s32(11, tot.y)
 	if stamped:
 		pend.append([seq, dx, dy])
 		if pend.size() > PEND_MAX:
 			pend.pop_front()
 	return b
+
+
+static func _wrap32(x: int) -> int:
+	return ((x + 0x80000000) & 0xFFFFFFFF) - 0x80000000
 
 
 func predicted() -> Vector2:

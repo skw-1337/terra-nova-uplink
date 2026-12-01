@@ -381,6 +381,7 @@ class Guest:
         self.view_delay, self.held_views, self.ctl_t = 0.0, [], 0.0   # (tests: test_ctl)
         self.view_jitter, self.test_hz = 0.0, 0.0
         self.look_ack, self.look_num = 0, False               # his last numbered mouse move taken ('GSTP')
+        self.look_tot = None                                  # ... and his moves' totals in it (newer windows)
         # The host's suit in his window walks with the game's own walk ported to Uplink (suit_gait.gd, as every suit
         # the game does not pose), from its real motion. host_anim.py's learned cycle (TN_HOST_ANIM=1, the old way)
         # sent a pose every view: with no cycle learned yet (a new install) it was a standing pose for good, the
@@ -1899,15 +1900,29 @@ class Guest:
                 if sc in KEYS:
                     (self.keys.add if down else self.keys.discard)(sc)
             elif pk[:1] == b'M' and len(pk) >= 5:
-                if active:
-                    dx, dy = (max(-LOOK_MAX, min(LOOK_MAX, v)) for v in struct.unpack('<hh', pk[1:5]))
-                    turn += dx * self.sens_x
-                    self.pitch = max(-PITCH_LIM, min(PITCH_LIM, self.pitch - dy * LOOK_PITCH))
+                dx, dy = struct.unpack('<hh', pk[1:5])
+                lim = LOOK_MAX
                 if len(pk) >= 7:                               # (newer windows: its number, in the stamp of the next
                     n = struct.unpack_from('<H', pk, 5)[0]     # view; taken or not: without his suit his window does
                     back = (self.look_ack - n) & 0xffff        # not turn by itself, flags; far back: his window again)
-                    if not self.look_num or (n - self.look_ack) & 0xffff < 0x8000 or 1000 < back < 0x8000:
+                    again = 1000 < back < 0x8000
+                    newer = not self.look_num or (n - self.look_ack) & 0xffff < 0x8000 or again
+                    tot = struct.unpack_from('<ii', pk, 7) if len(pk) >= 15 else None
+                    if tot is not None and not newer:
+                        dx = dy = 0                            # (already in a newer one's totals)
+                    elif tot is not None and self.look_tot is not None and self.look_num and not again:
+                        # his totals: a move lost on the way is taken with this one (online his mouse moves go
+                        # unreliable: a lost one was a turn the game never made)
+                        lim = LOOK_MAX * max(1, (n - self.look_ack) & 0xffff)
+                        dx, dy = (((t - t0 + 0x80000000) & 0xffffffff) - 0x80000000 for t, t0 in zip(tot, self.look_tot))
+                    if newer:
                         self.look_ack, self.look_num = n, True
+                        if tot is not None:
+                            self.look_tot = tot
+                if active:
+                    dx, dy = (max(-lim, min(lim, v)) for v in (dx, dy))
+                    turn += dx * self.sens_x
+                    self.pitch = max(-PITCH_LIM, min(PITCH_LIM, self.pitch - dy * LOOK_PITCH))
             elif pk[:1] == b'B' and len(pk) >= 3 and pk[1] == 2:
                 if pk[2] and active:                           # (then the units his window drew under his crosshair)
                     self.lock_req = True

@@ -11,6 +11,7 @@ import host_state
 import coop_music
 import coop_lobby, coop_view
 import coop_shot_log, coop_gun_flash
+import coop_fx_relay
 from coop_name import NameTag
 from guest_equipment import GuestEquipment
 from coop_aim import GuestAim
@@ -320,6 +321,7 @@ class Guest:
         self.relayed = {}                                     # online: per tag, the last packet relayed and when
         self.fx_pk, self.fx_sent, self.fx_t = b'', b'', 0.0
         self.beam_pk, self.beam_sent, self.part_pk, self.part_sent, self.part_t = None, None, None, None, 0.0
+        self.fxr = coop_fx_relay.FxRelay() if remote else None   # online: effects' frames, lightning, ground tiles
         self.joined = not remote                               # online: once his window speaks (coop_net.gd's 'R' / 'N')
         self.enc, self.resync_t = coop_view.Encoder() if remote else None, 0.0
         self.g, self.master, self.pid_addr, self.nent, self.eye, self.sens_x = g, master, pid_addr, nent, eye, sens_x
@@ -1822,6 +1824,7 @@ class Guest:
             self.resync_t = time.time()
             self.enc.resync()
             self.taken_t = time.time()                     # and his cockpit again
+            self.fxr.resync()                              # and the ground tiles whole
 
     def read_input(self, active):
         """the guest window: keys, mouse, buttons, online gamepad; returns the turn. Key and button releases count
@@ -1953,8 +1956,8 @@ class Guest:
 
     def relay(self, pk, force=False):
         """What the bridge sends the host's window about his picture and the guest's needs as well: the sky's drift
-        and sway (SKYO), the waypoint (WAYP), the haze (HAZE), the soldiers' bone lengths, arms and walks (SLEN, ARMS, GAIT), the
-        ground tiles (TEXL, local only). Local: as it is. Online: 'LIV' + the packet (coop_net.gd hands the listed
+        and sway (SKYO), the waypoint (WAYP), the haze (HAZE), the soldiers' bone lengths, arms and walks (SLEN, ARMS,
+        GAIT), a building's pieces (DEBR). Local: as it is. Online: 'LIV' + the packet (coop_net.gd hands the listed
         ones to his viewer), when it changes, at most RELAY_GAP a second, and every 2 s."""
         if not self.remote:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
@@ -2008,8 +2011,32 @@ class Guest:
         else:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
 
+    def anims(self, pk):
+        """the animated effects' frames ('ANIM', live_bridge.py animations) for the guest's window: local as they are;
+        online 'ANM' with his views (coop_fx_relay.py)"""
+        if self.remote:
+            self.fxr.anims(pk)
+        else:
+            self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
+
+    def bolts(self, pk):
+        """the SIR's lightning ('BOLT', live_bridge.py eclairs): local as it is; online 'BLT' with his views"""
+        if self.remote:
+            self.fxr.bolts(pk)
+        else:
+            self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
+
+    def tiles(self, pk):
+        """the ground tiles as the game holds them ('TEXL', live_bridge.py tuiles_sol: the snow settling on them):
+        local as they are; online 'TXL', the pairs that changed (coop_fx_relay.py)"""
+        if self.remote:
+            self.fxr.texl(pk)
+        else:
+            self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
+
     def extras(self, now):
-        """online, with each view: the beams and the dust of that moment (an empty one once they are over)"""
+        """online, with each view: the beams and the dust of that moment (an empty one once they are over), and the
+        effects' frames, the lightning and the ground tiles due (coop_fx_relay.py)"""
         pk = self.beam_pk
         if pk is not None and (len(pk) > 6 or pk != self.beam_sent):
             self.beam_sent = pk
@@ -2020,6 +2047,11 @@ class Guest:
             self.part_sent, self.part_t = pk, now
             n = min(300, struct.unpack_from('<H', pk, 4)[0])
             self.s.sendto(b'PTS' + zlib.compress(struct.pack('<H', n) + pk[6:6 + 14 * n], 1), ('127.0.0.1', REMOTE_VIEW))
+        for m in self.fxr.with_view(now) + self.fxr.tiles_now(now):   # effects' frames, lightning, ground tiles
+            self.s.sendto(m, ('127.0.0.1', REMOTE_VIEW))
+        said = self.fxr.report(now)
+        if said:
+            print('coop: online effects sent, last minute: %s' % said, flush=True)
 
     def test_ctl(self):
         """tests (TN_COOP_TEST_CTL = a file, read again when it changes): 'aim=0|1 pick=0|1 hits=0|1 delay=MS', the last his

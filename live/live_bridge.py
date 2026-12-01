@@ -2578,7 +2578,7 @@ while True:
     if ec or bolt_prev:
         pk = b'BOLT' + struct.pack('<H', len(ec)) + b''.join(ec[:2000])
         s.sendto(pk, ('127.0.0.1', 47821))
-        if guest and not guest.remote: guest.s.sendto(pk, ('127.0.0.1', coop_guest.LIVE_PORT))
+        if guest: guest.bolts(pk)              # (the guest's window too; online: coop_fx_relay.py)
     bolt_prev = bool(ec)
     db = debris(tab)                          # a blown-up building's pieces, and an empty packet at their end
     if db or debris_prev:
@@ -2590,7 +2590,7 @@ while True:
     if an or anim_prev:
         pk = b'ANIM' + struct.pack('<H', len(an)) + b''.join(an)
         s.sendto(pk, ('127.0.0.1', 47821))
-        if guest and not guest.remote: guest.s.sendto(pk, ('127.0.0.1', coop_guest.LIVE_PORT))   # (the guest's window on this PC)
+        if guest: guest.anims(pk)              # (the guest's window too; online: coop_fx_relay.py)
     anim_prev = bool(an)
     if FUM and time.time() - part_t > 0.016:  # the shots' dust: 60 times a second, an empty packet at its end and every second
         pts = poussieres(tab)
@@ -3014,7 +3014,7 @@ while True:
                 texl = tuiles_sol()
                 if texl:
                     s.sendto(texl, ('127.0.0.1', 47821))
-                    if guest and not guest.remote: guest.relay(texl)   # (the guest's window on this PC)
+                    if guest: guest.tiles(texl)       # (the guest's window too; online: coop_fx_relay.py)
             except Exception as ex:
                 if time.time() - tuiles_t > 5.0:
                     tuiles_t = time.time()

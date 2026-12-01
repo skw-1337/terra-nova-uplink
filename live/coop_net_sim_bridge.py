@@ -4,11 +4,60 @@
 # sends to the bridge's coop port): decor and keyframe again; 'Q': stop. A lossless coop_view.Decoder follows every
 # message: the views a guest may rebuild are written to --out as 'V <md5>' lines, the HUD packets as 'H <hex>'.
 #   python live/coop_net_sim_bridge.py --out FILE [--seconds 60] [--view-port 47841] [--ctl 47851]
-import hashlib, os, socket, struct, sys, time
+import hashlib, os, socket, struct, sys, time, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import coop_view as cv
+import coop_fx_relay as fxr
 from test_coop_view import Mission
+
+
+def fx_samples():
+    """'F' on the control port: the effects' frames, a lightning and snow on two ground tiles as the bridge has them,
+    through coop_fx_relay.py as coop_guest.py sends them online; with each message what the guest's viewer must get
+    (written 'F' + the packet in hex; for tiles 'T' first, count, md5 of the tiles)"""
+    r, out = fxr.FxRelay(), []
+    live = lambda m: 'F ' + (fxr.anm_to_anim(m) if m[:3] == b'ANM' else fxr.blt_to_bolt([m])).hex()
+    r.anims(b'ANIM' + struct.pack('<H', 3) + b''.join(struct.pack('<iB', e, f) for e, f in ((17, 2), (140, 0), (299, 11))))
+    pts = [(250.0 + 0.11 * k, 260.0 - 0.07 * k, 3.0 + 0.02 * k) for k in range(12)]
+    lines = [struct.pack('<6fB', *pts[k], *pts[k + 1], 0x3B) for k in range(11)]
+    lines.append(struct.pack('<6fB', 250.0, 260.0, 3.0, 262.5, 255.25, 4.0, 0x2C))   # (longer than a step: in two)
+    r.bolts(b'BOLT' + struct.pack('<H', len(lines)) + b''.join(lines))
+    for m in r.with_view(10.0):
+        out.append((m, live(m)))
+    ground = bytes((i * 7 + i // 64) & 0x3F for i in range(2 * fxr.TILE))
+    snow = bytearray(ground)
+    for i in range(0, 2 * fxr.TILE, 97):
+        snow[i] = 29 + i % 4
+    for t, px in ((11.0, ground), (12.0, bytes(snow))):
+        r.texl(b'TEXL' + bytes([6, 2]) + zlib.compress(px, 6))       # (the first: as the mission began, not sent)
+        for m in r.tiles_now(t):
+            out.append((m, 'T 6 2 %s' % hashlib.md5(px).hexdigest()))
+    for i in range(1, 2 * fxr.TILE, 89):
+        snow[i] = 30
+    r.texl(b'TEXL' + bytes([6, 2]) + zlib.compress(bytes(snow), 6))
+    for m in r.tiles_now(13.0):                                          # (what changed: XOR the last sent)
+        out.append((m, 'T 6 2 %s' % hashlib.md5(bytes(snow)).hexdigest()))
+    r.bolts(b'BOLT\0\0')
+    r.anims(b'ANIM\0\0')
+    for m in r.with_view(13.1):                                          # (their ends)
+        out.append((m, live(m)))
+    # a lightning of a whole SIR shot (~500 lines): in parts, each whole by itself; his viewer gets them all
+    big = []
+    for c in range(30):
+        p = (300.0 + c, 200.0 - 0.5 * c, 10.0)
+        for k in range(17):
+            q = (p[0] + 0.21 + 0.01 * (k % 3), p[1] - 0.13 + 0.02 * (c % 5), p[2] + 0.05 * ((k * 7 + c) % 5 - 2))
+            big.append(struct.pack('<6fB', *p, *q, 0x2C + c % 4))
+            p = q
+    r.bolts(b'BOLT' + struct.pack('<H', len(big)) + b''.join(big))
+    ms = [m for m in r.with_view(13.5) if m[:3] == b'BLT']
+    for k, m in enumerate(ms):
+        out.append((m, ('B %d ' % len(ms) + fxr.blt_to_bolt(ms).hex()) if k == len(ms) - 1 else 'P'))
+    r.bolts(b'BOLT\0\0')
+    for m in r.with_view(13.6):
+        out.append((m, live(m)))
+    return out
 
 
 def arg(name, default):
@@ -43,6 +92,15 @@ while time.time() - t0 < SECONDS:
             resyncs += 1
         elif pk[:1] == b'Q':
             quit_ = True
+        elif pk[:1] == b'F':
+            for msg, want in fx_samples():
+                s.sendto(msg, ('127.0.0.1', VIEW_PORT))
+                out.write(want + '\n')
+                out.flush()
+                time.sleep(0.06)                             # (as with the views: in order through the jitter)
+        elif pk[:1] == b'G':                                 # a lightning and effects whose ends never come (the
+            for msg, _ in fx_samples()[:2]:                  # lightning's id newer than F's last, as one bridge's are)
+                s.sendto(msg[:3] + bytes([100]) + msg[4:] if msg[:3] == b'BLT' else msg, ('127.0.0.1', VIEW_PORT))
     if quit_:
         break
     step += 1

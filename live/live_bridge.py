@@ -1620,6 +1620,35 @@ def hud_lock():
         return b''
 
 
+# A torn read that passes send_hud's 70 % check: the game's screen and its 3D picture read a picture apart, yet more
+# than 70 % alike (the full view, a slow scene). The pixels where they differ are the game's 3D: shown over Uplink's
+# view for that picture (seen: a 17-pixel line on a hill, 27 % of the full view differing where the pictures around
+# it differed over 4 %). Refused like the pictures under 70 % when the share that differs jumps 8 points over its
+# median of the last 15 pictures taken (one 3D window: started again when it changes). A new HUD element that big (a
+# box of text over the 3D) is held back one picture at most: the picture after a refusal is always taken, its share
+# is the one to go by from then on, and what differed in both, the same colour, is shown at once (send_hud). (The map
+# in the HUD and the full view do not come here: the map is sent whole, the full view is another window.)
+hud_jump = {'rect': None, 'last': [], 'held': None}
+
+
+def hud_torn(win, same, rect):
+    """True: refuse this picture (win: the screen's 3D window, same: where it equals the 3D picture); its win and same
+    are then kept in hud_jump['held'] for the next picture"""
+    import numpy as np
+    j = hud_jump
+    if j['rect'] != rect:
+        j.update(rect=rect, last=[], held=None)
+    diff = 1.0 - float(same.mean())
+    jump = len(j['last']) >= 3 and diff - float(np.median(j['last'])) >= 0.08
+    if jump and j['held'] is None:
+        j['held'] = (win.copy(), same.copy())
+        return True
+    if jump:
+        j['last'] = []                        # (still there after a refusal: a HUD element, its share is the new one)
+    j['last'] = (j['last'] + [diff])[-15:]
+    return False
+
+
 def send_hud():
     import numpy as np
     global hud_n, hud_copies, hud_rate, hud_rect, hud_mobile, hud_carte_n, hud_cadres
@@ -1668,6 +1697,12 @@ def send_hud():
         same = np.zeros_like(win, bool)
         same[:, ok] = win[:, ok] == hd[:, idx[ok]]
         if same.mean() < 0.7: return False       # images qui ne correspondent pas : on garde le HUD precedent
+        if hud_torn(win, same, (fx0, fy0, fw, fh)): return False       # (a torn read all the same: hud_torn)
+        # taken after such a refusal: what differed in both pictures, the same colour, is a HUD element that came with
+        # it (a message). The refused picture counts for it as if it had been taken (hud_rate, dn below): shown now,
+        # not held back one more picture as one picture's difference is (eclair)
+        tenu, hud_jump['held'] = hud_jump['held'], None
+        reste = ~same & ~tenu[1] & (win == tenu[0]) if tenu is not None else np.zeros_like(same)
         # une ligne entiere de la 3D qui differe alors que ses voisines correspondent : l'ecran du jeu et l'image HD lus
         # a un instant d'ecart pour cette ligne (vu au lancement de la sonde, en combat), pas un element du HUD (aucun
         # ne traverse la fenetre) ; opaque, elle montrait une rangee de gros pixels du jeu en travers de la vue
@@ -1686,12 +1721,21 @@ def send_hud():
             hud_rect, hud_rate = (fx0, fy0, fw, fh), np.full((fh, fw), 0.6, np.float32)
             hud_mobile = np.zeros((fh, fw), bool)
             hud_fixe.update(val=win.copy(), n=np.zeros((fh, fw), np.int32), diff=np.zeros((fh, fw), bool),
-                            seul=np.zeros((fh, fw), np.int32), dn=np.zeros((fh, fw), np.int32))
+                            seul=np.zeros((fh, fw), np.int32), dn=np.zeros((fh, fw), np.int32), d1=np.zeros((fh, fw), bool))
         bouge = win != hud_fixe['val']
         hud_fixe['val'] = win.copy()
         hud_fixe['n'][bouge] = 0; hud_fixe['diff'][bouge] = False
-        hud_fixe['n'] += 1; hud_fixe['diff'] |= ~same
+        hud_fixe['n'] += 1
+        # (the frame: what differed from the 3D in two pictures running, before this one. A torn read differs for one
+        # picture: standing still in falling snow or turning slowly in smoke, it differs from the pictures around it
+        # by under 3 % of the window, too little for hud_torn, and the pixels it showed different, unchanged for 30
+        # pictures, were taken for the frame: the game's own 3D shown over Uplink's, for that picture (up to 480
+        # pixels, simulated) and, standing still, for seconds until the view moved (hidden sessions: up to 1,500
+        # pixels a picture; 4,900 after one bigger torn read). The frame's own pixels: opaque two pictures later)
         cadre = (hud_fixe['n'] > 30) & hud_fixe['diff']
+        hud_fixe['diff'] |= ~same & hud_fixe['d1']
+        hud_fixe['d1'] = ~same
+        hud_rate[reste] *= 0.7                  # (the refused picture, for what differed in it and still does)
         # un pixel de 3D depuis plusieurs images qui differe une seule image : ecran et image HD lus a un instant
         # d'ecart (la vue qui bouge vite : saut, pente), pas un element du HUD ; opaque, il montrait l'image du jeu a
         # travers celle d'Uplink. Transparent pour cette image ; un vrai element du HUD s'affiche a la suivante
@@ -1730,7 +1774,7 @@ def send_hud():
         # element stays):
         # - a pixel that was clear, has no moving HUD element near (as above) and whose colour the 3D shows within 3
         #   pixels: the 3D itself, a moment apart
-        hud_fixe['dn'] = np.where(same, 0, hud_fixe['dn'] + 1)
+        hud_fixe['dn'] = np.where(same, 0, hud_fixe['dn'] + 1 + reste)      # (reste: the refused picture counts)
         ys, xs = np.nonzero(~clair & ~cadre & (hud_fixe['dn'] < 4))
         if 0 < len(ys) <= 4000:
             sat = np.zeros((fh + 1, fw + 1), np.int32); sat[1:, 1:] = hud_mobile.cumsum(0).cumsum(1)

@@ -1,5 +1,26 @@
 TERRA NOVA UPLINK - WHAT'S NEW
 
+2.8 beta 2
+- Game: strict orders, with the order wheel on: your squad keeps your last
+  order until you give another. Switch them off in In game > Squad or in
+  the Esc menu (Options)
+- Game: order wheel: a short press on a squadmate picks him
+- Look: the Moon and the Earth are round and stay in their place in the sky
+- Look: cloud shadows take the shape of the sky's clouds
+- Look: old school water with slow ripples
+- Look: look straight down at your own feet; feet and footprints follow
+  slopes
+- Look: your own shadow is drawn like the other suits', and the crosshair
+  comes back to the middle after G
+- Fixes: subtitles at the size you picked, colour-blind brackets
+- Mission editor (experimental): it edits a copy, never your game, and puts
+  back the files an earlier beta changed (see the Maps page). Alt frees the
+  mouse
+- Mission editor: Play this mission while the game runs starts it again
+  with your changes. STOP waits for your answer about unsaved changes
+- Updates: when an update is ready, Update now shows bottom left, its files
+  already downloaded
+
 2.8 beta 1
 - Co-op: your friend's cockpit now matches the game: HUD, map with zoom,
   cockpit buttons and pages, weapon box, compass, STAT and STATUS pages,

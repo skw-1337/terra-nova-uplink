@@ -26,6 +26,7 @@ TERRA NOVA UPLINK - WHAT'S NEW
   with your changes. STOP waits for your answer about unsaved changes
 - Updates: when an update is ready, Update now shows bottom left, its files
   already downloaded
+- Terra Nova Plus 1.2.8 (stable and beta): its own notes are on its page
 
 2.8 beta 1
 - Co-op: your friend's cockpit now matches the game: HUD, map with zoom,

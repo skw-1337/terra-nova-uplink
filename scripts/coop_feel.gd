@@ -10,8 +10,10 @@ extends RefCounted
 #    not yet in it, as the host's bridge turns his suit by them (the same counts, the same limits). A turn that is not
 #    his own (his gamepad, a move lost on the way) is eased away over CORR_TAU. TN_COOP_LOOK=0: off.
 #  - each picture of the game is placed at the game's own time (viewer.gd's TN_SMOOTH=2 way, the game's clock in the
-#    stamp), as late as the views need to come before they are due (measured: the least delay that would have kept
-#    the last 1.5 s of views in time, + DELAY_MARGIN), so the view never waits and goes at the game's pace. TN_COOP_CLOCK=0: off.
+#    stamp), as late as 95 % of the views of the last 1.5 s needed to come before they were due (+ DELAY_MARGIN), so
+#    the view goes at the game's pace; that delay changes the pace by at most 4 % (more) / 2 % (less) while it moves
+#    (a delay grown in one go slowed the view to a fifth, then it rushed). A picture that comes late anyway: the view
+#    goes on along its way for at most LEAD_STEPS of the game's steps (viewer.gd _cam_a). TN_COOP_CLOCK=0: off.
 # What the host sends stays the truth: only when it is drawn changes.
 
 const LOOK_MAX := 200              # counts of one 'M' the bridge takes at most (coop_guest.py LOOK_MAX)
@@ -20,11 +22,14 @@ const JUMP := 0.35                 # rad: a view's turn beyond what his moves ex
 const CORR_TAU := 0.05             # s: a turn not his own, eased away
 const PEND_MAX := 600
 const DELAY_WINDOW := 1500         # ms of views the delay is worked out from
+const DELAY_PCT := 0.95            # ... in time this share of them
 const DELAY_MARGIN := 3.0          # ms
 const DELAY_MIN := 6.0
 const DELAY_MAX := 120.0
-const DELAY_UP := 12.0             # ms a view at most (later at once when the views come later...)
-const DELAY_DOWN := 0.4            # ... earlier slowly (no change of pace seen)
+const DELAY_UP := 0.04             # ms of delay a ms of play while it grows (the view 4 % slower)...
+const DELAY_DOWN := 0.02           # ... while it shrinks (2 % faster)
+const LEAD_STEPS := 1.5            # a late picture: on along the way for at most this many of the game's steps
+const LEAD_MAX := 45.0             # ms
 
 var v: Node                        # the viewer
 var look_on := OS.get_environment("TN_COOP_LOOK") != "0"
@@ -38,8 +43,11 @@ var k := Vector2(12.0 / 65536.0 * TAU, 0.003)   # radians a count (across, up / 
 var corr := Vector2.ZERO           # a turn not his own, eased away
 var corr_t := 0
 var last_clock := -1
+var last_state_t := -1             # (msec) when the last new picture came
 var need: Array = []               # [ms, delay that view needed]
+var steps: Array = []              # [ms, the game's step to that picture (ms)]
 var delay := 30.0
+var lead := 0.0                    # ms a late picture is gone on past
 var clock_set := false             # the viewer's easing put on the game's clock here
 var stamped := false               # a stamp came (the host is a newer one)
 var hello_t := -100000             # (msec) an empty numbered move last sent to it
@@ -88,6 +96,10 @@ func view_in(pk: PackedByteArray) -> void:
 			v.smooth_clock = OS.get_environment("TN_SMOOTH") == "2"
 			v.state_due = 0.0
 			last_clock = -1
+			last_state_t = -1
+			need.clear()
+			steps.clear()
+			lead = 0.0
 		return
 	stamped = true
 	if clock_on and int(st["flags"]) & 4:
@@ -123,19 +135,35 @@ func _clock(clock: int) -> void:
 	if last_clock >= 0 and step > 0 and step < 250 and v.clk_off < INF:
 		# due at its clock + clk_off + delay: the view before this one needed this one here by then
 		need.append([now, float(now) - float(clock) - float(v.clk_off) + float(step)])
+		steps.append([now, float(step)])
+	var played := clampf(float(now - last_state_t), 0.0, 200.0) if last_state_t >= 0 else 0.0
+	last_state_t = now
 	last_clock = clock
 	while not need.is_empty() and now - int(need[0][0]) > DELAY_WINDOW:
 		need.pop_front()
+	while not steps.is_empty() and now - int(steps[0][0]) > DELAY_WINDOW:
+		steps.pop_front()
 	var want := DELAY_MIN
-	for e in need:
-		want = maxf(want, float(e[1]) + DELAY_MARGIN)
+	if not need.is_empty():
+		var n := need.map(func(e): return float(e[1]))
+		n.sort()
+		want = maxf(want, float(n[mini(n.size() - 1, int(DELAY_PCT * n.size()))]) + DELAY_MARGIN)
 	want = minf(want, DELAY_MAX)
-	delay = minf(want, delay + DELAY_UP) if want > delay else maxf(want, delay - DELAY_DOWN)
+	delay = minf(want, delay + DELAY_UP * played) if want > delay else maxf(want, delay - DELAY_DOWN * played)
 	v.clock_delay = delay
+	if not steps.is_empty():
+		var s := steps.map(func(e): return float(e[1]))
+		s.sort()
+		lead = minf(LEAD_STEPS * float(s[s.size() / 2]), LEAD_MAX)
 	v.gt_c = 0                        # (a stamp: _state_clock takes the clock)
 	v.gt_clock = clock
 	v.smooth_clock = true
 	clock_set = true
+
+
+# how far an easing of span ms may go past its end (1: none) while the next picture is late (the game's clock only)
+func amax(span: float) -> float:
+	return 1.0 + lead / maxf(span, 1.0) if clock_set else 1.0
 
 
 # his look drawn: the last view's turned by his moves since, a turn not his eased away (after each _live_smooth)

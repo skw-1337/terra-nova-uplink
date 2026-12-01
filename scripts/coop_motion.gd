@@ -16,7 +16,7 @@ const JUMP := 6.0                                 # units: further between two v
 
 var v: Node                                       # the viewer
 var on := OS.get_environment("TN_COOP_SHOT_EASE") != "0"
-var st := {}                                      # live_fx index -> [kind, from, to, t0, due, beam colour]
+var st := {}                                      # live_fx index -> [kind, from, to, t0, due, beam colour, on its way]
 var guns := {}                                    # live_fx index of his gun's beam -> [its gun end in the view's
 												  # camera frame, its far end, colour]
 var gap := 25.0                                   # ms between two views that moved a shot (eased)
@@ -32,7 +32,9 @@ func drawn(idx: int, p: Vector3) -> Vector3:
 
 
 func _at(s: Array, now: float):
-	var a := clampf((now - float(s[3])) / maxf(float(s[4]) - float(s[3]), 1.0), 0.0, 1.0)
+	var span := maxf(float(s[4]) - float(s[3]), 1.0)
+	var fl = v.get("coop_feel")                       # (one on its way goes on past its place while the next view is
+	var a := clampf((now - float(s[3])) / span, 0.0, fl.amax(span) if bool(s[6]) and fl != null else 1.0)   # late)
 	if int(s[0]) == 13:
 		return [(s[1][0] as Vector3).lerp(s[2][0], a), (s[1][1] as Vector3).lerp(s[2][1], a)]
 	return (s[1] as Vector3).lerp(s[2], a)
@@ -69,16 +71,20 @@ func capture() -> void:
 		else:
 			to = mi.position
 		var was = st.get(idx)
+		if was != null and int(was[0]) == kind and _same(was[2], to, kind):
+			keep[idx] = was                             # (the same place again: its easing goes on)
+			continue
 		var from
+		var on_way := false
 		if was != null and int(was[0]) == kind and _near(was[2], to, kind):
 			from = _at(was, now)                        # on from where it is drawn
-			if not _same(was[2], to, kind):
-				moved = true
+			on_way = true
+			moved = true
 		elif kind == 13:
 			from = [(to[0] as Vector3) + lag, (to[1] as Vector3) + lag]   # (new: with his camera, then left there)
 		else:
 			from = (to as Vector3) + lag
-		keep[idx] = [kind, from, to, now, due, int(v.beams[idx][2]) if kind == 13 else 0]
+		keep[idx] = [kind, from, to, now, due, int(v.beams[idx][2]) if kind == 13 else 0, on_way]
 	st = keep
 	if moved:
 		if last_t >= 0.0 and now - last_t > 0.0:

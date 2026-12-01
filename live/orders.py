@@ -60,6 +60,9 @@ class Orders:
         self.kept = None                      # (address, bytes) written again whenever the game changes them, while an order goes
         self.rewrites = 0
         self.nav_set = False                  # the nav marker is the order's for a moment: not the player's
+        self.touched = False                  # the order going has written in the game's order block (its keys began)
+        self.sent_n = 0                       # orders whose keys went to the game, and the order block as the last of
+        self.sent_block = None                # them left it: strict.py tells the player's own orders from ours by them
         # mov ax, [lock] / mov bl, bh / mov [ecx + 8], ax / and ebx, 0xff
         v = _find(code, '66a1', None, '88fb6689410881e3ff000000')
         self.lock = v[0] if v else None
@@ -190,25 +193,36 @@ class Orders:
     def send(self, order, who=0, kind=0, ent=0, x=0.0, y=0.0, done=None):
         """an order on its way (a thread of its own: up to half a second). who: 0 the entire squad, 1-3 squadmate k;
         kind: 1 on the entity ent, 2 on the point x, y, 0 on nothing (attack: the player's own lock).
-        done(result, the order block's code)"""
+        done(result, the order block's code): before another order can go, so that what it reads of the game's order
+        block (strict.py) is what these keys left there"""
         def run():
             res, code = BUSY, 0
-            if self.busy.acquire(False):
-                try:
-                    res, code = self._send(order, who, kind, ent, x, y)
-                except BaseException as ex:
-                    res = NOT_TAKEN
-                    self.log('orders: %r' % (ex,))
-                finally:
-                    self.busy.release()
-            self.log('order %s to %s: %s (code %#x)' % (NAMES[order] if 0 <= order < len(NAMES) else order,
-                                                        'squadmate %d' % who if who else 'the squad', WHY[res], code))
-            if done: done(res, code)
+            mine = self.busy.acquire(False)
+            try:
+                if mine:
+                    self.touched = False
+                    try:
+                        res, code = self._send(order, who, kind, ent, x, y)
+                    except BaseException as ex:
+                        res = NOT_TAKEN
+                        self.log('orders: %r' % (ex,))
+                    if self.touched:                     # (the block as these keys left it: ours, not the player's)
+                        try:
+                            self.sent_block = self.g.read(self.order, 16)
+                        except BaseException:
+                            self.sent_block = None
+                        self.sent_n += 1
+                self.log('order %s to %s: %s (code %#x)' % (NAMES[order] if 0 <= order < len(NAMES) else order,
+                                                            'squadmate %d' % who if who else 'the squad', WHY[res], code))
+                if done: done(res, code)
+            finally:
+                if mine: self.busy.release()
         threading.Thread(target=run, daemon=True).start()
 
     def _keys(self, order, who):
         """the keys of one order, and whether the game's order block then shows it"""
         g = self.g
+        self.touched = True
         g.write(self.order, bytes(2))
         taken = lambda: self.u16(self.order) != 0
         if self.u8(self.comm):                           # the COMM menu is open: closed first (its keys are the menu's)

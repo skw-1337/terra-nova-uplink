@@ -1,5 +1,7 @@
 # Checks of strict.py against a stand-in for the game's memory: what it writes in a squad's AI group when the game
-# changes its mind, what it types, and what it never touches.   python live/test_strict.py   (exit 0 = all passed)
+# changes its mind, what it types, what it never touches, and how it reads the player's own COMM keys (the order
+# block and the COMM menu step by step, as the game leaves them).   python live/test_strict.py   (exit 0 = all passed)
+import math
 import os
 import struct
 import sys
@@ -7,6 +9,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import orders
 import strict
 from orders import ATTACK, MOVE, COVER, RETREAT, FOLLOW, HOLD, FORM
 
@@ -24,8 +27,9 @@ class Game:                                   # what strict.py uses of orders.Or
     ok = True
     typing = False
     busy = threading.Lock()
-    groups, ai, master, pid, order = 0x380000, 0x390000, 0x100000, 0x200000, 0x389BC0
+    groups, ai, master, pid, order, comm, pilots = 0x380000, 0x390000, 0x100000, 0x200000, 0x389BC0, 0x38FC80, 0x391E50
     g = g
+    sent_n, sent_block = 0, None
     def u8(self, a): return g.read(a, 1)[0]
     def u16(self, a): return struct.unpack('<H', g.read(a, 2))[0]
     def u32(self, a): return struct.unpack('<I', g.read(a, 4))[0]
@@ -43,6 +47,7 @@ for k, e in enumerate((63, 64, 65)):                                   # three s
     g.write(o.master + 0x25 * e, b'\x01')
     g.write(o.master + 0x25 * e + 0x21, bytes([28 + k]))
     g.write(o.ai + 0x14E * (28 + k) + 6, bytes([14]))
+    g.write(o.pilots + 0x32 * (k + 1), struct.pack('<2H', 1, e))      # their pilot records: in the squad (state 1)
 G, G2 = o.groups + 0x170 * 14, o.groups + 0x170 * 15
 g.write(G + 7, b'\x01'); g.write(G2 + 7, b'\x01')                      # on the player's side
 g.write(o.master + 0x25 * 9, b'\x01')                                  # an enemy: entity 9
@@ -61,6 +66,7 @@ def check(what, ok):
     n[0] += 1
     if not ok:
         print('FAILED:', what, '| state %d, follows %d, goes to %s, holds %s, typed %s' % (state(), follows(), dest(), held(), o.sent))
+        print('   kept:', {e: w[:2] + (w[11:] if w[0] == HOLD else []) for e, w in s.want.items()}, '| log:', logs[-6:])
         sys.exit(1)
 
 
@@ -82,8 +88,37 @@ def give(order, who=0, x=0.0, y=0.0, typed=None):
     s.given(order, who, x, y, typed=typed, now=T[0])
 
 
-def own(code, par=0, x=0, y=0):               # the player's own COMM keys: the game's order block
-    g.write(o.order, struct.pack('<7H', code, 0x200, 0, 0, x, y, par))
+def block(code, x=0, y=0, par=0, who=64):     # the order block as keys of the bridge left it (the menu closed)
+    g.write(o.order, struct.pack('<7H', code, 0, who, 14, x, y, par))
+
+
+def keys(code, par=0, x=None, y=0, to=0, cancel=None, looks=1):
+    """the player's own COMM keys as the game takes them: F1-F3 (to: that squadmate's entity) or F4 opens the menu
+    (flags 0x400 / 0x200, who; the code left as it is; +0x18 cleared), a submenu clears the code, the order writes
+    code, who, group and parameter (x, y: and its target; one that waits for its target sets +0x18 once shown), then
+    the menu closes (flags cleared). cancel: 'top' Esc before any submenu, 'sub' Esc in the submenu. looks: the
+    bridge's looks at each step (0: too fast to be seen)"""
+    fl = 0x400 if to else 0x200
+    g.write(o.comm, b'\x01'); g.write(o.comm + 1, struct.pack('<H', to or 64)); g.write(o.order + 2, struct.pack('<H', fl))
+    g.write(o.order + strict.PICKED, bytes(4))
+    look(0.1, looks)
+    if cancel != 'top':
+        g.write(o.order, struct.pack('<4H', 0, fl | 0x100, to or 64, 14)); g.write(o.order + 0xC, bytes(4))
+        look(0.1, looks)
+        if cancel != 'sub':
+            g.write(o.order, struct.pack('<H', code)); g.write(o.order + 0xC, struct.pack('<H', par))
+            if x is not None:
+                g.write(o.order + 8, struct.pack('<2H', x, y))
+                if code in strict.AIM:
+                    g.write(o.order + strict.PICKED, struct.pack('<I', (int(T[0] * 70) + 750) & 0xFFFFFFFF))
+    g.write(o.comm, b'\x00'); g.write(o.order + 2, bytes(2))
+    look(0.1)
+
+
+def alt(code, par=0):
+    """an Alt key of the game's (Alt+H hold fire...): no menu, for the squad (the last squadmate picked: who)"""
+    g.write(o.order, struct.pack('<4H', code, 0, 64, 14)); g.write(o.order + 0xC, struct.pack('<H', par))
+    look(0.1)
 
 
 def game(a=G, st=None, out=None, hold=None, fol=None, leg=None):
@@ -92,6 +127,11 @@ def game(a=G, st=None, out=None, hold=None, fol=None, leg=None):
     if hold is not None: g.write(a + 0xDA, struct.pack('<2H', *hold))
     if fol is not None: g.write(a + 0xA9, struct.pack('<H', fol))
     if leg is not None: g.write(a + 0x91, struct.pack('<2H', *leg))
+
+
+def kept(e):
+    w = s.want.get(e)
+    return None if w is None else (w[0], w[1]) + ((w[11],) if w[0] == HOLD else ())
 
 
 place(1, 300); squad_at(300)
@@ -127,7 +167,7 @@ check('... and again once the game runs', (state(), held()) == (4, (354, 324)))
 # (written, nothing typed), then the point again; twice at most for one order. Not in the order's first 12 seconds
 give(MOVE, 0, 360.0, 300.0, typed=HOLD); game(st=4, out=1)
 look(1.1, 10)
-check('left standing: nothing in the order\'s first 12 s', (state(), held()) == (4, (360, 300)) and not logs[-1:] == ['x'] and not any('short of the point (360, 300)' in l for l in logs))
+check('left standing: nothing in the order\'s first 12 s', (state(), held()) == (4, (360, 300)) and not any('short of the point (360, 300)' in l for l in logs))
 look(1.1, 2)
 check('... then "follow me" for a moment, nothing typed', (state(), follows()) == (8, 1) and not o.sent)
 look(1.1, 3)
@@ -177,18 +217,101 @@ squad_at(300); give(MOVE, 0, 352.0, 300.0, typed=MOVE); game(st=5, out=1); look(
 check('taken in state 5: the point is held at once', (state(), held()) == (4, (352, 300)) and not o.sent)
 
 # ---------------------------------------------------------------- the player's own keys
-squad_at(300); game(st=1, out=0, hold=(2, 2))
-own(0x0D, 0, 350, 300); look(); look()
+squad_at(300); game(out=0)
+keys(0x0D, x=350, y=300); game(st=1, hold=(2, 2)); look()             # (the game takes it in state 1)
 check('own keys, go to nav point at rest: the game\'s way', (state(), held()) == (1, (2, 2)))
 squad_at(350); look()
 check('... arrived: held', (state(), held()) == (4, (350, 300)))
-# stay at location = code 0x0A, parameter 7: held where the squad stands (its middle), not the game's own point
+# stay at location (code 0x0A, parameter 7): held where the squad stands (its middle), not the game's own point
 place(63, 352, 326); place(64, 354, 324); place(65, 356, 322)
-own(0x0A, 7); game(st=4, hold=(310, 305)); look(); game(st=1); look()
-check('own keys, hold position: held where the squad stands', (state(), held()) == (4, (354, 324)) and not o.sent)
-# an order strict.py leaves to the game (take cover): nothing more is held
-own(0x0A, 4); look(); game(st=1); look()
-check('take cover: the game\'s own way', state() == 1 and not s.want)
+keys(0x0A, 7); game(st=4, hold=(310, 305)); look(); game(st=1); look()
+check('own keys, stay at location: held where the squad stands', (state(), held()) == (4, (354, 324)) and not o.sent)
+# the rules of engagement, the formation shapes, the ASF orders, status check: the order kept stands
+for what, k_ in (('hold fire (Alt+H)', lambda: alt(0x0A, 10)), ('fire at will', lambda: keys(0x0A, 8)),
+                 ('return fire only', lambda: keys(0x0A, 9)), ('formation WING', lambda: keys(0x1E, 2)),
+                 ('formation LINE (too fast to be seen)', lambda: keys(0x1E, 4, looks=0)),
+                 ('use ASF now', lambda: keys(0x2A)), ('status check (Alt+S)', lambda: alt(0x43))):
+    k_(); game(st=1); look()
+    check('own keys, %s: the point is still held' % what, (state(), held()) == (4, (354, 324))
+          and [kept(e) for e in (63, 64, 65)] == [(HOLD, (354, 324), True)] * 3)
+# the menu opened and closed with nothing chosen (Esc at once, or in a submenu): nothing changes. Before, opening
+# it took the last order in the block again: the wheel's "move there" typed as "hold position" for a squad on the
+# move became "stay where you are"
+block(0x0A, par=7); give(MOVE, 0, 360.0, 330.0, typed=HOLD); game(out=1); look()
+keys(0, cancel='top'); look()
+check('own keys, the menu opened (F4) and closed (Esc): the wheel\'s point is kept', kept(63) == (HOLD, (360, 330), False) and held() == (360, 330))
+keys(0, cancel='sub'); look()
+check('... nor a submenu left with Esc', kept(63) == (HOLD, (360, 330), False) and held() == (360, 330))
+# the same order again through the menu (a submenu gone through): taken again, where they stand now
+squad_at(380); keys(0x0A, 7); look()
+check('own keys, stay at location: where they stand now', kept(63) == (HOLD, (380, 300), True) and held() == (380, 300))
+squad_at(390); keys(0x0A, 7); look()
+check('... and the same order again: where they stand now', held() == (390, 300))
+# whom for: the menu opened for one squadmate (F2: entity 64) says so, and the game clears it on closing. The game
+# puts him in a group of his own (15)
+give(FOLLOW); game(st=8, fol=1); look()
+g.write(o.ai + 0x14E * 29 + 6, bytes([15])); game(G2, st=1)
+place(64, 330, 310); keys(0x0A, 7, to=64); look()
+check('own keys, stay at location for squadmate 2 alone (F2 F2 F7): only he holds', kept(64) == (HOLD, (330, 310), True)
+      and kept(63)[0] == kept(65)[0] == FOLLOW and (state(G2), held(G2)) == (4, (330, 310)) and (state(), follows()) == (8, 1))
+keys(0x07, to=64); look()
+check('... and follow me for him alone (F2 F1 F2)', [kept(e)[0] for e in (63, 64, 65)] == [FOLLOW] * 3 and (state(G2), follows(G2)) == (8, 1))
+# the menu closing between two reads of the bridge (its byte still open, the block already as the order left it):
+# whom it was for stays what was seen
+g.write(o.comm, b'\x01'); g.write(o.comm + 1, struct.pack('<H', 64)); g.write(o.order + 2, struct.pack('<H', 0x400)); look(0.1)
+g.write(o.order, struct.pack('<4H', 0, 0x500, 64, 14)); look(0.1)
+g.write(o.order, struct.pack('<4H', 0x0A, 0, 64, 14)); g.write(o.order + 0xC, struct.pack('<H', 7)); look(0.1)
+g.write(o.comm, b'\x00'); look(0.1)
+check('own keys, the menu closing between two reads: still for squadmate 2 alone', kept(64)[0] == HOLD and kept(63)[0] == kept(65)[0] == FOLLOW)
+g.write(o.ai + 0x14E * 29 + 6, bytes([14])); squad_at(390)
+# an order that waits for the target the player shows (follow object): given up, nothing changes; shown, the
+# game's own way
+keys(0x0A, 7); look()
+keys(0x11); look(1.1, 3)
+check('own keys, follow object given up: the point is still held', kept(63) == (HOLD, (390, 300), True) and held() == (390, 300))
+keys(0x11, x=9); look()
+check('... and with its target shown: the game\'s own way, nothing kept', not s.want)
+# the same target shown again after follow me (which leaves the target word as it was): the game's stamp of a target
+# shown tells it from one given up, so it counts; given up after that, still nothing
+give(FOLLOW); look()
+keys(0x07); look()
+keys(0x11, x=9); look()
+check('own keys, the same target shown again after follow me: the game\'s own way, nothing kept', not s.want)
+give(FOLLOW); look()
+keys(0x11); look(1.1, 3)
+check('... and given up after that: follow me still kept', [kept(e)[0] for e in (63, 64, 65)] == [FOLLOW] * 3)
+# an Alt key after a target shown leaves +0x18 set (only opening the menu clears it): given up after that, still nothing
+keys(0x11, x=9); look()
+alt(0x07); look()
+keys(0x11); look(1.1, 3)
+check('... and given up after an Alt key that came after a target shown: follow me still kept', [kept(e)[0] for e in (63, 64, 65)] == [FOLLOW] * 3)
+# what ends the order kept: the game's own way from there on
+for what, k_ in (('rush enemy', lambda: keys(0x0A, 1)), ('aggressive (Alt+A)', lambda: alt(0x0A, 2)),
+                 ('cautious attack', lambda: keys(0x0A, 3)), ('take cover', lambda: keys(0x0A, 4)),
+                 ('retreat (Alt+R)', lambda: alt(0x0A, 5)), ('go to pickup (Alt+P)', lambda: alt(0x0E)),
+                 ('attack this', lambda: keys(0x02, x=12)), ('join soldier', lambda: keys(0x04, x=15)),
+                 ('split off', lambda: keys(0x06)), ('stop and wait', lambda: keys(0x01)),
+                 ('move here', lambda: keys(0x09, x=360, y=310)), ('follow this path', lambda: keys(0x0C, x=361, y=311))):
+    give(FOLLOW); look()
+    k_(); game(st=1); look()
+    check('own keys, %s: the game\'s own way, nothing kept' % what, not s.want and state() == 1)
+# keys of the bridge are never read as the player's: co-op's "hold position" for one suit, with no done(); the
+# wheel's when a look of strict.py comes between its keys and their done()
+give(FOLLOW); look()
+block(0x0A, par=7, who=63); o.sent_n += 1; o.sent_block = g.read(o.order, 16); look()
+check('the bridge\'s own keys (co-op\'s "hold position" for one suit) are not the player\'s', [kept(e)[0] for e in (63, 64, 65)] == [FOLLOW] * 3)
+block(0x0D, x=354, y=324); o.sent_n += 1; o.sent_block = g.read(o.order, 16); look()
+check('... nor the wheel\'s, looked at before its done()', [kept(e)[0] for e in (63, 64, 65)] == [FOLLOW] * 3)
+# a re-type of strict's refused before its keys (here its point is out of the game's range): the block stays as last
+# taken, not as the bridge's last keys left it (the player's own order would be read again at each re-type)
+squad_at(300); game(st=1, out=0)
+keys(0x0D, x=5, y=300); look(1.1, 7)
+said = sum(1 for l in logs if 'your own keys, order 0xd' in l)
+check('own keys, go to nav point standing still: typed again', o.sent[-1:] == [(MOVE, 0, 2, 0, 5.0, 300.0)])
+o.done(orders.NO_TARGET, 0); look(1.1, 3)
+check('... that re-type refused before its keys: the player\'s order is not read again', sum(1 for l in logs if 'your own keys, order 0xd' in l) == said)
+del o.sent[:], logs[:]                        # (its lines are not the next checks')
+o.sent_block = None
 
 # ---------------------------------------------------------------- hold position (the wheel)
 place(63, 340); place(64, 344); place(65, 342, 303)
@@ -196,7 +319,24 @@ game(st=4, hold=(300, 300)); give(HOLD); look()
 check('hold position: held where the squad stands', (state(), held()) == (4, (342, 301)))
 place(63, 300); game(out=1); look(1.1, 40)
 check('... one of them far from it: nothing typed', not o.sent and held() == (342, 301))
+# a squadmate posted at a door 40 units from the others (a group of his own), then "hold position" for the squad:
+# each group where it stands (the game keeps each group's own place), nothing typed, nobody told to follow
+g.write(o.ai + 0x14E * 30 + 6, bytes([15]))
+place(63, 300); place(64, 302); place(65, 340); game(st=1, out=0); game(G2, st=1, out=0)
+give(HOLD); look()
+check('two groups 40 units apart told "hold position": two points, each where its group stands',
+      (held(), held(G2)) == ((301, 300), (340, 300)) and (state(), state(G2)) == (4, 4))
+place(63, 293); game(out=1); game(G2, out=0); look(1.1, 40)
+check('... no key typed, nobody told "follow me", in 44 s', not o.sent and (held(), held(G2)) == ((301, 300), (340, 300))
+      and (state(), state(G2)) == (4, 4) and not any('"follow me" for a moment' in l or 'is typed' in l for l in logs[-60:]))
+g.write(o.ai + 0x14E * 30 + 6, bytes([14]))
+# one group a little spread (7 units around its middle): held there, nothing typed
+for k_, e in enumerate((63, 64, 65)):
+    place(e, 320 + 7 * math.cos(2 * math.pi * k_ / 3), 300 + 7 * math.sin(2 * math.pi * k_ / 3))
+game(st=4, out=0); give(HOLD); look(1.1, 30)
+check('one group 7 units around its middle: held there, nothing typed', held() == (320, 300) and not o.sent)
 # ... for one squadmate (the game has given him a group of his own): where he stands
+place(63, 340); place(64, 344); place(65, 342, 303); give(HOLD); look()
 g.write(o.ai + 0x14E * 30 + 6, bytes([15])); game(G2, st=4)
 place(65, 320, 310); give(HOLD, 3); look()
 check('hold position for one squadmate: where he stands', held(G2) == (320, 310) and held() == (342, 301))
@@ -210,15 +350,20 @@ g.write(o.ai + 0x14E * 30 + 6, bytes([14]))
 
 # ---------------------------------------------------------------- attack my target
 squad_at(352, 301)
-own(0x13, 0, 9); give(ATTACK); game(st=1); look()
+block(0x13, x=9); give(ATTACK); game(st=1); look()
 check('attack: left to the game while the target lives', state() == 1)
 g.write(o.master + 0x25 * 9, b'\x00'); look(); look()
 check('target down: back to the point', (state(), held()) == (4, (352, 301)) and not o.sent)
 # ... but a target with no AI of its own (a building locked with the game's keys): the game's own way, nothing kept
 g.write(o.master + 0x25 * 12, b'\x01')
-own(0x13, 0, 12); look(); game(st=1); look(); look()
+keys(0x13, x=12); look(); game(st=1); look(); look()
 check('attack on a building: left to the game, nothing comes back', state() == 1 and not s.want)
 g.write(o.master + 0x25 * 9, b'\x01')
+# a save loaded just as the wheel's attack was taken (strict cleared, the bridge's count already seen): its target is
+# still read from the block as its keys left it
+block(0x13, x=9); o.sent_block = g.read(o.order, 16); s.back(); give(ATTACK)
+check('a save loaded as the wheel\'s attack was taken: its target still kept', kept(63) == (ATTACK, 9))
+o.sent_block = None
 
 # ---------------------------------------------------------------- what is never touched
 give(FOLLOW); g.write(G + 7, b'\x02'); game(st=1); look()
@@ -228,6 +373,16 @@ check('forgotten out of the mission', not s.want)
 g.write(G + 7, b'\x01'); give(HOLD); g.write(o.master + 0x25 * 65, b'\x00'); game(st=4); look()
 check('a squadmate gone is dropped', 65 not in s.want and 63 in s.want)
 g.write(o.master + 0x25 * 65, b'\x01')
+# a squadmate the game flies out (his pilot record's state 2, "EVAC MODE": his suit lives on in the air): left out
+give(FOLLOW); look()
+g.write(o.pilots + 0x32 * 3, struct.pack('<H', 2)); place(65, 500, 500); look()
+check('EVAC: a squadmate flown out is no longer kept', 65 not in s.want and 63 in s.want and 64 in s.want)
+place(63, 300); place(64, 302); give(HOLD); look()
+check('... nor counted in the middle of a "hold position"', held() == (301, 300) and 65 not in s.want)
+squad_at(300); place(65, 500, 500); game(st=1, out=0); give(MOVE, 0, 340.0, 300.0, typed=MOVE); look(1.1, 6)
+check('... and "go to nav point" typed again to the squad when the two others have its point', o.sent == [(MOVE, 0, 2, 0, 340.0, 300.0)])
+o.done(0, 0x0D); del o.sent[:]
+g.write(o.pilots + 0x32 * 3, struct.pack('<H', 1)); squad_at(300)
 # co-op: the squadmate the guest plays is left out
 s.human = lambda: 63
 game(st=8, fol=1, out=1); give(FOLLOW); look()
@@ -246,7 +401,36 @@ q.tick(T[0] + 1.0, True, True)
 check('nothing written in the 1.5 s after an order', state() == 1)
 q.tick(T[0] + 1.6, True, True)
 check('... then the order is seen to', (state(), follows()) == (8, 1) and any('put back to "follow me"' in l for l in logs))
+# "hold position": where the squad stands once the game has taken it in (the squad still walking meanwhile)
+squad_at(300); q.given(HOLD, 0, now=T[0] + 2.0)
+squad_at(305); q.tick(T[0] + 3.0, True, True)
+check('"hold position": nothing written in its first 1.5 s', state() == 8)
+squad_at(310); q.tick(T[0] + 3.6, True, True)
+check('... then held where the squad stands then, not where it was', (state(), held()) == (4, (310, 300)))
 # a save loaded, the mission begun again (the bridge sees the game's clock go back): what was kept is dropped
 give(FOLLOW); s.back(); game(st=1); look()
 check('the clock of the game went back: the orders kept are dropped', state() == 1 and not s.want and any('went back' in l for l in logs))
+
+# ---------------------------------------------------------------- orders.py: done() before the next order can go
+oo = object.__new__(orders.Orders)
+oo.busy, oo.log, oo.g, oo.order = threading.Lock(), (lambda *a: None), g, o.order
+oo.touched, oo.sent_n, oo.sent_block = False, 0, None
+
+
+def typed_follow(*a):                         # (keys that the game takes: the block then shows "follow me")
+    oo.touched = True
+    g.write(o.order, struct.pack('<H', 0x07))
+    return orders.OK, 0x07
+
+
+oo._send = typed_follow
+seen, ev = [], threading.Event()
+oo.send(FOLLOW, 0, done=lambda res, code: (seen.append((res, oo.busy.locked(), oo.sent_n, oo.sent_block[:2])), ev.set()))
+ev.wait(5.0)
+check('orders.py: done() before the next order can go, with the block as its keys left it', seen == [(orders.OK, True, 1, b'\x07\x00')])
+time.sleep(0.05)
+oo.busy.acquire(); ev.clear()
+oo.send(FOLLOW, 0, done=lambda res, code: (seen.append((res, oo.sent_n)), ev.set()))
+ev.wait(5.0); oo.busy.release()
+check('... and one refused (another order going): nothing counted as typed', seen[1:] == [(orders.BUSY, 1)])
 print('strict orders: %d checks passed' % n[0])

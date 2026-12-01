@@ -16,9 +16,12 @@
 # So the bridge remembers what the player last told each squadmate (the wheel's orders as it sends them, his own COMM
 # keys read from the game's order block) and, ten times a second, sees to it:
 # - follow me, assume formation: the group put back in state 8, following the player.
-# - hold position: the group put back in state 4, its held point where the squadmates stand when the order comes
-#   (their middle). Not the game's own point for it: a group that walked to a point of ours still "is", for the
-#   game, where it set off, and its "stay at location" sent the squad back there (seen 30/11/2026).
+# - hold position: each group held in state 4 where it stands: its point is the middle of its squadmates once the
+#   game has taken the order in (QUIET: it puts squadmates in groups, joins them...). One point per group, as the
+#   game does (0x2555F5: each group keeps its own place): a squadmate posted at a door 40 units from the others stays
+#   at his door. Nothing is ever typed for it and nobody is set walking. Not the game's own point either: a group
+#   that walked to a point of ours still "is", for the game, where it set off, and its "stay at location" sent the
+#   squad back there (seen 30/11/2026).
 # - move there: the point he showed, and they stay there. A group in state 4 that has a leg out walks on, leg after
 #   leg, to the point it holds, fights on the way and stays (mission 21, 30 units, the squad then 0.6 to 1.5 units
 #   from the point: still gathering on the player 24 s, sent back while walking home 5 to 8 s, four enemy soldiers
@@ -44,7 +47,30 @@
 # a squadmate while the game works out his way leaves him standing for good (seen 30/11/2026, and in co-op).
 # The squadmates aim, shoot and dodge by themselves throughout: only where they go is held. Nothing is written in a
 # group that is not on the player's side, nor outside a mission, nor while the game is paused or in a menu. In co-op
-# the squadmate the guest plays is left out: no order is kept for him.
+# the squadmate the guest plays is left out: no order is kept for him. Nor for one the game flies out (his pilot
+# record's state word 2, the COMM panel's "EVAC MODE": his suit lives on in the air) or dead (any state but 1).
+#
+# The player's own COMM keys, read in the game's order block (+0 code, +2 flags, +4 who, +6 group, +8 its target,
+# +0xC a parameter) and the COMM menu's bytes (+0 open, +1 who): opening the menu (F1-F3 a squadmate, F4 the squad)
+# puts whom it is for in the flags (0x400 one, 0x200 the squad) and leaves the last order's code in place; a submenu
+# clears the code; an order writes code, who and parameter; closing the menu clears the flags (0x25EF14, 0x25F7E8,
+# 0x25F944). So an order is taken once the menu has closed, for whom the flags said while it was open (an Alt key,
+# with no menu: the squad), and only a new one: its code or what it is on changed, or a submenu was gone through
+# (the same order again). Opened and closed with nothing chosen, nothing changes. An order that waits for the player
+# to show its target (follow object, attack this, move here...) counts once the game has its target, not if he gives
+# up on it: a target shown sets +0x18, the time the menu then closes by itself (0x25F0AC after each of the game's five
+# picks, 0x25F2B8), and opening the menu clears it (0x25F02D), so the same target again counts too (follow me and the
+# tactics leave +8 as it was). Then:
+# - kept in force: follow me, assume formation, stay at location (as "hold position"), go to nav point, attack my
+#   target (as the wheel's);
+# - left as it is: fire at will, return fire only, hold fire, the formation shapes, the ASF orders (none of them moves
+#   the squad: only its rules of engagement +0xC9 and the like), and status check (not an order);
+# - ended, the game's own way from there on: rush, aggressive, cautious attack, take cover, retreat, go to pickup,
+#   follow object, follow this path, attack this, join, split off, the special orders; for now also stop and wait
+#   (at rest, 01/12/2026: state 4 where the group stands, but a squadmate in a group of his own was put in state 8
+#   following nobody and walked 5 units) and move here (not measured).
+# Keys of the bridge (the wheel's, these, co-op's) are told from his: orders.py counts the orders it types and keeps
+# the order block as their keys left it.
 import math
 import struct
 import time
@@ -60,6 +86,16 @@ FAR = 6.0                          # units from the point held: not there yet
 STAND_S, FIRST_S = 8.0, 12.0       # standing that long while FAR, the order that old: left behind (see tick)
 KICK_S, KICKS, KICK_GAP = 2.5, 2, 15.0   # ... then "follow me" for that long, that many times an order, that far apart
 NAMES = {HOLD: 'the point held', FOLLOW: 'follow me'}
+# the game's order codes (its COMM menu; the tactics and the rules of engagement are one code, 0x0A, and a parameter)
+KEEP = -1                                                    # (an order that leaves the one kept as it is)
+OWN = {0x07: FOLLOW, 0x0D: MOVE, 0x13: ATTACK}               # follow me, go to nav point, attack my target
+TACTIC = {6: FORM, 7: HOLD, 8: KEEP, 9: KEEP, 10: KEEP}      # assume formation, stay at location; fire at will,
+                                                             # return fire only, hold fire (1-5: rush ... retreat)
+KEPT = (0x1E, 0x28, 0x29, 0x2A)                              # the formation shapes (tight, wing...), the ASF orders
+STATUS = 0x43                                                # status check: not an order
+AIM = (0x02, 0x04, 0x09, 0x0C, 0x11, 0x19, 0x1A, 0x3C, 0x44)   # orders that wait for a target the player shows
+PICKED = 0x18                                                # the block's dword set when a target shown sends one
+ONE, ALL = 0x0400, 0x0200                                    # the block's flags, the menu open: one squadmate, the squad
 
 
 class Strict:
@@ -67,7 +103,10 @@ class Strict:
         self.o, self.log = o, log
         self.human = human         # the squadmate a person plays (co-op's guest; 0: none): his entity, never held
         self.want = {}             # squadmate's entity -> the order kept (follow: [FOLLOW, ..]; a point: see _point)
-        self.block = None          # the game's order block as last seen (16 bytes)
+        self.block = None          # the game's order block as last taken (16 bytes): his own orders change it
+        self.to = None             # whom the COMM menu was last seen open for (0 the squad, else his entity)
+        self.fresh = False         # ... and a submenu was gone through meanwhile: what comes next is an order anew
+        self.sent_n = getattr(o, 'sent_n', 0)    # the orders the bridge has typed, as last seen (orders.py)
         self.quiet_s = quiet       # nothing is written for that long after an order (0: at once, for the checks)
         self.quiet = 0.0           # when an order was last taken by the game (the wheel's, the player's keys, ours)
         self.told = {}             # group -> (when a write in it was last put in the log, those since)
@@ -82,14 +121,16 @@ class Strict:
         self.want.clear()
         self.stand.clear()
         self.kick.clear()
-        self.block = None
+        self.block, self.to, self.fresh = None, None, False
+        self.sent_n = getattr(self.o, 'sent_n', 0)
 
     @staticmethod
-    def _point(pt, now, way=False):
-        """a point to walk to and hold: [HOLD, the point, -, when given, the game's own "go to nav point" is on its
-        way there (nothing written meanwhile), times set going again by "follow me", when last, times the game's
-        order was typed again, when they last moved, where they were then (x, y)]"""
-        return [HOLD, (int(pt[0]), int(pt[1])), False, now, way, 0, 0.0, 0, now, -1e9, -1e9]
+    def _point(pt, now, way=False, here=False):
+        """a point to hold: [HOLD, the point (None: not taken yet), -, when given, the game's own "go to nav point"
+        is on its way there (nothing written meanwhile), times set going again by "follow me", when last, times the
+        game's order was typed again, when they last moved, where they were then (x, y), here: "hold position" (where
+        the group stands; nobody set walking to it, nothing typed)]"""
+        return [HOLD, None if pt is None else (int(pt[0]), int(pt[1])), False, now, way, 0, 0.0, 0, now, -1e9, -1e9, here]
 
     def back(self):
         """The game's clock went back: a save was loaded or the mission begun again. The orders kept were given in
@@ -98,13 +139,22 @@ class Strict:
             self.log('strict orders: the clock of the game went back (a save loaded, the mission begun again), the orders kept are dropped')
         self.clear()
 
+    def _mates(self):
+        """the squadmates looked after, (k, entity, pilot): the game's squad less those no longer in it (the pilot
+        record's state word: 1 in the squad; 2 "EVAC MODE", the game flies the suit out; else dead)"""
+        o = self.o
+        n, mates = o.squad()
+        if not mates:
+            return []
+        rec = o.g.read(o.pilots, 0x32 * 4)
+        return [(k, e, p) for k, e, p in mates if struct.unpack_from('<H', rec, 0x32 * k)[0] == 1]
+
     def _groups(self, who):
         """the records of the groups an order is for (who: 0 the squad, 1-3 squadmate k), the guest's own left out"""
         o = self.o
-        n, mates = o.squad()
         hm = self.human()
         out = set()
-        for k, e, p in mates:
+        for k, e, p in self._mates():
             if who in (0, k) and e != hm and o.u8(o.master + 0x25 * e):
                 b = o.u8(o.master + 0x25 * e + 0x21)
                 if b:
@@ -122,26 +172,19 @@ class Strict:
         return HOLD if any(self.o.u8(a + 0x90) == 1 for a in self._groups(who)) else MOVE
 
     def _set(self, order, who_entity, x, y, now, target=0, way=True):
-        """who_entity: 0 every squadmate; target: the entity to attack; way: a "move there" the game took as its own
-        "go to nav point" (False: as "hold position", see move_keys)"""
+        """who_entity: 0 every squadmate; order None: nothing kept, the game's own way; target: the entity to attack;
+        way: a "move there" the game took as its own "go to nav point" (False: as "hold position", see move_keys)"""
         o = self.o
-        n, mates = o.squad()
         hm = self.human()
-        here = None                                     # "hold position": the middle of those it is for
-        if order == HOLD:
-            at = [struct.unpack('<2i', o.g.read(o.master + 0x25 * e + 0xF, 8)) for k, e, p in mates
-                  if who_entity in (0, e) and e != hm]
-            if at:
-                here = (int(round(sum(a[0] for a in at) / 65536.0 / len(at))), int(round(sum(a[1] for a in at) / 65536.0 / len(at))))
-        for k, e, p in mates:
+        for k, e, p in self._mates():
             if who_entity in (0, e):
                 self.stand.pop(e, None)                 # (standing is counted from the order on)
                 if e == hm:                             # (a person: he goes where he likes)
                     self.want.pop(e, None)
                 elif order == MOVE:
                     self.want[e] = self._point((x, y), now, way)
-                elif order == HOLD and here:
-                    self.want[e] = self._point(here, now)
+                elif order == HOLD:                     # (where his group stands: taken in tick, once the order is in)
+                    self.want[e] = self._point(None, now, here=True)
                 elif order in (FOLLOW, FORM):
                     self.want[e] = [FOLLOW, None, False, now]
                 elif order == ATTACK and target and o.u8(o.master + 0x25 * target + 0x21):
@@ -157,8 +200,7 @@ class Strict:
         keys were for, when not the same: "hold position" for a "move there", see move_keys; now: for the checks)"""
         if not self.ready():
             return
-        n, mates = self.o.squad()
-        e = next((m for k, m, p in mates if k == who), None) if who else 0
+        e = next((m for k, m, p in self._mates() if k == who), None) if who else 0
         if e is None:
             return
         now = time.time() if now is None else now
@@ -167,25 +209,51 @@ class Strict:
                   typed in (None, MOVE))
 
     def _typed(self, now=None):
-        """keys of the bridge have just been taken: the game's order block is ours, not the player's"""
-        self.block = self.o.g.read(self.o.order, 16)
+        """keys of the bridge have just been taken: the game's order block is ours, not the player's (as they left
+        it, kept by orders.py: one of his own may have come since). An order refused before its keys (busy, no
+        target...) left the block as it was: what was last taken stays"""
+        o = self.o
+        n, blk = getattr(o, 'sent_n', 0), getattr(o, 'sent_block', None)
+        if n != self.sent_n or blk is None or self.block is None:
+            self.sent_n = n
+            self.block = blk if blk is not None else o.g.read(o.order, 16)
+            self.to, self.fresh = None, False
         self.quiet = time.time() if now is None else now
 
     def _own_keys(self, now):
-        """an order the player gave with the game's own keys: the order block changed and it was not the wheel"""
+        """an order the player gave with the game's own keys (his COMM menu, its Alt keys), taken once the menu has
+        closed and only when new (see the top)"""
         o = self.o
+        if getattr(o, 'sent_n', 0) != self.sent_n:     # keys of the bridge since the last look (the wheel's, ours,
+            self._typed(now)                            # co-op's, with or without their done()): ours, not his
+        is_open = o.u8(o.comm)
         blk = o.g.read(o.order, 16)
-        if self.block is not None and blk != self.block:
-            code, flags, who, grp, tx, ty, par = struct.unpack_from('<7H', blk)
-            order = {0x07: FOLLOW, 0x0D: MOVE, 0x13: ATTACK}.get(code)
-            if code == 0x0A:
-                order = {4: COVER, 5: RETREAT, 6: FORM, 7: HOLD}.get(par)
-            if code:                                    # (0: an order being typed)
-                self.quiet = now
-                # anything else (aggressive, cautious, hold fire...): the game's own way from here on
-                self._set(order if order is not None else COVER, who if flags & 0x0400 else 0, tx, ty, now,
-                          tx if order == ATTACK else 0)
-        self.block = blk
+        code, flags = struct.unpack_from('<2H', blk)
+        if self.block is None:                          # (a first look: what is there is no order of his)
+            self.block = blk
+        if is_open:                                     # the menu is open: whom for (the game clears it on closing;
+            if flags & (ONE | ALL):                     # closed between the two reads: what was seen stands)
+                self.to = o.u16(o.comm + 1) if flags & ONE else 0
+            self.fresh = self.fresh or not code
+            return
+        new = blk[:2] + blk[4:] != self.block[:2] + self.block[4:]     # (the flags left out: cleared on closing)
+        if not code or not (new or self.fresh):         # nothing chosen (or the same order again, too fast to be seen)
+            self.block, self.to, self.fresh = blk, None, False
+            return
+        if code in AIM and blk[8:12] == self.block[8:12] and o.g.read(o.order + PICKED, 4) == bytes(4):
+            return                                      # (waiting for the target he shows, or given up)
+        to = self.to or 0
+        self.block, self.to, self.fresh = blk, None, False
+        if code == STATUS:
+            return
+        tx, ty, par = struct.unpack_from('<3H', blk, 8)
+        order = TACTIC.get(par) if code == 0x0A else OWN.get(code, KEEP if code in KEPT else None)
+        self.quiet = now
+        self.log('strict orders: your own keys, order %#x (%d) for %s: %s' % (
+            code, par, 'squadmate entity %d' % to if to else 'the squad',
+            'the order kept stands' if order == KEEP else 'kept in force' if order is not None else 'the game\'s own way'))
+        if order != KEEP:
+            self._set(order, to, tx, ty, now, tx if order == ATTACK else 0)
 
     def tick(self, now, in_mission, running):
         """in_mission: a mission is being played; running: not in a menu nor paused"""
@@ -210,11 +278,12 @@ class Strict:
         me = o.u16(o.pid + 2)
         groups = {}                                     # group -> the squadmates of it that were given an order
         hm = self.human()
+        mates = set(e for k, e, p in self._mates())
         for e in list(self.want):
             rec = o.master + 0x25 * e
             b = o.u8(rec + 0x21) if o.u8(rec) else 0
-            if not b or e == hm:
-                del self.want[e]                        # (gone: dead, evacuated; or a person plays him now)
+            if not b or e == hm or e not in mates:
+                del self.want[e]                        # (gone: dead, flown out; or a person plays him now)
                 continue
             groups.setdefault(o.u8(o.ai + 0x14E * b + 6), []).append(e)
         for gi, ents in groups.items():
@@ -244,9 +313,27 @@ class Strict:
                     g.write(a + 0xA9, struct.pack('<H', me))
                     g.write(a + 0xCB, bytes([FORMATION]))
                     self._trace(now, gi, '"follow me"', st, fol)
+            elif w[0] == HOLD and w[11]:
+                # "hold position": where the group stands. Its point is the middle of its squadmates now that the
+                # game has taken the order in; then only the state and the point are written: nothing typed, nobody
+                # told to follow for a moment, a squadmate a little apart left where he is
+                ents = [e for e in ents if self.want[e][11] and self.want[e][1] == w[1]]
+                if w[1] is None:
+                    at = [struct.unpack('<2i', g.read(o.master + 0x25 * e + 0xF, 8)) for e in ents]
+                    pt = (int(round(sum(p[0] for p in at) / 65536.0 / len(at))), int(round(sum(p[1] for p in at) / 65536.0 / len(at))))
+                    for e in ents:
+                        self.want[e][1] = pt
+                    self.log('strict orders: group %d holds where it stands, (%d, %d)' % (gi, pt[0], pt[1]))
+                pt = w[1]
+                self.kick.pop(gi, None)
+                if st != STAY or struct.unpack('<2H', g.read(a + 0xDA, 4)) != tuple(pt):
+                    g.write(a + 0xDA, struct.pack('<2H', *pt))
+                    g.write(a + 0xA9, bytes(2))
+                    g.write(a + 0xCB, bytes([STAY]))
+                    self._trace(now, gi, '"stay" at (%d, %d)' % tuple(pt), st, fol)
             elif w[0] == HOLD:
                 pt = w[1]
-                ents = [e for e in ents if self.want[e][1] == pt and self.want[e][4] == w[4]]
+                ents = [e for e in ents if not self.want[e][11] and self.want[e][1] == pt and self.want[e][4] == w[4]]
                 at = [tuple(v / 65536.0 for v in struct.unpack('<2i', g.read(o.master + 0x25 * e + 0xF, 8))) for e in ents]
                 cx, cy = sum(p[0] for p in at) / len(at), sum(p[1] for p in at) / len(at)
                 if w[4]:
@@ -303,12 +390,15 @@ class Strict:
                         left, gi, pt[0], pt[1]))
 
     def _go(self, ents, w, hm, now, why):
-        """the game's own "go to nav point" typed for a point kept (to the entire squad when all of them have that
-        point, else to the first of ents)"""
+        """the game's own "go to nav point" typed for a point to walk to (to the entire squad when all of them have
+        that point, else to the first of ents); never for "hold position" """
         o = self.o
         pt = w[1]
-        n, mates = o.squad()
-        same = [e for k, e, p in mates if e != hm and e in self.want and self.want[e][0] == HOLD and self.want[e][1] == pt]
+        if w[11] or pt is None:
+            return
+        mates = self._mates()
+        same = [e for k, e, p in mates if e != hm and e in self.want and self.want[e][0] == HOLD and self.want[e][1] == pt
+                and not self.want[e][11]]
         if len(same) == len([e for k, e, p in mates if e != hm]):
             who, told = 0, same
         else:

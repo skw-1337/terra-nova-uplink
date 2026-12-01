@@ -10,10 +10,12 @@ extends RefCounted
 #    not yet in it, as the host's bridge turns his suit by them (the same counts, the same limits). A turn that is not
 #    his own (his gamepad, a move lost on the way) is eased away over CORR_TAU. TN_COOP_LOOK=0: off.
 #  - each picture of the game is placed at the game's own time (viewer.gd's TN_SMOOTH=2 way, the game's clock in the
-#    stamp), as late as 95 % of the views of the last 1.5 s needed to come before they were due (+ DELAY_MARGIN), so
-#    the view goes at the game's pace; that delay changes the pace by at most 4 % (more) / 2 % (less) while it moves
-#    (a delay grown in one go slowed the view to a fifth, then it rushed). A picture that comes late anyway: the view
-#    goes on along its way for at most LEAD_STEPS of the game's steps (viewer.gd _cam_a). TN_COOP_CLOCK=0: off.
+#    stamp), as late as all the views of the last 1.5 s needed to come before they were due (+ DELAY_MARGIN), so the
+#    view goes at the game's pace; that delay changes the pace by at most 4 % (more) / 2 % (less) while it moves (a
+#    delay grown in one go slowed the view to a fifth, then it rushed). A picture that comes late anyway: the view goes
+#    on along its way for at most LEAD_STEPS of the game's steps (viewer.gd _cam_a). At 60 pictures a second that is
+#    about 50 ms on one PC (his window takes the last view of each picture: a game step and a picture's wait), 60 to
+#    80 ms online with 25-35 ms each way (95 % of them only: 5 ms less, the view less even). TN_COOP_CLOCK=0: off.
 # What the host sends stays the truth: only when it is drawn changes.
 
 const LOOK_MAX := 200              # counts of one 'M' the bridge takes at most (coop_guest.py LOOK_MAX)
@@ -22,7 +24,7 @@ const JUMP := 0.35                 # rad: a view's turn beyond what his moves ex
 const CORR_TAU := 0.05             # s: a turn not his own, eased away
 const PEND_MAX := 600
 const DELAY_WINDOW := 1500         # ms of views the delay is worked out from
-const DELAY_PCT := 0.95            # ... in time this share of them
+const DELAY_PCT := 1.0             # ... in time this share of them
 const DELAY_MARGIN := 3.0          # ms
 const DELAY_MIN := 6.0
 const DELAY_MAX := 120.0

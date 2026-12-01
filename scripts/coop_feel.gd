@@ -1,0 +1,155 @@
+extends RefCounted
+# The co-op guest's own view between two views of the host (his window only; made by viewer.gd _coop_feel).
+# Measured on the hidden co-op rig (01/12/2026, 245 pictures a second, views 90 a second on one PC, 40 online with
+# 25-35 ms each way): his view turned 12 ms (on one PC) / 77 ms (online) after his mouse and got there 29 / 106 ms
+# after it (it waited for the view with his turn in it, then eased); the picture stood still on 8-14 % of his frames
+# while he moved, and from one picture to the next the scenery went 20 to 50 % faster or slower (each view eased from
+# when it came, over the mean gap: views come unevenly, and with the game's pictures caught at another rhythm).
+# With a host that stamps his views (live/coop_guest.py stamp):
+#  - his mouse turns his view at once: each 'M' he sends is numbered; his view is the last view's turned by his moves
+#    not yet in it, as the host's bridge turns his suit by them (the same counts, the same limits). A turn that is not
+#    his own (his gamepad, a move lost on the way) is eased away over CORR_TAU. TN_COOP_LOOK=0: off.
+#  - each picture of the game is placed at the game's own time (viewer.gd's TN_SMOOTH=2 way, the game's clock in the
+#    stamp), as late as the views need to come before they are due (measured: the least delay that would have kept
+#    the last 1.5 s of views in time, + DELAY_MARGIN), so the view never waits and goes at the game's pace. TN_COOP_CLOCK=0: off.
+# What the host sends stays the truth: only when it is drawn changes.
+
+const LOOK_MAX := 200              # counts of one 'M' the bridge takes at most (coop_guest.py LOOK_MAX)
+const PITCH_LIM := 0.9             # his pitch's limit (coop_guest.py PITCH_LIM)
+const JUMP := 0.35                 # rad: a view's turn beyond what his moves explain by more than this is taken at once
+const CORR_TAU := 0.05             # s: a turn not his own, eased away
+const PEND_MAX := 600
+const DELAY_WINDOW := 1500         # ms of views the delay is worked out from
+const DELAY_MARGIN := 3.0          # ms
+const DELAY_MIN := 6.0
+const DELAY_MAX := 120.0
+const DELAY_UP := 12.0             # ms a view at most (later at once when the views come later...)
+const DELAY_DOWN := 0.4            # ... earlier slowly (no change of pace seen)
+
+var v: Node                        # the viewer
+var look_on := OS.get_environment("TN_COOP_LOOK") != "0"
+var clock_on := OS.get_environment("TN_COOP_CLOCK") != "0"
+var seq := 0                       # his last numbered move
+var pend: Array = []               # [number, dx, dy] sent and not yet in a view
+var acked := false                 # the host's views tell which of his moves they hold
+var own := false                   # ... and the view is his suit's own: turned here
+var base := Vector2.ZERO           # the last view's (yaw, pitch), as the viewer has them
+var k := Vector2(12.0 / 65536.0 * TAU, 0.003)   # radians a count (across, up / down), from the stamp
+var corr := Vector2.ZERO           # a turn not his own, eased away
+var corr_t := 0
+var last_clock := -1
+var need: Array = []               # [ms, delay that view needed]
+var delay := 30.0
+var clock_set := false             # the viewer's easing put on the game's clock here
+var stamped := false               # a stamp came (the host is a newer one)
+var hello_t := -100000             # (msec) an empty numbered move last sent to it
+
+
+# the stamp at the end of a view (coop_guest.py stamp), or {}
+static func stamp_of(pk: PackedByteArray) -> Dictionary:
+	var n := pk.size()
+	if n < 52 or pk.slice(n - 20, n - 16).get_string_from_ascii() != "GSTP":
+		return {}
+	return {"clock": pk.decode_u32(n - 16), "ack": pk.decode_u16(n - 12), "flags": int(pk[n - 10]),
+			"k": Vector2(pk.decode_float(n - 8), pk.decode_float(n - 4))}
+
+
+# his 'M' (5 bytes) numbered; older bridges read its first 5 bytes only
+func look_sent(b: PackedByteArray, dx: int, dy: int) -> PackedByteArray:
+	seq = (seq + 1) & 0xFFFF
+	b.resize(7)
+	b.encode_u16(5, seq)
+	if stamped:
+		pend.append([seq, dx, dy])
+		if pend.size() > PEND_MAX:
+			pend.pop_front()
+	return b
+
+
+func predicted() -> Vector2:
+	var y := base.x
+	var p := base.y
+	for e in pend:
+		y -= clampi(int(e[1]), -LOOK_MAX, LOOK_MAX) * k.x       # (the game's heading up: the viewer's yaw down)
+		p = clampf(p - clampi(int(e[2]), -LOOK_MAX, LOOK_MAX) * k.y, -PITCH_LIM, PITCH_LIM)
+	return Vector2(y, p)
+
+
+# a view came (before the viewer takes it): its stamp's clock for the easing, its moves for his look
+func view_in(pk: PackedByteArray) -> void:
+	var st := stamp_of(pk)
+	if st.is_empty():
+		if own:
+			own = false
+			pend.clear()
+		acked = false
+		if clock_set:                  # (views without a stamp now: the easing as before)
+			clock_set = false
+			v.smooth_clock = OS.get_environment("TN_SMOOTH") == "2"
+			v.state_due = 0.0
+			last_clock = -1
+		return
+	stamped = true
+	if clock_on and int(st["flags"]) & 4:
+		_clock(int(st["clock"]))
+	if look_on and not int(st["flags"]) & 2 and Time.get_ticks_msec() - hello_t > 500:
+		hello_t = Time.get_ticks_msec()               # (a stamping host that has none of his moves yet: an empty one,
+		v._play_send(look_sent(PackedByteArray([0x4D, 0, 0, 0, 0]), 0, 0))   # his look his own from his first move)
+	var h := pk.decode_float(12)
+	var nb := Vector2(atan2(-cos(h), -sin(h)), pk.decode_float(16))
+	var was := predicted() + corr if own else Vector2(v.yaw, v.pitch)
+	acked = int(st["flags"]) & 2 != 0
+	var a := int(st["ack"])
+	while acked and not pend.is_empty() and ((a - int(pend[0][0])) & 0xFFFF) < 0x8000:
+		pend.pop_front()                               # (in this view; the others are on their way to the host)
+	base = nb
+	k = st["k"]
+	var now_own := look_on and acked and int(st["flags"]) & 1 != 0
+	if now_own:
+		var j := predicted() - was
+		j.x = wrapf(j.x, -PI, PI)
+		corr = Vector2.ZERO if absf(j.x) > JUMP or absf(j.y) > JUMP else -j   # (drawn on from where it was)
+		if not own:
+			corr_t = Time.get_ticks_usec()
+	own = now_own
+
+
+# the game's time of the view's picture (viewer.gd _state_clock), as late as the views need
+func _clock(clock: int) -> void:
+	var now: int = v._ticks()
+	if clock == last_clock:
+		return
+	var step := clock - last_clock
+	if last_clock >= 0 and step > 0 and step < 250 and v.clk_off < INF:
+		# due at its clock + clk_off + delay: the view before this one needed this one here by then
+		need.append([now, float(now) - float(clock) - float(v.clk_off) + float(step)])
+	last_clock = clock
+	while not need.is_empty() and now - int(need[0][0]) > DELAY_WINDOW:
+		need.pop_front()
+	var want := DELAY_MIN
+	for e in need:
+		want = maxf(want, float(e[1]) + DELAY_MARGIN)
+	want = minf(want, DELAY_MAX)
+	delay = minf(want, delay + DELAY_UP) if want > delay else maxf(want, delay - DELAY_DOWN)
+	v.clock_delay = delay
+	v.gt_c = 0                        # (a stamp: _state_clock takes the clock)
+	v.gt_clock = clock
+	v.smooth_clock = true
+	clock_set = true
+
+
+# his look drawn: the last view's turned by his moves since, a turn not his eased away (after each _live_smooth)
+func apply() -> void:
+	if not own:
+		return
+	var t := Time.get_ticks_usec()
+	var dt := (t - corr_t) / 1e6
+	corr_t = t
+	if dt > 0.0 and dt < 1.0:
+		corr *= exp(-dt / CORR_TAU)
+	var p := predicted() + corr
+	v.yaw = p.x
+	v.pitch = p.y
+	if not v.photo_on:
+		v.camera.rotation = Vector3(v.pitch + v.look_off.y + (v.look_dn.extra if v.look_dn != null else 0.0),
+				v.yaw + v.look_off.x, 0)

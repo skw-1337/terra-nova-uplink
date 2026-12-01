@@ -6685,6 +6685,8 @@ func _live_update() -> void:
 		var b := PackedByteArray([0x4D, 0, 0, 0, 0])
 		b.encode_s16(1, dx)
 		b.encode_s16(3, dy)
+		if guest_win and _coop_feel() != null:
+			b = coop_feel.look_sent(b, dx, dy)         # (co-op guest: numbered, his view turns at once, coop_feel.gd)
 		_play_send(b)
 		if look_dn != null:
 			look_dn.sent(dy)
@@ -6822,6 +6824,8 @@ func _live_update() -> void:
 		_live_smooth()
 		return
 	var h := pk.decode_float(12)
+	if guest_win and _coop_feel() != null:
+		coop_feel.view_in(pk)                         # (co-op guest: the view's stamp, coop_feel.gd)
 	_state_clock(_ticks())                            # (TN_SMOOTH=2: this state's own time)
 	# game heading 0 = +x, then towards +y (Godot +z)
 	_cam_target(Vector3(pk.decode_float(0), pk.decode_float(8), pk.decode_float(4)), atan2(-cos(h), -sin(h)), pk.decode_float(16))
@@ -7723,6 +7727,9 @@ func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	var to: Vector3 = cam_to[0]
 	if p.is_equal_approx(to) and is_equal_approx(y, cam_to[1]) and is_equal_approx(pt, cam_to[2]):
 		return
+	if coop_feel != null and coop_feel.own and p.is_equal_approx(to):
+		cam_to = [to, y, pt]                         # (co-op guest: his look turns by itself; a view that only turned
+		return                                       # him leaves his place's easing as it was, coop_feel.gd)
 	var now := _ticks()
 	var gap := now - sm_last
 	if gap > 4 and gap < 200:
@@ -7892,6 +7899,28 @@ func _live_smooth() -> void:
 	for node in smooth_nodes:
 		if is_instance_valid(node):
 			_unit_smooth(node, now)
+	if coop_feel != null:
+		coop_feel.apply()                            # (co-op guest: his look, coop_feel.gd)
+
+
+# The co-op guest's own view and shots between two views of the host (coop_feel.gd, coop_motion.gd), his window only
+# (TN_COOP_LOOK=0, TN_COOP_CLOCK=0, TN_COOP_SHOT_EASE=0: each off)
+var coop_feel: RefCounted
+var coop_motion: RefCounted
+
+
+func _coop_feel() -> RefCounted:
+	if coop_feel == null and guest_win:
+		coop_feel = load("res://scripts/coop_feel.gd").new()
+		coop_feel.v = self
+	return coop_feel
+
+
+func _coop_motion() -> RefCounted:
+	if coop_motion == null and guest_win:
+		coop_motion = load("res://scripts/coop_motion.gd").new()
+		coop_motion.v = self
+	return coop_motion
 
 
 # The units, eased (on unless TN_UNIT_SMOOTH=0; the camera stays the game's, TN_SMOOTH): the game moves each one
@@ -7935,7 +7964,7 @@ func _smooth_capture() -> void:
 		elif node.has_meta("mech") and node.has_meta("mech_pose"):
 			to[2] = node.get_meta("mech_pose")
 		var sm: Array = node.get_meta("sm", [])
-		var lead := unit_lead and guest_win
+		var lead := unit_lead and guest_win and not smooth_clock   # (on the game's clock its next state comes in time)
 		if sm.is_empty() or int(node.get_meta("sm_n", -1)) != sm_n - 1 or (to[0] as Vector3).distance_to(sm[1][0]) >= SMOOTH_JUMP:
 			sm = [to, to, now, float(node.get_meta("sm_gap", 33.0)), gait, now]    # new, shown again, jumped: at once
 		elif not ((to[0] as Vector3).is_equal_approx(sm[1][0]) and (to[1] as Quaternion).is_equal_approx(sm[1][1])

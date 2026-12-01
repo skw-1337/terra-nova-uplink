@@ -185,6 +185,13 @@ CONTACTS_AT = {1: (PBA, PBA_N, 0xB2), 2: (0x3A19E8, 0x128, 0x4D), 3: (0x39E590, 
 SQUAD_COLOURS, DRONE, FOOTPRINTS, WAYPOINTS = 0x35B3ED, 0x396868, 0x3C5DD0, 0x392170
 WAYPOINT_COLOURS = (0x38, 0x3F, 0x7E, 0x84)
 M_CROSS, M_SELF, M_SHAPE, M_WAYPOINT, M_NAV, M_RECT, M_ROUND, M_TEXT, M_MATE, M_NOTEZ, M_SYS, M_ROW, M_WPN = range(13)
+# his objectives and map options (F8, F9-F11: coop_info.gd; an older window draws neither kind). M_RANGE, a squad
+# member of the game's list (PILOTS, as its map draws them, 0x277f60 / 0x278688): entity, squad colour, map colour, pilot,
+# proximity and energy sensor ranges (suit +0xB2, +0xB6, 16.16: 1/64 units), his selected weapon's range (units);
+# M_OBJ: the mission, its three objectives' states ([OBJ_PTR] + 0x809: 1 complete, 2 incomplete, 3 failed, 4
+# aborted) and the game's clock (a mission started again: it goes back)
+M_RANGE, M_OBJ = 13, 14
+PROX, ENERGY_RANGE, OBJ_PTR, OBJ_STATES = 0xB2, 0xB6, 0x440978, 0x809
 # The cockpit's palette: the host's game fades it to black and back (a mission's start and end, its screens), and a
 # cockpit picture sent in a fading palette stayed dark on the guest's screen until the next one, up to 15 s (his
 # HUD's own pictures, made in the first one's palette, for the whole mission). Sent in the last still palette only
@@ -365,6 +372,7 @@ class Guest:
         self.post_key, self.drop_t = None, 0.0                   # the bridge's key poster (DOSBox window)
         self.hud_src, self.tpl_t, self.taken_t = None, 0.0, 0.0   # the bridge's last game screen, for his cockpit
         self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
+        self.want = 0                                          # the squadmate he named ('T': his COMM panel)
         # the Mission Outfitting lobby (his column, pilot, loadout)
         self.data_dir = coop_lobby.find_data(g)
         self.lobby, self.lobby_t, self.lobby_msgs = coop_lobby.Lobby(g, self.data_dir), 0.0, []
@@ -1057,6 +1065,10 @@ class Guest:
             marks += self.status_marks()
         except (OSError, struct.error, IndexError):
             pass
+        try:
+            marks = self.info_marks(pilots) + marks
+        except (OSError, struct.error, IndexError):
+            pass
         marks = marks[:255]
         tables = b''
         if time.time() - self.tint_t > 5.0:                    # the weapon box's two colour tables, now and then
@@ -1067,6 +1079,27 @@ class Guest:
         state, ammo = self.weapon_state()
         return b'M' + struct.pack('<BBHB', 1 if tables else 0, state, ammo, len(marks)) + tables + \
             b''.join(bytes([k, c, len(d)]) + d for k, c, d in marks)
+
+    def info_marks(self, pilots):
+        """M_RANGE for each member of the game's squad list, M_OBJ (see M_RANGE)"""
+        g, out = self.g, []
+        for k in range(4):
+            r = g.read(PILOTS + PILOT_N * k, 8)
+            e = struct.unpack_from('<H', r, 2)[0]
+            if not (r[0] | r[1]) or not 0 < e < 300:
+                continue
+            s = self.suit(e)
+            q = g.read(s, 0xD0)
+            wt = q[SLOTS + SLOT_N * (q[SEL] & 3)]
+            rng = lambda o: max(0, min(0xFFFF, struct.unpack_from('<i', q, o)[0] >> 10))
+            out.append((M_RANGE, 0, struct.pack('<HBBBHHH', e, g.read(SQUAD_COLOURS + (r[7] & 3), 1)[0],
+                                                 self.map_colour(e, g.read(self.master + 0x25 * e, 3), pilots), r[6],
+                                                 rng(PROX), rng(ENERGY_RANGE), self.u16(W_RANGE + W_N * wt))))
+        p = struct.unpack('<I', g.read(OBJ_PTR, 4))[0]
+        if 0x300000 < p < 0x2000000:
+            out.append((M_OBJ, 0, struct.pack('<H', struct.unpack('<I', g.read(MISSION, 4))[0] & 0xFFFF) +
+                        g.read(p + OBJ_STATES, 3) + g.read(CLOCK, 4)))
+        return out
 
     def host_maps(self):
         """the maps on the host's game screen now: [(x0, y0, x1, y1, world x, y of the corner, world length of a
@@ -1727,6 +1760,11 @@ class Guest:
             if gid and gid != self.gid:
                 self.take(gid)
         self.next = False
+        if self.want:                                          # 'T': the squadmate he named (his COMM panel's right click)
+            e, self.want = self.want, 0
+            if self.state == OK and not self.versus and e != self.gid and e in self.squad_now(me):
+                print('guest: takes the squadmate he named', e, flush=True)
+                self.take(e)
         self.hud()
         try:
             self.sounds(me)
@@ -1921,6 +1959,9 @@ class Guest:
                 self.fire = False                              # (the left button let go with his mouse freed)
             elif pk[:1] == b'E' and len(pk) >= 2:                # his drone / A.S.F. (guest_equipment.py)
                 self.equip.message(pk, active)
+            elif pk[:1] == b'T' and len(pk) >= 3:                # the squadmate he named (coop_info.gd take)
+                if active:
+                    self.want = struct.unpack('<H', pk[1:3])[0]
             elif pk[:1] == b'W' and len(pk) == 9:                # his map marker: put there, or (x = 0) taken away
                 x, y = struct.unpack('<2f', pk[1:])
                 self.gnav = (x, y) if active and 1.0 <= x <= 511.0 and 1.0 <= y <= 511.0 else None

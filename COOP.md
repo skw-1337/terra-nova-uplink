@@ -35,7 +35,10 @@ It's a prototype: expect bugs. Help, bugs, or looking for someone to play with: 
 | 1 - 4 | weapon |
 | Tab | WEAPON / STATUS page |
 | M | big map |
-| F8 | next squadmate |
+| F8 | objectives (as the game: 4 seconds, or F8 again) |
+| F9 / F10 / F11 / F12 | map options: squad names, sensor ranges, weapon ranges, mission notes (or click them in the big map's box) |
+| + / - | helmet zoom (numpad too) |
+| F6 | next squadmate (or right-click a name in the COMM panel, mouse freed) |
 | Enter | call the dropship |
 | F | free the mouse (Y on an installation made before this version; the freelook key of **Game keys**) |
 | I / G / B | infrared / full view / 360 view (his own, whatever the host uses) |

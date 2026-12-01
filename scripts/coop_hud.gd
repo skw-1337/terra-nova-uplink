@@ -181,6 +181,7 @@ var sound: Node                      # the game's sounds at his place ('SND' pac
 var views: Node                      # his own infrared, full view (G) and 360 view (B): coop_views.gd
 var equip: Node                      # his drone and A.S.F. panels ('GEQ' packets, guest_equipment.gd)
 var panels: Node                     # his cockpit's buttons and map zoom (coop_panels.gd)
+var info: Node                       # his objectives (F8), map options (F9-F12), helmet zoom (+ / -): coop_info.gd
 var pal_sum := -1                    # the brightness of the palette hud_pal was made from (its bytes' sum)
 var music: Node                      # the game's music ('MUS' packets, coop_music.gd)
 
@@ -204,6 +205,8 @@ func _ready() -> void:
 	panels = preload("res://scripts/coop_panels.gd").new()
 	panels.hud = self
 	add_child(panels)
+	info = preload("res://scripts/coop_info.gd").new()
+	add_child(info)
 	udp.bind(HUD_PORT, "127.0.0.1", 1 << 20)
 	font = ThemeDB.fallback_font
 	if "--coop-preview" in OS.get_cmdline_user_args():
@@ -278,7 +281,7 @@ func _ready() -> void:
 	bottom.add_child(mate_label)
 	hint_label = _label(14, Color(0.8, 0.85, 0.9))
 	hint_label.position = Vector2(16, -30)
-	hint_label.text = "F8: next teammate   1-4: weapon   Space: jets   Shift+move: jump   right button: lock   Enter: dropship"
+	hint_label.text = "F6: next teammate   F8: objectives   1-4: weapon   Space: jets   Shift+move: jump   right button: lock   Enter: dropship"
 	bottom.add_child(hint_label)
 	var drop := Button.new()                 # the game's "Call dropship" (Enter), posted to the host's game
 	drop.text = "CALL DROPSHIP"
@@ -526,6 +529,7 @@ func _cockpit(pk: PackedByteArray) -> void:
 					rgba[i + 1] = c.g8
 					rgba[i + 2] = c.b8
 	cockpit.texture = ImageTexture.create_from_image(Image.create_from_data(320, 400, false, Image.FORMAT_RGBA8, rgba))
+	info.cockpit_indices(raw)                                # (his zoom buttons, lit: coop_info.gd)
 	if views:
 		views.cockpit(raw, rgba, cockpit.texture, win)       # (his own view's picture and window: coop_views.gd)
 	_update()
@@ -610,6 +614,7 @@ func _map_packet(pk: PackedByteArray, at: int, more := false) -> void:
 		gmk_marks = []
 	map_marks = marks
 	map_told = true
+	info.feed(marks)                                         # (the objectives, the squad's ranges: coop_info.gd)
 	var mine := Vector2.ZERO
 	for m in marks:
 		if m[0] == M_MATE and m[2].size() >= 4:
@@ -736,6 +741,8 @@ func _map_paint() -> void:
 	var img: Image = r[0]
 	if not map_told:                                         # an older host: the squad from the view's entities
 		_map_squad(img)
+	if big_map and win.size.y > 0:
+		info.tint_legend(img, Vector2(12, 8))               # (its options' box, as the game's: coop_info.gd)
 	map_img = img
 	if map_tex == null or Vector2i(map_tex.get_size()) != size:
 		map_tex = ImageTexture.create_from_image(img)
@@ -776,6 +783,8 @@ func _map_image(size: Vector2i, step: float, centre: Vector2, nbit: int) -> Arra
 			d = d.slice(2)
 		elif any_z and kind in [M_RECT, M_ROUND, M_TEXT]:
 			continue
+		if kind in [M_RECT, M_ROUND, M_TEXT] and not info.notes_on():
+			continue                                         # (his F12 off: the mission's notes not drawn, coop_info.gd)
 		var p := _map_at(d, 0, Vector2i.ZERO, fr, step)
 		match kind:
 			M_CROSS:
@@ -805,6 +814,7 @@ func _map_image(size: Vector2i, step: float, centre: Vector2, nbit: int) -> Arra
 						_dot(img, roundi((p.x + q.x) / 2.0 + r * cos(k * TAU / 64.0)), roundi((p.y + q.y) / 2.0 + r * sin(k * TAU / 64.0)), c)
 				else:
 					_write(img, p, d.slice(8), c)
+	info.paint_map(img, fr, step)                            # (his F9-F11: names, sensor and weapon rings)
 	return [img, fr]
 
 
@@ -971,6 +981,8 @@ func _pal_redo() -> void:
 	light_tex.clear()
 	if letters != null:
 		letters.pics.clear()
+	if info != null:
+		info.outlined.clear()
 	if panels != null:
 		panels.stat_tried = false
 		panels.armour_tried = false
@@ -1089,6 +1101,7 @@ func _draw_panel() -> void:
 		if fb and views.full_box.size.x > 0:
 			panel.draw_texture_rect(fb, _grect(views.full_box.position.x, views.full_box.position.y, views.full_box.end.x,
 					views.full_box.end.y), false)
+		info.draw(true)
 		return
 	# COMM: his squad as the game lists its player's (0x26cd00), in the game's rows: the host (Steam avatar, else his
 	# pilot's portrait), then his other teammates (their portraits and names from his game files)
@@ -1142,6 +1155,7 @@ func _draw_panel() -> void:
 			panel.draw_texture_rect(bp, _grect(BOX.position.x, BOX.position.y, BOX.end.x, BOX.end.y), false)
 	if not around:                                   # (the 360 view's camera in the right panel)
 		equip.draw()                                     # his drone / A.S.F. page over the right panel (when shown)
+	info.draw(false)                                     # his objectives, zoom digit, the map's options (coop_info.gd)
 
 
 # compass: 64 game pixels for 90 degrees, the heading at the strip's centre (the game's strip: x 33-288, y 6-21 in the
@@ -1186,7 +1200,8 @@ func _draw_compass(at: Vector2, width := 256.0) -> void:
 			if absf(d) < 150.0 and lx >= lo and lx < hi:     # (the game showed none behind him, 157 degrees off)
 				_gline(lx, 9.0 + cm.y, lx, 19.0 + cm.y, hud_pal[int(r[6])])
 	var y: Color = hud_pal[0x4E]
-	for b in [[121.0, 1.0], [199.0, -1.0]]:
+	var hw: float = info.bracket_half()                     # (39 at the game's own zoom: 121, 199; coop_info.gd)
+	for b in [[160.0 - hw, 1.0], [160.0 + hw, -1.0]]:
 		var bx: float = b[0] + cm.x
 		_gline(bx, 6.0 + cm.y, bx + 2.0 * b[1], 6.0 + cm.y, y)
 		_gline(bx, 21.0 + cm.y, bx + 2.0 * b[1], 21.0 + cm.y, y)
@@ -1736,6 +1751,8 @@ func cockpit_click(at: Vector2, right: bool) -> bool:
 		return false
 	var s := root.size
 	var gp := Vector2(at.x * 320.0 / s.x, at.y * 400.0 / s.y)
+	if not right and info.legend_click(gp):            # the full-screen map's options box (coop_info.gd)
+		return true
 	if tcam_on and not right:                         # the left panel's own buttons put it back in their mode: his
 		for r in [panels.B_COMM, panels.B_STAT, panels.B_VIEW, panels.B_MAP]:   # target camera off (as the game's
 			if Rect2(r.position + reg_move[0], r.size).has_point(gp):       # mode switch, 0x26C224)
@@ -1743,10 +1760,12 @@ func cockpit_click(at: Vector2, right: bool) -> bool:
 	return panels.click(gp, right)
 
 
-func cockpit_key(sc: int, down: bool) -> bool:
+func cockpit_key(sc: int, down: bool, raw := -1) -> bool:
 	if tcam_on and down and sc in panels.K_LEFT:      # (the left panel's page keys: the target camera off too)
 		tcam_on = false
-	return cockpit.visible and state == 0 and root.visible and panels.key(sc, down)
+	if not (cockpit.visible and state == 0 and root.visible):
+		return sc == info.K_OBJ                       # (F8 is his objectives now: never the bridge's next teammate)
+	return info.key(sc, down, raw) or panels.key(sc, down)
 
 
 func cockpit_wheel(at: Vector2, up: bool) -> bool:

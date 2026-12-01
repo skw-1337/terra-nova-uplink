@@ -43,8 +43,6 @@ const K_MAPIN := 0x33                         # , : one level in, . : out (the g
 const K_MAPOUT := 0x34                        # them mapout / mapin, data/controls.txt shows what they do)
 const K_LEFT := [0x1A, 0x0A]                  # [ and 9
 const K_RIGHT := [0x1B, 0x0B]                 # ] and 0
-const K_HUDIN := 0x0D                         # helmet zoom: the map's while it is in the HUD (manual p. 21)
-const K_HUDOUT := 0x0C
 
 var hud: CanvasLayer                          # coop_hud.gd
 var zoom := 4                                 # the map panel's zoom level
@@ -103,6 +101,11 @@ func click(p: Vector2, right: bool) -> bool:
 	if right and not hud.status_page and _equip_page() == "" and _in(RIGHT_BOX, p, wm):
 		_next_weapon(-1)                              # (the right button: the other way round, manual p. 29)
 		return true
+	if right and left_page == COMM and _in(LEFT_BOX, p, lm):    # a squadmate's name, right button: he plays him
+		var r := int((p.y - 277.0 - lm.y) / 28.0)          # (coop_info.gd take; the game has no such thing)
+		if r >= 0 and r < hud.squad.size():
+			hud.info.take(r)
+		return true
 	if right:
 		return false
 	for b in [[B_COMM, COMM], [B_STAT, STAT], [B_VIEW, VIEW], [B_MAP, MAP]]:
@@ -153,12 +156,14 @@ func _left(page: int) -> void:
 
 
 # a key of his (the game's scancode, coop_hud.gd cockpit_key): true if it is the cockpit's
+# (+ / - are the helmet's zoom even with the map in the HUD, its map keeping its zoom: the game's, read live; they
+# zoomed this map before: coop_info.gd)
 func key(sc: int, down: bool) -> bool:
-	if sc in [K_MAPIN, K_MAPOUT] or sc in K_LEFT or sc in K_RIGHT or (hud.big_map and sc in [K_HUDIN, K_HUDOUT]):
+	if sc in [K_MAPIN, K_MAPOUT] or sc in K_LEFT or sc in K_RIGHT:
 		if down:
-			if sc == K_MAPIN or sc == K_HUDIN:
+			if sc == K_MAPIN:
 				zoom_by(1)
-			elif sc == K_MAPOUT or sc == K_HUDOUT:
+			elif sc == K_MAPOUT:
 				zoom_by(-1)
 			elif sc in K_LEFT:
 				_left((left_page + 1) % 4)

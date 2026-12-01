@@ -1119,14 +1119,15 @@ static partial class Uplink
     static readonly string[] CV_NAMES = { "Off", "Protanopia", "Deuteranopia", "Tritanopia" };
     static readonly string[] CV_NOTES = {
         "Uplink's marks in the game's colours.",
-        "Red-green (red weak): target green turns cyan, hostile red raspberry, a triangle over hostiles.",
-        "Red-green (green weak): target green turns cyan, hostile red magenta, a triangle over hostiles.",
-        "Blue-yellow: target green turns yellow-green, a triangle over hostile units." };
+        "Red-green (red weak): target green turns cyan, hostile red raspberry.",
+        "Red-green (green weak): target green turns cyan, hostile red magenta.",
+        "Blue-yellow: target green turns yellow-green." };
+    static Switch cvTick;                                      // Enemy triangles (TN_CV_TRIANGLES), off unless asked for
 
     // the card at y on the Settings page; returns its bottom
     static int BuildAccessibility(Surface pg, int y)
     {
-        const int X = 13, RH = 29, H = 122;
+        const int X = 13, RH = 29, H = 151;
         EventHandler save = delegate { SaveOptions(); };
         Surface c = accCard = Card(pg, "ACCESSIBILITY", CBlue, null, 18, y, MW - 36, H);
         subsTick = Row(c, "Squadmates' subtitles", X, 32, 262, CBlue, save);
@@ -1140,6 +1141,7 @@ static partial class Uplink
         c.Controls.Add(cvBox);
         cvNote = new Txt { Text = CV_NOTES[0], F = F11, Ink = CDim, Location = new Point(X, 32 + 2 * RH + 2), Size = new Size(MW - 36 - 26, 20) };
         c.Controls.Add(cvNote);
+        cvTick = Row(c, "Enemy triangles (a shape over hostile units)", X, 32 + 2 * RH + 26, 400, CBlue, save);
         return y + H;
     }
 
@@ -1152,6 +1154,7 @@ static partial class Uplink
         subSizeSeg.Selected = int.TryParse(Cfg("subtitle_size"), out z) ? Math.Max(0, Math.Min(2, z)) : 0;
         cvBox.Selected = Math.Max(0, Array.IndexOf(CV_MODES, Cfg("colour_vision")));
         CvNote();
+        cvTick.Checked = Cfg("cv_triangles") == "1";            // (off unless asked for)
     }
 
     static void AccessSave()
@@ -1159,6 +1162,7 @@ static partial class Uplink
         Set("subtitles", subsTick.Checked ? "1" : "0");
         Set("subtitle_size", subSizeSeg.Selected.ToString());
         Set("colour_vision", CV_MODES[Math.Max(0, cvBox.Selected)]);
+        Set("cv_triangles", cvTick.Checked ? "1" : "0");
     }
 
     static void AccessEnv(Dictionary<string, string> env)
@@ -1166,6 +1170,7 @@ static partial class Uplink
         env["TN_SUBTITLES"] = Cfg("subtitles") == "1" ? "1" : "0";
         env["TN_SUBTITLE_SIZE"] = Cfg("subtitle_size") == "" ? "0" : Cfg("subtitle_size");
         env["TN_COLOUR_VISION"] = Cfg("colour_vision");
+        env["TN_CV_TRIANGLES"] = Cfg("cv_triangles") == "1" ? "1" : "0";
     }
 
     // the settings of Uplink's Esc menu (Accessibility), as AdoptGameSettings takes the others
@@ -1174,6 +1179,7 @@ static partial class Uplink
         string v;
         if (s.TryGetValue("subtitle_size", out v) && (v == "0" || v == "1" || v == "2")) Set("subtitle_size", v);
         if (s.TryGetValue("colour_vision", out v) && Array.IndexOf(CV_MODES, v) >= 0) Set("colour_vision", v);
+        if (s.TryGetValue("cv_triangles", out v) && (v == "0" || v == "1")) Set("cv_triangles", v);
     }
 
     // a card of a page that scrolls (ScrollPage) brought into view

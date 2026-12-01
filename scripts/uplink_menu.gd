@@ -483,7 +483,7 @@ const CV_NOTES := ["The game's colours.",
 ]
 
 func _access(col: VBoxContainer) -> void:
-	_place(860, 470)
+	_place(860, 515)
 	_title(col, "ACCESSIBILITY", ORANGE)
 	_head(col, "SUBTITLES")
 	_switch(col, "Squadmates' subtitles  (their radio lines)", bool(v.get("subs_on")), func(on: bool):
@@ -513,7 +513,15 @@ func _access(col: VBoxContainer) -> void:
 	line.add_theme_color_override("font_color", DIM)
 	line.add_theme_font_size_override("font_size", _px(15))
 	col.add_child(line)
-	_note(col, "Only Uplink's marks change: the target, hostile units (also a small triangle over their brackets), the armour and squad levels. Each setting is kept for the next games, and the launcher shows it the same.")
+	_switch(col, "Enemy triangles  (a shape over hostile units)", cv.cues, func(on: bool):
+		cv.set_cues(on)
+		if v.get("cv_cues") != null:
+			v.cv_cues.queue_redraw()
+		for n in v.get_children():                       # (a guest's HUD too)
+			if n.has_method("cv_changed"):
+				n.cv_changed()
+		_keep("launcher", "cv_triangles", "1" if on else "0"))
+	_note(col, "Only Uplink's marks change: the target, hostile units, the armour and squad levels. Enemy triangles adds a small triangle over hostile units' brackets. Each setting is kept for the next games, and the launcher shows it the same.")
 	var back := _button(col, "Back", func(): _show("main"))
 	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 

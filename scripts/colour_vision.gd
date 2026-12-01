@@ -11,8 +11,8 @@
 #   colours stay (they are the COMM panel's, which is the game's own picture);
 # - tritanopia (blue and green, yellow and pink look alike): red and green already stay apart; the lock's green goes
 #   yellow-green, away from the squad's and the full-view blues.
-# In every mode a hostile unit's brackets also get a shape of their own (a small triangle over them, viewer.gd and
-# coop_hud.gd), so that colour alone never tells friend from foe.
+# With the Enemy triangles switch (TN_CV_TRIANGLES = 1, off by default), a hostile unit's brackets also get a shape of
+# their own in every mode (a small triangle over them, viewer.gd and coop_hud.gd), so that colour alone never tells.
 extends RefCounted
 
 const MODES := ["", "protan", "deutan", "tritan"]
@@ -37,6 +37,8 @@ const LEDS := {
 }
 
 static var mode := _env_mode()
+# the triangle over hostile units: a switch of its own (Enemy triangles), off unless asked for
+static var cues := OS.get_environment("TN_CV_TRIANGLES") == "1"
 
 
 static func _env_mode() -> String:
@@ -52,6 +54,11 @@ static func on() -> bool:
 static func set_mode(m: String) -> void:
 	mode = m if m in MODES else ""
 	OS.set_environment("TN_COLOUR_VISION", mode)
+
+
+static func set_cues(on: bool) -> void:
+	cues = on
+	OS.set_environment("TN_CV_TRIANGLES", "1" if on else "0")
 
 
 # the colour to draw for the game's palette index i (pal: the game's palette)
@@ -89,6 +96,8 @@ static func table_image() -> Image:
 # the triangle over a hostile unit's brackets (pointing down at it), in the game's screen units scaled by k: tip at
 # x, y (just over the brackets' top), on a dark edge so that it reads on any ground
 static func foe_cue(ci: CanvasItem, x: float, y: float, k: Vector2, col: Color) -> void:
+	if not cues:
+		return
 	var tip := Vector2(x, y) * k
 	var w := 3.5 * k.x
 	var h := 4.0 * k.y

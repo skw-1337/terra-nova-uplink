@@ -6685,6 +6685,8 @@ func _live_update() -> void:
 		var b := PackedByteArray([0x4D, 0, 0, 0, 0])
 		b.encode_s16(1, dx)
 		b.encode_s16(3, dy)
+		if guest_win and _coop_feel() != null:
+			b = coop_feel.look_sent(b, dx, dy)         # (co-op guest: numbered, his view turns at once, coop_feel.gd)
 		_play_send(b)
 		if look_dn != null:
 			look_dn.sent(dy)
@@ -6822,6 +6824,8 @@ func _live_update() -> void:
 		_live_smooth()
 		return
 	var h := pk.decode_float(12)
+	if guest_win and _coop_feel() != null:
+		coop_feel.view_in(pk)                         # (co-op guest: the view's stamp, coop_feel.gd)
 	_state_clock(_ticks())                            # (TN_SMOOTH=2: this state's own time)
 	# game heading 0 = +x, then towards +y (Godot +z)
 	_cam_target(Vector3(pk.decode_float(0), pk.decode_float(8), pk.decode_float(4)), atan2(-cos(h), -sin(h)), pk.decode_float(16))
@@ -6846,6 +6850,8 @@ func _live_update() -> void:
 		_live_units(pk)
 		_own_body_capture()                             # (an eased camera: his own body with it)
 		_smooth_capture()
+		if guest_win and _coop_motion() != null:
+			coop_motion.capture()                       # (co-op guest: his shots eased with his view, coop_motion.gd)
 		_pose_flush_all()
 		live_units_seen += 1
 	if live_shot != "" and live_seen == live_shot_frame:
@@ -7687,6 +7693,7 @@ var clock_delay := float(OS.get_environment("TN_SMOOTH_DELAY")) if OS.get_enviro
 var clk_last := -1                                   # the game's clock of the last state (-1: none yet, or not a clock)
 var clk_off := INF                                   # our time less the game's clock: the least late state's
 var state_due := 0.0                                 # when the state last received is due (our ms; 0: by its arrival)
+var state_new := false                               # ... and it is a new picture of the game (its clock moved)
 var cam_due := 0.0                                   # when the camera is due at cam_to
 var cam_t0 := -100000.0                              # when its easing started (cam_t, to the microsecond with TN_SMOOTH=2)
 
@@ -7703,12 +7710,14 @@ func _now_ease() -> float:
 
 # a state came: when it is due (state_due), from the game's clock sent before it
 func _state_clock(now: int) -> void:
+	state_new = false
 	if not smooth_clock or gt_c < 0:
 		state_due = 0.0
 		return
 	var step := gt_clock - clk_last
 	if clk_last >= 0 and step == 0:
 		return                                           # (the same state again: due as it was)
+	state_new = true
 	var ok := clk_last >= 0 and step > 0 and step < 250  # (the first one, a pause, a clock that is not one: by arrival)
 	clk_last = gt_clock
 	if not ok:
@@ -7723,6 +7732,9 @@ func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	var to: Vector3 = cam_to[0]
 	if p.is_equal_approx(to) and is_equal_approx(y, cam_to[1]) and is_equal_approx(pt, cam_to[2]):
 		return
+	if coop_feel != null and coop_feel.own and p.is_equal_approx(to):
+		cam_to = [to, y, pt]                         # (co-op guest: his look turns by itself; a view that only turned
+		return                                       # him leaves his place's easing as it was, coop_feel.gd)
 	var now := _ticks()
 	var gap := now - sm_last
 	if gap > 4 and gap < 200:
@@ -7730,7 +7742,7 @@ func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	sm_last = now
 	var nowf := _now_ease()
 	if smooth_clock and state_due > 0.0 and smooth and not photo_on and p.distance_to(to) < SMOOTH_JUMP:
-		var a := clampf((nowf - cam_t0) / maxf(cam_due - cam_t0, 1.0), 0.0, 1.0)   # (where it is now on its way)
+		var a := _cam_a(nowf)                        # (where it is now on its way)
 		cam_from = [(cam_from[0] as Vector3).lerp(cam_to[0], a), lerp_angle(cam_from[1], cam_to[1], a), lerpf(cam_from[2], cam_to[2], a)]
 	else:
 		cam_from = [camera.position - cam_extra, yaw, pitch] if smooth and not photo_on and p.distance_to(to) < SMOOTH_JUMP else [p, y, pt]
@@ -7828,7 +7840,8 @@ func _own_body_capture() -> void:
 # his suit where its easing has it at that time, eased as the camera is (_live_smooth): [place, height, heading]
 func _own_body_at(n: Node3D, nowf: float) -> Array:
 	var t0 := float(n.get_meta("own_t0", cam_t0))
-	var a := clampf((nowf - t0) / maxf(float(n.get_meta("own_due", t0 + sm_int)) - t0, 1.0), 0.0, 1.0)
+	var span := maxf(float(n.get_meta("own_due", t0 + sm_int)) - t0, 1.0)
+	var a := clampf((nowf - t0) / span, 0.0, coop_feel.amax(span) if coop_feel != null else 1.0)   # (as _cam_a)
 	var f: Array = n.get_meta("own_from")
 	var t: Array = n.get_meta("own_to")
 	return [(f[0] as Vector2).lerp(t[0], a), lerpf(float(f[1]), float(t[1]), a), lerp_angle(float(f[2]), float(t[2]), a)]
@@ -7880,9 +7893,16 @@ func _own_body_vel(n: Node3D) -> Vector2:
 	return v if v.length() < 20.0 else Vector2.ZERO
 
 
+# where the camera is on its way to the last state (1: there; a co-op guest's goes on past it, its last way, while
+# the next is late: coop_feel.gd amax)
+func _cam_a(nowf: float) -> float:
+	return clampf((nowf - cam_t0) / maxf(cam_due - cam_t0, 1.0), 0.0,
+			coop_feel.amax(cam_due - cam_t0) if coop_feel != null else 1.0)
+
+
 func _live_smooth() -> void:
 	var now := _ticks()
-	var a := clampf((_now_ease() - cam_t0) / maxf(cam_due - cam_t0, 1.0), 0.0, 1.0)
+	var a := _cam_a(_now_ease())
 	yaw = lerp_angle(cam_from[1], cam_to[1], a)
 	pitch = lerpf(cam_from[2], cam_to[2], a)
 	if not photo_on:                                  # (the photo mode flies its own camera, _photo_update)
@@ -7892,6 +7912,28 @@ func _live_smooth() -> void:
 	for node in smooth_nodes:
 		if is_instance_valid(node):
 			_unit_smooth(node, now)
+	if coop_feel != null:
+		coop_feel.apply()                            # (co-op guest: his look, coop_feel.gd)
+
+
+# The co-op guest's own view and shots between two views of the host (coop_feel.gd, coop_motion.gd), his window only
+# (TN_COOP_LOOK=0, TN_COOP_CLOCK=0, TN_COOP_SHOT_EASE=0: each off)
+var coop_feel: RefCounted
+var coop_motion: RefCounted
+
+
+func _coop_feel() -> RefCounted:
+	if coop_feel == null and guest_win:
+		coop_feel = load("res://scripts/coop_feel.gd").new()
+		coop_feel.v = self
+	return coop_feel
+
+
+func _coop_motion() -> RefCounted:
+	if coop_motion == null and guest_win:
+		coop_motion = load("res://scripts/coop_motion.gd").new()
+		coop_motion.v = self
+	return coop_motion
 
 
 # The units, eased (on unless TN_UNIT_SMOOTH=0; the camera stays the game's, TN_SMOOTH): the game moves each one
@@ -7955,8 +7997,9 @@ func _smooth_capture() -> void:
 				node.set_meta("y_off", [float(node.get_meta("gait_y", (to[0] as Vector3).y)) - (to[0] as Vector3).y, now])
 			sm = [from, to, now, _unit_span(gap, now), gait, now, lead]
 			node.set_meta("sm_same", 0)
-		elif sm.size() > 6 and bool(sm[6]) and now - int(sm[2]) > int(sm[3]):
-			# (led past its place: a second view in a row with it there, it stopped: back to it over a gap)
+		elif sm.size() > 6 and bool(sm[6]) and now - int(sm[2]) > int(sm[3]) and (state_new or not smooth_clock):
+			# (led past its place: a second view in a row with it there, it stopped: back to it over a gap; on the
+			# game's clock, views of a newer picture only)
 			var same := int(node.get_meta("sm_same", 0)) + 1
 			node.set_meta("sm_same", same)
 			if same >= 2:
@@ -7989,13 +8032,21 @@ func _y_ease(node: Node3D, now: int) -> float:
 	return float(yo[0]) * (1.0 - k * k * (3.0 - 2.0 * k))
 
 
+# how far a co-op guest's unit goes on past its place, in spans of its easing: UNIT_LEAD; on the game's clock (its
+# pictures come in time) only while one is late, as his camera (coop_feel.gd lead)
+func _unit_lead_x(sm: Array) -> float:
+	if smooth_clock and coop_feel != null:
+		return float(coop_feel.lead) / maxf(float(sm[3]), 1.0)
+	return UNIT_LEAD
+
+
 # where a unit is drawn now: [position, turn, pose or null, height of its entity], from sm's two states
 func _unit_drawn(sm: Array, now: int) -> Array:
 	var a := clampf(float(now - int(sm[2])) / float(sm[3]), 0.0, 1.0)
 	var f: Array = sm[0]
 	var t: Array = sm[1]
 	if a >= 1.0 and sm.size() > 6 and bool(sm[6]):  # (the guest's: on along its way, its place only)
-		var x := minf(float(now - int(sm[2])) / float(sm[3]), 1.0 + UNIT_LEAD)
+		var x := minf(float(now - int(sm[2])) / float(sm[3]), 1.0 + _unit_lead_x(sm))
 		return [(f[0] as Vector3).lerp(t[0], x), t[1], t[2], lerpf(f[3], t[3], x)]
 	if a >= 1.0:
 		return t
@@ -8015,7 +8066,7 @@ func _unit_smooth(node: Node3D, now: int) -> void:
 	if int(node.get_meta("sm_done", -1)) == int(sm[2]) and (gait or not node.has_meta("y_off")):
 		return                                       # (reached: left where it is, a suit's own steps move it)
 	var d := _unit_drawn(sm, now)
-	if now - int(sm[2]) >= int(sm[3]) * (1.0 + UNIT_LEAD if sm.size() > 6 and bool(sm[6]) else 1.0):
+	if now - int(sm[2]) >= int(sm[3]) * (1.0 + _unit_lead_x(sm) if sm.size() > 6 and bool(sm[6]) else 1.0):
 		node.set_meta("sm_done", int(sm[2]))
 	var p: Vector3 = d[0]
 	if gait:
@@ -8989,6 +9040,8 @@ func _beam_flashes() -> void:
 			if not f[3] or now - int(f[2]) < beam_hold:   # (sent again while it lasts: drawn once, or held)
 				f[3] = true
 				_live_beam(-1 - keep.size(), b)
+				if coop_motion != null:
+					coop_motion.gun_beam(-1 - keep.size(), b)   # (kept on his gun as his view goes on)
 			keep.append(f)
 		elif same:
 			f[3] = true                                 # in this view as it is (_live_beam)
@@ -9830,6 +9883,8 @@ func _process(delta: float) -> void:
 	sky_root.position = camera.position
 	if live:
 		_live_update()
+		if coop_motion != null:
+			coop_motion.frame()                          # (co-op guest: his shots between views, coop_motion.gd)
 		if photo_on:
 			_photo_update()
 		_dust_update()

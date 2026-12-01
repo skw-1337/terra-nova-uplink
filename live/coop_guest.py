@@ -69,7 +69,17 @@ PICK_HALF, PICK_GROW, PICK_SIZE, PICK_NEAR = 149.0, 20.0, 0.8, math.radians(8)  
 TARGET_KEYS = {0x14: 1, 0x15: -1}   # the game's next / previous target keys (T, Y; his own keys turned into them)
 LIVE_PORT, PLAY_PORT = 47831, 47834
 HOST_LIVE = 47821             # the host's own window (the guest's map marker for it: 'GNAV')
+# Each view ends with a stamp (coop_view.py carries it online; an older window stops reading before it, after an
+# empty list of limb references): 'GSTP', the game's clock of the picture the view was read from (ms), the last of
+# his mouse moves ('M' + dx, dy + u16 number, newer windows) that is in it, flags (1: the view is his suit's own, 2:
+# his moves are numbered, 4: a clock), and how one count of his mouse turns his suit (radians across, then up / down).
+# His window then turns his view as he moves his mouse, without waiting for the view that has the move in it, and
+# places each picture of the game at the game's own time (scripts/coop_feel.gd). TN_COOP_STAMP=0: no stamp (as before)
+STAMP_ON = os.environ.get('TN_COOP_STAMP') != '0'
+LOOK_PITCH = 0.003            # his pitch: radians per mouse count down (read_input), within +-PITCH_LIM
+PITCH_LIM, LOOK_MAX = 0.9, 200   # (and at most LOOK_MAX counts of one 'M' taken)
 REMOTE_VIEW = 47841           # online guest (--guest-remote): the host window's coop_net.gd sends it over Steam
+PTS_FAST = 1100               # online: the shots' dust with each view while its packet is no bigger (bytes)
 # online: the bridge's packets about the picture relayed to the guest (relay), and their least gap (s): the sky's
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
 RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1}
@@ -370,6 +380,8 @@ class Guest:
         self.aim_on, self.pick_on = AIM_ON, os.environ.get('TN_COOP_PICK') != '0'
         self.view_delay, self.held_views, self.ctl_t = 0.0, [], 0.0   # (tests: test_ctl)
         self.view_jitter, self.test_hz = 0.0, 0.0
+        self.look_ack, self.look_num = 0, False               # his last numbered mouse move taken ('GSTP')
+        self.look_tot = None                                  # ... and his moves' totals in it (newer windows)
         # The host's suit in his window walks with the game's own walk ported to Uplink (suit_gait.gd, as every suit
         # the game does not pose), from its real motion. host_anim.py's learned cycle (TN_HOST_ANIM=1, the old way)
         # sent a pose every view: with no cycle learned yet (a new install) it was a standing pose for good, the
@@ -1629,10 +1641,10 @@ class Guest:
         if len(pk) < 60000:
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
 
-    def step(self, body, joints, arts=(), cam=None, seen=None, alarm=0):
+    def step(self, body, joints, arts=(), cam=None, seen=None, alarm=0, clock=None):
         # cam: the bridge's main view (x, y, z, heading, pitch): the spectator's; seen: the entity it is seen from (the
-        # host, or his drone); alarm: the mission's alarm byte. The views end as the host's: the entity whose body the
-        # view hides, then the alarm (the type-57 lamps)
+        # host, or his drone); alarm: the mission's alarm byte; clock: the game's clock when body was read. The views
+        # end as the host's: the entity whose body the view hides, then the alarm (the type-57 lamps); then the stamp
         g, M = self.g, self.master
         host_state.tick(self)                                  # where the host's game is, for his window (host_state.py)
         coop_music.tick(self)                                  # the game's music, for his window (coop_music.py)
@@ -1705,7 +1717,8 @@ class Guest:
         if self.state != OK:                                   # the guest watches through the host's eyes
             self.send(struct.pack('<6f2i', *(cam or self.host_cam(me)), self.fov_now(), len(body), me) +
                       b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
-                      struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<2i', seen or me, 1 if alarm else 0))
+                      struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<2i', seen or me, 1 if alarm else 0) +
+                      self.stamp(clock, False))
             return
         eg = M + self.gid * 0x25
         self.bound_tick()
@@ -1811,10 +1824,31 @@ class Guest:
                 # after the index: the height of the feet in the world (the game's entity height minus its 0.12)
                 joints = joints + [struct.pack('<if', me, self.i32(M + 0x25 * me + 0x17) / 65536 - 0.12) + pose]
         dv = self.equip.camera((*eye, gh, self.pitch))         # his view through his drone: from it, the drone hidden
-        view = (struct.pack('<6f2i', *(dv[:5] if dv else (*eye, gh, self.pitch)), (self.fov_rest or self.fov_now)(), len(body), self.gid) +
+        ceye = self.picture_eye(body, eye, gz) if STAMP_ON else eye
+        view = (struct.pack('<6f2i', *(dv[:5] if dv else (*ceye, gh, self.pitch)), (self.fov_rest or self.fov_now)(), len(body), self.gid) +
                 b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
-                struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<2i', dv[5] if dv else self.gid, 1 if alarm else 0))
+                struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<2i', dv[5] if dv else self.gid, 1 if alarm else 0) +
+                self.stamp(clock, not dv))
         self.send(view)
+
+    def picture_eye(self, body, eye, gz):
+        """his eye where his suit is in body (the entities as the bridge read them with the clock of the stamp): his
+        camera and the units of a view from the same picture of the game (his suit read again here was a picture
+        newer now and then: his view stepped against the units). The eye's height over the suit as the game has it now"""
+        key = struct.pack('<i', self.gid)
+        for r in body:
+            if r[:4] == key:
+                x, y, z = struct.unpack_from('<3f', r, 16)
+                return (x, y, z + (eye[2] - gz))
+        return eye
+
+    def stamp(self, clock, own):
+        """the view's stamp ('GSTP', after an empty list of limb references: see STAMP_ON)"""
+        if not STAMP_ON:
+            return b''
+        flags = (1 if own else 0) | (2 if self.look_num else 0) | (4 if clock is not None else 0)
+        return struct.pack('<i', 0) + b'GSTP' + struct.pack('<IHBBff', (clock or 0) & 0xffffffff, self.look_ack, flags, 0,
+                                                            self.sens_x / 65536 * 2 * math.pi, LOOK_PITCH)
 
     def resync(self, pk):
         # 'R': the guest's decor table is not ours (it joined late), or it just connected (coop_net.gd)
@@ -1866,10 +1900,29 @@ class Guest:
                 if sc in KEYS:
                     (self.keys.add if down else self.keys.discard)(sc)
             elif pk[:1] == b'M' and len(pk) >= 5:
+                dx, dy = struct.unpack('<hh', pk[1:5])
+                lim = LOOK_MAX
+                if len(pk) >= 7:                               # (newer windows: its number, in the stamp of the next
+                    n = struct.unpack_from('<H', pk, 5)[0]     # view; taken or not: without his suit his window does
+                    back = (self.look_ack - n) & 0xffff        # not turn by itself, flags; far back: his window again)
+                    again = 1000 < back < 0x8000
+                    newer = not self.look_num or (n - self.look_ack) & 0xffff < 0x8000 or again
+                    tot = struct.unpack_from('<ii', pk, 7) if len(pk) >= 15 else None
+                    if tot is not None and not newer:
+                        dx = dy = 0                            # (already in a newer one's totals)
+                    elif tot is not None and self.look_tot is not None and self.look_num and not again:
+                        # his totals: a move lost on the way is taken with this one (online his mouse moves go
+                        # unreliable: a lost one was a turn the game never made)
+                        lim = LOOK_MAX * max(1, (n - self.look_ack) & 0xffff)
+                        dx, dy = (((t - t0 + 0x80000000) & 0xffffffff) - 0x80000000 for t, t0 in zip(tot, self.look_tot))
+                    if newer:
+                        self.look_ack, self.look_num = n, True
+                        if tot is not None:
+                            self.look_tot = tot
                 if active:
-                    dx, dy = (max(-200, min(200, v)) for v in struct.unpack('<hh', pk[1:5]))
+                    dx, dy = (max(-lim, min(lim, v)) for v in (dx, dy))
                     turn += dx * self.sens_x
-                    self.pitch = max(-0.9, min(0.9, self.pitch - dy * 0.003))
+                    self.pitch = max(-PITCH_LIM, min(PITCH_LIM, self.pitch - dy * LOOK_PITCH))
             elif pk[:1] == b'B' and len(pk) >= 3 and pk[1] == 2:
                 if pk[2] and active:                           # (then the units his window drew under his crosshair)
                     self.lock_req = True
@@ -2016,10 +2069,14 @@ class Guest:
             n = min(40, struct.unpack_from('<H', pk, 4)[0])                            # (40 beams fit an unreliable packet)
             self.s.sendto(b'BMS' + struct.pack('<H', n) + pk[6:6 + 29 * n], ('127.0.0.1', REMOTE_VIEW))
         pk = self.part_pk
-        if pk is not None and (len(pk) > 6 or pk != self.part_sent) and now - self.part_t >= 0.1:
-            self.part_sent, self.part_t = pk, now
+        if pk is not None and (len(pk) > 6 or pk != self.part_sent) and pk is not self.part_sent:
+            # with each view while it fits Steam's fast path (PTS_FAST): a shot's dust is 8 to 32 particles (under 500
+            # bytes); 10 a second it went by jerks next to his gun. A fight's hundreds: 10 a second, as before
             n = min(300, struct.unpack_from('<H', pk, 4)[0])
-            self.s.sendto(b'PTS' + zlib.compress(struct.pack('<H', n) + pk[6:6 + 14 * n], 1), ('127.0.0.1', REMOTE_VIEW))
+            z = zlib.compress(struct.pack('<H', n) + pk[6:6 + 14 * n], 1)
+            if len(z) + 3 <= PTS_FAST or now - self.part_t >= 0.1:
+                self.part_sent, self.part_t = pk, now
+                self.s.sendto(b'PTS' + z, ('127.0.0.1', REMOTE_VIEW))
 
     def test_ctl(self):
         """tests (TN_COOP_TEST_CTL = a file, read again when it changes): 'aim=0|1 pick=0|1 hits=0|1 delay=MS', the last his

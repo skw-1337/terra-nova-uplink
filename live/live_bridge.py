@@ -1473,6 +1473,7 @@ def handle_input():
         elif pk in (b'HOST', b'HOSTV') and guest is None:   # the viewer's "Host online" button: its coop_net.gd opens the lobby
             import coop_guest
             guest = coop_guest.Guest(g, A_MASTER, A_PID, NENT, EYE, SENS_X, fov_now, s, remote=True, versus=pk == b'HOSTV',
+                                     view_hz=arg('--view-hz', 40.0),   # (as --guest-remote: 20 a second before)
                                      eye_fixed='--eye' in sys.argv, oeil=OEIL)
             guest.hud_src, guest.post_key, guest.fov_rest = (lambda: hud_last), (post_key if PLAY else None), fov_rest
             print('coop: hosting online', flush=True)
@@ -2560,7 +2561,12 @@ while True:
     pitch = -tangage() / 65536 * 2 * math.pi           # le jeu : positif = vers le bas
     # entites du jeu (table de 0x25 octets) : classes 0 a 4 (decor, unites, vehicules, sondes, batiments), 5 = tirs
     # et 6 = eclats d'impact (ephemeres : envoyes seulement actifs)
-    tab = g.read(A_MASTER, 0x25 * NENT)
+    clk_tab = clk                             # (with a co-op guest: the table and the clock of the same frame, as above;
+    for _ in range(3 if guest else 1):        # his view is stamped with it, coop_guest.py stamp. Read after clk, the
+        clk_tab = d32(A_CLOCK) if guest else clk   # table was now and then a picture newer than its stamp)
+        tab = g.read(A_MASTER, 0x25 * NENT)
+        if not guest or d32(A_CLOCK) == clk_tab:
+            break
     fx = sortes_29(tab)
     if fx != fx_prev:
         pk = b'FX29' + struct.pack('<H', len(fx)) + b''.join(struct.pack('<iB', *f) for f in fx)
@@ -2913,7 +2919,8 @@ while True:
     s.sendto(struct.pack('<6f2i', *cam, fov_now(), len(body), pid) + b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
              struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<i', vue if sonde else pid) +
              struct.pack('<i', alarm) + struct.pack('<i', len(refs)) + b''.join(refs), ('127.0.0.1', 47821))
-    if guest: guest.step(body, joints, arts, cam, vue if sonde else pid, alarm)   # (cam: what he sees with no suit)
+    if guest: guest.step(body, joints, arts, cam, vue if sonde else pid, alarm, clk_tab)   # (cam: what he sees with no
+                                              # suit; clk_tab: the game's clock of tab, his view's stamp)
     if guest and PLAY:                        # his suit in an AI group of its own: coop_squad.py
         import coop_squad
         coop_squad.keep_apart(guest.gid if guest.state == 0 else 0, lambda: ordres or __import__('orders').Orders(

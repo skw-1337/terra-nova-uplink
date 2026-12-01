@@ -13,7 +13,10 @@
 #   VDC decor (reliable): u32 seq, u8 reset (1 = clear the table first), u16 n, entity records, u16 n, indices gone.
 #       Decor = class 0 / 4 entities unchanged for STILL s: sent once, then only when they change.
 # VKF and VDL end with the articulated parts' angles (the dropship's door): u16 n, then u16 index, u16 angle, u16 angle
-# (all of them each time: a handful of objects). Older guests stop reading before them.
+# (all of them each time: a handful of objects). Older guests stop reading before them. Then, from newer hosts, the
+# view's stamp as the view ends with it (coop_guest.py stamp: 'GSTP' + 16 bytes), which older guests never read; the
+# guest's view then ends as the local one: articulated parts (even none), seen-from entity (the camera's), alarm 0,
+# no limb references, the stamp.
 # Entity record: u16 index, u8 flags, then (RAW) the view's 28 bytes, or u8 class, u8 type, position (int16 x, y, z
 # in POS_STEP around POS_ORIGIN, or POS_F32: 3 float32), heading (u16 = the game's own angle word, or HEAD_F32:
 # float32: dust and armour debris carry a number there). Joint record: u16 index, u8 flags, float32 feet height,
@@ -31,6 +34,12 @@ ACTIVE, POS_F32, HEAD_F32, RAW, HIT = 1, 2, 4, 8, 16   # HIT: a decor plant hit 
 JOINT_F32 = 1
 LEVEL = 6
 MAX_PACKET = 1200                  # Steam P2P: the biggest unreliable packet
+STAMP, STAMP_LEN = b'GSTP', 20     # the view's stamp (coop_guest.py), its last 20 bytes
+
+
+def stamp_of(view):
+    """the view's stamp (its last 20 bytes, 'GSTP' first), or b''"""
+    return bytes(view[-STAMP_LEN:]) if len(view) >= 32 + STAMP_LEN and view[-STAMP_LEN:-STAMP_LEN + 4] == STAMP else b''
 
 
 def parse(view):
@@ -57,13 +66,17 @@ def parse(view):
 
 
 def build(cam, ents, joints, arts=b''):
-    """parse() backwards, indices in order (the host sends them in table order)."""
+    """parse() backwards, indices in order (the host sends them in table order). arts: the message's rest from its
+    articulated parts on (their stamp after them: the view ends with it)."""
     n = struct.unpack_from('<H', arts)[0] if len(arts) >= 2 else 0
+    st = arts[2 + 6 * n:2 + 6 * n + STAMP_LEN] if len(arts) >= 2 + 6 * n + STAMP_LEN else b''
+    st = bytes(st) if st[:4] == STAMP else b''
     return (cam[:24] + struct.pack('<i', len(ents)) + cam[28:32] +
             b''.join(struct.pack('<i', i) + ents[i] for i in sorted(ents)) +
             struct.pack('<i', len(joints)) + b''.join(struct.pack('<i', i) + joints[i] for i in sorted(joints)) +
             (struct.pack('<i', n) + b''.join(struct.pack('<iHH', *struct.unpack_from('<3H', arts, 2 + 6 * k))
-                                             for k in range(n)) if n else b''))
+                                             for k in range(n)) if n or st else b'') +
+            (cam[28:32] + struct.pack('<2i', 0, 0) + st if st else b''))
 
 
 def f32(v):
@@ -156,6 +169,7 @@ class Encoder:
 
     def encode(self, view, t):
         cam, ents, joints, arts = parse(view)
+        arts += stamp_of(view)         # (after the articulated parts: older guests never read it)
         recs = {i: q_ent(i, r) for i, r in ents.items() if 0 <= i < 65536}
         jrecs = {i: q_joint(i, r) for i, r in joints.items() if 0 <= i < 65536}
         decor = {}

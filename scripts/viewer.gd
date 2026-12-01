@@ -6439,14 +6439,23 @@ func _guest_cockpit(event: InputEventMouseButton, captured: bool) -> bool:
 
 # coop guest: his key as the game's (his own keys' command, as _play_scancode) to his cockpit first
 func _guest_cockpit_key(event: InputEventKey) -> bool:
-	var sc: int = SCANCODES.get(event.physical_keycode, 0)
-	sc = key_map.get(sc, sc)
+	var raw: int = SCANCODES.get(event.physical_keycode, 0)
+	var sc: int = key_map.get(raw, raw)
 	if sc == 0:
 		return false
 	for n in get_children():
 		if n.has_method("cockpit_key"):
-			return n.cockpit_key(sc, event.pressed)
+			return n.cockpit_key(sc, event.pressed, raw)   # (raw: the key itself, F6 his next teammate)
 	return false
+
+
+# the co-op guest's view: the field the host's bridge gives for his suit, through his own helmet zoom (coop_info.gd)
+func _guest_fov(f: float) -> float:
+	if guest_win:
+		coop_own_suit()                                  # (finds his HUD)
+		if coop_hud_node != null and "info" in coop_hud_node and coop_hud_node.info != null:
+			return coop_hud_node.info.zoomed_fov(f)
+	return f
 
 
 # Window position -> the game's 320 x 400 screen (the HUD image is stretched over the whole window).
@@ -6833,7 +6842,7 @@ func _live_update() -> void:
 		photo_game_fov = pk.decode_float(20)        # for the way back)
 	else:
 		camera.keep_aspect = Camera3D.KEEP_WIDTH    # the game gives its horizontal field of view
-		camera.fov = pk.decode_float(20)
+		camera.fov = _guest_fov(pk.decode_float(20))   # (a co-op guest: his own helmet zoom, coop_info.gd)
 	_live_smooth()
 	if not photo_on and (hud or hud_win.size.y > 0):  # coop guest: its cockpit's window (coop_hud.gd)
 		_hud_camera(camera.fov)

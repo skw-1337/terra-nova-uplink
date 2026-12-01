@@ -195,6 +195,22 @@ CONTACTS_AT = {1: (PBA, PBA_N, 0xB2), 2: (0x3A19E8, 0x128, 0x4D), 3: (0x39E590, 
 SQUAD_COLOURS, DRONE, FOOTPRINTS, WAYPOINTS = 0x35B3ED, 0x396868, 0x3C5DD0, 0x392170
 WAYPOINT_COLOURS = (0x38, 0x3F, 0x7E, 0x84)
 M_CROSS, M_SELF, M_SHAPE, M_WAYPOINT, M_NAV, M_RECT, M_ROUND, M_TEXT, M_MATE, M_NOTEZ, M_SYS, M_ROW, M_WPN = range(13)
+# his objectives and map options (F8, F9-F11: coop_info.gd; an older window draws neither kind). M_RANGE, a squad
+# member of the game's list (PILOTS, as its map draws them, 0x277f60 / 0x278688): entity, squad colour, map colour, pilot,
+# proximity and energy sensor ranges (suit +0xB2, +0xB6, 16.16: 1/64 units), his selected weapon's range (units);
+# M_OBJ: the mission, its three objectives' states ([OBJ_PTR] + 0x809: 1 complete, 2 incomplete, 3 failed, 4
+# aborted) and the game's clock (a mission started again: it goes back)
+M_RANGE, M_OBJ = 13, 14
+PROX, ENERGY_RANGE, OBJ_PTR, OBJ_STATES = 0xB2, 0xB6, 0x440978, 0x809
+# The cockpit's palette: the host's game fades it to black and back (a mission's start and end, its screens), and a
+# cockpit picture sent in a fading palette stayed dark on the guest's screen until the next one, up to 15 s (his
+# HUD's own pictures, made in the first one's palette, for the whole mission). Sent in the last still palette only
+# (its brightness within PAL_MOVE for PAL_STILL s, not near black), and again as soon as the still one changes
+PAL_MOVE, PAL_STILL, PAL_DARK, PAL_RESEND, PAL_LATE = 0.01, 0.3, 4000, 0.03, 3.0
+# ... nor while the host's map is in his HUD (the full-screen map's view, 0 when it is closed: 0x26aee0, 0x26af6a):
+# its picture filled the 3D window, joined to its edges, and was taken for the cockpit's frame: the host's map stayed
+# over the guest's view until the next picture, up to 15 s (seen in a hidden co-op test on 01/12/2026)
+BIG_MAP = 0x38FB20
 AI_REC, GROUPS, SPECIALTY, PILOT_REC, W_HEALTH = 0x3832F0, 0x380599, 0x39034D, 0x391F4D, 0x39511C   # (English exe)
 # M_NOTEZ: a map note of any zoom (the game draws a note on a map of zoom z when bit (word 0x35B3DC + 2 z) of its byte
 # +0xD is set: zooms 0-7 -> bits 4 3 3 2 2 1 1 0, 0x2784ae); an older guest window ignores the kind
@@ -365,6 +381,8 @@ class Guest:
         self.face = None                                      # and his Steam avatar (21 x 27 RGB) as the portrait
         self.post_key, self.drop_t = None, 0.0                   # the bridge's key poster (DOSBox window)
         self.hud_src, self.tpl_t, self.taken_t = None, 0.0, 0.0   # the bridge's last game screen, for his cockpit
+        self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
+        self.want = 0                                          # the squadmate he named ('T': his COMM panel)
         # the Mission Outfitting lobby (his column, pilot, loadout)
         self.data_dir = coop_lobby.find_data(g)
         self.lobby, self.lobby_t, self.lobby_msgs = coop_lobby.Lobby(g, self.data_dir), 0.0, []
@@ -1059,6 +1077,10 @@ class Guest:
             marks += self.status_marks()
         except (OSError, struct.error, IndexError):
             pass
+        try:
+            marks = self.info_marks(pilots) + marks
+        except (OSError, struct.error, IndexError):
+            pass
         marks = marks[:255]
         tables = b''
         if time.time() - self.tint_t > 5.0:                    # the weapon box's two colour tables, now and then
@@ -1069,6 +1091,27 @@ class Guest:
         state, ammo = self.weapon_state()
         return b'M' + struct.pack('<BBHB', 1 if tables else 0, state, ammo, len(marks)) + tables + \
             b''.join(bytes([k, c, len(d)]) + d for k, c, d in marks)
+
+    def info_marks(self, pilots):
+        """M_RANGE for each member of the game's squad list, M_OBJ (see M_RANGE)"""
+        g, out = self.g, []
+        for k in range(4):
+            r = g.read(PILOTS + PILOT_N * k, 8)
+            e = struct.unpack_from('<H', r, 2)[0]
+            if not (r[0] | r[1]) or not 0 < e < 300:
+                continue
+            s = self.suit(e)
+            q = g.read(s, 0xD0)
+            wt = q[SLOTS + SLOT_N * (q[SEL] & 3)]
+            rng = lambda o: max(0, min(0xFFFF, struct.unpack_from('<i', q, o)[0] >> 10))
+            out.append((M_RANGE, 0, struct.pack('<HBBBHHH', e, g.read(SQUAD_COLOURS + (r[7] & 3), 1)[0],
+                                                 self.map_colour(e, g.read(self.master + 0x25 * e, 3), pilots), r[6],
+                                                 rng(PROX), rng(ENERGY_RANGE), self.u16(W_RANGE + W_N * wt))))
+        p = struct.unpack('<I', g.read(OBJ_PTR, 4))[0]
+        if 0x300000 < p < 0x2000000:
+            out.append((M_OBJ, 0, struct.pack('<H', struct.unpack('<I', g.read(MISSION, 4))[0] & 0xFFFF) +
+                        g.read(p + OBJ_STATES, 3) + g.read(CLOCK, 4)))
+        return out
 
     def host_maps(self):
         """the maps on the host's game screen now: [(x0, y0, x1, y1, world x, y of the corner, world length of a
@@ -1455,6 +1498,7 @@ class Guest:
             g.write(G_JUMP, b'\x00')                           # (a kick the last suit never took: not for this one)
             g.write(G_ON, b'\x01')
             self.amax, self.state, self.taken_t = self.armour_max(gid), OK, time.time()
+            self.pal_ok, self.pal_lvl, self.gck_lvl = None, None, None
             self.pending, self.jet_n, self.jet_air = [0, 0, 0], None, None
             self.steps, self.feet, self.stance, self.at, self.walk = 0, None, None, None, 0
             print('guest: entity %d' % gid, flush=True)
@@ -1537,8 +1581,10 @@ class Guest:
         eq = self.equip.packet() if self.gid and self.state == OK else None
         if eq:                                                 # his drone and A.S.F. (guest_equipment.gd)
             self.s.sendto(eq, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
-        # the cockpit: every 2 s for 20 s after a teammate is taken (his window may still be starting), then every 15 s
-        if time.time() - self.tpl_t > (2.0 if time.time() - self.taken_t < 20.0 else 15.0):
+        # the cockpit: every 2 s for 20 s after a teammate is taken (his window may still be starting), then every 15 s,
+        # and at once when the host's palette is still again after a fade (pal_watch)
+        self.pal_watch()
+        if time.time() - self.tpl_t > (2.0 if time.time() - self.taken_t < 20.0 else 15.0) or self.pal_moved():
             self.cockpit()
 
     def indicator(self):
@@ -1576,10 +1622,16 @@ class Guest:
         import numpy as np
         scr, alpha, (fx0, fy0, fw, fh), pal = src[:4]
         still = src[4] if len(src) > 4 else None
+        if self.pal_ok is not None:
+            pal = self.pal_ok                                  # (its pixels are the palette's numbers: the still one)
+        elif time.time() - self.taken_t < PAL_LATE:
+            return                                             # (none still yet: the host's game fading in)
         if fw < 100 or fh < 100:                               # the game's map or a menu: not the cockpit
             return
         if fh > 300:                                           # the host's full view (G): his, not the guest's, whose
             return                                             # window makes its own (coop_views.gd)
+        if struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
+            return                                             # (his map in his HUD: BIG_MAP)
         # ... nor while the game writes a line for the host at the bottom of his cockpit (what a button does: a box
         # drawn in its green, 161 pixels across): it stayed on the guest's cockpit until the next picture
         line = np.cumsum(scr[360:400] == 0x84, axis=1)
@@ -1640,6 +1692,25 @@ class Guest:
                                                                        b'RGN' + b''.join(struct.pack('<2h', *r[:2]) for r in reg), 6)
         if len(pk) < 60000:
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
+            self.gck_lvl = sum(pal)
+
+    def pal_watch(self):
+        """the host's palette in the bridge's last picture: still once its brightness has not moved for PAL_STILL s"""
+        src = self.hud_src() if self.hud_src else None
+        if not src or len(src) < 4 or len(src[3]) != 768:
+            return
+        lvl, now = sum(src[3]), time.time()
+        if self.pal_lvl is None or abs(lvl - self.pal_lvl) > PAL_MOVE * max(lvl, self.pal_lvl, 1):
+            self.pal_lvl, self.pal_t = lvl, now
+        elif now - self.pal_t >= PAL_STILL and lvl >= PAL_DARK:
+            if self.pal_ok is None or abs(lvl - sum(self.pal_ok)) > PAL_RESEND * lvl:
+                print('coop: %s cockpit palette still (%d)' % (time.strftime('%H:%M:%S'), lvl), flush=True)
+            self.pal_ok = src[3]                               # (a few of its colours turn: the same brightness)
+
+    def pal_moved(self):
+        """a still palette other than the one his cockpit was last sent in: the host's screen is back (or another)"""
+        return self.pal_ok is not None and self.gck_lvl is not None and \
+            abs(sum(self.pal_ok) - self.gck_lvl) > PAL_RESEND * max(self.gck_lvl, 1)
 
     def step(self, body, joints, arts=(), cam=None, seen=None, alarm=0, clock=None):
         # cam: the bridge's main view (x, y, z, heading, pitch): the spectator's; seen: the entity it is seen from (the
@@ -1701,6 +1772,11 @@ class Guest:
             if gid and gid != self.gid:
                 self.take(gid)
         self.next = False
+        if self.want:                                          # 'T': the squadmate he named (his COMM panel's right click)
+            e, self.want = self.want, 0
+            if self.state == OK and not self.versus and e != self.gid and e in self.squad_now(me):
+                print('guest: takes the squadmate he named', e, flush=True)
+                self.take(e)
         self.hud()
         try:
             self.sounds(me)
@@ -1936,6 +2012,9 @@ class Guest:
                 self.fire = False                              # (the left button let go with his mouse freed)
             elif pk[:1] == b'E' and len(pk) >= 2:                # his drone / A.S.F. (guest_equipment.py)
                 self.equip.message(pk, active)
+            elif pk[:1] == b'T' and len(pk) >= 3:                # the squadmate he named (coop_info.gd take)
+                if active:
+                    self.want = struct.unpack('<H', pk[1:3])[0]
             elif pk[:1] == b'W' and len(pk) == 9:                # his map marker: put there, or (x = 0) taken away
                 x, y = struct.unpack('<2f', pk[1:])
                 self.gnav = (x, y) if active and 1.0 <= x <= 511.0 and 1.0 <= y <= 511.0 else None

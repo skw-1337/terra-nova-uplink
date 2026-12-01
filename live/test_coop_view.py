@@ -106,7 +106,7 @@ class Mission:
                              'vy': r.uniform(-sp, sp), 'vz': r.uniform(-1, 1)}]
             live.append(i)
 
-    def view(self, me):
+    def view(self, me, stamp=False):
         p = self.ents[me]
         cam = struct.pack('<6f2i', p[3], p[4], p[5] + 0.32, angle(p[6]), 0.1 * math.sin(self.t), 91.5, 0, me)
         body, joints = [], []
@@ -123,8 +123,14 @@ class Mission:
                 joints.append(struct.pack('<if48f', i, e[5], *pts))
         door = int(self.t * 9000) & 0xffff                     # an articulated part turning (the dropship's door)
         arts = struct.pack('<iiHH', 1, 5, door, 0)
+        tail = b''
+        if stamp:                                              # the guest's view as coop_guest.py ends it: seen-from
+            if int(self.t * 2) % 2:                            # entity, alarm, no limb references, the stamp ('GSTP');
+                arts = struct.pack('<i', 0)                    # half of the time without articulated parts
+            tail = struct.pack('<2i', me, 1) + struct.pack('<i', 0) + cv.STAMP + struct.pack(
+                '<IHBBff', int(self.t * 1000) + 123456, int(self.t * 240) & 0xffff, 7, 0, 12 / 65536 * 2 * math.pi, 0.003)
         return (cam[:24] + struct.pack('<i', len(body)) + cam[28:] + b''.join(body) + struct.pack('<i', len(joints)) +
-                b''.join(joints) + arts)
+                b''.join(joints) + arts + tail)
 
 
 def same(a, b):
@@ -152,7 +158,7 @@ def same(a, b):
     return ''
 
 
-def run(name, mission_args, loss=0.0, join_at=None, seed=1):
+def run(name, mission_args, loss=0.0, join_at=None, seed=1, stamp=False):
     m = Mission(seed, *mission_args)
     me = m.suits[0]
     old_bytes = n_old = 0
@@ -166,7 +172,7 @@ def run(name, mission_args, loss=0.0, join_at=None, seed=1):
     while t < SECONDS:
         m.step(dt)
         t, k = t + dt, k + 1
-        view = m.view(me)
+        view = m.view(me, stamp)
         if k % (60 // OLD_HZ) == 0:
             old_bytes += len(zlib.compress(view, 6))              # before: the whole view, zlib 6, 30 a second
             n_old += 1
@@ -195,6 +201,10 @@ def run(name, mission_args, loss=0.0, join_at=None, seed=1):
             if out is not None:
                 checked += 1
                 why = same(view, out)
+                if not why and cv.stamp_of(out) != cv.stamp_of(view):
+                    why = 'stamp %r / %r' % (cv.stamp_of(view)[4:], cv.stamp_of(out)[4:])
+                if not why and stamp and not cv.stamp_of(out):
+                    why = 'no stamp'
                 if why:
                     bad.append('t=%.2f %s' % (t, why))
         if dec is not None and dec.waiting_decor():
@@ -272,9 +282,11 @@ if __name__ == '__main__':
     print('plant hit once, compact record round trip:', 'OK' if hit_ok else 'FAILED')
     failed |= not hit_ok
     all_msgs, all_outs = [], []
-    for name, args, loss, join in [('150 entities', SMALL, 0.0, None), ('400 entities', LARGE, 0.0, None),
-                                   ('150 entities, lossy', SMALL, 0.25, None), ('400 entities, late guest', LARGE, 0.1, 3.3)]:
-        bad, checked, msgs, outs = run(name, args, loss, join)
+    for name, args, loss, join, st in [('150 entities', SMALL, 0.0, None, False), ('400 entities', LARGE, 0.0, None, False),
+                                       ('150 entities, lossy', SMALL, 0.25, None, False),
+                                       ('400 entities, late guest', LARGE, 0.1, 3.3, False),
+                                       ('150 entities, stamped guest view, lossy', SMALL, 0.1, None, True)]:
+        bad, checked, msgs, outs = run(name, args, loss, join, stamp=st)
         all_msgs += [b''] + msgs
         all_outs += outs
         if bad or checked < NEW_HZ * SECONDS * (1 - loss) * 0.5:

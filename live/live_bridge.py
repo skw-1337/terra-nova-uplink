@@ -2913,7 +2913,8 @@ while True:
     s.sendto(struct.pack('<6f2i', *cam, fov_now(), len(body), pid) + b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
              struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<i', vue if sonde else pid) +
              struct.pack('<i', alarm) + struct.pack('<i', len(refs)) + b''.join(refs), ('127.0.0.1', 47821))
-    if guest: guest.step(body, joints, arts, cam, vue if sonde else pid, alarm)   # (cam: what he sees with no suit)
+    if guest: guest.step(body, joints, arts, cam, vue if sonde else pid, alarm, clk)   # (cam: what he sees with no suit;
+                                              # clk: the game's clock of tab, his view's stamp)
     if guest and PLAY:                        # his suit in an AI group of its own: coop_squad.py
         import coop_squad
         coop_squad.keep_apart(guest.gid if guest.state == 0 else 0, lambda: ordres or __import__('orders').Orders(

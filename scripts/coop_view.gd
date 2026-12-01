@@ -159,7 +159,9 @@ func _gone(b: PackedByteArray, o: int) -> Array[int]:
 
 
 # camera, then the decor and the keyframe / delta entities (these win), the joints, indices in order, and the
-# articulated parts' angles (arts: u16 n, then u16 index, u16, u16; empty from an older host)
+# articulated parts' angles (arts: u16 n, then u16 index, u16, u16; empty from an older host). From newer hosts the
+# view's stamp follows them ('GSTP' + 16 bytes, coop_guest.py stamp): the view then ends as the local one, articulated
+# parts (even none), the camera's entity, alarm 0, no limb references, the stamp (live/coop_view.py build)
 func _build(cam: PackedByteArray, ents: Dictionary, joints: Dictionary, arts := PackedByteArray()) -> PackedByteArray:
 	var all := decor.duplicate()
 	all.merge(ents, true)
@@ -178,7 +180,10 @@ func _build(cam: PackedByteArray, ents: Dictionary, joints: Dictionary, arts := 
 	for i in jk:
 		pk.append_array(joints[i])
 	var na := arts.decode_u16(0) if arts.size() >= 2 else 0
-	if na > 0 and arts.size() >= 2 + 6 * na:
+	var st := PackedByteArray()
+	if arts.size() >= 2 + 6 * na + 20 and arts.slice(2 + 6 * na, 6 + 6 * na).get_string_from_ascii() == "GSTP":
+		st = arts.slice(2 + 6 * na, 22 + 6 * na)
+	if (na > 0 or not st.is_empty()) and arts.size() >= 2 + 6 * na:
 		var a := PackedByteArray()
 		a.resize(4 + 8 * na)
 		a.encode_s32(0, na)
@@ -187,4 +192,9 @@ func _build(cam: PackedByteArray, ents: Dictionary, joints: Dictionary, arts := 
 			a.encode_u16(8 + 8 * k, arts.decode_u16(4 + 6 * k))
 			a.encode_u16(10 + 8 * k, arts.decode_u16(6 + 6 * k))
 		pk.append_array(a)
+	if not st.is_empty():
+		var tail := cam.slice(28, 32)
+		tail.resize(12)                                     # (alarm 0, no limb references)
+		pk.append_array(tail)
+		pk.append_array(st)
 	return pk

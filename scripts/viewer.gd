@@ -307,7 +307,7 @@ const SCANCODES := {
 # engine's, less the time spent with the scene frozen (the photo mode, _photo_set): on leaving, everything goes on
 # from where it stood. The shaders' time is the same (tn_time, set each frame: the water's waves freeze too).
 # Everything in this file that times something reads _ticks(), never the engine's clock: the two are apart by
-# clock_lag after a photo mode. (The engine's own is read only here, for the clouds' refresh and by the photo mode.)
+# clock_lag after a photo mode. (The engine's own is read only here and by the photo mode.)
 var clock_lag := 0                 # msec spent frozen so far
 var clock_stop := -1               # the engine's msec when the scene froze (-1: it runs)
 var scene_t := 0.0                 # the shaders' seconds (as their TIME: back to 0 every hour)
@@ -1504,17 +1504,21 @@ func _haze_globals() -> void:
 # The cloud ceiling (mission resource 178): a plane at cloud_h, 1 texel a unit, seen from the eye (0x2A7222:
 # cloud_h - 8 x the eye's height): the shaders' texels per unit of slope, 44 at MISS30's start (1080, eye 6.18). The
 # wind moves it (live: the game's own offset, SKYO; the viewer: from the mission's wind); the desert missions' clouds
-# also ripple and sway in a circle of 30 texels (0x2A6F38). At most 10 times a second (a sky's change redraws its light).
+# also ripple and sway in a circle of 30 texels (0x2A6F38). Every frame: ten times a second, the sky jumped a little
+# every 6th picture against a moving camera (its size follows the eye's height, the wind moves it). The sky is drawn
+# again each frame anyway (it follows the eye, and _sky_rows sets it before each frame).
 var mis_params := {}
 var cloud_sh := Vector2.ZERO           # the cloud shadows' offset (texels): see _cloud_shadows_drift
 var cloud_sh_base := Vector2.INF       # the clouds' offset it last followed
 var cloud_sh2 := Vector2.ZERO          # the modern look's patches' offset (world units): CLOUD_PATCH_SPEED of the sky's
 var cloud_base := Vector2.ZERO         # texels (column, row)
-var cloud_set := Vector2(-1.0, -1.0)   # (cloud_px, time) last set
+var cloud_set := Vector2(-1.0, -1.0)   # (cloud_px, cloud_t) last set; -1: a new map
+var cloud_t := 0.0                     # the viewer's wind clock (s): the frames' own time, as the free flight's
 var cloud_sway := 0                    # live: the game's sway phase
 var cloud_live_t := 0
 var ripple_img: Image
 var ripple_tex: ImageTexture
+var ripple_at := -1.0                  # the ticks the ripple tables were last built for
 const CLOUD_REF := 1030.56             # 1080 - 8 x 6.18
 const TICK_HZ := 280.0                 # the game's clock (not measured: the map viewer's wind and ripple speed)
 var ripple_sin := PackedInt32Array()
@@ -1538,18 +1542,16 @@ func _sky_rows() -> void:
 		sm.set_shader_parameter("star_scale", (TAU / 2048.0) / (2.0 / (px * maxf(wide, 1.0))))
 
 
-func _clouds_update() -> void:
+func _clouds_update(delta: float) -> void:
+	cloud_t += delta
 	if mis_params.is_empty():
 		return
-	var now := Time.get_ticks_msec() / 1000.0        # (the engine's own: their size follows the camera in photo mode too)
-	if now - cloud_set.y < 0.1:
-		return
-	var dt := now - cloud_set.y if cloud_set.y > 0.0 else 0.0
+	var dt := delta if cloud_set.y >= 0.0 else 0.0      # (a new map: its clouds start from where they are)
 	var mats_c: Array = ground_mats + [mats["water"]]
 	if env.sky.sky_material is ShaderMaterial:
 		mats_c.append(env.sky.sky_material)
 	var px := 44.0 * maxf(64.0, float(mis_params["cloud_h"]) - 8.0 * camera.position.y) / CLOUD_REF
-	var ticks := now * TICK_HZ
+	var ticks := cloud_t * TICK_HZ
 	if live:
 		ticks = cloud_sway / 193.0
 	else:
@@ -1561,14 +1563,16 @@ func _clouds_update() -> void:
 	if desert:
 		var phi := (floorf(193.0 * ticks) / 256.0) / 65536.0 * TAU
 		off += Vector2(30.0 * sin(phi), 30.0 * cos(phi))
-		_ripple_tables(ticks)
+		if ticks != ripple_at:                          # (live: the game's phase, new with each SKYO)
+			_ripple_tables(ticks)
+			ripple_at = ticks
 	for sm in mats_c:
 		sm.set_shader_parameter("cloud_px", px)
 		sm.set_shader_parameter("cloud_off", off)
 		sm.set_shader_parameter("has_ripple", desert)
-		if desert:
+		if desert and sm.get_shader_parameter("ripple") != ripple_tex:   # (the tables change in place)
 			sm.set_shader_parameter("ripple", ripple_tex)
-	cloud_set = Vector2(px, now)
+	cloud_set = Vector2(px, cloud_t)
 
 
 # The cloud shadows' place (terrain.gdshader): the clouds' steady drift only, every frame. The desert skies' sway
@@ -9819,7 +9823,7 @@ func _process(delta: float) -> void:
 		weather_t = fmod(weather_t + delta, 3600.0)
 		(weather_node.material_override as ShaderMaterial).set_shader_parameter("now", weather_t)
 	_sync_sun_half()
-	_clouds_update()
+	_clouds_update(delta)
 	_cloud_shadows_drift(delta)
 	_sky_items_place()
 	_steep_suits()

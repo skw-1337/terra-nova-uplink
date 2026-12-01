@@ -185,6 +185,15 @@ CONTACTS_AT = {1: (PBA, PBA_N, 0xB2), 2: (0x3A19E8, 0x128, 0x4D), 3: (0x39E590, 
 SQUAD_COLOURS, DRONE, FOOTPRINTS, WAYPOINTS = 0x35B3ED, 0x396868, 0x3C5DD0, 0x392170
 WAYPOINT_COLOURS = (0x38, 0x3F, 0x7E, 0x84)
 M_CROSS, M_SELF, M_SHAPE, M_WAYPOINT, M_NAV, M_RECT, M_ROUND, M_TEXT, M_MATE, M_NOTEZ, M_SYS, M_ROW, M_WPN = range(13)
+# The cockpit's palette: the host's game fades it to black and back (a mission's start and end, its screens), and a
+# cockpit picture sent in a fading palette stayed dark on the guest's screen until the next one, up to 15 s (his
+# HUD's own pictures, made in the first one's palette, for the whole mission). Sent in the last still palette only
+# (its brightness within PAL_MOVE for PAL_STILL s, not near black), and again as soon as the still one changes
+PAL_MOVE, PAL_STILL, PAL_DARK, PAL_RESEND, PAL_LATE = 0.01, 0.3, 4000, 0.03, 3.0
+# ... nor while the host's map is in his HUD (the full-screen map's view, 0 when it is closed: 0x26aee0, 0x26af6a):
+# its picture filled the 3D window, joined to its edges, and was taken for the cockpit's frame: the host's map stayed
+# over the guest's view until the next picture, up to 15 s (seen in a hidden co-op test on 01/12/2026)
+BIG_MAP = 0x38FB20
 AI_REC, GROUPS, SPECIALTY, PILOT_REC, W_HEALTH = 0x3832F0, 0x380599, 0x39034D, 0x391F4D, 0x39511C   # (English exe)
 # M_NOTEZ: a map note of any zoom (the game draws a note on a map of zoom z when bit (word 0x35B3DC + 2 z) of its byte
 # +0xD is set: zooms 0-7 -> bits 4 3 3 2 2 1 1 0, 0x2784ae); an older guest window ignores the kind
@@ -355,6 +364,7 @@ class Guest:
         self.face = None                                      # and his Steam avatar (21 x 27 RGB) as the portrait
         self.post_key, self.drop_t = None, 0.0                   # the bridge's key poster (DOSBox window)
         self.hud_src, self.tpl_t, self.taken_t = None, 0.0, 0.0   # the bridge's last game screen, for his cockpit
+        self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
         # the Mission Outfitting lobby (his column, pilot, loadout)
         self.data_dir = coop_lobby.find_data(g)
         self.lobby, self.lobby_t, self.lobby_msgs = coop_lobby.Lobby(g, self.data_dir), 0.0, []
@@ -1443,6 +1453,7 @@ class Guest:
             g.write(G_JUMP, b'\x00')                           # (a kick the last suit never took: not for this one)
             g.write(G_ON, b'\x01')
             self.amax, self.state, self.taken_t = self.armour_max(gid), OK, time.time()
+            self.pal_ok, self.pal_lvl, self.gck_lvl = None, None, None
             self.pending, self.jet_n, self.jet_air = [0, 0, 0], None, None
             self.steps, self.feet, self.stance, self.at, self.walk = 0, None, None, None, 0
             print('guest: entity %d' % gid, flush=True)
@@ -1525,8 +1536,10 @@ class Guest:
         eq = self.equip.packet() if self.gid and self.state == OK else None
         if eq:                                                 # his drone and A.S.F. (guest_equipment.gd)
             self.s.sendto(eq, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
-        # the cockpit: every 2 s for 20 s after a teammate is taken (his window may still be starting), then every 15 s
-        if time.time() - self.tpl_t > (2.0 if time.time() - self.taken_t < 20.0 else 15.0):
+        # the cockpit: every 2 s for 20 s after a teammate is taken (his window may still be starting), then every 15 s,
+        # and at once when the host's palette is still again after a fade (pal_watch)
+        self.pal_watch()
+        if time.time() - self.tpl_t > (2.0 if time.time() - self.taken_t < 20.0 else 15.0) or self.pal_moved():
             self.cockpit()
 
     def indicator(self):
@@ -1564,10 +1577,16 @@ class Guest:
         import numpy as np
         scr, alpha, (fx0, fy0, fw, fh), pal = src[:4]
         still = src[4] if len(src) > 4 else None
+        if self.pal_ok is not None:
+            pal = self.pal_ok                                  # (its pixels are the palette's numbers: the still one)
+        elif time.time() - self.taken_t < PAL_LATE:
+            return                                             # (none still yet: the host's game fading in)
         if fw < 100 or fh < 100:                               # the game's map or a menu: not the cockpit
             return
         if fh > 300:                                           # the host's full view (G): his, not the guest's, whose
             return                                             # window makes its own (coop_views.gd)
+        if struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
+            return                                             # (his map in his HUD: BIG_MAP)
         # ... nor while the game writes a line for the host at the bottom of his cockpit (what a button does: a box
         # drawn in its green, 161 pixels across): it stayed on the guest's cockpit until the next picture
         line = np.cumsum(scr[360:400] == 0x84, axis=1)
@@ -1628,6 +1647,25 @@ class Guest:
                                                                        b'RGN' + b''.join(struct.pack('<2h', *r[:2]) for r in reg), 6)
         if len(pk) < 60000:
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
+            self.gck_lvl = sum(pal)
+
+    def pal_watch(self):
+        """the host's palette in the bridge's last picture: still once its brightness has not moved for PAL_STILL s"""
+        src = self.hud_src() if self.hud_src else None
+        if not src or len(src) < 4 or len(src[3]) != 768:
+            return
+        lvl, now = sum(src[3]), time.time()
+        if self.pal_lvl is None or abs(lvl - self.pal_lvl) > PAL_MOVE * max(lvl, self.pal_lvl, 1):
+            self.pal_lvl, self.pal_t = lvl, now
+        elif now - self.pal_t >= PAL_STILL and lvl >= PAL_DARK:
+            if self.pal_ok is None or abs(lvl - sum(self.pal_ok)) > PAL_RESEND * lvl:
+                print('coop: %s cockpit palette still (%d)' % (time.strftime('%H:%M:%S'), lvl), flush=True)
+            self.pal_ok = src[3]                               # (a few of its colours turn: the same brightness)
+
+    def pal_moved(self):
+        """a still palette other than the one his cockpit was last sent in: the host's screen is back (or another)"""
+        return self.pal_ok is not None and self.gck_lvl is not None and \
+            abs(sum(self.pal_ok) - self.gck_lvl) > PAL_RESEND * max(self.gck_lvl, 1)
 
     def step(self, body, joints, arts=(), cam=None, seen=None, alarm=0):
         # cam: the bridge's main view (x, y, z, heading, pitch): the spectator's; seen: the entity it is seen from (the

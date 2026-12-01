@@ -181,6 +181,7 @@ var sound: Node                      # the game's sounds at his place ('SND' pac
 var views: Node                      # his own infrared, full view (G) and 360 view (B): coop_views.gd
 var equip: Node                      # his drone and A.S.F. panels ('GEQ' packets, guest_equipment.gd)
 var panels: Node                     # his cockpit's buttons and map zoom (coop_panels.gd)
+var pal_sum := -1                    # the brightness of the palette hud_pal was made from (its bytes' sum)
 var music: Node                      # the game's music ('MUS' packets, coop_music.gd)
 
 var ok_col := Color(0.35, 1.0, 0.45)
@@ -477,8 +478,15 @@ func _cockpit(pk: PackedByteArray) -> void:
 		vp.hud_win = Rect2i(win)
 	var pal := pk.slice(11, 11 + 768)
 	var map_now := str(vp.current.get("map_path", "")) if vp and "current" in vp else ""
-	if hud_pal.is_empty() or map_now != pal_map:             # (the game's palette changes with the planet)
+	# (the game's palette changes with the planet; and a cockpit taken while the host's game faded, from an older
+	# host, brought a dark one: every picture made with it stayed dark for the whole mission. A palette of another
+	# brightness: again. The game turns a few of its colours all the time: the same brightness, kept)
+	var psum := 0
+	for v in pal:
+		psum += v
+	if hud_pal.is_empty() or map_now != pal_map or absi(psum - pal_sum) > 0.03 * psum:
 		pal_map = map_now
+		pal_sum = psum
 		hud_pal.clear()
 		for i in 256:
 			hud_pal.append(Color8(pal[3 * i], pal[3 * i + 1], pal[3 * i + 2]))
@@ -490,6 +498,7 @@ func _cockpit(pk: PackedByteArray) -> void:
 		cross_tex = null
 		ground_of = ""
 		map_dirty = true
+		_pal_redo()
 	var raw := pk.slice(11 + 768).decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE)
 	if raw.size() < 320 * 400 * 2:
 		return
@@ -955,6 +964,19 @@ func _weapon_pic(t: int) -> Texture2D:
 	weapon_pics[t] = tex
 	return tex
 
+
+
+# another palette (_cockpit): every picture made in the old one made again
+func _pal_redo() -> void:
+	light_tex.clear()
+	if letters != null:
+		letters.pics.clear()
+	if panels != null:
+		panels.stat_tried = false
+		panels.armour_tried = false
+		panels.buttons_of = null
+	if equip != null and "pics" in equip:
+		equip.pics.clear()
 
 # the host: his Steam name and avatar in the COMM panel (coop_net.gd; "Host" and no picture in local coop)
 # the colour-blind mode changed (the Esc menu): what was drawn in the old colours is drawn again

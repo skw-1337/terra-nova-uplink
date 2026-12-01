@@ -192,6 +192,7 @@ var legacy_box: PanelContainer       # an earlier beta changed the game's own fi
 var legacy := false
 var kept_said := false               # the copies kept though the game's file changed: said once, at the first entry
 var games_own := false               # the sandbox's file is the game's own mission, untouched (the menu's status line)
+var play_watch := {}                 # PLAY THIS MISSION asked: the launcher's answers are said (_play_poll), {}: none
 
 
 class Crosshair extends Control:
@@ -613,6 +614,7 @@ func _process(_dt: float) -> void:
 	open_btn.visible = not active and _can_edit() and lg != null
 	legacy_box.visible = legacy and not active
 	_fade_notes()
+	_play_poll()
 	if check_due:
 		check_due = false
 		_check_problems()
@@ -3278,8 +3280,15 @@ func remove_new(slot: int) -> void:
 # written), as its PLAY does (Terra Nova Plus, then the bridge), then taken into this mission by live/mission_play.py.
 # The launcher's MAP VIEWER button gives the map viewer a request file to write (TN_PLAY_REQUEST: the mission's
 # number, then its file). Without it nothing here can start the game on the copy, and no save is made anywhere.
+# The launcher answers beside it, in play_status.txt: "<state> <mission>" (wait, ok, no, end), then its status line.
+# Each new answer is said here as a notice, until the game is over (end). A request still there after 5 s with no
+# answer was not taken: a game is running (the launcher looks at requests between two games, and once the game it
+# started from here is up), or the launcher is closed.
 const ALONE := "In a mission of your own (slots 18 and 28) the game drops the player alone, in a standard suit."
 const NO_LAUNCHER := "Open the map viewer from the launcher (MAP VIEWER) to play your sandbox missions."
+const PLAY_STATUS := "play_status.txt"
+const PLAY_WAIT_MS := 5000
+const NOT_TAKEN := "The launcher did not take the request to play mission %d: a game is running, or the launcher is closed."
 
 
 func _play_state() -> Dictionary:
@@ -3316,17 +3325,58 @@ func play() -> void:
 			return                                   # (not saved: said by save())
 	var req := OS.get_environment("TN_PLAY_REQUEST")
 	if FileAccess.file_exists(req):
-		_say("The launcher was already asked to start this mission: watch its status line", HOT)
+		var n := FileAccess.get_file_as_string(req).get_slice("\n", 0).strip_edges()
+		if Time.get_unix_time_from_system() - FileAccess.get_modified_time(req) >= PLAY_WAIT_MS / 1000.0:
+			_say(NOT_TAKEN % (n.to_int() if n.is_valid_int() else mission_n), HOT)
+		else:
+			_say("The launcher was already asked to start this mission: its answer shows here", HOT)
 		return
+	var before: String = _play_answer(req).get("key", "")    # (an answer to an earlier request is not said again)
 	var f := FileAccess.open(req, FileAccess.WRITE)
 	if f == null:
 		_tell("The launcher could not be asked: %s can't be written." % req)
 		return
 	f.store_string("%d\n%s\n" % [mission_n, path])
 	f.close()
-	_say("Mission %d: the launcher starts the game on your sandbox copy and takes it into the mission (watch its status line)" % mission_n, GOOD)
+	play_watch = {"req": req, "n": mission_n, "t": Time.get_ticks_msec(), "seen": before, "answered": false,
+		"late": false, "next": 0}
+	_say("Mission %d: the launcher is asked to start the game on your sandbox copy and take it into the mission (its answer shows here)" % mission_n, GOOD)
 	if st["alone"]:
 		_say(ALONE, HOT)
+
+
+# the launcher's last answer (PLAY_STATUS): {"key": what tells a new one from the last, "state", "line"}; {}: none, or
+# not readable now (being replaced)
+func _play_answer(req: String) -> Dictionary:
+	var p := req.get_base_dir().path_join(PLAY_STATUS)
+	if req == "" or not FileAccess.file_exists(p):
+		return {}
+	var t := FileAccess.get_file_as_string(p)
+	var l := t.replace("\r", "").split("\n")
+	var head := l[0].split(" ", false)
+	if l.size() < 2 or head.size() < 2 or head[0] not in ["wait", "ok", "no", "end"] or l[1].strip_edges() == "":
+		return {}
+	return {"key": "%d %s" % [FileAccess.get_modified_time(p), t], "state": head[0], "line": l[1].strip_edges()}
+
+
+# after PLAY THIS MISSION, four times a second: the launcher's new answer said, or that it did not take the request
+func _play_poll() -> void:
+	if play_watch.is_empty() or Time.get_ticks_msec() < int(play_watch["next"]):
+		return
+	play_watch["next"] = Time.get_ticks_msec() + 250
+	var req: String = play_watch["req"]
+	var a := _play_answer(req)
+	if not a.is_empty() and a["key"] != play_watch["seen"]:
+		play_watch["seen"] = a["key"]
+		play_watch["answered"] = true
+		_say("Launcher: " + str(a["line"]), {"wait": HOT, "ok": GOOD, "no": BAD}.get(a["state"], Color(0.9, 0.95, 1.0)))
+		if a["state"] == "end":
+			play_watch = {}                          # (the game is over: nothing more to wait for)
+		return
+	if not play_watch["answered"] and not play_watch["late"] and FileAccess.file_exists(req) \
+			and Time.get_ticks_msec() - int(play_watch["t"]) >= PLAY_WAIT_MS:
+		play_watch["late"] = true
+		_say(NOT_TAKEN % int(play_watch["n"]), HOT)
 
 
 func _tell(t: String) -> void:

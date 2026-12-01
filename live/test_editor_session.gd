@@ -5,7 +5,8 @@
 # pressed, an import over the game's limits refused or brought onto the map, Discard changes. Then the Mission panel (M): a game mission's script in sentences and its numbers
 # changed, the script part's round trip through export / import / save / revert (RESBABL2.RES byte for byte), a
 # mission of one's own made in a free slot, built with the blocks, saved, removed, imported back, and PLAY THIS
-# MISSION's request to the launcher. The editor works on its sandbox (editor_sandbox.gd), a copy of the game's DATA:
+# MISSION's request to the launcher, its answers (play_status.txt, played here as the launcher writes it) said as
+# notices, a request it does not take. The editor works on its sandbox (editor_sandbox.gd), a copy of the game's DATA:
 # every file of the game folder must be byte for byte as before the session, the edits in the sandbox; then the
 # sandbox brought up to date after the game's files changed, Reset to the game's mission, a demo mission refused.
 # With -- --legacy: a game whose DATA an earlier beta edited in place (MISS37 and its .uplink-original, a MISS18 of
@@ -89,6 +90,27 @@ func _put(p: String, d: PackedByteArray) -> void:
 func _last_note() -> String:
 	var n: Node = ed.notes.get_child(ed.notes.get_child_count() - 1) if ed.notes.get_child_count() > 0 else null
 	return n.get_child(0).text if n != null else ""
+
+
+func _last_panel() -> Node:
+	return ed.notes.get_child(ed.notes.get_child_count() - 1) if ed.notes.get_child_count() > 0 else null
+
+
+func _last_col() -> Color:
+	var n := _last_panel()
+	return n.get_child(0).get_theme_color("font_color") if n != null else Color.BLACK
+
+
+# frames for up to s seconds, until a NEW notice (not the last one now) says that
+func _note_wait(part: String, s := 2.0) -> bool:
+	var was := _last_panel()
+	var t := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t < s * 1000.0:
+		await process_frame
+		var n := _last_panel()
+		if n != null and n != was and _last_note().contains(part):
+			return true
+	return false
 
 
 func _frames(n: int = 2) -> void:
@@ -1014,11 +1036,54 @@ func _mission_part() -> void:
 	mp.fields["pct0_0"].value = 50
 	await _frames(2)
 	_check(ed.dirty, "(an unsaved change)")
+	var status := out_dir.path_join("play_status.txt")
+	_put(status, "end 18\r\nClosed.\r\n".to_utf8_buffer())         # (the launcher's answer to an earlier request)
 	ed._show_mission()
 	mp.fields["play"].pressed.emit()
 	await _frames(3)
 	_check(not ed.dirty and FileAccess.get_file_as_string(req) == "18\n%s\n" % p18 and FileAccess.get_file_as_bytes(babl) == babl2,
 		"PLAY THIS MISSION with the launcher's request file: saved first, then mission 18 asked for, with its sandbox file")
+	# the launcher's answers beside the request (play_status.txt: "<state> <mission>", then its line), each new one said
+	# as a notice; the one already there when PLAY was pressed is not
+	var said := _last_panel()
+	await create_timer(0.8).timeout
+	_check(_last_panel() == said and _last_note() == ed.ALONE and ed.play_watch.get("req", "") == req,
+		"an answer the launcher gave an earlier request is not said again (the last notice: \"%s\")" % _last_note())
+	DirAccess.remove_absolute(req)                   # (the launcher takes the request, then answers)
+	_put(status, "wait 18\r\nGetting things ready...\r\n".to_utf8_buffer())
+	_check(await _note_wait("Launcher: Getting things ready...") and _last_col() == ed.HOT, "the launcher's answer said: \"%s\" (amber)" % _last_note())
+	_put(status, "ok 18\r\nMission 18 started on your sandbox copy (your game is not changed).\r\n".to_utf8_buffer())
+	_check(await _note_wait("Launcher: Mission 18 started on your sandbox copy") and _last_col() == ed.GOOD, "then: \"%s\" (green)" % _last_note())
+	_put(status, "end 18\r\nClosed.\r\n".to_utf8_buffer())
+	_check(await _note_wait("Launcher: Closed.") and ed.play_watch.is_empty(), "then the game closed: \"%s\", nothing more waited for" % _last_note())
+	# pressed twice; a refusal, said in red
+	mp.fields["play"].pressed.emit()
+	await _frames(3)
+	said = _last_panel()
+	mp.fields["play"].pressed.emit()
+	await _frames(3)
+	_check(_last_panel() != said and _last_note().begins_with("The launcher was already asked") and FileAccess.get_file_as_string(req) == "18\n%s\n" % p18,
+		"PLAY pressed again at once: \"%s\", one request" % _last_note())
+	DirAccess.remove_absolute(req)
+	var no := "Mission 18 not started: only the mission editor's copy can be played from here (open the map viewer again)."
+	_put(status, ("no 18\r\n%s\r\n" % no).to_utf8_buffer())
+	_check(await _note_wait("Launcher: " + no) and _last_col() == ed.BAD, "a refusal said in red: \"%s\"" % _last_note())
+	# a request the launcher does not take (no answer, the request still there after 5 s): said once, left in place
+	mp.fields["play"].pressed.emit()
+	await _frames(3)
+	var t0 := Time.get_ticks_msec()
+	_check(FileAccess.file_exists(req) and not await _note_wait("did not take", 4.0), "a request not taken: nothing said in its first 4 s")
+	_check(await _note_wait(ed.NOT_TAKEN % 18, 3.0) and _last_col() == ed.HOT and FileAccess.get_file_as_string(req) == "18\n%s\n" % p18,
+		"still there after %.1f s: \"%s\", the request left in place" % [(Time.get_ticks_msec() - t0) / 1000.0, _last_note()])
+	said = _last_panel()
+	mp.fields["play"].pressed.emit()
+	await _frames(3)
+	_check(_last_panel() != said and _last_note() == ed.NOT_TAKEN % 18 and FileAccess.get_file_as_string(req) == "18\n%s\n" % p18,
+		"PLAY pressed again meanwhile: said again, the request as it was")
+	DirAccess.remove_absolute(req)                   # (taken at last, and refused with the same words as before)
+	_put(status, ("no 18\r\n%s\r\n" % no).to_utf8_buffer())
+	_check(await _note_wait("Launcher: " + no), "the same answer as before, given again later: said again")
+	DirAccess.remove_absolute(status)
 	DirAccess.remove_absolute(req)
 	# a percentage still being typed (the field not left) when PLAY is pressed: taken, saved, then played
 	var le: LineEdit = mp.fields["pct0_0"].get_line_edit()

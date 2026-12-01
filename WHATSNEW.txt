@@ -12,6 +12,9 @@ TERRA NOVA UPLINK - WHAT'S NEW
   slopes
 - Look: your own shadow is drawn like the other suits', and the crosshair
   comes back to the middle after G
+- Look: suits' left boots and limbs drawn as the game draws them; walkers
+  keep their legs together and their feet on the ground
+- Look: no more stray game pixels over the view after a bad screen read
 - Fixes: subtitles at the size you picked, colour-blind marks (none on
   the target's text any more)
 - Accessibility: Enemy triangles, a switch of its own (off by default):

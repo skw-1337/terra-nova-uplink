@@ -1,11 +1,11 @@
 # The stable channel: the launchers download the branch "stable", not main. Each push to main is checked here, and
 # when everything is green "stable" moves to it (and "coop", which Terra Nova Coop 0.16 and older read). A red check:
-# the players keep the last good version. Pushes to ci/* run the checks without moving anything.
+# the players keep the last good version. Pushes to beta and ci/* run the checks without moving anything.
 name: stable
 
 on:
   push:
-    branches: [main, "ci/**"]
+    branches: [main, beta, "ci/**"]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,8 @@ jobs:
         run: timeout 300 "$RUNNER_TEMP/godot" --headless --path . --script res://live/test_coop_net.gd
       - name: Co-op lobby
         run: timeout 300 "$RUNNER_TEMP/godot" --headless --path . --script res://live/test_coop_lobby.gd
+      - name: Mission editor files
+        run: timeout 120 "$RUNNER_TEMP/godot" --headless --path . --script res://live/test_mission_editor.gd
       - name: Co-op view
         run: GODOT="$RUNNER_TEMP/godot" timeout 600 python3 live/test_coop_view.py
       - name: Strict orders

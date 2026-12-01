@@ -6850,6 +6850,8 @@ func _live_update() -> void:
 		_live_units(pk)
 		_own_body_capture()                             # (an eased camera: his own body with it)
 		_smooth_capture()
+		if guest_win and _coop_motion() != null:
+			coop_motion.capture()                       # (co-op guest: his shots eased with his view, coop_motion.gd)
 		_pose_flush_all()
 		live_units_seen += 1
 	if live_shot != "" and live_seen == live_shot_frame:
@@ -9018,6 +9020,8 @@ func _beam_flashes() -> void:
 			if not f[3] or now - int(f[2]) < beam_hold:   # (sent again while it lasts: drawn once, or held)
 				f[3] = true
 				_live_beam(-1 - keep.size(), b)
+				if coop_motion != null:
+					coop_motion.gun_beam(-1 - keep.size(), b)   # (kept on his gun as his view goes on)
 			keep.append(f)
 		elif same:
 			f[3] = true                                 # in this view as it is (_live_beam)
@@ -9859,6 +9863,8 @@ func _process(delta: float) -> void:
 	sky_root.position = camera.position
 	if live:
 		_live_update()
+		if coop_motion != null:
+			coop_motion.frame()                          # (co-op guest: his shots between views, coop_motion.gd)
 		if photo_on:
 			_photo_update()
 		_dust_update()

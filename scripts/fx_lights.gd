@@ -100,6 +100,8 @@ func _process(_dt: float) -> void:
 			if float(w[2]) <= 0.0 or NONE.has(s[0]):
 				continue
 			var p: Vector3 = s[1]
+			if v.coop_motion != null:
+				p = v.coop_motion.drawn(idx, p)             # (co-op guest: where his window draws it, coop_motion.gd)
 			if p.distance_to(cam) < 0.4:
 				continue                                # (still in the gun: its flash)
 			var e := FLY_ENERGY * float(w[2])

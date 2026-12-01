@@ -9,10 +9,9 @@ const CHUNK := 64
 # to build (1 at the cell's first point, y * n + x: the water drawn over the ground), without shadows. skirt: a wall
 # that deep hangs under the grid's outer edges (the detailed map: where it meets the coarse grid around it, every 4 of
 # its points on one edge of the coarse one, the coarse edge's straight line between them left gaps a pixel wide that
-# showed the sky through the ground, at the map's borders). area: when given, only the chunks whose first point is in
-# it (the mission editor's ground tool builds again what it changed)
+# showed the sky through the ground, at the map's borders)
 static func build(parent: Node3D, grid: Dictionary, step: float, origin: Vector2, skip: Rect2i,
-		mat: Material, only: PackedByteArray = PackedByteArray(), skirt := 0.0, area := Rect2i()) -> void:
+		mat: Material, only: PackedByteArray = PackedByteArray(), skirt := 0.0) -> void:
 	var n: int = grid["n"]
 	var h: PackedFloat32Array = grid["h"]
 	var cols: PackedColorArray = grid["col"]
@@ -21,9 +20,6 @@ static func build(parent: Node3D, grid: Dictionary, step: float, origin: Vector2
 	while cy < n - 1:
 		var cx := 0
 		while cx < n - 1:
-			if area.size != Vector2i.ZERO and not area.has_point(Vector2i(cx, cy)):
-				cx += CHUNK
-				continue
 			var w := mini(CHUNK, n - 1 - cx)
 			var hh := mini(CHUNK, n - 1 - cy)
 			var idx := PackedInt32Array()

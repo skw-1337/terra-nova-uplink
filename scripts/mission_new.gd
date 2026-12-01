@@ -19,11 +19,7 @@
 #    "name": "OPERATION ...",           the mission's name (RESMISS.RES 0x6AA, string slot - 1)
 #    "objectives": ["", "", ""],        the three objective lines (RESGAME.RES 0x175, strings slot * 3 + k)
 #    "briefing": "...",                 the text briefing (RESPTERM.RES 0x5AF, string slot)
-#    "note": "...",                     the commander's line on the outfitting screen (same table, string slot + 48)
-#    "sky": "SKY3.RES",                 (optional) another of the game's skies (178's first 16 bytes)
-#    "weather": [kind, amount]}         (optional) 0 clear, 1 snow, 2 rain (178 +0x27), amount (+0x28: the game's
-#                                       own missions use 35 to 80)
-# Its ground (the map's own, or one made anew on that map's planet) is the creation's "terrain" part (map_edit.gd).
+#    "note": "..."}                     the commander's line on the outfitting screen (same table, string slot + 48)
 # The mission's script (objectives, orders, debriefing) is a "build" spec of mission_build.gd for the same slot.
 #
 # The file: 170 map name (80 bytes), 171 / 172 / 177 names of sets, groups and zones (the game does not read
@@ -77,11 +73,6 @@ static func _plain_mission_name(s) -> bool:
 		if not ((c >= 48 and c <= 57) or (c >= 65 and c <= 90)):
 			return false
 	return true
-
-
-static func _plain_sky(s: String) -> bool:
-	var u := s.to_upper()
-	return u in ["SKY0.RES", "SKY0S.RES", "SKY1.RES", "SKY2.RES", "SKY3.RES", "SKY4.RES"]
 
 
 # the game's own version of one of its missions (its kept original when the editor changed it)
@@ -229,21 +220,7 @@ static func mission_file(data_dir: String, new) -> Dictionary:
 	ResFile.add(f, 175, 0, 2, ResFile.compound([]))
 	ResFile.add(f, 176, 0, 0, zones)
 	ResFile.add(f, 177, 0, 0, _names16(zone_names, ZONES))
-	var p178 := ResFile.data(like, 178).duplicate()
-	var sky = new.get("sky", "")                    # (optional) another of the game's skies than that mission's
-	if sky is String and sky != "":
-		if not _plain_sky(sky):
-			bad["error"] = "a sky is one of the game's SKYn.RES files"
-			return bad
-		for i in 16:
-			p178[i] = sky.to_upper().unicode_at(i) if i < sky.length() else 0
-	var wx = new.get("weather")                     # (optional) [kind 0 none / 1 snow / 2 rain, amount]
-	if wx is Array and wx.size() == 2 and _is_int(wx[0]) and _is_int(wx[1]) and int(wx[0]) >= 0 and int(wx[0]) <= 2:
-		if p178.size() < 0x2C:
-			p178.resize(0x3B)
-		p178[0x27] = int(wx[0])
-		p178.encode_u32(0x28, clampi(int(wx[1]), 0, 100) if int(wx[0]) != 0 else 0)
-	ResFile.add(f, 178, 0, 0, p178)
+	ResFile.add(f, 178, 0, 0, ResFile.data(like, 178))
 	ResFile.add(f, 180, 0, 0, PackedByteArray([4, 0]))
 	ResFile.add(f, 181, 0, 0, reinf)
 	ResFile.add(f, 182, 0, 0, shapes)

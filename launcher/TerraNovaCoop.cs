@@ -3497,26 +3497,8 @@ static partial class Uplink
         return true;
     }
 
-    // one folder of the copy laid into the overlay: its files that differ from the game's (or that the game lacks), each
-    // copy checked; Uplink's side files never. How many
-    static int LayOver(string from, string to, string real)
-    {
-        Directory.CreateDirectory(to);
-        int n = 0;
-        foreach (string f in Directory.GetFiles(from))
-        {
-            string name = Path.GetFileName(f), r = Path.Combine(real, name), o = Path.Combine(to, name);
-            if (SandboxSideFile(name) || (File.Exists(r) && SameBytes(f, r))) continue;
-            File.Copy(f, o);
-            if (!SameBytes(f, o)) throw new IOException(name + " was not copied whole (disk full?)");
-            n++;
-        }
-        return n;
-    }
-
     // "Play this mission" on the copy, before the game starts. 1. components\editor_play emptied, then filled with the
-    // copy's files that differ from the game's (or that the game lacks), those of TNOVA\DATA and of TNOVA\MAPS (the
-    // grounds the mission editor made), and the marker UPLINKSB.TXT. 2. Our save made
+    // copy's files that differ from the game's (or that the game lacks), and the marker UPLINKSB.TXT. 2. Our save made
     // there (live\mission_play.py --overlay: before DOSBox starts, which reads the overlay's folder once). 3. The DOSBox
     // conf TN+ is given last: TN+'s own confs are read first, and with autoexec_section = overwrite only this conf's
     // [autoexec] runs. It mounts the game, lays editor_play over it (DOSBox needs the absolute path for an overlay),
@@ -3527,9 +3509,17 @@ static partial class Uplink
         try
         {
             if (!DeleteOwnDir(play)) throw new Exception("components\\editor_play could not be emptied");
-            int n = LayOver(SandboxData(sandbox), Path.Combine(play, "TNOVA", "DATA"), Path.Combine(game, "TNOVA", "DATA"));
-            string maps = Path.Combine(sandbox, "TNOVA", "MAPS");     // (the grounds the editor made: MAPS\UPLnn.RES)
-            if (Directory.Exists(maps)) n += LayOver(maps, Path.Combine(play, "TNOVA", "MAPS"), Path.Combine(game, "TNOVA", "MAPS"));
+            string to = Path.Combine(play, "TNOVA", "DATA"), real = Path.Combine(game, "TNOVA", "DATA");
+            Directory.CreateDirectory(to);
+            int n = 0;
+            foreach (string f in Directory.GetFiles(SandboxData(sandbox)))
+            {
+                string name = Path.GetFileName(f), r = Path.Combine(real, name), o = Path.Combine(to, name);
+                if (SandboxSideFile(name) || (File.Exists(r) && SameBytes(f, r))) continue;
+                File.Copy(f, o);
+                if (!SameBytes(f, o)) throw new IOException(name + " was not copied whole (disk full?)");
+                n++;
+            }
             File.WriteAllText(Path.Combine(play, "UPLINKSB.TXT"), "Terra Nova Uplink: the mission editor's copy, laid over the game by DOSBox.\r\n");
             Log("sandbox play: " + n + " file(s) of the copy laid over the game");
 

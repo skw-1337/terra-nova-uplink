@@ -1473,6 +1473,7 @@ def handle_input():
         elif pk in (b'HOST', b'HOSTV') and guest is None:   # the viewer's "Host online" button: its coop_net.gd opens the lobby
             import coop_guest
             guest = coop_guest.Guest(g, A_MASTER, A_PID, NENT, EYE, SENS_X, fov_now, s, remote=True, versus=pk == b'HOSTV',
+                                     view_hz=arg('--view-hz', 40.0),   # (as --guest-remote: 20 a second before)
                                      eye_fixed='--eye' in sys.argv, oeil=OEIL)
             guest.hud_src, guest.post_key, guest.fov_rest = (lambda: hud_last), (post_key if PLAY else None), fov_rest
             print('coop: hosting online', flush=True)

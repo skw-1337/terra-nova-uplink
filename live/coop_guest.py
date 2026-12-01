@@ -11,6 +11,7 @@ import host_state
 import coop_music
 import coop_lobby, coop_view
 import coop_shot_log, coop_gun_flash
+import coop_fx_relay
 from coop_name import NameTag
 from guest_equipment import GuestEquipment
 from coop_aim import GuestAim
@@ -245,6 +246,15 @@ VOICE_MAX, SFX_VOLUME = 0x35982D, 0x35982F
 STEP_SPEED = 0.5                                      # own_steps: none slower than this (units a second)
 STEP0 = 1941                                          # the player's footsteps: 1941 + 5 x ground + 0..3 (0x248EBC)
 SPEECH0, SPEECH_END = 3050, 3050 + 275 * 18          # the squad's radio (SPEECH\RESBRKnn.RES, coop_sound.gd): heard by both
+# The suit's own voice, the cockpit's messages (RESGAME.RES 379: "Laser damaged", "Power plant discharging", "Suit
+# temperature at critical level", "Jump jet fuel low", "Drone launched"...): the game's 0x2CEC20 (English exe) is
+# called for its player's suit only (each of its 17 callers tests the suit against the player word 0x441350) and
+# plays message m unplaced as kind 4 (the speech's volume, 0x359830): sound 2650 + m (0x2CEB20), for the A.S.F.'s
+# (0x52-0x67) first 2685 + m. The host's, not sent to the guest, but for two: "Dropship approaching pick-up" (0x69,
+# the mission's) and a weapon of HIS gone empty ("... depleted", 3 x kind + 2): the game's fire (0x28F0B4) raises it
+# while TN+ coop's cave fires his weapon as its player's (voice_mine). The squad's radio (3050 and up) and the
+# dropship's and command's (2800-3001), kind 4 too, go to both. TN_COOP_HOST_COCKPIT=1: all of them sent, as before
+VOICE0, HOST_VOICE, VOICE_KEEP = 2650, range(2650, 2789), {2650 + 0x69}
 # A map marker for each player. The host's is the game's own nav marker. The guest's is Uplink's: his window asks for
 # it ('W' + world x, y, floats; x = 0: none), the bridge keeps it (the game is not told: it has one marker only) and
 # says it back to both windows: to his in the marks of his map (M_MATE), to the host's as 'GNAV' + x, y (floats; x = 0:
@@ -346,6 +356,7 @@ class Guest:
         self.relayed = {}                                     # online: per tag, the last packet relayed and when
         self.fx_pk, self.fx_sent, self.fx_t = b'', b'', 0.0
         self.beam_pk, self.beam_sent, self.part_pk, self.part_sent, self.part_t = None, None, None, None, 0.0
+        self.fxr = coop_fx_relay.FxRelay() if remote else None   # online: effects' frames, lightning, ground tiles
         self.joined = not remote                               # online: once his window speaks (coop_net.gd's 'R' / 'N')
         self.enc, self.resync_t = coop_view.Encoder() if remote else None, 0.0
         self.g, self.master, self.pid_addr, self.nent, self.eye, self.sens_x = g, master, pid_addr, nent, eye, sens_x
@@ -365,6 +376,7 @@ class Guest:
         self.ghd_max = 0                                       # the biggest 'GHD' sent (logged)
         self.own_snd = OwnSounds(self.g)                       # his own cockpit sounds (coop_own_sound.py)
         self.private_said = set()                              # the host's own cockpit sounds seen (sounds: logged once)
+        self.voice_said = {}                                   # voice -> (sound, his): the suit's voice playing (sounds)
         self.rpad, self.rpad_t = None, 0.0                    # online: the guest's gamepad (lx, ly, rx, ry, fire, jets)
         self.shift, self.pad_jump, self.jump_clock = False, False, None   # jump_clock: no jump before (game clock)
         self.held, self.steps, self.feet, self.pad_t = {}, 0, None, [0.0, 0.0]   # held move keys (code -> [pressed,
@@ -1407,7 +1419,7 @@ class Guest:
         for e in [me] + list(self.squad) + ([self.gid] if self.gid else []):
             if 0 < e < 300:
                 owners.setdefault(self.i32(self.suit(e) + SOUND), e)
-        out, now = [], {}
+        out, now, vs_now = [], {}, {}
         for k in range(n):
             r = t[VOICE_N * k:VOICE_N * (k + 1)]
             drv = struct.unpack_from('<b', r, 0)[0]
@@ -1430,6 +1442,14 @@ class Guest:
                         self.private_said.add(sound)           # servos, alarms, beeps, and what the cave's pass for
                         print("coop: sound %d is the host's own, not sent to the guest" % sound, flush=True)
                     continue                                   # the guest's suit plays as the player's): not his
+            elif kind == 4 and sound in HOST_VOICE and os.environ.get('TN_COOP_HOST_COCKPIT') != '1':
+                was = self.voice_said.get(k)                   # the suit's voice (see HOST_VOICE): whose, decided
+                vs_now[k] = was if was and was[0] == sound else (sound, sound in VOICE_KEEP or self.voice_mine(sound))
+                if not vs_now[k][1]:                           # once as it starts
+                    if ('v', sound) not in self.private_said:
+                        self.private_said.add(('v', sound))
+                        print("coop: sound %d is the host's suit voice, not sent to the guest" % sound, flush=True)
+                    continue
             vol = r[0x15]
             mine = self.own_snd.shot(sound, kind, ent, self.gid, kind == 0 and ent == self.gid)
             if mine:                                           # his own shot: the player's sound, not placed, at its
@@ -1450,13 +1470,27 @@ class Guest:
                 out.append(b'E' + bytes([k]))
         out += self.own_steps(me)
         out += self.own_snd.packets()
-        self.voices = now
+        self.voices, self.voice_said = now, vs_now
         if time.time() - self.voices_t > 0.5:                 # twice a second, the voices playing: online the sounds
             self.voices_t = time.time()                        # go unreliable, an end lost is caught up this way
             out.append(b'A' + bytes([len(now)]) + b''.join(struct.pack('<BH', k, v[0]) for k, v in sorted(now.items())))
         if out:
             pk = b'SND' + bytes([g.read(SFX_VOLUME, 1)[0], min(len(out), 255)]) + b''.join(out[:255])
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
+
+    def voice_mine(self, sound):
+        """a suit voice message (HOST_VOICE) the game raised for HIS suit: only "... depleted" can be (the game's fire
+        0x28F0B4 tests the shooter against the player word, which holds his suit while TN+ coop's cave fires for him):
+        a weapon of his of that kind is empty and he fired a moment ago"""
+        m = sound - VOICE0
+        if not self.gid or m % 3 != 2 or not 2 <= m // 3 <= 14 or time.time() - self.fired_t > 3.0:
+            return False
+        try:
+            p = self.suit(self.gid)
+            return any(r[0] == m // 3 and struct.unpack_from('<H', r, 4)[0] == 0
+                       for r in (self.g.read(p + SLOTS + SLOT_N * k, 6) for k in range(4)))
+        except (OSError, struct.error):
+            return False
 
     def own_steps(self, me):
         """his own footsteps in his window. The game plays footsteps for its player only (0x27E5B8 -> 0x248EBC, the
@@ -1932,6 +1966,7 @@ class Guest:
             self.resync_t = time.time()
             self.enc.resync()
             self.taken_t = time.time()                     # and his cockpit again
+            self.fxr.resync()                              # and the ground tiles whole
 
     def read_input(self, active):
         """the guest window: keys, mouse, buttons, online gamepad; returns the turn. Key and button releases count
@@ -2085,8 +2120,8 @@ class Guest:
 
     def relay(self, pk, force=False):
         """What the bridge sends the host's window about his picture and the guest's needs as well: the sky's drift
-        and sway (SKYO), the waypoint (WAYP), the haze (HAZE), the soldiers' bone lengths, arms and walks (SLEN, ARMS, GAIT), the
-        ground tiles (TEXL, local only). Local: as it is. Online: 'LIV' + the packet (coop_net.gd hands the listed
+        and sway (SKYO), the waypoint (WAYP), the haze (HAZE), the soldiers' bone lengths, arms and walks (SLEN, ARMS,
+        GAIT), a building's pieces (DEBR). Local: as it is. Online: 'LIV' + the packet (coop_net.gd hands the listed
         ones to his viewer), when it changes, at most RELAY_GAP a second, and every 2 s."""
         if not self.remote:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
@@ -2140,8 +2175,32 @@ class Guest:
         else:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
 
+    def anims(self, pk):
+        """the animated effects' frames ('ANIM', live_bridge.py animations) for the guest's window: local as they are;
+        online 'ANM' with his views (coop_fx_relay.py)"""
+        if self.remote:
+            self.fxr.anims(pk)
+        else:
+            self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
+
+    def bolts(self, pk):
+        """the SIR's lightning ('BOLT', live_bridge.py eclairs): local as it is; online 'BLT' with his views"""
+        if self.remote:
+            self.fxr.bolts(pk)
+        else:
+            self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
+
+    def tiles(self, pk):
+        """the ground tiles as the game holds them ('TEXL', live_bridge.py tuiles_sol: the snow settling on them):
+        local as they are; online 'TXL', the pairs that changed (coop_fx_relay.py)"""
+        if self.remote:
+            self.fxr.texl(pk)
+        else:
+            self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
+
     def extras(self, now):
-        """online, with each view: the beams and the dust of that moment (an empty one once they are over)"""
+        """online, with each view: the beams and the dust of that moment (an empty one once they are over), and the
+        effects' frames, the lightning and the ground tiles due (coop_fx_relay.py)"""
         pk = self.beam_pk
         if pk is not None and (len(pk) > 6 or pk != self.beam_sent):
             self.beam_sent = pk
@@ -2156,6 +2215,11 @@ class Guest:
             if len(z) + 3 <= PTS_FAST or now - self.part_t >= 0.1:
                 self.part_sent, self.part_t = pk, now
                 self.s.sendto(b'PTS' + z, ('127.0.0.1', REMOTE_VIEW))
+        for m in self.fxr.with_view(now) + self.fxr.tiles_now(now):   # effects' frames, lightning, ground tiles
+            self.s.sendto(m, ('127.0.0.1', REMOTE_VIEW))
+        said = self.fxr.report(now)
+        if said:
+            print('coop: online effects sent, last minute: %s' % said, flush=True)
 
     def test_ctl(self):
         """tests (TN_COOP_TEST_CTL = a file, read again when it changes): 'aim=0|1 pick=0|1 hits=0|1 delay=MS', the last his

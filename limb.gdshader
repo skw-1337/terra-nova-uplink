@@ -194,16 +194,22 @@ void vertex() {
 	}
 	flip = 1.0;
 	if (game_view.x >= 0.0) {
+		// the game's own view and side, a left limb's mirror included (viewer.gd _pose_apply). (Mirrored once more
+		// here, every left limb of a live suit was drawn the wrong way round: a foot seen from its side, its heel
+		// behind the ankle and its toe cap ahead, laid along its steep ankle-to-toe bone, pointed down at the ground
+		// where the game's lay flat, QA of 01/12/2026)
 		layer = min(int(game_view.x), view_count - 1);
 		flip = game_view.y;
-	} else if (view_count >= 16) {
-		layer = int(mod(round(8.0 - ang / (TAU / 16.0)), 16.0));
 	} else {
-		layer = clamp(int(round(8.0 - abs(ang) / (PI / 8.0))), 0, view_count - 1);
-		flip = ang < 0.0 ? -1.0 : 1.0;
-	}
-	if (mirror > 0.5) {
-		flip = -flip;
+		if (view_count >= 16) {
+			layer = int(mod(round(8.0 - ang / (TAU / 16.0)), 16.0));
+		} else {
+			layer = clamp(int(round(8.0 - abs(ang) / (PI / 8.0))), 0, view_count - 1);
+			flip = ang < 0.0 ? -1.0 : 1.0;
+		}
+		if (mirror > 0.5) {
+			flip = -flip;
+		}
 	}
 	vec3 v = lay(VIEW_MATRIX, origin, ax, s, wx, VERTEX.xy);
 	if (w_steep > 0.0) {

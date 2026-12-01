@@ -2838,6 +2838,7 @@ func _add_mech(holder: Node3D) -> float:
 	p[8] = Vector3(0.0, hip_y, 0.0)
 	p[9] = Vector3(0.0, hip_y + body_i / 65536.0, 0.0)
 	var parts := []
+	var feet_pts := [PackedVector3Array(), PackedVector3Array()]
 	for sg in segs:
 		var md: Dictionary = objects.model(Vector2i(877 + sg[2], 0), pal, pal_key)
 		if md.is_empty():
@@ -2847,7 +2848,15 @@ func _add_mech(holder: Node3D) -> float:
 		_mech_ir(part, 877 + int(sg[2]))
 		holder.add_child(part)
 		parts.append([part, sg[0], sg[1]])
+		if int(sg[1]) <= 1 and part.mesh != null:   # a foot (ankle to toe): its points, for _mech_pad_lift
+			var fp := PackedVector3Array()
+			for si in part.mesh.get_surface_count():
+				fp.append_array(part.mesh.surface_get_arrays(si)[Mesh.ARRAY_VERTEX])
+			feet_pts[int(sg[1])] = fp
 	holder.set_meta("mech", parts)
+	holder.set_meta("mech_bones", Vector2(thigh_i / 65536.0, shin_i / 65536.0))   # (its knees: _mech_knees)
+	if not (feet_pts[0] as PackedVector3Array).is_empty() and not (feet_pts[1] as PackedVector3Array).is_empty():
+		holder.set_meta("pad_pts", feet_pts)
 	return _pose_mech(holder, p) + 0.1
 
 
@@ -2868,30 +2877,84 @@ func _mech_ir(part: MeshInstance3D, rid: int) -> void:
 		part.set_surface_override_material(s, mats[k])
 
 
+# A walker's knees (joints 4 / 5) as the game draws them: half way between hip and ankle (a walker small on its screen)
+# or solved with its two bones (mech_bones: thigh 0.300, shin 0.391) and bent backwards, away from the foot (every one
+# drawn up close: both lengths within 0.002, its bend 0.11 to 0.27 off the hip-ankle line). The game writes them only
+# when it draws the walker: one it does not draw (behind the eye, beyond its range) keeps the knees where it last drew
+# it, 0.3 to 3 units off as it walks on, and its legs were drawn pulled apart, the shins hanging off to one side (QA of
+# 01/12/2026). Such a knee, neither half way nor at both bones' lengths, is put back from the hip and the ankle as the
+# game's own rule puts it (checked on its 56 solved knees: within 0.0035). Returns p, or a copy with the knees put back.
+const MECH_KNEE_MID := 0.03                    # a knee this near the middle of hip and ankle: the game's far one
+const MECH_KNEE_BONE := 0.012                  # a knee within this of both bones' lengths: the game's near one
+
+
+func _mech_knees(holder: Node3D, p: Array) -> Array:
+	var bones: Vector2 = holder.get_meta("mech_bones", Vector2(0.3003, 0.3911))
+	var q := p
+	var copied := false
+	for s in 2:
+		var hip: Vector3 = p[6 + s]
+		var knee: Vector3 = p[4 + s]
+		var ankle: Vector3 = p[2 + s]
+		if knee.distance_to((hip + ankle) * 0.5) < MECH_KNEE_MID:
+			continue
+		if absf(knee.distance_to(hip) - bones.x) < MECH_KNEE_BONE and absf(ankle.distance_to(knee) - bones.y) < MECH_KNEE_BONE:
+			continue
+		var d := ankle - hip
+		var r := d.length()
+		if r < 0.001:
+			continue
+		var dn := d / r
+		var m := clampf((bones.x * bones.x - bones.y * bones.y + r * r) / (2.0 * r), -bones.x, bones.x)
+		var f: Vector3 = (p[s] as Vector3) - ankle         # the foot, level (the toe ahead of its ankle): the knee bends
+		f.y = 0.0                                          # away from it, the game's (0x27f2a4, its walker's side)
+		var fp := f - dn * f.dot(dn)
+		if fp.length() < 0.0001:
+			fp = Vector3(0.0, 0.0, 1.0) - dn * dn.z        # (no foot: the walker's forward)
+		if fp.length() < 0.0001:
+			continue
+		if not copied:
+			q = p.duplicate()
+			copied = true
+		q[4 + s] = hip + dn * m - fp.normalized() * sqrt(maxf(bones.x * bones.x - m * m, 0.0))
+	return q
+
+
 # Puts a mech's parts (3D models, not stretched) on its joints: this standing pose at load, the game's own
 # joints every frame in live mode (it walks like the suits). Returns the highest joint.
 func _pose_mech(holder: Node3D, p: Array) -> float:
+	p = _mech_knees(holder, p)
+	var lift: Vector2 = holder.get_meta("pad_lift", Vector2.ZERO)
+	if lift != Vector2.ZERO:                         # (its feet on Uplink's ground: _mech_pad_lift)
+		p = p.duplicate()
+		for s in 2:
+			p[s] = (p[s] as Vector3) + Vector3(0.0, lift[s], 0.0)
+			p[2 + s] = (p[2 + s] as Vector3) + Vector3(0.0, lift[s], 0.0)
 	var top := 0.0
 	var f_hips := _facing(p[6], p[7])
 	for part in holder.get_meta("mech"):
 		var a: Vector3 = p[part[1]]
 		var b: Vector3 = p[part[2]]
-		var ga := Vector3(a.z, a.y, a.x)
-		var gb := Vector3(b.z, b.y, b.x)
-		var d := gb - ga
-		var down := d.normalized() if d.length() > 0.0001 else Vector3.DOWN   # model y (mesh -Y) runs from a to b
-		var yn := -down
-		var fw := f_hips
-		if absf(fw.dot(yn)) > 0.95:
-			fw = Vector3(0, 1, 0)
-		var xn := (fw - yn * fw.dot(yn)).normalized()
 		var node: MeshInstance3D = part[0]
-		# every part as the game places it (0x2F737C), the feet too: y along its segment (a foot: ankle to toe, down
-		# the slope to the ground), x the mech's facing square to it (the game's reference vectors at suit +0x26F,
-		# all "backwards" in the mech's frame, x = minus that)
-		node.transform = Transform3D(Basis(xn, yn, xn.cross(yn)), ga)
-		top = maxf(top, maxf(ga.y, gb.y))
+		node.transform = _mech_part_xf(a, b, f_hips)
+		top = maxf(top, maxf(a.y, b.y))
 	return top
+
+
+# A walker's part on its two joints (pose axes), in the walker's frame: as the game places it (0x2F737C), the feet too:
+# y along its segment (a foot: ankle to toe, down the slope to the ground; model y, mesh -Y, runs from a to b), x the
+# mech's facing square to it (the game's reference vectors at suit +0x26F, all "backwards" in the mech's frame, x =
+# minus that)
+func _mech_part_xf(a: Vector3, b: Vector3, f_hips: Vector3) -> Transform3D:
+	var ga := Vector3(a.z, a.y, a.x)
+	var d := Vector3(b.z, b.y, b.x) - ga
+	var down := d.normalized() if d.length() > 0.0001 else Vector3.DOWN
+	var yn := -down
+	var fw := f_hips
+	if absf(fw.dot(yn)) > 0.95:
+		fw = Vector3(0, 1, 0)
+	var xn := (fw - yn * fw.dot(yn)).normalized()
+	return Transform3D(Basis(xn, yn, xn.cross(yn)), ga)
 
 
 func _limb_quad(ld: Dictionary) -> ArrayMesh:
@@ -7264,11 +7327,39 @@ func _live_units(pk: PackedByteArray) -> void:
 				# ~0.06 above the game's, seen up close)
 				node.set_meta("feet_off", feet[idx] - float(node.get_meta("ez", feet[idx])))
 		elif node != null and node.visible and node.has_meta("mech"):
-			_pose_mech(node, joints[idx])
-			node.set_meta("mech_pose", joints[idx])
+			var mp := _mech_knees(node, joints[idx])  # (its knees as drawn: eased from one pose to the next as they are)
 			node.position.y = feet[idx]              # on its feet: the walker's entity is 0.23 to 0.39 above them
 			# as it walks (a suit's: 0.15), so GAME_Z left it floating
 			node.set_meta("feet_off", feet[idx] - float(node.get_meta("ez", feet[idx])))
+			node.set_meta("pad_lift", _mech_pad_lift(node, mp, m))
+			_pose_mech(node, mp)
+			node.set_meta("mech_pose", mp)
+
+
+# A walker's pads on the ground. The game's far walkers (30 to 45 units away) stand with their toes 5 to 15 cm under its
+# ground (the same planar ground as Uplink's, TNData.height_at), some close ones too, and it paints them whole over it
+# (its objects over the ground): here the ground hid their pads (QA of 01/12/2026). Each foot is drawn raised (its ankle
+# and toe; the shin aimed at the raised ankle, the parts rigid as ever) by as much as its pad's lowest point is under
+# the ground right under it, at most MECH_PAD_LIFT; the game's joints are kept as they are (mech_pose). (Its pad's points
+# brought up onto the ground instead, one by one, folded a deeply sunk pad: its sole turned up as a black slab.)
+const MECH_PAD_LIFT := 0.2
+
+
+func _mech_pad_lift(node: Node3D, p: Array, m: Dictionary) -> Vector2:
+	var out := Vector2.ZERO
+	if not node.has_meta("pad_pts"):
+		return out
+	var pts: Array = node.get_meta("pad_pts")      # [the left foot's points, the right foot's] (_add_mech)
+	var xf := node.global_transform
+	var f_hips := _facing(p[6], p[7])
+	for s in 2:
+		var pf := xf * _mech_part_xf(p[2 + s], p[s], f_hips)
+		var lift := 0.0
+		for q in (pts[s] as PackedVector3Array):
+			var w: Vector3 = pf * q
+			lift = maxf(lift, TNData.height_at(m, w.x, w.z) - w.y)
+		out[s] = minf(lift, MECH_PAD_LIFT)
+	return out
 
 
 # The co-op guest's window: a pose of the game whose legs no longer change while the suit walks is one the game no

@@ -2727,7 +2727,11 @@ while True:
             if i in perimees:
                 continue
         lim = (2.0 if mech or tab[o + 2] in LOURDES else 1.0) * 65536
-        if any(math.hypot(v[0] - x0, v[1] - y0) > lim for v in used):
+        # (a walker's knees are written only while the game draws it: one it does not draw keeps the ones it last drew,
+        # up to 3 units off as it walks on. Left out of the distance tests, they no longer hold back its pose, legs and
+        # all; the viewer puts them back from its hips and ankles, _mech_knees)
+        checked = [v for k, v in enumerate(used) if k not in (4, 5)] if mech else used
+        if any(math.hypot(v[0] - x0, v[1] - y0) > lim for v in checked):
             continue
         if not mech:                                  # squelette etire : le jeu ne pose plus l'armure (vue dezoomee,
             hz = max(v[2] for v in used) - min(v[2] for v in used)          # articulations laissees en route : 1,2 a 1,8
@@ -2746,7 +2750,7 @@ while True:
                     any(math.dist(j[a], j[b]) > bras_max for a, b in OS_BRAS):
                 continue
         if prev is None:
-            if any(math.hypot(v[0] - x0, v[1] - y0) > (0.9 if mech or tab[o + 2] in LOURDES else 0.45) * 65536 for v in used):
+            if any(math.hypot(v[0] - x0, v[1] - y0) > (0.9 if mech or tab[o + 2] in LOURDES else 0.45) * 65536 for v in checked):
                 continue
         elif prev[0] == jr and (prev[1], prev[2]) != (x0, y0):
             continue                          # l'unite a bouge, ses articulations non : plus dessinee

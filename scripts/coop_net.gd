@@ -248,7 +248,7 @@ func _process(delta: float) -> void:
 				# a lost delta, a moment's beams, a HUD state (10 a second) or a sound (the bridge says the voices still
 				# playing twice a second: a lost end is caught up) breaks nothing; sent reliable, they waited behind the
 				# big reliable messages (the cockpit's picture, keyframes, decor) and came late, more and more so
-				var fast := (tag == "VDL" or tag == "VDP" or tag == "BMS" or tag == "GHD" or tag == "GMK" or tag == "SND" or tag == "MUS") and pk.size() <= UNRELIABLE_MAX
+				var fast := (tag == "VDL" or tag == "VDP" or tag == "BMS" or tag == "PTS" or tag == "GHD" or tag == "GMK" or tag == "SND" or tag == "MUS") and pk.size() <= UNRELIABLE_MAX   # (PTS: the shots' dust, with each view: the next replaces a lost one)
 				if tag == "GHD" and pk.size() >= 40:
 					guest_pos = Vector3(pk.decode_float(28), pk.decode_float(36) - 0.12, pk.decode_float(32))
 					if pk[3] != 0:                         # (no suit of his: destroyed, flown out in EVAC MODE, the

@@ -79,6 +79,7 @@ STAMP_ON = os.environ.get('TN_COOP_STAMP') != '0'
 LOOK_PITCH = 0.003            # his pitch: radians per mouse count down (read_input), within +-PITCH_LIM
 PITCH_LIM, LOOK_MAX = 0.9, 200   # (and at most LOOK_MAX counts of one 'M' taken)
 REMOTE_VIEW = 47841           # online guest (--guest-remote): the host window's coop_net.gd sends it over Steam
+PTS_FAST = 1100               # online: the shots' dust with each view while its packet is no bigger (bytes)
 # online: the bridge's packets about the picture relayed to the guest (relay), and their least gap (s): the sky's
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
 RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1}
@@ -2053,10 +2054,14 @@ class Guest:
             n = min(40, struct.unpack_from('<H', pk, 4)[0])                            # (40 beams fit an unreliable packet)
             self.s.sendto(b'BMS' + struct.pack('<H', n) + pk[6:6 + 29 * n], ('127.0.0.1', REMOTE_VIEW))
         pk = self.part_pk
-        if pk is not None and (len(pk) > 6 or pk != self.part_sent) and now - self.part_t >= 0.1:
-            self.part_sent, self.part_t = pk, now
+        if pk is not None and (len(pk) > 6 or pk != self.part_sent) and pk is not self.part_sent:
+            # with each view while it fits Steam's fast path (PTS_FAST): a shot's dust is 8 to 32 particles (under 500
+            # bytes); 10 a second it went by jerks next to his gun. A fight's hundreds: 10 a second, as before
             n = min(300, struct.unpack_from('<H', pk, 4)[0])
-            self.s.sendto(b'PTS' + zlib.compress(struct.pack('<H', n) + pk[6:6 + 14 * n], 1), ('127.0.0.1', REMOTE_VIEW))
+            z = zlib.compress(struct.pack('<H', n) + pk[6:6 + 14 * n], 1)
+            if len(z) + 3 <= PTS_FAST or now - self.part_t >= 0.1:
+                self.part_sent, self.part_t = pk, now
+                self.s.sendto(b'PTS' + z, ('127.0.0.1', REMOTE_VIEW))
 
     def test_ctl(self):
         """tests (TN_COOP_TEST_CTL = a file, read again when it changes): 'aim=0|1 pick=0|1 hits=0|1 delay=MS', the last his

@@ -207,6 +207,9 @@ func _ready() -> void:
 	add_child(panels)
 	info = preload("res://scripts/coop_info.gd").new()
 	add_child(info)
+	var run: Node = preload("res://scripts/coop_run.gd").new()   # his launcher's run choice, for the host's bridge
+	run.hud = self
+	add_child(run)
 	udp.bind(HUD_PORT, "127.0.0.1", 1 << 20)
 	font = ThemeDB.fallback_font
 	if "--coop-preview" in OS.get_cmdline_user_args():

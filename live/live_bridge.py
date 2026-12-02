@@ -128,13 +128,17 @@ def tnp_court():
     return now - tnp_run['t'] < 1.0
 
 
-def courir():
-    """each turn of the main loop, in a mission: the Bound kept off, the speed factor raised while Shift is down"""
+def courir(avoid=None):
+    """each turn of the main loop, in a mission: the Bound kept off, the speed factor raised while Shift is down.
+    avoid: in co-op, the guest's suit record, which TN+ coop7's cave holds in the driven suit's word during his own
+    control pass (coop_run.py): a read falling in it is not the host's suit, that turn is left"""
     if tnp_court(): course['ecrit'] = None; return                        # (TN+ does it: nothing of it is touched)
     try:
         kb = struct.unpack('<I', g.read(KB_PTR, 4))[0]
         if not 0 < kb < 0x400000: return
-        adr = A_RUN_F + struct.unpack('<H', g.read(A_RUN_WHO, 2))[0] * 0x582
+        qui = struct.unpack('<H', g.read(A_RUN_WHO, 2))[0]
+        if qui == avoid: return
+        adr = A_RUN_F + qui * 0x582
         if course['adr'] != adr: courir_fin(); course['adr'] = adr        # (another suit driven: the first one's own pace back)
         cur = struct.unpack('<i', g.read(adr, 4))[0]
         if not 0x10000 <= cur <= 0x2000000: return                        # (not a suit's factor: nothing is touched)
@@ -2465,6 +2469,7 @@ atexit.register(courir_fin)               # (the run: the suit's own pace and th
 atexit.register(photo_fin)                # (a mission paused for the photo mode: resumed)
 if not RUN: courir_fin()                  # (a bridge with the run on, stopped dead, left the Bound off: free again)
 atexit.register(lambda: guest and guest.tag.restore())   # coop: the pilot's own name back in the game
+atexit.register(lambda: guest and guest.run.back())       # coop: the guest's suit at its own pace again (coop_run.py)
 import coop_guard                         # coop: TN+ coop's switch off as the bridge starts and ends (a bridge gone with
 coop_guard.release(g, 'bridge start')     # a guest on left his teammate in the cave's hands, its AI off; only where
 atexit.register(lambda: coop_guard.release(g, 'bridge exit'))   # the cave is)
@@ -3003,11 +3008,17 @@ while True:
         repeter_touches()
         glisser(time.time())
         maj_garder(time.time())
-        if RUN and x + y > 0:                     # (in a mission: the player has a place)
-            # not with a co-op guest: the game's second control pass takes the host's speed factor for the guest's suit,
-            # which then ran whenever the host held Shift; the game's own Bound is left to both
-            if guest is None: courir()
-            else: courir_fin()
+        if x + y > 0:                             # (in a mission: the player has a place)
+            run7 = guest is not None and guest.run.cave7()
+            if RUN:
+                # with a co-op guest and an older TN+ coop build, not: its second control pass took the host's speed
+                # factor for the guest's suit, which then ran whenever the host held Shift; the game's own Bound is
+                # left to both. TN+ coop7's pass drives his suit with its own (coop_run.py): the host runs as in solo
+                if guest is None: courir()
+                elif run7: courir(guest.run.avoid(guest.gid))
+                else: courir_fin()
+            if run7:                              # the guest's own run: his launcher's choice, his Shift (coop_run.py)
+                guest.run.tick(guest.gid, guest.shift, not curseur['menu'] and not tnp_court(), A_RUN_F, RUN_F)
         try:
             curseur_mission(time.time())
         except Exception as ex:                # (a read of the game gone wrong: the cursor stays the game's this turn)

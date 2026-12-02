@@ -23,6 +23,7 @@ import coop_guard                    # an error in the guest's code no longer st
 import coop_zones
 from coop_zones import ZonePlace
 from coop_target import GuestTarget, ON as TARGET_ON
+from coop_run import GuestRun, TAG as RUN_TAG
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -448,6 +449,7 @@ class Guest:
         self.unit_hits = UnitHits(self)                       # his shots' hits on that unit (coop_unit_hits.py)
         self.zones = ZonePlace(self, log=lambda *a: print(*a, flush=True))   # his group's place on his suit (coop_zones.py)
         self.tgt = GuestTarget(self.g, print)                 # his lock as his shot's target, his "depleted" (coop_target.py)
+        self.run = GuestRun(self.g, master, print)            # his own run, his suit's own pace (coop_run.py, TN+ coop7)
         self.gpick = None                                     # (time, 15 bytes): what it is on in his window (coop_fire_pick.gd)
         self.aim_on, self.pick_on = AIM_ON, os.environ.get('TN_COOP_PICK') != '0'
         self.view_delay, self.held_views, self.ctl_t = 0.0, [], 0.0   # (tests: test_ctl)
@@ -875,7 +877,7 @@ class Guest:
         for sc, t in self.held.items():
             if now - t[0] > REPEAT[0] and now - t[1] > REPEAT[1]:
                 t[1] = now
-                if self.shift:
+                if self.shift and not self.run.on():           # (his run on: Shift runs, no Bound: coop_run.py)
                     self.jump(JUMP_DIR[sc])
         if self.pad_jump and self.rpad and now - self.pad_t[0] > REPEAT[0] and now - self.pad_t[1] > REPEAT[1]:
             self.pad_t[1] = now                                # (his gamepad's A held: the same)
@@ -1616,6 +1618,7 @@ class Guest:
 
     def take(self, gid):
         g = self.g
+        self.run.back()                                        # (the suit he had: its own pace, coop_run.py)
         g.write(G_ON, b'\x00')
         if self.gid and self.gid != gid:
             try:
@@ -2126,7 +2129,7 @@ class Guest:
                     self.held.pop(sc, None)
                 elif sc in JUMP_DIR and sc not in self.held:
                     self.held[sc] = [time.time()] * 2
-                    if active and self.shift:
+                    if active and self.shift and not self.run.on():   # (his run on: no Bound, coop_run.py)
                         self.jump(JUMP_DIR[sc])
                 if sc in KEYS:
                     (self.keys.add if down else self.keys.discard)(sc)
@@ -2190,6 +2193,8 @@ class Guest:
                     self.lobby_msgs.append(json.loads(pk[1:].decode('utf-8')))
                 except ValueError:
                     pass
+            elif pk[:4] == RUN_TAG:                              # his launcher's run choice (scripts/coop_run.gd)
+                self.run.message(pk)
             elif pk[:1] == b'P' and len(pk) >= 6 and self.remote:   # online gamepad (coop_net.gd)
                 lx, ly, rx, ry, f = struct.unpack('<bbbbB', pk[1:6])
                 self.rpad = tuple(max(-1.0, min(1.0, v / 127)) for v in (lx, ly, rx, ry)) + (bool(f & 1), bool(f & 8))
@@ -2214,6 +2219,7 @@ class Guest:
         self.keys.clear()
         self.shift, self.held, self.pad_jump, self.pad_lock, self.rpad = False, {}, False, False, None
         self.lock_req, self.lock_step, self.next, self.want = False, 0, False, 0
+        self.run.forget()                                      # (his run choice: his window says it again)
 
     def pad_angle(self):
         return math.atan2(self.rpad[0], self.rpad[1]) if abs(self.rpad[0]) + abs(self.rpad[1]) > 0.3 else 0.0

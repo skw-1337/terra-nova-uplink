@@ -6,6 +6,9 @@
 # guest side by side). Net.loss drops that share of the packets: unreliable ones are gone, reliable ones come later
 # (one more round trip per loss, still in order). Net.delay (s, one way) and Net.jitter apply to packets and lobby
 # callbacks alike. Unreliable packets over 1200 bytes are refused (sendP2PPacket returns false), as by Steam.
+# Net.blocked: the lobbies work but no packet gets from one PC to the other (a firewall, Steam's relays blocked):
+# sendP2PPacket still says yes, and one who keeps sending to the same user for Net.fail_after seconds gets
+# p2p_session_connect_fail (k_EP2PSessionErrorTimeout, 4), once, as from Steam.
 extends RefCounted
 
 signal lobby_created(connect: int, lobby_id: int)
@@ -13,6 +16,7 @@ signal lobby_joined(lobby_id: int, permissions: int, locked: bool, response: int
 signal lobby_chat_update(lobby_id: int, changed_id: int, making_change_id: int, chat_state: int)
 signal join_requested(lobby_id: int, friend_id: int)
 signal p2p_session_request(remote_steam_id: int)
+signal p2p_session_connect_fail(remote_steam_id: int, session_error: int)
 
 const UNRELIABLE_MAX := 1200
 const RELIABLE_MAX := 1048576
@@ -21,6 +25,7 @@ const CHAT_LEFT := 2
 const ENTER_OK := 1                  # EChatRoomEnterResponse
 const ENTER_DOESNT_EXIST := 2
 const ENTER_FULL := 4
+const P2P_TIMEOUT := 4               # EP2PSessionError
 
 
 class Net:
@@ -37,6 +42,9 @@ class Net:
 	var lost := 0
 	var resent := 0
 	var refused := 0
+	var blocked := false             # no packet gets through (see above)
+	var fail_after := 10.0
+	var dropped := 0
 
 	func now() -> float:
 		return Time.get_ticks_usec() / 1e6
@@ -63,6 +71,7 @@ var reliable_t := {}                 # [remote, channel] -> due time of our last
 var order := 0
 var rich := {}
 var invites := []                    # lobby ids activateGameOverlayInviteDialog was called with
+var blocked_since := {}              # remote id -> when we began sending to it through a blocked net (-1: told)
 
 
 func _init(net_: Net = null, name := "Fake player", id := 0) -> void:
@@ -252,6 +261,15 @@ func sendP2PPacket(to: int, data: PackedByteArray, send_type: int, channel := 0)
 		net.refused += 1
 		return false
 	talked[to] = true
+	if net.blocked:
+		net.dropped += 1
+		var since: float = blocked_since.get(to, net.now())
+		blocked_since[to] = since
+		if since >= 0.0 and net.now() - since >= net.fail_after:
+			blocked_since[to] = -1.0
+			_later("p2p_session_connect_fail", [to, P2P_TIMEOUT], 0.0)
+		return true
+	blocked_since.erase(to)
 	net.sent += 1
 	var due := net.now() + net.latency()
 	if reliable:
@@ -299,6 +317,7 @@ func acceptP2PSessionWithUser(remote: int) -> bool:
 
 func closeP2PSessionWithUser(remote: int) -> bool:
 	accepted.erase(remote)
+	blocked_since.erase(remote)
 	talked.erase(remote)
 	asked.erase(remote)
 	held.erase(remote)

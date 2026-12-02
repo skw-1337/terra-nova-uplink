@@ -19,6 +19,7 @@
 # GodotSteam (addons/godotsteam) is loaded at run time and reached through Engine.get_singleton("Steam").
 # --fake-steam: scripts/fake_steam.gd instead (one process only: nobody else to meet). live/test_coop_net.gd runs a
 # host and a guest side by side over one fake Steam (fake_steam, role and the ports set before _ready).
+# The link between the two PCs is watched (see "the link" below): never up, a guest gone silent, a host gone silent.
 extends CanvasLayer
 
 const COOP_VERSION := "4"           # bump when the host / guest packets change
@@ -119,6 +120,55 @@ const STATE_NAMES := ["offline", "online", "busy", "away", "snooze", "online", "
 var ok_col := Color(0.35, 1.0, 0.45)
 var warn_col := Color(1.0, 0.75, 0.25)
 var bad_col := Color(1.0, 0.35, 0.3)
+# ---- the link (see _watch_guest / _watch_host). The lobby (Steam's servers) can work while the link between the two
+# PCs (Steam's P2P session) never comes up: a firewall, Steam's relays blocked. Nobody was told: the host stayed on
+# "GUEST JOINING", the guest read "Waiting for the host to start a mission". Now link_fail_s with nothing from the
+# other side since he came (host: no HELLO; guest: not one packet), or Steam's own p2p_session_connect_fail, and both
+# read "connection failed (firewall or network)" with Retry. A guest says HELLO and pings every 2 s: one silent for
+# guest_drop_s (window frozen, network cut, PC gone without leaving the lobby) is let go by the host as one who left
+# (keys, jets and Shift released, his teammate back to the game's AI, told on screen and in the log) and taken back
+# when his HELLO comes again. A guest whose host has gone silent for link_lost_s reads "link lost", told apart from a
+# host in the game's menus (his pings and 'HST' still come, no view). The tests shorten the times (set before _ready).
+var link_fail_s := 15.0
+var guest_drop_s := 5.0
+var link_lost_s := 6.0
+var peer_name := ""                   # the other player's Steam name (kept: a guest gone may have no name any more)
+var peer_t := -100.0                  # when the link with this peer began (joined, or Retry)
+var rx_t := -100.0                    # the last packet from the peer
+var link_err := ""                    # the link failed: why, in words ("" while it is fine or still being made)
+var guest_gone := false               # host: the guest stopped answering (let go: his teammate is the AI's)
+var host_game := -1                   # the state of the host's game ('HST', host_state.py): 9 in a mission, 10 paused
+var join_msg := ""                    # guest: Steam refused his JOIN (in words)
+var link_box: HBoxContainer           # Retry (and the guest's Leave) when the link failed or was lost
+var toast: Label                      # host: a few seconds' notice (the guest left, stopped answering, is back)
+var toast_t := -100.0
+var friends_opened := false           # host: the list opened by him in this mission (else it folds to its button)
+const TOAST_S := 6.0
+# Steam's refusals in words (they went to the screen as numbers: "lobby not created (result 16)"); the number goes to
+# the log. createLobby: EResult; joinLobby: EChatRoomEnterResponse; the P2P session: EP2PSessionError
+const LOBBY_RESULTS := {
+	2: "Steam answered with an error: try again in a minute",
+	3: "Steam is not connected to its servers (offline in Steam?): check that Steam is online",
+	15: "Steam refused: this Steam account may not open a game here",
+	16: "Steam's servers did not answer: try again",
+	25: "too many games opened in a short time: wait a few minutes"}
+const JOIN_RESPONSES := {
+	2: "that game is closed (the host stopped hosting, or left)",
+	3: "Steam did not let you in: only the host's Steam friends can join",
+	4: "the place is taken (another friend joined the host first)",
+	5: "Steam had an error: try again",
+	6: "you are banned from that game",
+	7: "your Steam account is limited (nothing bought on it yet): Steam does not let it join games",
+	8: "Steam does not let your account join games",
+	9: "Steam does not let your account join games (community ban)",
+	10: "the host has blocked you on Steam",
+	11: "you have blocked the host on Steam",
+	15: "too many tries in a short time: wait a minute"}
+const P2P_ERRORS := {
+	1: "Steam: his Uplink is not running",
+	2: "Steam: this account may not use this program",
+	3: "Steam: he is not logged in",
+	4: "Steam: no answer from his PC"}
 
 
 func _ready() -> void:
@@ -207,6 +257,8 @@ func _steam_online() -> void:
 	steam.connect("p2p_session_request", _on_p2p_request)
 	if steam.has_signal("avatar_loaded"):
 		steam.connect("avatar_loaded", _on_avatar)
+	if steam.has_signal("p2p_session_connect_fail"):
+		steam.connect("p2p_session_connect_fail", _on_p2p_fail)
 	if host_mode:
 		udp_in.bind(view_in, "127.0.0.1")
 		udp_out.set_dest_address("127.0.0.1", input_out)
@@ -246,6 +298,8 @@ func _process(delta: float) -> void:
 	if host_mode:
 		while udp_in.get_available_packet_count() > 0:
 			var pk := udp_in.get_packet()
+			if pk.size() >= 5 and pk[0] == 72 and pk[1] == 83 and pk[2] == 84:   # 'HST': where our own game is
+				_host_game(pk[4])
 			if peer_ok and pk.size() >= 3:                 # only to a guest that said HELLO with our version
 				var tag := pk.slice(0, 3).get_string_from_ascii()
 				if tag == "GLB" and lobby_label:
@@ -271,6 +325,7 @@ func _process(delta: float) -> void:
 			steam.sendP2PPacket(peer, ("MSN" + str(vp.current["entry"]["file"]).get_file().to_upper()).to_ascii_buffer(), SEND_RELIABLE, CH_VIEW)
 		_read(CH_INPUT)
 		_drop(CH_VIEW)                                  # nothing comes this way: never let it pile up
+		_watch_guest()
 	else:
 		while udp_in.get_available_packet_count() > 0:
 			var pk := udp_in.get_packet()
@@ -297,6 +352,10 @@ func _process(delta: float) -> void:
 			steam.sendP2PPacket(peer, "R".to_ascii_buffer(), SEND_RELIABLE, CH_INPUT)
 			sent += 1
 		_drop(CH_INPUT)
+		_watch_host()
+	if toast and toast.visible:
+		toast.modulate.a = clampf((TOAST_S - (clock - toast_t)) / 0.5, 0.0, 1.0)
+		toast.visible = clock - toast_t < TOAST_S
 	rate_t += delta
 	if rate_t >= 1.0:
 		rate = "%d KB/s out, %d KB/s in" % [sent / 1024, recv / 1024]
@@ -323,6 +382,7 @@ func _read(ch: int) -> void:
 		var from: int = int(r.get("remote_steam_id", 0))      # GodotSteam 4: remote_steam_id
 		if from == peer and data.size() > 0:
 			recv += data.size()
+			_heard()
 			var tag := data.slice(0, 3).get_string_from_ascii()
 			if host_mode:
 				if tag == "PNG" and data.size() >= 13:
@@ -339,6 +399,10 @@ func _read(ch: int) -> void:
 					peer_release = release_name(gu, gc)
 					if ok != peer_ok or not peer_hello or peer_release != was:
 						_log("guest %s said HELLO: %s" % [steam.getFriendPersonaName(peer), "same version" if ok else "ANOTHER VERSION: " + data.get_string_from_ascii()])
+						if guest_gone:                    # (he had stopped answering: let go, now taken back)
+							guest_gone = false
+							_log("guest %s answers again: his teammate is his again" % peer_name)
+							_toast("%s is back." % peer_name)
 						peer_hello = true
 						peer_ok = ok
 						if ok:
@@ -356,6 +420,8 @@ func _read(ch: int) -> void:
 			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit, lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
 				hud_out.put_packet(data)                   # HUD packet: to coop_hud.gd as it is (not zlib)
 			elif tag == "HST":                            # where the host's game is: to host_state.gd (host_state.py)
+				if data.size() >= 5:
+					host_game = data[4]
 				if hst_out == null:
 					hst_out = PacketPeerUDP.new()
 					hst_out.set_dest_address("127.0.0.1", HST_OUT)
@@ -413,9 +479,10 @@ func _drop(ch: int) -> void:
 		n = steam.getAvailableP2PPacketSize(ch)
 
 
-# host: the guest left (or another one came): let go of his keys and fire, their releases will never arrive
+# host: the guest left (or another one came, or he stopped answering): let go of his keys and fire, their releases will
+# never arrive: W S A D, the jets (Space: a returning guest's new teammate went off on its jets) and both Shifts (Bound)
 func _release_input() -> void:
-	for sc in [0x11, 0x1F, 0x1E, 0x20]:
+	for sc in [0x11, 0x1F, 0x1E, 0x20, 0x39, 0x2A, 0x36]:
 		udp_out.put_packet(PackedByteArray([0x4B, sc, 0, 0]))
 	udp_out.put_packet(PackedByteArray([0x42, 1, 0]))
 	udp_out.put_packet(PackedByteArray([80, 0, 0, 0, 0, 0]))
@@ -519,10 +586,13 @@ func _fill_friends() -> void:
 	if not friends_panel:
 		return
 	var want := steam != null and (lobby_id != 0 and not peer if host_mode else peer == 0 and version_msg == "")
-	friends_panel.visible = want and not friends_hidden
+	# host in a mission: the list does not open over the game by itself (it did when his guest left): its small
+	# Invite a friend button instead, the list when he clicks it (or End)
+	var folded := host_mode and _host_in_mission() and not friends_opened
+	friends_panel.visible = want and not friends_hidden and not folded
 	if friends_open:
-		friends_open.visible = want and friends_hidden
-	if not want or friends_hidden:
+		friends_open.visible = want and (friends_hidden or folded)
+	if not want or friends_hidden or folded:
 		return
 	# [id, name, state, lobby, recent time]: friends hosting a game first, then recent ones, online, away
 	var rows := []
@@ -621,6 +691,7 @@ func _fill_friends() -> void:
 			b.custom_minimum_size = Vector2(90, 0)
 			b.pressed.connect(func():
 				_remember(id)
+				join_msg = ""
 				_show("ONLINE", "joining %s..." % steam.getFriendPersonaName(id), warn_col)
 				steam.joinLobby(lobby))
 		h.add_child(b)
@@ -643,7 +714,7 @@ func owns_point(p: Vector2) -> bool:
 	# a click here is for these buttons, not the game (viewer.gd asks before sending the mouse to the game)
 	if _steam_owns(p):
 		return true
-	for c in [friends_panel, friends_open, lock_btn, chat_edit]:
+	for c in [friends_panel, friends_open, lock_btn, chat_edit, link_box]:
 		if c and c.is_visible_in_tree() and c.get_global_rect().has_point(p):
 			return true
 	return false
@@ -655,7 +726,7 @@ func _input(event: InputEvent) -> void:
 	if host_mode and friends_panel and event is InputEventKey and event.physical_keycode == KEY_END \
 			and not (get_parent().get("binds") is Dictionary and get_parent().binds.has("END")):   # (a second bind on End: the game's)
 		if event.pressed and not event.echo:              # End: the invite list hidden / shown (a key the game does not use)
-			_hide_friends(not friends_hidden)
+			_hide_friends(friends_panel.visible)
 		get_viewport().set_input_as_handled()
 		return
 	if not wants_keys():
@@ -671,6 +742,7 @@ func _input(event: InputEvent) -> void:
 
 func _hide_friends(hide: bool) -> void:
 	friends_hidden = hide
+	friends_opened = not hide                            # (in a mission: opened by him, not folded to its button)
 	if hide:
 		get_viewport().gui_release_focus()
 	friends_sig = ""
@@ -684,8 +756,13 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _on_lobby_created(result: int, id: int) -> void:
 	if result != RESULT_OK:
-		_show("ONLINE", "lobby not created (result %d)" % result, warn_col)
+		_log("lobby not created: Steam result %d" % result)
+		link_err = "Could not open the game: " + str(LOBBY_RESULTS.get(result, "Steam refused (its code %d)" % result)) + "."
+		_show("ONLINE · NO GAME OPEN", link_err, bad_col)
+		_link_buttons(true)
 		return
+	link_err = ""
+	_link_buttons(false)
 	lobby_id = id
 	steam.setLobbyJoinable(id, true)
 	steam.setLobbyData(id, "game", "terra-nova-coop")
@@ -699,6 +776,7 @@ func _on_lobby_created(result: int, id: int) -> void:
 func _on_join_requested(id: int, _friend: int) -> void:
 	if not host_mode:
 		version_msg = ""
+		join_msg = ""
 		if lobby_id and lobby_id != id:
 			steam.leaveLobby(lobby_id)
 			if peer:
@@ -713,8 +791,11 @@ func _on_lobby_joined(id: int, _permissions: int, _locked: int, response: int) -
 	if host_mode:
 		return
 	if response != 1:                                       # k_EChatRoomEnterResponseSuccess
-		_show("ONLINE", "could not join the lobby (%d)" % response, bad_col)
+		_log("could not join lobby %d: Steam response %d" % [id, response])
+		join_msg = "Could not join: " + str(JOIN_RESPONSES.get(response, "Steam refused (its code %d)" % response)) + "."
+		_show("ONLINE · COULD NOT JOIN", join_msg, bad_col)
 		return
+	join_msg = ""
 	var hv := str(steam.getLobbyData(id, "coop_version"))
 	var hu := str(steam.getLobbyData(id, "uplink_version"))
 	if hv != COOP_VERSION or not same_release(hu, uplink_version):
@@ -730,6 +811,7 @@ func _on_lobby_joined(id: int, _permissions: int, _locked: int, response: int) -
 	version_msg = ""
 	lobby_id = id
 	peer = steam.getLobbyOwner(id)
+	_link_reset()
 	view = preload("res://scripts/coop_view.gd").new()     # nothing kept from another host
 	_hello()                                                # opens the P2P session
 	for n in get_parent().get_children():                   # the host's name now, his avatar when Steam has it
@@ -840,13 +922,16 @@ func _in_lobby(id: int) -> bool:
 func _on_lobby_update(lobby: int, changed: int, _maker: int, change: int) -> void:
 	if not host_mode and peer and lobby == lobby_id and changed == peer and change & 30:   # host left / disconnected
 		steam.leaveLobby(lobby_id)                          # (else Steam makes us the owner of an empty room)
+		_log("the host %s (lobby change %d)" % ["left" if change & 2 else "was lost by Steam", change])
 		peer = 0
 		lobby_id = 0
+		_link_reset()
 		view = preload("res://scripts/coop_view.gd").new()
 		_show("ONLINE", "the host left - waiting for an invite (or Join game from your friends list)", warn_col)
 		return
 	if host_mode:
 		var was := peer
+		var was_name := peer_name
 		peer = 0
 		for i in steam.getNumLobbyMembers(lobby_id):
 			var m: int = steam.getLobbyMemberByIndex(lobby_id, i)
@@ -857,14 +942,21 @@ func _on_lobby_update(lobby: int, changed: int, _maker: int, change: int) -> voi
 				steam.closeP2PSessionWithUser(was)
 				_release_input()
 				udp_out.put_packet("X".to_ascii_buffer())   # the bridge: his teammate back to the game's AI
+				# (said on screen and in the log: only the status line changed, and the invite list came over the mission)
+				var how := "left" if change & 2 else "was lost by Steam" if change & 4 else "was removed" if change & 24 else "is gone"
+				_log("guest %s %s (lobby change %d): his keys released, his teammate back to the game's AI" % [was_name, how, change])
+				_toast("%s %s: his squadmate is back with the AI." % [was_name if was_name != "" else "Your friend", how])
 			peer_hello = false
 			peer_ok = false
+			_link_reset()
 	elif lobby_id and peer and not _in_lobby(peer):         # guest: the host left (quit, crash, Steam closed)
 		steam.leaveLobby(lobby_id)
 		steam.closeP2PSessionWithUser(peer)
+		_log("the host left the lobby")
 		lobby_id = 0
 		peer = 0
 		msn_want = ""
+		_link_reset()
 		_show("ONLINE", "the host left - waiting for an invite", warn_col)
 		return
 	_refresh()
@@ -920,13 +1012,23 @@ func _refresh() -> void:
 			return
 		if peer and peer_ok:
 			_show("ONLINE · GUEST CONNECTED", "%s   %s%s" % [steam.getFriendPersonaName(peer), rate, _ping_text()], ok_col)
+		elif peer and guest_gone:
+			_show("ONLINE · GUEST NOT ANSWERING", "%s: nothing from him for %d s, his squadmate is back with the AI" % [
+				peer_name, int(clock - rx_t)], warn_col)
+		elif peer and link_err != "":
+			_show("ONLINE · CONNECTION FAILED", "Could not connect to %s (firewall or network): %s" % [peer_name, link_err], bad_col)
 		elif peer and peer_hello:
 			_show("ONLINE · GUEST HAS ANOTHER VERSION", "Your friend is on %s, you on %s: both need the same version (%s, yours: %s)" % [
 				peer_release, release_name(uplink_version, COOP_VERSION), steam.getFriendPersonaName(peer), COOP_VERSION], warn_col)
 		elif peer:
 			_show("ONLINE · GUEST JOINING", steam.getFriendPersonaName(peer), warn_col)
 		else:
-			_show("ONLINE · CONNECTABLE", "invite a friend from the list on the right", ok_col)
+			_show("ONLINE · CONNECTABLE", "invite a friend: the button on the right" if _host_in_mission() and not friends_opened
+				else "invite a friend from the list on the right", ok_col)
+	elif peer and link_err != "":
+		_show("ONLINE · CONNECTION FAILED", "Could not connect to %s (firewall or network): %s" % [peer_name, link_err], bad_col)
+	elif peer and _link_lost():
+		_show("ONLINE · LINK LOST", "nothing from %s for %d s" % [peer_name, int(clock - rx_t)], bad_col)
 	elif peer:
 		_show("ONLINE · CONNECTED TO HOST", "%s   %s%s" % [steam.getFriendPersonaName(peer), rate, _ping_text()],
 			ok_col if ping_ms < 150 else warn_col)
@@ -934,20 +1036,33 @@ func _refresh() -> void:
 
 func _waiting() -> void:
 	var live := steam != null and peer != 0 and clock - last_view < 2.0
+	var trouble := steam != null and peer != 0 and (link_err != "" or _link_lost())
 	wait_panel.visible = not live
+	if link_box:
+		link_box.visible = trouble and not live
 	if live:
 		return
 	var dots := ".".repeat(1 + int(clock * 2.0) % 3)
-	wait_text.add_theme_color_override("font_color", bad_col if version_msg != "" and peer == 0 else Color(0.8, 0.85, 0.9))
+	wait_text.add_theme_color_override("font_color", bad_col if (version_msg != "" or join_msg != "") and peer == 0 or trouble
+		else Color(0.8, 0.85, 0.9))
 	if steam == null:
 		wait_text.text = "Steam: %s\n%s" % [steam_err, _steam_hint()]
 	elif peer == 0 and version_msg != "":
 		wait_text.text = version_msg
+	elif peer == 0 and join_msg != "":
+		wait_text.text = join_msg + "\nClick JOIN next to a friend below, or accept a Steam invite."
 	elif peer == 0:
 		wait_text.text = "Waiting for a game%s\nClick JOIN next to your friend below, or accept his Steam invite." % dots
+	elif link_err != "":
+		wait_text.text = "Could not connect to %s (firewall or network).\n%s.\nA firewall or a router can block Steam's link between two PCs. Retry, or Leave." % [
+			peer_name, link_err]
+	elif _link_lost():
+		wait_text.text = "The link with %s is lost: nothing from his PC for %d s.\nWaiting for it to come back%s  Retry, or Leave." % [
+			peer_name, int(clock - rx_t), dots]
 	else:
-		wait_text.text = "Connected to %s.\nWaiting for the host to start a mission%s\nYou will drive the teammate nearest to the host: W/S/A/D, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F6: next teammate, F8: objectives." % [
-			steam.getFriendPersonaName(peer), dots]
+		wait_text.text = "Connected to %s.\n%s%s\nYou will drive the teammate nearest to the host: W/S/A/D, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F6: next teammate, F8: objectives." % [
+			steam.getFriendPersonaName(peer), "The host is in a mission: his view is on its way" if host_game == 9 or host_game == 10
+			else "Waiting for the host to start a mission", dots]
 
 
 func _draw_marker() -> void:
@@ -1024,6 +1139,205 @@ func _show(t: String, d: String, c: Color) -> void:
 	label.text = "● " + t + ("\n   " + d if d != "" else "")
 	var cv := preload("res://scripts/colour_vision.gd")   # (colour-blind mode: its own fine / warning / bad colours)
 	label.add_theme_color_override("font_color", cv.led(0, c) if c == ok_col else (cv.led(1, c) if c == warn_col else (cv.led(2, c) if c == bad_col else c)))
+
+
+# ---------------------------------------------------------------- the link (see link_fail_s)
+var link_was_lost := false            # guest: _link_lost() at the last look (said once in the log each way)
+
+
+# a packet from the other player: the link works (said again if it had been called failed)
+func _heard() -> void:
+	rx_t = clock
+	if link_err != "" and lobby_id != 0:
+		_log("the link with %s works" % peer_name)
+		link_err = ""
+		_link_buttons(false)
+		_refresh()
+
+
+# a new peer, a Retry, a peer gone: the watch starts again
+func _link_reset() -> void:
+	peer_t = clock
+	rx_t = -100.0
+	link_err = ""
+	guest_gone = false
+	link_was_lost = false
+	peer_name = steam.getFriendPersonaName(peer) if steam and peer else ""
+	if not host_mode:
+		host_game = -1
+	friends_t = -100.0                                   # (the invite / join list as it now is, at the next frame)
+	_link_buttons(false)
+
+
+# guest: the link was up (something came) and nothing since link_lost_s
+func _link_lost() -> bool:
+	return not host_mode and peer != 0 and rx_t >= peer_t and clock - rx_t > link_lost_s
+
+
+func _host_in_mission() -> bool:
+	return host_game == 9 or host_game == 10              # MISSION_ON, PAUSED (host_state.py)
+
+
+# host: the state of our own game, from the bridge's 'HST' (it goes to the guest when one is connected)
+func _host_game(st: int) -> void:
+	var was := _host_in_mission()
+	host_game = st
+	if _host_in_mission() != was:
+		friends_opened = false                           # (each mission: the invite list folded to its button)
+		friends_sig = ""
+		_fill_friends()
+		_refresh()
+
+
+# host: the guest's link, each frame
+func _watch_guest() -> void:
+	if not peer or not lobby_id:
+		return
+	if peer_ok and clock - rx_t > guest_drop_s:
+		# his window frozen, his network cut or his PC gone while he is still in the lobby: let go as one who left;
+		# his HELLO (every 2 s while his window runs) takes him back
+		guest_gone = true
+		peer_ok = false
+		peer_hello = false
+		_release_input()
+		udp_out.put_packet("X".to_ascii_buffer())       # the bridge: his teammate back to the game's AI
+		_log("guest %s not answering (nothing for %.1f s): his keys released, his teammate back to the game's AI" % [
+			peer_name, clock - rx_t])
+		_toast("%s is not answering: his squadmate is back with the AI." % peer_name)
+		_refresh()
+	elif not peer_hello and not guest_gone and link_err == "" and clock - peer_t > link_fail_s:
+		link_err = "no answer from his PC in %d s" % int(link_fail_s)
+		_log("no link with guest %s after %.0f s (%s)" % [peer_name, clock - peer_t, "nothing came" if rx_t < peer_t else "no HELLO"])
+		_link_buttons(true)
+		_refresh()
+
+
+# guest: the host's link, each frame
+func _watch_host() -> void:
+	if not peer:
+		return
+	if link_err == "" and rx_t < peer_t and clock - peer_t > link_fail_s:
+		link_err = "no answer from his PC in %d s" % int(link_fail_s)
+		_log("no link with the host %s after %.0f s: nothing came" % [peer_name, clock - peer_t])
+		_link_buttons(true)
+		_refresh()
+	var lost := _link_lost()
+	if lost != link_was_lost:
+		link_was_lost = lost
+		_log("the link with the host %s: %s" % [peer_name, "lost (nothing for %.0f s)" % (clock - rx_t) if lost else "back"])
+		_link_buttons(lost or link_err != "")
+		_refresh()
+
+
+# Steam: the P2P session with someone could not be made (old API: EP2PSessionError). A link that was up is called
+# lost by the watches instead (the guest silent: let go after guest_drop_s; the host silent: "link lost")
+func _on_p2p_fail(remote: int, err: int) -> void:
+	_log("Steam: the link with %s failed (P2P session error %d)" % [steam.getFriendPersonaName(remote), err])
+	if remote != peer or peer == 0 or (peer_hello if host_mode else rx_t >= peer_t):
+		return
+	link_err = str(P2P_ERRORS.get(err, "Steam: error %d" % err))
+	_link_buttons(true)
+	_refresh()
+
+
+# Retry (and the guest's Leave): under the status line (host) or the waiting screen's text (guest)
+func _link_buttons(on: bool) -> void:
+	if link_box == null:
+		if not on:
+			return
+		link_box = HBoxContainer.new()
+		link_box.add_theme_constant_override("separation", 16)
+		var buttons := [["Retry", _link_retry]]
+		if not host_mode:
+			buttons.append(["Leave", _link_leave])
+		for b in buttons:
+			var btn := Button.new()
+			btn.text = b[0]
+			btn.focus_mode = Control.FOCUS_NONE
+			btn.custom_minimum_size = Vector2(120, 40) if wait_panel else Vector2(100, 30)
+			btn.add_theme_font_size_override("font_size", 18 if wait_panel else 15)
+			btn.pressed.connect(b[1])
+			link_box.add_child(btn)
+		if wait_panel:
+			link_box.alignment = BoxContainer.ALIGNMENT_CENTER
+			wait_text.get_parent().add_child(link_box)
+			wait_text.get_parent().move_child(link_box, wait_text.get_index() + 1)
+		else:
+			link_box.position = Vector2(12, 64)
+			add_child(link_box)
+	link_box.visible = on
+	if lock_btn:
+		lock_btn.visible = not on and not lobby_mission and not (steam_box != null and steam_box.visible)
+
+
+func _link_retry() -> void:
+	if host_mode and lobby_id == 0:                      # (no game open: Steam refused the lobby) open one again
+		link_err = ""
+		_link_buttons(false)
+		_show("ONLINE", "%s - opening a friends-only lobby..." % steam.getPersonaName(), warn_col)
+		steam.createLobby(LOBBY_FRIENDS_ONLY, 2)
+		return
+	if not peer:
+		return
+	_log("Retry: the link with %s made again" % peer_name)
+	steam.closeP2PSessionWithUser(peer)                  # (Steam makes a new session at the next packet)
+	_link_reset()
+	if not host_mode:
+		_hello()                                         # (and from this side at once)
+	_refresh()
+
+
+func _link_leave() -> void:
+	_log("Leave: out of %s's game" % peer_name)
+	if peer:
+		steam.closeP2PSessionWithUser(peer)
+	if lobby_id:
+		steam.leaveLobby(lobby_id)
+	lobby_id = 0
+	peer = 0
+	msn_want = ""
+	_link_reset()
+	view = preload("res://scripts/coop_view.gd").new()
+	_show("ONLINE", "%s - waiting for an invite (or Join game from your friends list)" % steam.getPersonaName(), warn_col)
+	friends_sig = ""
+	_fill_friends()
+
+
+# host: a few seconds' notice at the top of the window (the guest left, stopped answering, came back)
+func _toast(text: String) -> void:
+	if not host_mode:
+		return
+	if toast == null:
+		toast = Label.new()
+		var f := SystemFont.new()
+		f.font_names = PackedStringArray(["Bahnschrift", "Segoe UI", "Arial"])
+		f.font_weight = 600
+		toast.add_theme_font_override("font", f)
+		toast.add_theme_color_override("font_color", Color(0.93, 0.95, 0.93))
+		toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(toast)
+	var vs: Vector2 = get_viewport().get_visible_rect().size
+	var k := clampf(vs.y / 1080.0, 0.75, 2.2)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.07, 0.07, 0.82)
+	sb.set_corner_radius_all(roundi(8 * k))
+	sb.border_color = preload("res://scripts/colour_vision.gd").led(1, warn_col)
+	sb.border_width_left = maxi(2, roundi(3 * k))
+	sb.border_width_right = sb.border_width_left
+	sb.content_margin_left = 16 * k
+	sb.content_margin_right = 16 * k
+	sb.content_margin_top = 6 * k
+	sb.content_margin_bottom = 7 * k
+	toast.add_theme_stylebox_override("normal", sb)
+	toast.add_theme_font_size_override("font_size", maxi(12, roundi(20 * k)))
+	toast.text = text
+	toast.visible = true
+	toast.modulate.a = 1.0
+	toast.reset_size()
+	toast.size = toast.get_combined_minimum_size()
+	toast.position = Vector2(roundf((vs.x - toast.size.x) * 0.5), roundf(vs.y * 0.12))
+	toast_t = clock
 
 
 # ---------------------------------------------------------------- Steam not there (yet)

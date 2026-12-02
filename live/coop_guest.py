@@ -70,6 +70,16 @@ CONTACT = ((0xE2, (1, 2)), (0x353, (1,)), (0x397, (1,)))   # suit bytes: any of 
 # target locked nothing.)
 LOCK_PICK, LOCK_KEEP, LOCK_RANGE = math.radians(42.25), math.radians(30), 120.0
 LOCK_PICK_V, LOCK_KEEP_V = math.radians(32), math.radians(60)   # (the view's height: 3/4 of its width)
+# What the game lets its player lock (read in its code, 02/12/2026; the guest could lock units only, his right button
+# on a building locked nothing): its click (0x269F28) takes a unit it drew whose class (entity +1) is 1 to 4 (suits,
+# vehicles, probes, buildings), or class 0 when its type's flag is set (LOCK_FLAG + 3 x type: the lamps, ...). Its
+# next / previous target keys (0x292FC4) go round the units it drew within the suit's sensor range that its filter
+# 0x292E20 lets through: classes 1 to 3 but the types of CYCLE_SKIP, class 4 of the types CYCLE_BUILDINGS only, left
+# to right on its screen (the left edge of each one's box). Its aim at a target (0x298730): a unit's entity height
+# (classes 1-3: their middle, here + 0.35 as before), a building's (class 4, flagged class 0) from its base up half the
+# height of its model (its class's table CLASS_TABLE, the type's record, by the model's kind)
+LOCK_FLAG, CLASS_TABLE = 0x3960C4, 0x3C5DD0
+CYCLE_SKIP, CYCLE_BUILDINGS = {1: (0, 1, 2, 13), 2: (2,), 3: (0, 1, 7)}, (0x45, 0x46, 0x47)
 SENSOR = 0xB6
 PICK_HALF, PICK_GROW, PICK_SIZE, PICK_NEAR = 149.0, 20.0, 0.8, math.radians(8)   # (the game's 3D window's half width, its click margin, a unit's half size, the nearest's cone)
 # His lock as his shot's target (coop_target.py, TN+ coop6): the game hands its player's lock to his fire only while
@@ -427,6 +437,7 @@ class Guest:
         self.pending, self.clk, self.jet_n, self.jet_air = [0, 0, 0], None, None, None
         self.lock, self.lock_req, self.pad_lock, self.lock_step = 0, False, False, 0
         self.lock_seen = []
+        self.heights, self.heights_t = {}, 0.0                 # the models' heights (model_height)
         self.shots, self.hits, self.retire = {}, [], []      # versus: the guest's projectiles (last spot), hits to send
         self.squad, self.state, self.down_t, self.hud_t, self.amax, self.next = [], OK, 0.0, 0.0, 1, False
         self.down_gid = 0                                      # the suit he lost (EVAC: the game may fly it out after)
@@ -615,12 +626,43 @@ class Guest:
         return math.hypot(x - hx, y - hy) < HIT_R and hz + HIT_Z[0] < z < hz + HIT_Z[1]
 
     def target_pos(self, e):
-        """middle of a living unit (classes 1-3), or None"""
+        """where a unit the game lets its player lock is aimed at (see LOCK_FLAG), or None: the middle of a unit
+        (classes 1-3), half way up a building (class 4, a flagged class 0)"""
         b = self.g.read(self.master + 0x25 * e, 0x1B)
-        if not b[0] or not 1 <= b[1] <= 3:
+        if not b[0]:
             return None
         x, y, z = (v / 65536 for v in struct.unpack_from('<3i', b, 0x0F))
-        return (x, y, z + 0.35)
+        if 1 <= b[1] <= 3:
+            return (x, y, z + 0.35)
+        if b[1] == 4 or (b[1] == 0 and self.g.read(LOCK_FLAG + (self.master - 0x3C3240) + 3 * b[2], 1)[0]):
+            return (x, y, z + self.model_height(b[1], b[2]) / 2)
+        return None
+
+    def model_height(self, cls, typ):
+        """the height of a class / type's model as the game's aim takes it (0x298730, see LOCK_FLAG): its class's
+        table, the type's record (+ the word at 2 + 4 x type), its kind (word 0) and number (word 2), then by the kind:
+        1 a pointer at + 0x14 + 8 x number, its +0x50; 2 the word at + 4 + 8 x number; 3 at + 8 + 8 x number (16.16); 0
+        none. Read again every few seconds (each mission has its own)"""
+        if time.time() - self.heights_t > 5.0:
+            self.heights, self.heights_t = {}, time.time()
+        h = self.heights.get((cls, typ))
+        if h is None:
+            h = 0.0
+            try:
+                t = struct.unpack('<I', self.g.read(CLASS_TABLE + (self.master - 0x3C3240) + 4 * cls, 4))[0]
+                if 0x100000 <= t < 0x2000000:
+                    rec = t + struct.unpack('<i', self.g.read(t + 4 * typ + 2, 4))[0]
+                    kind, k = struct.unpack('<Hh', self.g.read(rec, 4))
+                    if kind == 1:
+                        p = struct.unpack('<I', self.g.read(rec + 8 * k + 0x14, 4))[0]
+                        h = self.i32(p + 0x50) / 65536 if 0x100000 <= p < 0x2000000 else 0.0
+                    elif kind in (2, 3):
+                        h = self.i32(rec + 8 * k + (4 if kind == 2 else 8)) / 65536
+            except (OSError, struct.error, TypeError):
+                h = 0.0
+            h = h if 0.0 <= h < 40.0 else 0.0
+            self.heights[(cls, typ)] = h
+        return h
 
     @staticmethod
     def off_aim(eye, view, t):
@@ -714,26 +756,50 @@ class Guest:
 
     def lockable(self, i, me):
         """a unit he may lock: not himself, not the host (co-op), not one of his squad, not a suit of his own side
-        without a pilot record; and where the game has it (types 1-3)"""
+        without a pilot record; and one the game's click takes (target_pos: see LOCK_FLAG)"""
         if not 0 < i < self.nent or i == self.gid or (i == me and not self.versus) or i in self.squad:
             return False
         if not self.versus and self.g.read(self.master + 0x25 * i + 1, 1)[0] == 1 and self.side(i) == 1:
             return False
         return self.target_pos(i) is not None
 
+    def cyclable(self, i, me):
+        """a unit his next / previous target keys may take: the game's filter (0x292E20, see LOCK_FLAG) and lockable"""
+        cls, typ = self.g.read(self.master + 0x25 * i + 1, 2)
+        if cls in CYCLE_SKIP:
+            if typ in CYCLE_SKIP[cls]:
+                return False
+        elif cls != 4 or typ not in CYCLE_BUILDINGS:
+            return False
+        return self.lockable(i, me)
+
+    @staticmethod
+    def across(eye, view, t):
+        """how far t is from the middle of his view, across (radians, < 0: to its left)"""
+        return (math.atan2(t[1] - eye[1], t[0] - eye[0]) - math.atan2(view[1], view[0]) + math.pi) % (2 * math.pi) - math.pi
+
     def in_view(self, me, eye, view):
-        """the units he could lock now (the game's list of those on its screen): [(distance, entity)], nearest first"""
+        """the units his next / previous target keys go round, as the game's (0x292FC4): of those it drew (here in his
+        field of view) within his suit's sensor range, those its filter takes (cyclable), left to right as on his
+        screen: [(angle across, entity)]. (They were all he could lock within 120 units, nearest first)"""
         out = []
+        reach = self.sensor()
         for i in range(1, self.nent):
-            if not self.lockable(i, me):
+            if not self.cyclable(i, me):
                 continue
             t = self.target_pos(i)
-            if math.dist(t[:2], eye[:2]) > LOCK_RANGE:
+            if math.dist(t[:2], eye[:2]) >= reach:
                 continue
             side, up = self.off_aim(eye, view, t)
             if side < LOCK_PICK and up < LOCK_PICK_V:
-                out.append((math.dist(t, eye), i))
+                out.append((self.across(eye, view, t), i))
         return sorted(out)
+
+    def pick_size(self, i):
+        """an older window's click (pick_target): the half size of unit i round its middle (units): a unit's
+        PICK_SIZE, a building's half its model's height at least"""
+        cls, typ = self.g.read(self.master + 0x25 * i + 1, 2)
+        return PICK_SIZE if 1 <= cls <= 3 else max(PICK_SIZE, self.model_height(cls, typ) / 2)
 
     def pick_target(self, me, eye, view, seen=()):
         """his right button, as the game's click on its 3D view picks its player's target (0x269F28): of the units it
@@ -764,7 +830,7 @@ class Guest:
                 near, near_a = i, a
             d = max(0.5, math.dist(t, eye))
             sx, sy = f * math.tan(side), 2 * f * math.tan(up)  # (rows: two a pixel)
-            r = f * PICK_SIZE / d
+            r = f * self.pick_size(i) / d
             if sx > r + PICK_GROW or sy > 2 * r + PICK_GROW:
                 continue
             score = sx * sx + sy * sy
@@ -1992,7 +2058,7 @@ class Guest:
                 print('guest: lock cleared (%d: nothing under his crosshair)' % was, flush=True)
             self.lock_seen = []
         if self.lock_step:                                     # the game's next / previous target keys (T, Y): the
-            seen = [i for _, i in self.in_view(me, eye, view)]   # units in his view by distance, round from his target
+            seen = [i for _, i in self.in_view(me, eye, view)]   # next one to the right / left of his target, round
             if seen:
                 k = seen.index(self.lock) if self.lock in seen else (-1 if self.lock_step > 0 else 0)
                 self.lock = seen[(k + self.lock_step) % len(seen)]

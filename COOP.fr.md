@@ -14,8 +14,7 @@ C'est un prototype : attends-toi à des bugs. Aide, bugs, ou quelqu'un avec qui 
 - L'hôte doit avoir le jeu en anglais. Ceux de Steam et de GOG le sont. Une copie dans une autre langue peut rejoindre, mais pas héberger (si tu as aussi la version anglaise, le lanceur la prend tout seul pour **HOST A GAME**).
 - **[Terra Nova Uplink.exe](https://github.com/skw-1337/terra-nova-uplink/releases/latest)** sur les deux PC : le mettre dans un dossier vide et le lancer. Il télécharge le reste et le garde à jour. Windows peut prévenir d'une application inconnue (non signée) : Informations complémentaires, puis Exécuter quand même.
 - La même version d'Uplink des deux côtés : la version normale chez les deux, ou **Beta updates** activé chez les deux (Settings).
-<!-- c2-reseau : remplacer UPLOAD_TBD ici et dans COOP.md par le débit montant qu'il faut à l'hôte, une fois mesuré -->
-- Pour l'hôte, un débit montant d'au moins UPLOAD_TBD : son PC envoie toute la mission à l'invité.
+- Pour l'hôte, un débit montant d'environ 0,5 Mbit/s, jusqu'à 1 Mbit/s pendant une seconde quand l'invité arrive ou dans un gros combat : son PC envoie toute la mission à l'invité. Entre 0,5 et 1 Mbit/s ça marche, avec moins de vues par seconde chez l'invité quand la ligne est pleine. En dessous, c'est celui qui a le meilleur débit montant qui doit héberger. Un test de débit te donne le tien ; mettre en pause ce qui envoie en fond (sauvegardes en ligne, streaming).
 - De quoi se parler : Uplink n'a pas de chat vocal, et son chat écrit n'existe que dans le salon. Utiliser Discord ou un chat vocal Steam.
 
 Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal : c'est l'appli de test de Valve (App ID 480), qu'Uplink utilise pour vous connecter. Rien à installer, et aucun port à ouvrir sur ta box.
@@ -59,7 +58,7 @@ Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal 
 
 Souris libérée, tu peux cliquer sur les boutons du cockpit, faire un clic droit sur un nom du panneau COMM pour prendre cet équipier, ou cliquer sur ta carte pour y poser un repère que l'hôte voit aussi (un clic droit l'enlève).
 
-Les touches comptent par leur place sur le clavier, et sont nommées ici comme sur un QWERTY : sur un AZERTY, tu te déplaces avec Z / Q / S / D, et M est la touche de la virgule. La page **Controls** du lanceur montre chaque touche avec les lettres de ton clavier. Les touches que tu y changes valent aussi pour l'invité, sauf M, Tab, F6 et F8.
+Les touches comptent par leur place sur le clavier, et sont nommées ici comme sur un QWERTY : sur un AZERTY, tu te déplaces avec Z / Q / S / D, et M est la touche de la virgule. La page **Controls** du lanceur montre chaque touche avec les lettres de ton clavier. Les touches que tu y changes valent aussi pour l'invité, sauf Tab, F6 et F8.
 
 Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses boutons se règlent sur la page **Controls**.
 
@@ -79,8 +78,7 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 - s'accroupir, Stop, les touches pour regarder, et courir au lieu de bondir ;
 - les alertes vocales de sa propre armure (carburant, chaleur, dégâts) ;
 - un débriefing chez lui (il n'a qu'une ligne de texte) ;
-- un missile qu'il tire sur une cible verrouillée tombe trop court ;
-- loin de l'hôte, il entend peu le combat.
+- un missile qu'il tire sur une cible verrouillée tombe trop court.
 
 ## En cas de problème
 

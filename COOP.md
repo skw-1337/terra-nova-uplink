@@ -14,8 +14,7 @@ It's a prototype: expect bugs. Help, bugs, or looking for someone to play with: 
 - The host needs the English game. Steam's and GOG's both are. A copy in another language can join, not host (if you also have the English one, **HOST A GAME** switches to it by itself).
 - **[Terra Nova Uplink.exe](https://github.com/skw-1337/terra-nova-uplink/releases/latest)** on both PCs: put it in an empty folder and run it. It downloads everything else and keeps it up to date. Windows may warn about an unknown app (not signed): More info, then Run anyway.
 - The same Uplink version on both PCs: both on the normal one, or both with **Beta updates** on (Settings).
-<!-- c2-reseau: replace UPLOAD_TBD here and in COOP.fr.md with the upload the host needs, as measured -->
-- For the host, an upload of at least UPLOAD_TBD: his PC sends the whole mission to the guest.
+- For the host, an upload of about 0.5 Mbit/s, up to 1 Mbit/s for a second when the guest joins or in a big fight: his PC sends the whole mission to the guest. Between 0.5 and 1 Mbit/s it works, with fewer views a second for the guest while the link is full. With less, the one with the faster upload should host. A speed test tells you yours; pause what uploads in the background (cloud backups, streaming).
 - A way to talk: Uplink has no voice chat, and its text chat is only in the lobby. Use Discord or a Steam voice chat.
 
 Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test app (App ID 480), which Uplink uses to connect you. Nothing to install, and no port to open in your router.
@@ -59,7 +58,7 @@ Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test a
 
 With the mouse free, click the cockpit's buttons, right-click a name in the COMM panel to take that squadmate, or click your map to put a marker the host sees too (right-click takes it away).
 
-Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY keyboard you move with Z / Q / S / D, and M is the comma key. The launcher's **Controls** page shows every key with your keyboard's letters. The keys you change there work for the guest too, except M, Tab, F6 and F8.
+Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY keyboard you move with Z / Q / S / D, and M is the comma key. The launcher's **Controls** page shows every key with your keyboard's letters. The keys you change there work for the guest too, except Tab, F6 and F8.
 
 A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its buttons are on the **Controls** page.
 
@@ -79,8 +78,7 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 - crouch, Stop, the look keys, and running instead of bounding;
 - the voice warnings of his own suit (fuel, heat, damage);
 - a debriefing on his screen (he gets one line of text);
-- a missile he fires at a locked target drops short;
-- far from the host, he hears little of the fighting.
+- a missile he fires at a locked target drops short.
 
 ## If something goes wrong
 

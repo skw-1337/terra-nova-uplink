@@ -72,7 +72,12 @@ SOLDATS = 0x3A56B8 if FR else 0x3A5608   # fiches soldats, 0x582 octets
 # that calls its routine MAP_FN); in a game it has not prepared, the same addresses are the game's memory pool.
 _kb = re.search(re.escape(bytes.fromhex('66bb8801668edb8b1d')) + b'(....)', code, re.S)
 KB_PTR = struct.unpack('<I', _kb.group(1))[0] if _kb else (0x45D6DC if FR else 0x45D62C)
-KB_TNP_STATE, KB_TNP_PM, KB_TNP_MAP_FN = 0x469A14, 0x469A20, 0x46AA92
+KB_TNP_STATE, KB_TNP_PM = 0x469A14, 0x469A20
+# its translation routine, which the game's handler calls once it is in place: 0x46AA92 in TN+ 1.2.x, 0x46AAAF in its
+# co-op builds (1.2.3-coop5: a longer key code, "Alt + a moved key"). With the co-op build's address unknown here, a
+# co-op host's moved keys were never read: the guest's "Call dropship" (and the wheel's orders, the photo mode's
+# pause) went to the game's own key, which TN+ had turned off
+KB_TNP_MAP_FN = (0x46AA92, 0x46AAAF)
 KB_TNP_ACT = 0x469A30                     # its translated keys that are down: 128 words (bit 15 down, bit 11 Shift hidden)
 # The run (TN_RUN = 1, the launcher's SHIFT choice; off: the game's own Bound). Terra Nova has no run: Shift with a
 # move key is its Bound, a leap that way once four footsteps have gone by since the last one. The bridge then (1)
@@ -161,7 +166,7 @@ def tnp_touches():
         st, site = struct.unpack('<II', g.read(KB_TNP_STATE, 8))
         if st != 2 or not 0x200000 < site < 0x340000: return False
         c = g.read(site, 5)
-        return c[0] == 0xE8 and (site + 5 + struct.unpack('<i', c[1:5])[0]) & 0xffffffff == KB_TNP_MAP_FN
+        return c[0] == 0xE8 and (site + 5 + struct.unpack('<i', c[1:5])[0]) & 0xffffffff in KB_TNP_MAP_FN
     except BaseException:
         return False
 import walk_anim
@@ -1284,6 +1289,16 @@ def touche_du_jeu(sc):
     return (sc, 0) if tb[sc * 4] == 0 else None
 
 
+# A co-op guest's key of the game pressed here ("Call dropship"): the host's own key for it, his modifiers up meanwhile
+# (coop_keys.py); stepped from the loop (cle_invite.step)
+cle_invite = None
+if PLAY:                                  # (a guest may come later: the host window's "Host online", handle_input)
+    import coop_keys
+    cle_invite = coop_keys.GameKey(lambda sc, d: post_key(sc, d), touche_du_jeu, joueur, touches, tenues,
+                                   busy=lambda: ordres is not None and ordres.typing,
+                                   log=lambda *a: print(*a, flush=True))
+
+
 def photo_tient(now):
     """the mission is (being) paused or resumed for the photo mode: not one of the game's screens"""
     return photo['want'] or photo['ours'] or photo['key'] is not None or now - photo['end'] < 1.0
@@ -1476,6 +1491,7 @@ def handle_input():
                                      view_hz=arg('--view-hz', 40.0),   # (as --guest-remote: 20 a second before)
                                      eye_fixed='--eye' in sys.argv, oeil=OEIL)
             guest.hud_src, guest.post_key, guest.fov_rest = (lambda: hud_last), (post_key if PLAY else None), fov_rest
+            guest.game_key = cle_invite
             print('coop: hosting online', flush=True)
         elif pk in (b'LOCK1', b'LOCK0') and guest is not None:   # the host window's lock of the guest's column
             guest.lobby.locked = pk == b'LOCK1'
@@ -2442,6 +2458,7 @@ if '--guest' in sys.argv or '--guest-remote' in sys.argv:   # coop (TN+ Coop bui
                              versus='--versus' in sys.argv,     # 1v1 (Terra Nova Coop's mode)
                              eye_fixed='--eye' in sys.argv, oeil=OEIL)   # (his suit's eye: the game's, as the host's)
     guest.hud_src, guest.post_key, guest.fov_rest = (lambda: hud_last), (post_key if PLAY else None), fov_rest
+    guest.game_key = cle_invite               # (his "Call dropship": the host's own key, coop_keys.py)
 atexit.register(cursor_restore)
 atexit.register(maj_lacher)               # (a Shift still down when the bridge stops: the player would bound on)
 atexit.register(courir_fin)               # (the run: the suit's own pace and the Bound back)
@@ -2957,6 +2974,8 @@ while True:
     if PLAY:
         handle_input()
         photo_step(time.time(), x + y > 0 and not curseur['menu'])
+        if cle_invite is not None and cle_invite.going():
+            cle_invite.step()                     # (a co-op guest's key on its way: coop_keys.py)
         if ordres is not None and time.time() - ordres_t > 0.2:   # the order wheel: the squad, the lock, who can be attacked
             ordres_t = time.time()
             try:

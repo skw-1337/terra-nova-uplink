@@ -114,7 +114,8 @@ BODY, BODY_SLOT, BODY_STATE, BODY_N, BODY_Z = 0x22, 0x44B9E4, 0x44E0DD, 0x30, 0x
 MISSION, NO_JETS, NO_FUEL, ENERGY_F = 0x359708, 0x2E, 0x2F, 0x442439
 J_RATING, J_FUEL, J_HALF = 0xA6, 0xAA, 0x0D   # suit record: jets' rating (word), fuel (word), dword 4 = half the fuel
 F8 = 0x42                     # next teammate
-DROPSHIP = 0x1C               # Enter: the game's "Call dropship" key, posted to the host's game (the mission's end)
+DROPSHIP = 0x1C               # Enter: the game's "Call dropship" key, pressed in the host's game (the mission's end;
+                              # the host's own key for it: call_dropship)
 WEAPON_KEYS = {0x02: 0, 0x03: 1, 0x04: 2, 0x05: 3}   # 1-4: weapon slot (suit record +0xCE, the fire uses it)
 SEL, SLOTS, SLOT_N = 0xCE, 0x45, 0xF                # selected slot, 4 weapon slots (+0 type: weapon names 1-17)
 # a weapon key as the game's cockpit handles it (0x2760d1, then 0x28ab1c): slot +0xA = its ready time (game clock
@@ -392,6 +393,7 @@ class Guest:
         self.tag, self.name = NameTag(g), os.environ.get('TN_GUEST_NAME', 'Player 2')   # his name on the host's HUD
         self.face = None                                      # and his Steam avatar (21 x 27 RGB) as the portrait
         self.post_key, self.drop_t = None, 0.0                   # the bridge's key poster (DOSBox window)
+        self.game_key = None                                   # the bridge's coop_keys.GameKey (call_dropship)
         self.hud_src, self.tpl_t, self.taken_t = None, 0.0, 0.0   # the bridge's last game screen, for his cockpit
         self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
         self.want = 0                                          # the squadmate he named ('T': his COMM panel)
@@ -924,12 +926,20 @@ class Guest:
         self.own_snd.selected(t)                               # (the game's selection sounds, for his window)
 
     def call_dropship(self):
-        """the guest's "Call dropship": Enter in the host's game, as if the host pressed it; once in 5 s, said in the chat"""
+        """the guest's "Call dropship": the game's command in the host's game, as if the host pressed it; once in 5 s,
+        said in the chat. Through the bridge's game_key (coop_keys.py): the host's own key for it (Terra Nova Plus may
+        have moved it), his Shift / Ctrl / Alt up meanwhile; a bridge without it: Enter as it is"""
         if not self.post_key or time.time() - self.drop_t < 5.0:
             return
+        if self.game_key is not None:
+            if not self.game_key.press(DROPSHIP):
+                print('guest: dropship NOT called (%s)' % ('a key of the guest is still going' if self.game_key.going()
+                                                           else 'the host\'s keyboard has no key for it'), flush=True)
+                return
+        else:
+            self.post_key(DROPSHIP, True)
+            self.post_key(DROPSHIP, False)
         self.drop_t = time.time()
-        self.post_key(DROPSHIP, True)
-        self.post_key(DROPSHIP, False)
         self.lobby.say('guest', '* called the dropship *')
         print('guest: dropship called', flush=True)
 

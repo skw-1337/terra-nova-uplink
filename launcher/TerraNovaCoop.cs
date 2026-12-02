@@ -81,6 +81,7 @@ static partial class Uplink
     static Form form;
     static Font FHead, FBody, FSmall, FIcon;
     static volatile bool busy, stopping, coopRun;
+    static volatile bool starting;                            // Windows is starting one of our programs (Run): STOP waits
     static readonly List<Process> mine = new List<Process>();
     static string sessionName = "", sessionPing = "";
 
@@ -3183,12 +3184,24 @@ static partial class Uplink
         RefreshUi();
         new Thread(delegate () {
             try { a(); }
-            catch (Exception e) { Status("Stopped: " + e.Message, CRed); Log(e.ToString()); }
+            catch (Exception e)
+            {
+                string why = FailText(e, stopping);
+                if (why == "Stopped.") { Status(why, CText); Log("start cut by STOP (" + e.Message + ")"); }
+                else { Status(why, CRed); Log(e.ToString()); }
+            }
             busy = false;
             running = null;
             Progress(0);
             Ui(RefreshUi);
         }) { IsBackground = true }.Start();
+    }
+
+    // what a failed start says. Windows refuses to start a program that STOP closed while it was being started
+    // ("access denied"): that is STOP's doing, not a failure
+    static string FailText(Exception e, bool byStop)
+    {
+        return byStop && e is System.ComponentModel.Win32Exception ? "Stopped." : "Stopped: " + e.Message;
     }
 
     // ------------------------------------------------------------------ play / host / join / map viewer
@@ -4228,7 +4241,24 @@ static partial class Uplink
             psi.StandardOutputEncoding = psi.StandardErrorEncoding = Encoding.UTF8;
         }
         Log("> " + Path.GetFileName(exe) + " " + args);
-        Process p = Process.Start(psi);
+        // The first start of a new exe (Godot just unzipped, TN+ just built) can take seconds: Windows or the antivirus
+        // checks it. STOP waits meanwhile (BusyClickIgnored). Access denied: the antivirus said no while it checked,
+        // so once more, 2 s later
+        Process p;
+        starting = true;
+        try
+        {
+            try { p = Process.Start(psi); }
+            catch (System.ComponentModel.Win32Exception e)
+            {
+                if (e.NativeErrorCode != 5 || stopping) throw;
+                Log("Windows refused to start " + Path.GetFileName(exe) + ": trying again");
+                Thread.Sleep(2000);
+                if (stopping) throw;
+                p = Process.Start(psi);
+            }
+        }
+        finally { starting = false; }
         if (capture)
         {
             string tag = Path.GetFileNameWithoutExtension(exe).Split('_')[0];
@@ -4525,9 +4555,15 @@ static partial class Uplink
                 try { v.CloseMainWindow(); Front(v); viewerAsked = DateTime.Now; Status("Uplink asks about your unsaved changes: answer it there.", CAmber); } catch { }
             return;
         }
+        if (BusyClickIgnored()) { Status("Starting, one moment...", CAmber); return; }
         stopper = new Thread(delegate () { StopAll(true); }) { IsBackground = false };
         stopper.Start();
     }
+
+    // STOP (PLAY, HOST, JOIN or MAP VIEWER clicked again) while Windows is still starting one of our programs: not now.
+    // STOP then closed it half started and Windows refused the start ("Stopped: Access denied", a JOIN clicked twice
+    // on 02/12/2026), or did not see it yet and it opened after "Stopped."
+    static bool BusyClickIgnored() { return starting; }
 
     // patient (STOP): the map viewer first, given the time to ask about unsaved changes (ViewerAnswer); Repair and
     // Uninstall give everything 1.5 s. The list is copied first: Log takes the same lock

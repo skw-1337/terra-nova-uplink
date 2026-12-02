@@ -6,10 +6,19 @@
 #     2053 -> 110); the laser's (2046) looped while the fire is held. The guest's shots are played by the game as a
 #     squadmate's: with TN+ coop's sound piece the squadmates' variant (+13, 0x290694) placed at his suit (kind 2),
 #     with older builds the player's (kind 0, his suit's voice +0x82). Both become the player's sound, not placed.
-#   - the jets: 1940 each time their thrust starts in the air (0x289241: the player's suit only; ground kicks none),
-#     twice in a 2 s burst (take-off, then when they start to cost energy). Landing: no sound of its own.
+#     Far from the host the game starts none (coop_world_sound.py makes it then).
+#   - the jets: 1940 each time their thrust starts again (0x289241: the player's suit, its thrust word +0xA8 going from
+#     0 to more): 200 ms after the suit leaves the ground (0x288EF0: its ignition), at once when Space is pressed
+#     again in the air (the ignition is not run again), never for the ground kicks; letting Space go puts the thrust
+#     back to 0. coop_guest.py jets says when.
 #   - a weapon key: 2023, then the new weapon's selection sound (table word +0), when the slot changes (0x28aa30).
-# These go to his window on voices 20-23 (an older window ignores them) with volume 255: "the sound's own volume".
+#   - hit (0x287D38 -> 0x287110 -> 0x248FBC, the player's suit only): a sound of the projectile's type (0x359858 + 2 x
+#     type: 1999, 2005, 2011...) + one of 3 at random, at volume 120 and the side's pan (the armour part hit: front
+#     and back in the middle, back at 100, left 0, right 127); pilot's health under 40 %: the next three (base + 3), at
+#     127 in the middle. The guest heard only the impact (2110). hurt() makes them from his armour going down.
+# These go to his window on voices 20-23 (an older window ignores them) with volume 255: "the sound's own volume";
+# a hit's pan goes in x (kind 0: an older window plays it in the middle).
+import random
 import struct
 
 W_SOUNDS, W_REC, W_TYPES = 0x395128, 0x24, 18          # weapon types 1-17: +0 selection sound, +2 shot sound
@@ -17,6 +26,11 @@ MATE = 13                                               # the squadmates' varian
 JET_SOUND, SELECT_SOUND = 1940, 2023
 OWN_VOICE0, OWN_VOICES = 20, 4
 OWN_VOL = 255
+HIT_SOUNDS, HIT_KINDS = 0x359858, 34                    # the damaging projectile's type -> the hit's sound (0: none)
+HIT_SIDE = {0: (64, 120), 1: (0, 120), 2: (64, 100), 3: (127, 120)}   # armour part (front, left, back, right): pan, volume
+HURT, HURT_VOL = 40, 127                                # pilot's health under this %: base + 3, 127, the middle
+PARTS = [0x15 + 7 * k for k in range(4)]                # the suit's armour parts (current values, signed words)
+HEALTH_PTR = 0x9C
 
 
 class OwnSounds:
@@ -24,6 +38,8 @@ class OwnSounds:
         self.g = g
         self.shots = None                               # sound the game plays for his shot -> the player's sound
         self.select = {}                                # weapon type -> its selection sound
+        self.hits = None                                # projectile type -> hit sound
+        self.armour = None                              # (suit record, his parts) at the last update
         self.queue = []
         self.n = 0
 
@@ -60,12 +76,49 @@ class OwnSounds:
         if wtype in self.select:
             self.queue.append(self.select[wtype])
 
+    def hurt(self, suit, kind_of):
+        """his armour gone down since the last update (it mends 1 a game update): the game's hit sound, one a hit (a
+        blast takes several parts at once, the game still plays one), on the side of the part that lost most. suit:
+        his suit's record (0: none); kind_of(): the type of the projectile that hit him (None: none, the game plays
+        nothing for another source)"""
+        if not suit:
+            self.armour = None
+            return
+        r = self.g.read(suit, 0x30)
+        parts = [struct.unpack_from('<h', r, a)[0] for a in PARTS]
+        was, self.armour = self.armour, (suit, parts)
+        if was is None or was[0] != suit:
+            return                                      # (a suit taken: its armour is new to us)
+        down = sorted(((b - a, k) for k, (a, b) in enumerate(zip(parts, was[1])) if a < b), reverse=True)[:1]
+        if not down:
+            return
+        kind = kind_of()
+        if kind is None:
+            return
+        if self.hits is None:
+            self.hits = struct.unpack('<%dH' % HIT_KINDS, self.g.read(HIT_SOUNDS, 2 * HIT_KINDS))
+        base = self.hits[kind] if 0 <= kind < HIT_KINDS else 0
+        if not base:
+            return
+        pct = 100
+        p = struct.unpack('<I', self.g.read(suit + HEALTH_PTR, 4))[0]
+        if 0x380000 <= p < 0x470000:
+            mx, cur = struct.unpack('<HH', self.g.read(p + 1, 4))
+            pct = cur * 100 // mx if mx else 100
+        for _, k in down:
+            if pct < HURT:
+                self.queue.append((base + 3 + random.randrange(3), HURT_VOL, 64))
+            else:
+                pan, vol = HIT_SIDE[k]
+                self.queue.append((base + random.randrange(3), vol, pan))
+
     def packets(self):
-        """'S' starts for the sounds made since the last update (not placed, own volume, played once)"""
+        """'S' starts for the sounds made since the last update (not placed, own volume or a hit's, played once)"""
         out = []
-        for sound in self.queue:
-            out.append(b'S' + struct.pack('<BHBBBH3f', OWN_VOICE0 + self.n % OWN_VOICES, sound, 0, 1, OWN_VOL, 0,
-                                          0.0, 0.0, 0.0))
+        for s in self.queue:
+            sound, vol, pan = s if isinstance(s, tuple) else (s, OWN_VOL, 0)
+            out.append(b'S' + struct.pack('<BHBBBH3f', OWN_VOICE0 + self.n % OWN_VOICES, sound, 0, 1, vol, 0,
+                                          float(pan), 0.0, 0.0))
             self.n += 1
         self.queue = []
         return out

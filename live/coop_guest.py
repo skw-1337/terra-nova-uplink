@@ -18,6 +18,7 @@ from coop_aim import GuestAim
 from coop_unit_hits import UnitHits, ON as UNIT_HITS_ON
 import coop_map_split
 from coop_own_sound import OwnSounds
+from coop_world_sound import WorldSounds
 import coop_guard                    # an error in the guest's code no longer stops the bridge (protect, end of file)
 import coop_zones
 from coop_zones import ZonePlace
@@ -98,6 +99,14 @@ KEYS = {0x11, 0x1F, 0x1E, 0x20, 0x39}   # the only keys a guest can hold: W S A 
 # Damage to the jets (sputter, 0x27DF14) is left out
 JET_ACC = float(os.environ.get('TN_JET_ACC', '750'))
 JET_KICK, JET_FREE, AIR = 150, 200, 0x4000   # the ground kick, free airtime (ms), "near the ground" (0.25, 0x28927C)
+# Space held: the game reads its key up for one update 260-365 ms after the press and then every ~500 ms (its jets'
+# flag, suit +0xA4, back to 0 for one update: measured on the host's suit on 02/12/2026, solo and in co-op, the same,
+# with the key's repeats as Windows makes them; now and then one is skipped); that update its thrust drops to 0 and
+# the next one restarts it, with the game's 1940 each time (3 or 4 in a 2 s hold). His Space never goes through the
+# game's keyboard: the same drops here, the first one in his jets' ignition as mostly for the host's
+# (TN_COOP_JET_BLIPS=0: none)
+JET_BLIP0, JET_BLIP = 270, 500
+JET_BLIPS = os.environ.get('TN_COOP_JET_BLIPS') != '0'
 # The ground under him: the game's height map (English exe: pointer at 0x36F50A, 513 x 513 points of 3 bytes, the
 # height s16 at +1, >> 4, / 24 units), each cell cut in two triangles as the game's 0x2949C4 does. His suit's contact
 # bytes (CONTACT) are no help: the game keeps them for the player's suit only (in flight the host's +0xE2 reads 2,
@@ -377,9 +386,13 @@ class Guest:
         self.voices, self.voices_t = {}, 0.0                   # the game's voices seen playing: slot -> (sound, kind, ent, sample pos)
         self.step_ground, self.step_speed = 4, 0.0
         self.jet_paid = False
+        self.jet_lit = self.jet_ignited = False                # (jets: the game's thrust on; its ignition done)
+        self.jet_press, self.jet_blip = 0, JET_BLIP0           # (jets: when Space was pressed, the next drop)
         self.steps_heard, self.step_due, self.step_n, self.step_at = 0, 0, 0, None   # (own_steps)
         self.ghd_max = 0                                       # the biggest 'GHD' sent (logged)
         self.own_snd = OwnSounds(self.g)                       # his own cockpit sounds (coop_own_sound.py)
+        self.world_snd = None                                  # the world's sounds far from the host (coop_world_sound.py)
+        self.raw_voices = {}                                   # (sounds) the game's voices as it plays them: slot -> key
         self.private_said = set()                              # the host's own cockpit sounds seen (sounds: logged once)
         self.voice_said = {}                                   # voice -> (sound, his): the suit's voice playing (sounds)
         self.rpad, self.rpad_t = None, 0.0                    # online: the guest's gamepad (lx, ly, rx, ry, fire, jets)
@@ -868,38 +881,47 @@ class Guest:
                 self.jets(self.suit(self.gid), c, dt)
             else:
                 self.jet_n = self.jet_air = None
+                self.jet_lit = False                           # (Space let go: the game's thrust back to 0)
         self.flush()
 
     def jets(self, s, c, dt):
         if self.jet_n is None:
             self.jet_n = 0                                     # pressed: this tick is the first update
+            self.jet_press, self.jet_blip = c, JET_BLIP0
         elif dt:
             self.jet_n += 1
         else:
             return                                             # no game update since the last tick
+        if (c - self.jet_press) & 0xFFFFFFFF > 0x7FFFFFFF:
+            self.jet_press, self.jet_blip = c, JET_BLIP0      # (the clock went back: a mission again)
+        if JET_BLIPS and (c - self.jet_press) & 0xFFFFFFFF >= self.jet_blip:
+            self.jet_blip += JET_BLIP                          # (the game reads Space up for this update: its thrust
+            self.jet_lit = False                               # back to 0, nothing else; the next one restarts it)
+            return
         if self.near_ground(self.gid):                         # within 0.25 of the ground: the kick, unpaid
             if self.jet_air is not None:
                 self.jet_n = 0                                 # back from the air: the game kicks at once (0x288EF0)
             self.jet_air = None
+            self.jet_ignited = False                           # (the game's ignition again at the next take-off)
             if self.jet_n % 2 == 0:
                 self.kick(0, 0, JET_KICK << 16)
             return
         if self.jet_air is None:
-            self.jet_air = c                                   # took off
-            self.jet_paid = False
-            self.own_snd.jets()                                # (the game's 1940 as its thrust starts: coop_own_sound)
+            self.jet_air = c                                   # took off, or Space pressed again in the air: there
+            self.jet_paid = self.jet_ignited                   # the game's thrust comes at once (its ignition is done)
         r = self.g.read(s + J_RATING, 6)
         fuel = struct.unpack_from('<H', r, J_FUEL - J_RATING)[0]
         if fuel == 0:
             return
-        if (c - self.jet_air) & 0xFFFFFFFF > JET_FREE:
-            if not self.jet_paid:
-                self.jet_paid = True
-                self.own_snd.jets()                            # (and again when they start to cost: the game's second)
+        if self.jet_paid or (c - self.jet_air) & 0xFFFFFFFF > JET_FREE:
+            self.jet_paid = self.jet_ignited = True
             cost = (dt << 32) // ((self.i32(ENERGY_F) + 0x20000) // 3)
             pool = self.i32(s + EN_CUR)
             if pool < cost:
                 return                                         # too little energy: nothing this update
+            if not self.jet_lit:                               # the thrust starts again: the game's 1940 (coop_own_sound)
+                self.jet_lit = True
+                self.own_snd.jets()
             burn = ((((struct.unpack_from('<H', r, 0)[0] // 15) << 9) * dt) >> 16) & 0xFF
             if self.i32(s + J_HALF) == 4:
                 burn >>= 1
@@ -1440,6 +1462,7 @@ class Guest:
             if 0 < e < 300:
                 owners.setdefault(self.i32(self.suit(e) + SOUND), e)
         out, now, vs_now = [], {}, {}
+        started, raw_now = [], {}                              # (the game's new starts, for the world sounds)
         for k in range(n):
             r = t[VOICE_N * k:VOICE_N * (k + 1)]
             drv = struct.unpack_from('<b', r, 0)[0]
@@ -1470,6 +1493,9 @@ class Guest:
                         self.private_said.add(('v', sound))
                         print("coop: sound %d is the host's suit voice, not sent to the guest" % sound, flush=True)
                     continue
+            raw_now[k] = (sound, kind, ent, drv)
+            if self.raw_voices.get(k) != raw_now[k]:
+                started.append((sound, kind, ent, at))
             vol = r[0x15]
             mine = self.own_snd.shot(sound, kind, ent, self.gid, kind == 0 and ent == self.gid)
             if mine:                                           # his own shot: the player's sound, not placed, at its
@@ -1488,7 +1514,18 @@ class Guest:
         for k in self.voices:
             if k not in now:
                 out.append(b'E' + bytes([k]))
+        self.raw_voices = raw_now
         out += self.own_steps(me)
+        if self.world_snd is None:
+            self.world_snd = WorldSounds(self)
+        gid = self.gid if self.state == OK else 0
+        try:                                                   # (a fault there: logged once, never the bridge down)
+            out += self.world_snd.tick(me, gid, now, started, bool(self.snd_piece))   # (coop_world_sound.py)
+            self.own_snd.hurt(self.suit(gid) if gid else 0, lambda: self.world_snd.hit_kind(gid))   # his hits (coop_own_sound.py)
+        except Exception as ex:
+            if ('w', type(ex)) not in self.private_said:
+                self.private_said.add(('w', type(ex)))
+                print('coop: world / hit sounds:', repr(ex), flush=True)
         out += self.own_snd.packets()
         self.voices, self.voice_said = now, vs_now
         if time.time() - self.voices_t > 0.5:                 # twice a second, the voices playing: online the sounds
@@ -1554,6 +1591,7 @@ class Guest:
             self.amax, self.state, self.taken_t = self.armour_max(gid), OK, time.time()
             self.pal_ok, self.pal_lvl, self.gck_lvl = None, None, None
             self.pending, self.jet_n, self.jet_air = [0, 0, 0], None, None
+            self.jet_lit = self.jet_ignited = False
             self.steps, self.feet, self.stance, self.at, self.walk = 0, None, None, None, 0
             print('guest: entity %d' % gid, flush=True)
             self.tag.put(gid, self.name, self.face)

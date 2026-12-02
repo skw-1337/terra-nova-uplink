@@ -96,6 +96,13 @@ KEYS = {0x11, 0x1F, 0x1E, 0x20, 0x39}   # the only keys a guest can hold: W S A 
 # Damage to the jets (sputter, 0x27DF14) is left out
 JET_ACC = float(os.environ.get('TN_JET_ACC', '750'))
 JET_KICK, JET_FREE, AIR = 150, 200, 0x4000   # the ground kick, free airtime (ms), "near the ground" (0.25, 0x28927C)
+# Space held: the game reads its key up for one update about 300 ms after the press and then every 500 ms (its jets'
+# flag, suit +0xA4, back to 0 for one update: measured on the host's suit on 02/12/2026, solo and in co-op, the same,
+# with the key's repeats as Windows makes them); that update its thrust drops to 0 and the next one restarts it, with
+# the game's 1940 each time (2 to 4 in a 2 s hold). His Space never goes through the game's keyboard: the same drops
+# here (TN_COOP_JET_BLIPS=0: none)
+JET_BLIP0, JET_BLIP = 300, 500
+JET_BLIPS = os.environ.get('TN_COOP_JET_BLIPS') != '0'
 # The ground under him: the game's height map (English exe: pointer at 0x36F50A, 513 x 513 points of 3 bytes, the
 # height s16 at +1, >> 4, / 24 units), each cell cut in two triangles as the game's 0x2949C4 does. His suit's contact
 # bytes (CONTACT) are no help: the game keeps them for the player's suit only (in flight the host's +0xE2 reads 2,
@@ -374,6 +381,7 @@ class Guest:
         self.step_ground, self.step_speed = 4, 0.0
         self.jet_paid = False
         self.jet_lit = self.jet_ignited = False                # (jets: the game's thrust on; its ignition done)
+        self.jet_press, self.jet_blip = 0, JET_BLIP0           # (jets: when Space was pressed, the next drop)
         self.steps_heard, self.step_due, self.step_n, self.step_at = 0, 0, 0, None   # (own_steps)
         self.ghd_max = 0                                       # the biggest 'GHD' sent (logged)
         self.own_snd = OwnSounds(self.g)                       # his own cockpit sounds (coop_own_sound.py)
@@ -869,10 +877,17 @@ class Guest:
     def jets(self, s, c, dt):
         if self.jet_n is None:
             self.jet_n = 0                                     # pressed: this tick is the first update
+            self.jet_press, self.jet_blip = c, JET_BLIP0
         elif dt:
             self.jet_n += 1
         else:
             return                                             # no game update since the last tick
+        if (c - self.jet_press) & 0xFFFFFFFF > 0x7FFFFFFF:
+            self.jet_press, self.jet_blip = c, JET_BLIP0      # (the clock went back: a mission again)
+        if JET_BLIPS and (c - self.jet_press) & 0xFFFFFFFF >= self.jet_blip:
+            self.jet_blip += JET_BLIP                          # (the game reads Space up for this update: its thrust
+            self.jet_lit = False                               # back to 0, nothing else; the next one restarts it)
+            return
         if self.near_ground(self.gid):                         # within 0.25 of the ground: the kick, unpaid
             if self.jet_air is not None:
                 self.jet_n = 0                                 # back from the air: the game kicks at once (0x288EF0)

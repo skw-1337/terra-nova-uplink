@@ -54,7 +54,7 @@ class WorldSounds:
         self.q = guest                                 # coop_guest.Guest: g, master, nent, data_dir, own_snd
         self.proj = {}                                 # entity -> (type, record, x, y, z, shooter)
         self.fx = {}                                   # class 6 entity -> (type, record)
-        self.units = {}                                # entity -> (class, x, y, z) of the living units
+        self.units = {}                                # entity -> (class, x, y, z, type) of the living units
         self.ends = []                                 # projectiles gone, waiting one update for the effect they leave
         self.busy = {}                                 # shooter -> when his last shot sound ends
         self.mine = []                                 # (end time, sound) of the sounds made here, still playing

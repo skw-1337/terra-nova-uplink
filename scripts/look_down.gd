@@ -37,6 +37,11 @@ const BELLY_FROM := 0.25                      # (model) the torso's lowest 30 %:
 const BELLY_W := 20.0                        # ... held to this half width (its pictures hold the arms too)
 const BELLY_DOME := 6.0                      # ... its top rounded back over this many rows (no flat lid)
 const BODY_GAIN := 1.35                      # (model) brighter than the pictures: lit from above, the suit's dark armour went black
+# (model) The co-op guest's belly: the host's eye stays 0.050 over his neck and his belly is never seen; the guest's body,
+# held under his eye within a tolerance (viewer.gd _own_body_rigid), let it show a moment as he landed, his eye pushed
+# forward looking straight down. While his eye is further over his neck than it stands (viewer.gd own_gap) by more than
+# BELLY_GAP, his belly stays dissolved
+const BELLY_GAP := 0.005
 const PIECE_FADE := Vector2(0.065, 0.08)       # (model) a piece whose surface comes this near the eye dissolves, whole (a thigh
                                              # swinging up; cut by the camera's near plane its inside showed)
 const THIGH_TAPER := 0.75                    # (model) the thighs' tops held to this much of their middle
@@ -91,6 +96,12 @@ func setup_guest() -> void:
 	unit = 1
 	guest_rad(0.003)
 	known = true
+
+
+# the guest's eye is further over his neck (gap, units) than it stands (see BELLY_GAP); unknown: no
+func _guest_low(gap: float) -> bool:
+	var g = v.get("own_gap") if v != null else null
+	return g != null and float(g) >= 0.0 and gap > float(g) + BELLY_GAP
 
 
 # the guest's pitch a mouse count, as his bridge turns it (the views' stamp: coop_feel.gd k)
@@ -302,6 +313,8 @@ func _legs(on: bool) -> void:
 					# the whole piece dissolves alike (a fade by the pixel's own distance showed the piece's inside through
 					# its front's holes)
 					var keep := smoothstep(PIECE_FADE.x, PIECE_FADE.y, d - float(l.get_meta("radius", 0.04)))
+					if guest and l.get_meta("belly", false) and _guest_low(eye.y - maxf(a.y, b.y)):
+						keep = 0.0                   # (his belly as the host's: see BELLY_GAP)
 					l.set_instance_shader_parameter("piece_keep", keep)
 					near = keep < 0.03
 				else:

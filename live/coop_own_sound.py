@@ -7,8 +7,10 @@
 #     squadmate's: with TN+ coop's sound piece the squadmates' variant (+13, 0x290694) placed at his suit (kind 2),
 #     with older builds the player's (kind 0, his suit's voice +0x82). Both become the player's sound, not placed.
 #     Far from the host the game starts none (coop_world_sound.py makes it then).
-#   - the jets: 1940 each time their thrust starts in the air (0x289241: the player's suit only; ground kicks none),
-#     twice in a 2 s burst (take-off, then when they start to cost energy). Landing: no sound of its own.
+#   - the jets: 1940 each time their thrust starts again (0x289241: the player's suit, its thrust word +0xA8 going from
+#     0 to more): 200 ms after the suit leaves the ground (0x288EF0: its ignition), at once when Space is pressed
+#     again in the air (the ignition is not run again), never for the ground kicks; letting Space go puts the thrust
+#     back to 0. coop_guest.py jets says when.
 #   - a weapon key: 2023, then the new weapon's selection sound (table word +0), when the slot changes (0x28aa30).
 #   - hit (0x287D38 -> 0x287110 -> 0x248FBC, the player's suit only): a sound of the projectile's type (0x359858 + 2 x
 #     type: 1999, 2005, 2011...) + one of 3 at random, at volume 120 and the side's pan (the armour part hit: front

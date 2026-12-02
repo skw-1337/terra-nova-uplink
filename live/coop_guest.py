@@ -373,6 +373,7 @@ class Guest:
         self.voices, self.voices_t = {}, 0.0                   # the game's voices seen playing: slot -> (sound, kind, ent, sample pos)
         self.step_ground, self.step_speed = 4, 0.0
         self.jet_paid = False
+        self.jet_lit = self.jet_ignited = False                # (jets: the game's thrust on; its ignition done)
         self.steps_heard, self.step_due, self.step_n, self.step_at = 0, 0, 0, None   # (own_steps)
         self.ghd_max = 0                                       # the biggest 'GHD' sent (logged)
         self.own_snd = OwnSounds(self.g)                       # his own cockpit sounds (coop_own_sound.py)
@@ -862,6 +863,7 @@ class Guest:
                 self.jets(self.suit(self.gid), c, dt)
             else:
                 self.jet_n = self.jet_air = None
+                self.jet_lit = False                           # (Space let go: the game's thrust back to 0)
         self.flush()
 
     def jets(self, s, c, dt):
@@ -875,25 +877,26 @@ class Guest:
             if self.jet_air is not None:
                 self.jet_n = 0                                 # back from the air: the game kicks at once (0x288EF0)
             self.jet_air = None
+            self.jet_ignited = False                           # (the game's ignition again at the next take-off)
             if self.jet_n % 2 == 0:
                 self.kick(0, 0, JET_KICK << 16)
             return
         if self.jet_air is None:
-            self.jet_air = c                                   # took off
-            self.jet_paid = False
-            self.own_snd.jets()                                # (the game's 1940 as its thrust starts: coop_own_sound)
+            self.jet_air = c                                   # took off, or Space pressed again in the air: there
+            self.jet_paid = self.jet_ignited                   # the game's thrust comes at once (its ignition is done)
         r = self.g.read(s + J_RATING, 6)
         fuel = struct.unpack_from('<H', r, J_FUEL - J_RATING)[0]
         if fuel == 0:
             return
-        if (c - self.jet_air) & 0xFFFFFFFF > JET_FREE:
-            if not self.jet_paid:
-                self.jet_paid = True
-                self.own_snd.jets()                            # (and again when they start to cost: the game's second)
+        if self.jet_paid or (c - self.jet_air) & 0xFFFFFFFF > JET_FREE:
+            self.jet_paid = self.jet_ignited = True
             cost = (dt << 32) // ((self.i32(ENERGY_F) + 0x20000) // 3)
             pool = self.i32(s + EN_CUR)
             if pool < cost:
                 return                                         # too little energy: nothing this update
+            if not self.jet_lit:                               # the thrust starts again: the game's 1940 (coop_own_sound)
+                self.jet_lit = True
+                self.own_snd.jets()
             burn = ((((struct.unpack_from('<H', r, 0)[0] // 15) << 9) * dt) >> 16) & 0xFF
             if self.i32(s + J_HALF) == 4:
                 burn >>= 1
@@ -1547,6 +1550,7 @@ class Guest:
             self.amax, self.state, self.taken_t = self.armour_max(gid), OK, time.time()
             self.pal_ok, self.pal_lvl, self.gck_lvl = None, None, None
             self.pending, self.jet_n, self.jet_air = [0, 0, 0], None, None
+            self.jet_lit = self.jet_ignited = False
             self.steps, self.feet, self.stance, self.at, self.walk = 0, None, None, None, 0
             print('guest: entity %d' % gid, flush=True)
             self.tag.put(gid, self.name, self.face)

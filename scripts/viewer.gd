@@ -4565,10 +4565,19 @@ func _play_scancode(e: InputEventKey) -> int:
 # (any AZERTY set) his keys did nothing, or something else. Stop has no key for a guest. The turns: as the mouse does.
 const GUEST_KEYS := {0x2D: 0x1F, 0x2C: 0x1E, 0x2E: 0x20, 0x1F: 0}
 const GUEST_TURN := {0x1E: -1.0, 0x20: 1.0}
+const GUEST_MAP := 0x32                          # the game's Map to HUD (M): his own map. On the key his map has (an AZERTY
+                                                 # set puts it on the key printed M, 0x27; 0x32 is then the comma, nothing)
 const GUEST_TURN_RATE := 1100.0                  # mouse counts a second (about a quarter turn in 1.2 s at TN+'s own speed)
 var guest_turn := {}                             # his turn keys held: key -> -1 left, 1 right
 var play_buttons := {}                           # the mouse buttons sent down in the look ('B'), not yet let go
 var key_map := _key_map()
+
+
+# coop guest: the game's command of a key, through his key map (the key's own scancode when he did not move it)
+func _guest_cmd(event: InputEventKey) -> int:
+	var raw: int = SCANCODES.get(event.physical_keycode, 0)
+	return key_map.get(raw, raw)
+
 
 static func _key_map() -> Dictionary:
 	var m := {}
@@ -4685,10 +4694,15 @@ func _bind(name: String, down: bool) -> bool:
 	if not binds.has(name):
 		return false
 	if guest_win:                                     # a co-op guest's own binds: his command, as his own key does
-		if (binds[name] as Array).is_empty() or name.begins_with("WHEEL") or not play_started:
-			return false                              # (his wheel zooms his map, his middle button is his free look)
-		_guest_bind(name, down)
-		return true
+		if not play_started:
+			return false
+		if (binds[name] as Array).is_empty():         # his free look bind: the look / cursor swap, as his look key
+			if down:
+				_look_swap()
+			return true
+		_guest_bind(name, down)                       # (a wheel notch: one press of its key. Over a map his wheel
+		return true                                   # zoomed it before it got here, _guest_cockpit; his middle
+		                                              # button is his free look and never comes here pressed)
 	if not down and bind_down.has(name):
 		_bind_set(name, false)
 		return true
@@ -4713,6 +4727,12 @@ func _guest_bind(name: String, down: bool) -> void:
 	for n in get_children():
 		if n.has_method("cockpit_key") and n.cockpit_key(cmd, down):
 			return
+	if cmd == GUEST_MAP:                              # his map, big or small (as his map key: _input)
+		if down:
+			for n in get_children():
+				if n.has_method("toggle_map"):
+					n.toggle_map()
+		return
 	if GUEST_TURN.has(cmd):
 		if down:
 			guest_turn[int(b[0])] = GUEST_TURN[cmd]
@@ -6610,8 +6630,8 @@ func _input(event: InputEvent) -> void:
 					n.toggle_status()
 			get_viewport().set_input_as_handled()
 			return
-		if guest_win and event.physical_keycode == KEY_M and event.pressed and not event.echo:
-			for n in get_children():                 # coop guest: his map, big or small (coop_hud.gd)
+		if guest_win and _guest_cmd(event) == GUEST_MAP and event.pressed and not event.echo:
+			for n in get_children():                 # coop guest: his map, big or small (coop_hud.gd), on his Map to HUD key
 				if n.has_method("toggle_map"):
 					n.toggle_map()
 			get_viewport().set_input_as_handled()

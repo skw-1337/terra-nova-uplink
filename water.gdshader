@@ -45,7 +45,8 @@ uniform bool has_pal = false;
 // old school, ripples (on unless the viewer says otherwise): the game's mirror and fade, but moved by slow crossing
 // waves instead of a fresh random pixel of jitter per colour each frame, and towards the eye 2.7's water (the sky's
 // clouds on those waves over a deep blue), row by row of the fade. The
-// game's look alone (off) was a flat band of the tint that crawled as the view moved (2.8 beta 1, a tester).
+// game's look alone (off) was a flat band of the tint that crawled as the view moved (2.8 beta 1, a tester); it is
+// the Original graphics preset's, as the game of 1996 has no ripples (viewer.gd water_ripples).
 uniform bool ripples = true;
 uniform vec3 deep : source_color = vec3(0.08, 0.2, 0.4);
 uniform float cloud_scale = 0.22;

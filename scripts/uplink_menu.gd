@@ -703,6 +703,27 @@ func _preset_now() -> String:
 	return p if PRESET_IDS.has(p) else "custom"
 
 
+# The old school water's ripples (water.gdshader ripples) have no switch of their own, here or in the launcher: Original
+# has none, as the game of 1996 (its mirror and fade, a pixel of jitter), the other presets have them, and Custom keeps
+# them as they were. Kept as viewer.cfg [launcher] water_ripples at each change of preset (_keep_ripples), as the
+# launcher keeps them, which says them at the start (TN_WATER_RIPPLES). Nothing kept: on (as up to 2.8 beta 2).
+static func ripples_for(preset: String, kept: String) -> bool:
+	if preset == "original":
+		return false
+	return PRESETS.has(preset) or kept != "0"
+
+
+# at a window's start (viewer.gd water_ripples): the preset and what the launcher says; an older launcher (or none)
+# says no ripples: what this menu kept
+static func ripples_at_start() -> bool:
+	var kept := OS.get_environment("TN_WATER_RIPPLES")
+	if kept == "":
+		var cfg := ConfigFile.new()
+		cfg.load(CFG)
+		kept = str(cfg.get_value("launcher", "water_ripples", ""))
+	return ripples_for(OS.get_environment("TN_GFX_PRESET"), kept)
+
+
 # the preset's row over the page's two columns: picked, it sets every switch below (at once where Uplink can) and the
 # page is drawn again with them
 func _preset_row(col: Control) -> void:
@@ -745,6 +766,8 @@ func _pick_preset(id: String) -> void:
 	_keep("launcher", "gfx_preset", id)
 	if PRESETS.has(id):
 		apply_preset(id)
+	else:
+		_keep_ripples()                                  # (Custom: the water's ripples as they are)
 	_show("graphics")                                    # (every switch drawn again as the preset left it)
 
 
@@ -765,6 +788,10 @@ func apply_preset(id: String) -> void:
 		else:
 			_set_fx(key, on)
 			cfg.set_value("launcher", "fx_" + key, "1" if on else "0")
+	var rip := ripples_for(id, "")                       # (the water's ripples: none in Original)
+	v.set_water_ripples(rip)
+	OS.set_environment("TN_WATER_RIPPLES", "1" if rip else "0")
+	cfg.set_value("launcher", "water_ripples", "1" if rip else "0")
 	cfg.set_value("launcher", "gfx_preset", id)
 	cfg.set_value("launcher", "stamp", int(Time.get_unix_time_from_system()))
 	cfg.save(CFG)
@@ -776,12 +803,20 @@ func _gfx_touched() -> void:
 		return
 	OS.set_environment("TN_GFX_PRESET", "custom")
 	_keep("launcher", "gfx_preset", "custom")
+	_keep_ripples()                                      # (the preset's ripples stay)
 	preset_quiet = true
 	if preset_btns.size() == PRESET_IDS.size() and is_instance_valid(preset_btns[4]):
 		(preset_btns[4] as Button).button_pressed = true
 	preset_quiet = false
 	if preset_line != null and is_instance_valid(preset_line):
 		preset_line.text = PRESET_LINES[4]
+
+
+# Custom chosen: the water's ripples as they are now, kept with it (ripples_for)
+func _keep_ripples() -> void:
+	var rip: bool = v.water_ripples
+	OS.set_environment("TN_WATER_RIPPLES", "1" if rip else "0")
+	_keep("launcher", "water_ripples", "1" if rip else "0")
 
 
 func _set_old(on: bool) -> void:

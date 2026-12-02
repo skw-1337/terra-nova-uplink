@@ -59,8 +59,9 @@ class GuestRun:
         self.choice = bool(pk[4] & 1)
         if self.choice != self.heard:
             self.heard = self.choice
-            self.say('guest: his launcher\'s Shift %s' % ('runs' if self.choice else 'bounds (the game\'s Bound)'),
-                     flush=True)
+            self.say('guest: his launcher\'s Shift %s' % (
+                'bounds (the game\'s Bound)' if not self.choice else 'runs' if self.piece is not False else
+                'runs, not with this TN+ coop build: his Bound'), flush=True)
 
     def forget(self):
         """he left (or stopped answering): his choice goes with him (his window says it again when he is back)"""

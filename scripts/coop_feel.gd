@@ -52,6 +52,7 @@ var need: Array = []               # [ms, delay that view needed]
 var steps: Array = []              # [ms, the game's step to that picture (ms)]
 var delay := 30.0
 var lead := 0.0                    # ms a late picture is gone on past
+var step_med := 0.0                # ms: the game's usual step between two pictures (the last DELAY_WINDOW)
 var clock_set := false             # the viewer's easing put on the game's clock here
 var stamped := false               # a stamp came (the host is a newer one)
 var hello_t := -100000             # (msec) an empty numbered move last sent to it
@@ -165,16 +166,23 @@ func _clock(clock: int) -> void:
 	if not steps.is_empty():
 		var s := steps.map(func(e): return float(e[1]))
 		s.sort()
-		lead = minf(LEAD_STEPS * float(s[s.size() / 2]), LEAD_MAX)
+		step_med = float(s[s.size() / 2])
+		lead = minf(LEAD_STEPS * step_med, LEAD_MAX)
 	v.gt_c = 0                        # (a stamp: _state_clock takes the clock)
 	v.gt_clock = clock
 	v.smooth_clock = true
 	clock_set = true
 
 
-# how far an easing of span ms may go past its end (1: none) while the next picture is late (the game's clock only)
+# how far an easing of span ms may go past its end (1: none) while the next picture is late (the game's clock only).
+# A view that came after its time is eased over a moment (a span of a ms or so: viewer.gd _cam_target): that is no
+# way of the game's to go on along, and gone on 1 + lead / 1 ms times it (46), each late view threw the camera further,
+# the other way each time, to 1e38 units and then NaN (online over a slow link, views later than DELAY_MAX: the guest's
+# window then logged thousands of warnings a second and stalled, hidden co-op tests of 02/12/2026): none past it
 func amax(span: float) -> float:
-	return 1.0 + lead / maxf(span, 1.0) if clock_set else 1.0
+	if not clock_set or span < 0.5 * step_med:
+		return 1.0
+	return 1.0 + lead / maxf(span, 1.0)
 
 
 # his look drawn: the last view's turned by his moves since, a turn not his eased away (after each _live_smooth)

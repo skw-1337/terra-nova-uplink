@@ -7755,6 +7755,9 @@ func _cam_target(p: Vector3, y: float, pt: float) -> void:
 		cam_from = [(cam_from[0] as Vector3).lerp(cam_to[0], a), lerp_angle(cam_from[1], cam_to[1], a), lerpf(cam_from[2], cam_to[2], a)]
 	else:
 		cam_from = [camera.position - cam_extra, yaw, pitch] if smooth and not photo_on and p.distance_to(to) < SMOOTH_JUMP else [p, y, pt]
+	if not (cam_from[0] as Vector3).is_finite() or not is_finite(float(cam_from[1])) or not is_finite(float(cam_from[2])) \
+			or (cam_from[0] as Vector3).distance_to(p) > 2.0 * SMOOTH_JUMP:
+		cam_from = [p, y, pt]                        # (never on from a camera thrown off: coop_feel.gd amax)
 	cam_to = [p, y, pt]
 	cam_t = now
 	cam_t0 = nowf
@@ -8045,7 +8048,7 @@ func _y_ease(node: Node3D, now: int) -> float:
 # pictures come in time) only while one is late, as his camera (coop_feel.gd lead)
 func _unit_lead_x(sm: Array) -> float:
 	if smooth_clock and coop_feel != null:
-		return float(coop_feel.lead) / maxf(float(sm[3]), 1.0)
+		return coop_feel.amax(float(sm[3])) - 1.0     # (lead / span; none past one that came late: coop_feel.gd amax)
 	return UNIT_LEAD
 
 

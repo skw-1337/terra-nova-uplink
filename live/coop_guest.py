@@ -1915,7 +1915,8 @@ class Guest:
         if len(pk) < 60000:
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
             self.gck_lvl = sum(pal)
-            self.gck_spec, self.gpn_last = spec, {}
+        if spec != self.gck_spec:                              # (sent or too big: not tried again each HUD tick; the
+            self.gck_spec, self.gpn_last = spec, {}            # host's panels then come with 'GPN' alone)
 
     @staticmethod
     def clear_boxes(reg):

@@ -70,13 +70,13 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 - In a mission where the host has no squadmate (the trainings and the campaign's first mission, for example), the guest watches through the host's eyes. To play together from the start, the host picks a later mission in **START AT** (Play page).
 - If the host dies, the mission is over for both of you, as in the game.
 - The host's pause and photo mode freeze the game for both.
-- While you host, **Run instead of Bound** is off: Shift does the game's Bound.
+- **Run instead of Bound** (launcher, **In game**) works for both of you, each with his own setting. The guest's suit moves at its own pace, as in the game.
 
 **Not there yet for the guest**:
 
 - the drone and the A.S.F.;
 - the Bound (Shift + a move key): his suit barely leaves the ground;
-- crouch, Stop, the look keys, and running instead of bounding;
+- crouch, Stop and the look keys;
 - the voice warnings of his own suit (fuel, heat, damage);
 - a debriefing on his screen (he gets one line of text).
 

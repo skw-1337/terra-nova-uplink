@@ -70,13 +70,13 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 - Dans une mission où l'hôte n'a aucun équipier (les entraînements et la première mission de la campagne, par exemple), l'invité regarde par les yeux de l'hôte. Pour jouer à deux dès le début, l'hôte choisit une mission plus loin dans **START AT** (page Play).
 - Si l'hôte meurt, la mission est finie pour les deux, comme dans le jeu.
 - La pause et le mode photo de l'hôte figent le jeu pour les deux.
-- Quand tu héberges, **Run instead of Bound** est coupé : Maj fait le bond du jeu.
+- **Run instead of Bound** (lanceur, **In game**) marche pour les deux, chacun avec son propre réglage. L'armure de l'invité avance à son propre rythme, comme dans le jeu.
 
 **Pas encore là pour l'invité** :
 
 - le drone et les A.S.F. ;
 - le bond (Maj + une touche de déplacement) : son armure décolle à peine du sol ;
-- s'accroupir, Stop, les touches pour regarder, et courir au lieu de bondir ;
+- s'accroupir, Stop et les touches pour regarder ;
 - les alertes vocales de sa propre armure (carburant, chaleur, dégâts) ;
 - un débriefing chez lui (il n'a qu'une ligne de texte).
 

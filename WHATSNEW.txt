@@ -12,22 +12,23 @@ TERRA NOVA UPLINK - WHAT'S NEW
   guest joined. The guest's suit also walks at its own pace: it used to
   take the pace of the host's suit (needs Terra Nova Plus co-op
   1.2.3-coop7)
-- Co-op: the dropship, the places that trigger mission events and the end
-  of a mission now work for the guest. He sees "mission failed" when the
-  host is down, and "aborted" when the host aborts
+- Co-op: the guest's dropship call now works when the host has moved that
+  key in Terra Nova Plus, and a place that triggers a mission event no
+  longer misses the guest when he gets there alone. He sees "mission
+  failed" when the host is down, and "aborted" when the host aborts
 - Co-op: the guest looks up and down at the same mouse speed as the host.
   It was about 2.6 times faster than turning sideways
 - Co-op: the guest hears the fights around him even far from the host, and
-  the hits he takes, but no longer the host's suit warnings
-- Co-op: online, the guest now sees the game's animated effects, the SIR's
-  lightning and the snow on the ground. His cockpit no longer stays dark
-  after a fade to black
-- Co-op: the guest can lock buildings too, not just units
+  the hits he takes, but no longer the host's cockpit voice
+- Co-op over Steam: the guest now sees the game's animated effects, the
+  SIR's lightning and the snow on the ground. His cockpit no longer stays
+  dark after a fade to black
+- Co-op: the guest can lock onto buildings too, not just units
 - Co-op: the guest's missiles and grenades at a locked unit fly to it like
   the host's (they used to fly flat and fall short)
 - Co-op: with no squadmate left, the guest watches the host, now with the
   host's whole cockpit live: panels, map, compass. In a mission with no
-  squadmate at all, he is told he can only watch
+  squadmate at all, his screen says so and he watches the host
 - Co-op: if the guest drops or his game freezes, his suit goes back to the
   AI after a few seconds, and he can rejoin on the same suit. A failed
   connection says so, with a Retry button

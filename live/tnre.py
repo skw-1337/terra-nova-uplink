@@ -14,7 +14,7 @@
 #          python tnre.py dd ADRESSE_HEX [N]   (dump dwords)
 #          python tnre.py wd ADRESSE_HEX VALEUR_HEX...  (ecrit dwords)
 # ============================================================
-import ctypes, ctypes.wintypes as wt, os, struct, sys, time
+import ctypes, ctypes.wintypes as wt, os, struct, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SNAPS = os.path.join(HERE, 'snaps')
@@ -45,6 +45,9 @@ k32.ReadProcessMemory.argtypes = [wt.HANDLE, ctypes.c_uint64, ctypes.c_void_p,
                                   ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
 k32.WriteProcessMemory.argtypes = [wt.HANDLE, ctypes.c_uint64, ctypes.c_void_p,
                                    ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t)]
+k32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
+STILL_ACTIVE = 259
+_gone_lock, _gone_said = threading.Lock(), []      # (Guest._gone: the game closed, said once)
 u32.GetForegroundWindow.restype = ctypes.c_void_p
 u32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
 u32.BringWindowToTop.argtypes = [ctypes.c_void_p]
@@ -125,7 +128,24 @@ class Guest:
         raise SystemExit('RAM emulee introuvable')
 
     def read(self, lin, n):
-        return self._raw_read(self.base + lin, n)
+        r = self._raw_read(self.base + lin, n)
+        if r is None:
+            self._gone()
+        return r
+
+    def _gone(self):
+        """a read failed: the game itself closed? Then one line and the end, from any thread (a thread just stops;
+        SystemExit is silent there). Before, None went on to the callers, whose unpack raised TypeError: the bridge's
+        main loop and its HUD thread both wrote a traceback at every close of the game (02/12/2026). A failed read
+        of a game still running: None, as before"""
+        code = wt.DWORD()
+        if k32.GetExitCodeProcess(self.h, ctypes.byref(code)) and code.value == STILL_ACTIVE:
+            return
+        with _gone_lock:
+            if not _gone_said:
+                _gone_said.append(1)
+                print('the game was closed (DOSBox pid %d ended): the bridge stops' % self.pid, flush=True)
+        raise SystemExit(0)
 
     def write(self, lin, data):
         got = ctypes.c_size_t()

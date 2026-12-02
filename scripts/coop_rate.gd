@@ -14,6 +14,21 @@ extends RefCounted
 # rate is cut by a quarter (at most every CUT_GAP s); once both are clear for CLEAR_FOR s it comes back by UP views a
 # second each second. The bridge is told ('VHZ' + u8, coop_guest.py) and sends the views and what goes with them at
 # that rate. A link that carries it all: 40 a second, as before. TN_COOP_RATE=0: always the bridge's own rate.
+# The link's own round trip may also rise and stay there with no queue at all (a Steam relay's new route, a Wi-Fi
+# spell): the cuts then lower nothing. The link's own was the least of the last 60 s, so it went on cutting to 8 views a
+# second for about a minute (offline, 02/12/2026: 120 -> 260 ms at 30 s, 72 s under 40). A queue of ours does one of
+# two things when the rate is cut: it shrinks (the round trip comes down), or, still too much for the link and full,
+# it drops what comes (its round trip stuck at its size, our pings lost too). So now, with a newer guest (he answers
+# our pings: we know which are lost) and no queue from Steam: a cut on the round trip alone goes no lower than
+# HZ_RTT_MIN while the round trip neither grows from one cut to the next, nor loses more than LOSS_Q of our pings, nor
+# is BIG_MS over the link's own, and no queue of ours was seen in the last OURS_SPAN s (else a queue of ours: cut to
+# HZ_MIN as before); and when FLAT_CUTS cuts in a row neither lowered it nor saw it grow, over REBASE_AFTER s with at
+# most LOSS_OK of the pings lost, its least since it went up is learnt as the link's own round trip and the rate before
+# those cuts comes back. If our pings then start to go lost (a full queue of ours after all), that is undone within
+# GUARD_SPAN s and not tried again for BLOCK_SPAN s. An older guest: as before. Offline (02/12/2026, the same models):
+# a lasting rise of 80 to 140 ms, or a 6 s Wi-Fi spell, 4.3 s under 40 and none under 20 (before: 26 to 72 s, down to
+# 8); uploads of 128 kbit/s to 1 Mbit/s with the queue in the modem: the waits and drops of before (at most 7 ms more
+# on average, at 280 kbit/s).
 
 const HZ_MAX := 40
 const HZ_MIN := 8
@@ -29,6 +44,20 @@ const UP := 2
 const UP_GAP := 1.0               # s
 const CLEAR_FOR := 2.0            # s
 const BASE_SPAN := 60.0           # s: the link's own round trip is the least of this long (a route that changes)
+const HZ_RTT_MIN := 20            # the least a cut on the round trip alone gives while it is not a queue of ours
+const GROW_MS := 20.0             # ms over the round trip at the last cut (or GROW_SHARE of it, the larger): it grows
+const GROW_SHARE := 0.1
+const LOSS_WAIT := 1.5            # s: a ping not answered after this long is lost (or 1.25 round trips + 0.25 s, the
+const LOSS_SPAN := 2.5            # less, at least 0.5 s), judged on the pings of LOSS_SPAN s before that
+const LOSS_Q := 0.2               # more of them lost: a full queue (it drops what comes)
+const LOSS_OK := 0.1              # the most lost over the spell for the link's own round trip to be learnt
+const BIG_MS := 400.0             # ms over the link's own: a full queue, not a route (a relay's new route adds less)
+const OURS_SPAN := 30.0           # s after a queue of ours: the link is that slow, cut as low as it takes
+const FLAT_CUTS := 2              # cuts in a row after the first that neither lowered the round trip nor saw it grow...
+const REBASE_AFTER := 4.0         # ... over at least this long (s): the link's own round trip changed
+const HIST_SPAN := 12.0           # s of round trips and pings kept for that
+const GUARD_SPAN := 8.0           # s after learning it: our pings lost again: undone...
+const BLOCK_SPAN := 60.0          # ... and not learnt again for this long
 
 var on := OS.get_environment("TN_COOP_RATE") != "0"
 var hz := HZ_MAX
@@ -47,6 +76,19 @@ var clear_t := -1.0
 var since := -1.0                 # the first tick since he joined
 var q := 0
 var cuts := 0                     # (for the log)
+var hist: Array = []              # [t, ms] round trips of the last HIST_SPAN s
+var pings: Array = []             # when each of our pings went (a tick each: coop_net.gd sends one before it)
+var answered: Array = []          # when each answered one went (its round trip back from its answer)
+var spell_t := -1.0               # when the round trip went over with no queue from Steam (-1: it is not)
+var spell_hz := HZ_MAX            # the rate then
+var flat_n := 0                   # cuts since then that neither lowered it nor saw it grow
+var rebases := 0                  # (for the log: the link's own round trip learnt again)
+var undone := 0                   # (for the log: learnt, then undone)
+var rebase_t := -1.0
+var rebase_low := HZ_MAX          # the rate before the last learning
+var old_mins: Array = []
+var block_t := -100.0
+var ours_t := -100.0              # the last cut for a queue of ours
 
 
 func reset() -> void:
@@ -55,12 +97,20 @@ func reset() -> void:
 	rts = []
 	qs = []
 	mins = []
+	hist = []
+	pings = []
+	answered = []
 	since = -1.0
 	fast_t = -100.0
 	cut_t = -100.0
 	up_t = -100.0
 	clear_t = -1.0
 	q = 0
+	spell_t = -1.0
+	flat_n = 0
+	rebase_t = -1.0
+	block_t = -100.0
+	ours_t = -100.0
 
 
 func base() -> float:
@@ -76,6 +126,9 @@ func sample(t: float, ms: float, fast: bool) -> void:
 		return
 	if fast:
 		fast_t = t
+		answered.append(t - ms / 1000.0)
+		while not answered.is_empty() and t - float(answered[0]) > HIST_SPAN:
+			answered.pop_front()
 	if mins.is_empty() or t - float(mins[-1][0]) >= 5.0:
 		mins.append([t, ms])
 	else:
@@ -84,6 +137,9 @@ func sample(t: float, ms: float, fast: bool) -> void:
 		mins.pop_front()
 	rtt = ms
 	rts.append([t, ms])
+	hist.append([t, ms])
+	while not hist.is_empty() and t - float(hist[0][0]) > HIST_SPAN:
+		hist.pop_front()
 	samples += 1
 
 
@@ -100,6 +156,21 @@ static func least(a: Array, t: float, keep_last: float = 0.0) -> float:
 	return m
 
 
+# the share of our pings sent from a to b (old enough for their answers) that never came back; -1: none sent
+func loss(a: float, b: float) -> float:
+	var n := 0
+	for p in pings:
+		if float(p) >= a and float(p) <= b:
+			n += 1
+	if n == 0:
+		return -1.0
+	var k := 0
+	for p in answered:
+		if float(p) >= a - 0.02 and float(p) <= b + 0.02:
+			k += 1
+	return clampf(1.0 - float(k) / n, 0.0, 1.0)
+
+
 # the rate to keep now; queued: Steam's send queue (bytes, 0 when not told)
 func tick(t: float, queued: int) -> int:
 	if not on:
@@ -107,6 +178,9 @@ func tick(t: float, queued: int) -> int:
 	q = queued
 	if since < 0.0:
 		since = t
+	pings.append(t)
+	while not pings.is_empty() and t - float(pings[0]) > HIST_SPAN:
+		pings.pop_front()
 	qs.append([t, queued])
 	var qmin := least(qs, t)
 	var full := t - since >= WINDOW                       # (a whole WINDOW of it seen)
@@ -116,18 +190,73 @@ func tick(t: float, queued: int) -> int:
 	var over_q := full and qmin > Q_FULL
 	var over_r := b > 0.0 and rmin > b + margin
 	var clear := qmin < Q_CLEAR and (b < 0.0 or rmin < 0.0 or rmin < b + 0.5 * margin)
+	var no_q := qmin < Q_CLEAR                             # (Steam shows no queue, or does not tell)
+	var newer := t - fast_t < SLOW_AGE                     # (he answers our pings: we know which are lost)
+	var lw := clampf(rmin * 1.25 / 1000.0 + 0.25, 0.5, LOSS_WAIT) if rmin > 0.0 else LOSS_WAIT
+	var lost := loss(t - lw - LOSS_SPAN, t - lw) if newer and t - since > lw + LOSS_SPAN else -1.0
+	var lossy := lost > LOSS_Q or (b > 0.0 and rmin > b + BIG_MS)   # (a full queue of ours: it drops, or it is big)
+	if rebase_t >= 0.0:                                    # learnt lately: our pings lost now, a full queue of ours
+		if lossy and t - rebase_t > lw:                    # after all: undone
+			mins = old_mins
+			hz = mini(hz, rebase_low)
+			rebase_t = -1.0
+			block_t = t + BLOCK_SPAN
+			undone += 1
+			cut_t = -100.0
+			b = base()
+			margin = maxf(RTT_MARGIN, RTT_SHARE * b)
+			over_r = b > 0.0 and rmin > b + margin
+			clear = qmin < Q_CLEAR and (b < 0.0 or rmin < 0.0 or rmin < b + 0.5 * margin)
+		elif t - rebase_t > GUARD_SPAN:
+			rebase_t = -1.0
+	if over_q or not no_q or clear or not newer:
+		spell_t = -1.0
+	elif over_r and spell_t < 0.0:
+		spell_t = t
+		spell_hz = hz
+		flat_n = 0
 	if over_q or over_r:
 		clear_t = -1.0
 		# again only while it does not shrink (a queue takes a while to go: cut on, the rate fell to nothing), and for
 		# the round trip on a newer one (an older guest's comes every 2 s)
 		if t - cut_t >= CUT_GAP and (t - cut_t > 3.0 or (over_q and qmin >= cut_q) or
 				(over_r and samples > cut_n and rmin >= cut_r - 10.0)):
+			var again := t - cut_t <= 3.0                  # (a cut that follows the last one)
+			var grows := over_r and again and rmin > cut_r + maxf(GROW_MS, GROW_SHARE * cut_r)
+			if spell_t >= 0.0:
+				flat_n = 0 if grows or lossy else flat_n + (1 if again else 0)
+			# a queue of ours (Steam's, or one that grows, or drops our pings), or an older guest's round trip (no
+			# telling), or a link found that slow lately (a queue of ours in the last OURS_SPAN s, or the rate under
+			# HZ_RTT_MIN: only a queue of ours took it there): as low as it takes; else not under HZ_RTT_MIN
+			var ours := over_q or not no_q or grows or lossy
+			if ours:
+				ours_t = t
+			var low := HZ_MIN if ours or not newer or hz < HZ_RTT_MIN or t - ours_t < OURS_SPAN else HZ_RTT_MIN
 			cut_t = t
 			cut_r = rmin
 			cut_q = int(qmin)
 			cut_n = samples
-			hz = maxi(HZ_MIN, int(hz * CUT))
+			hz = maxi(maxi(HZ_MIN, int(hz * CUT)), mini(hz, low))
 			cuts += 1
+		# cut after cut it neither came down nor grew, our pings coming back, Steam showing no queue: not a queue of
+		# ours but the link's own round trip, now higher: learnt (the least since it went up), and the rate those cuts
+		# took back
+		if spell_t >= 0.0 and flat_n >= FLAT_CUTS and t - spell_t >= REBASE_AFTER and t >= block_t:
+			var sl := loss(spell_t, t - lw)
+			var nb := -1.0
+			for e in hist:
+				if float(e[0]) >= spell_t:
+					nb = float(e[1]) if nb < 0.0 else minf(nb, float(e[1]))
+			if nb > 0.0 and sl >= 0.0 and sl <= LOSS_OK:
+				old_mins = mins.duplicate(true)
+				rebase_low = hz
+				mins = [[t, nb]]
+				hz = maxi(hz, spell_hz)
+				rebases += 1
+				rebase_t = t
+				cut_t = t
+				spell_t = -1.0
+				flat_n = 0
 	elif clear:
 		if clear_t < 0.0:
 			clear_t = t

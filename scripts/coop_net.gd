@@ -532,7 +532,15 @@ func _link_tick() -> void:
 		var st = steam.getP2PSessionState(peer)
 		if st is Dictionary:
 			queued = int(st.get("bytes_queued_for_send", 0))
+	var rb: int = link.rebases
+	var ud: int = link.undone
 	var hz: int = link.tick(clock, queued)
+	if link.rebases != rb:
+		_log("the link's own round trip learnt again: %d ms, no queue (a new route): views to the guest %d a second" % [
+			int(link.base()), hz])
+	elif link.undone != ud:
+		_log("the link's own round trip back to %d ms (a queue of ours after all): views to the guest %d a second" % [
+			int(link.base()), hz])
 	if hz == rate_hz and clock - rate_told_t < 2.0:
 		return
 	if hz != rate_hz and rate_hz != 0 and clock - rate_log_t >= 5.0:

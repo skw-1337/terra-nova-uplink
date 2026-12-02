@@ -501,6 +501,18 @@ func _run() -> void:
 	hs.invite(gs.steam_id, host.lobby_id)
 	await until(func(): return host.peer_ok and count(views, t_back + 0.3) > 0, 5.0)
 	check(host.peer_ok and count(views, t_back + 0.3) > 0, "guest comes back: peer_ok and views again", "%.2f s" % (now() - t_back))
+	# "Join game" in his Steam friends list on the host: Steam sends the host's rich presence "connect" string
+	# (join_game_requested), not a lobby request
+	gs.leaveLobby(host.lobby_id)
+	await until(func(): return host.peer == 0, 2.0)
+	var t_jg := now()
+	hs.join_game(gs.steam_id)
+	await until(func(): return host.peer_ok and count(views, t_jg + 0.3) > 0, 5.0)
+	check(host.peer_ok and guest.lobby_id == host.lobby_id and count(views, t_jg + 0.3) > 0,
+		"Join game from the friends list (rich presence +connect_lobby): joined, views again", "%.2f s" % (now() - t_jg))
+	check(CoopNet.lobby_in(PackedStringArray(["+connect_lobby", "109775240000000123"])) == 109775240000000123
+		and CoopNet.lobby_in(PackedStringArray(["--connect-lobby", "5"])) == 5 and CoopNet.lobby_in(PackedStringArray(["+connect"])) == 0,
+		"the lobby read from a +connect_lobby string")
 
 	# --- the host leaves
 	hs.leaveLobby(host.lobby_id)

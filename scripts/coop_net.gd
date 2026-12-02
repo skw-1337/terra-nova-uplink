@@ -204,6 +204,8 @@ func _steam_online() -> void:
 	steam.connect("lobby_chat_update", _on_lobby_update)
 	steam.connect("lobby_joined", _on_lobby_joined)
 	steam.connect("join_requested", _on_join_requested)
+	if steam.has_signal("join_game_requested"):            # "Join game" in Steam's friends list (rich presence)
+		steam.connect("join_game_requested", _on_join_game)
 	steam.connect("p2p_session_request", _on_p2p_request)
 	if steam.has_signal("avatar_loaded"):
 		steam.connect("avatar_loaded", _on_avatar)
@@ -225,11 +227,28 @@ func _steam_online() -> void:
 
 
 func _lobby_arg() -> int:
-	var a := OS.get_cmdline_args() + OS.get_cmdline_user_args()
+	return lobby_in(OS.get_cmdline_args() + OS.get_cmdline_user_args())
+
+
+# the lobby of "+connect_lobby <id>" (or --connect-lobby) in a command line's words, 0 if none
+static func lobby_in(a: PackedStringArray) -> int:
 	for i in a.size() - 1:
 		if a[i] == "+connect_lobby" or a[i] == "--connect-lobby":
 			return int(a[i + 1])
 	return 0
+
+
+# "Join game" on the host in Steam's friends list: our rich presence has "connect" (_on_lobby_created), so Steam sends
+# that string (GameRichPresenceJoinRequested_t, GodotSteam's join_game_requested(friend, connect)) and not a lobby
+# request: its lobby joined as an invite's (with Uplink closed Steam starts the program with the string as arguments
+# instead: _lobby_arg)
+func _on_join_game(friend = 0, conn = "") -> void:
+	var s := str(conn) if conn is String else str(friend) if friend is String else ""
+	var id := lobby_in(s.split(" ", false))
+	if host_mode or id == 0:
+		return
+	_log("Join game from the friends list: %s" % s)
+	_on_join_requested(id, int(friend) if not (friend is String) else 0)
 
 
 func _process(delta: float) -> void:

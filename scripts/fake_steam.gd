@@ -1,7 +1,7 @@
 # A stand-in for the GodotSteam singleton, for testing coop_net.gd without Steam (--fake-steam, live/test_coop_net.gd).
-# Only what coop_net.gd uses: init, persona names, lobbies (create, join, leave, data, members, owner, invites), the old
-# P2P API (sendP2PPacket / getAvailableP2PPacketSize / readP2PPacket per channel, session requests) and run_callbacks,
-# with the same signal and dictionary shapes as GodotSteam 4.23.
+# Only what coop_net.gd uses: init, persona names, lobbies (create, join, leave, data, members, owner, invites), rich
+# presence and its "Join game", the old P2P API (sendP2PPacket / getAvailableP2PPacketSize / readP2PPacket per channel,
+# session requests) and run_callbacks, with the same signal and dictionary shapes as GodotSteam 4.23.
 # Every FakeSteam is one Steam user; users that share a Net see each other (one process: the test runs a host and a
 # guest side by side). Net.loss drops that share of the packets: unreliable ones are gone, reliable ones come later
 # (one more round trip per loss, still in order). Net.delay (s, one way) and Net.jitter apply to packets and lobby
@@ -12,6 +12,7 @@ signal lobby_created(connect: int, lobby_id: int)
 signal lobby_joined(lobby_id: int, permissions: int, locked: bool, response: int)
 signal lobby_chat_update(lobby_id: int, changed_id: int, making_change_id: int, chat_state: int)
 signal join_requested(lobby_id: int, friend_id: int)
+signal join_game_requested(user: int, connect: String)
 signal p2p_session_request(remote_steam_id: int)
 
 const UNRELIABLE_MAX := 1200
@@ -154,11 +155,24 @@ func inviteUserToLobby(lobby: int, to: int) -> bool:
 	return true
 
 
-# the test's side of "Join game" / an accepted invite: join_requested on `to`
+# the test's side of an accepted invite: join_requested on `to`
 func invite(to: int, lobby: int) -> void:
 	var u: Object = net.user(to)
 	if u:
 		u._later("join_requested", [lobby, steam_id])
+
+
+# the test's side of "Join game" in `to`'s friends list on us, our rich presence having "connect": Steam sends him
+# that string (GameRichPresenceJoinRequested_t: join_game_requested), not a lobby request
+func join_game(to: int) -> void:
+	var u: Object = net.user(to)
+	if u and rich.has("connect"):
+		u._later("join_game_requested", [steam_id, str(rich["connect"])])
+
+
+func getFriendRichPresence(id: int, key: String) -> String:
+	var u: Object = net.user(id)
+	return str(u.rich.get(key, "")) if u else ""
 
 
 # --- lobbies

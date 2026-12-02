@@ -184,6 +184,7 @@ var panels: Node                     # his cockpit's buttons and map zoom (coop_
 var info: Node                       # his objectives (F8), map options (F9-F12), helmet zoom (+ / -): coop_info.gd
 var pal_sum := -1                    # the brightness of the palette hud_pal was made from (its bytes' sum)
 var music: Node                      # the game's music ('MUS' packets, coop_music.gd)
+var watch: RefCounted = preload("res://scripts/coop_spec.gd").new()   # the line while he watches the host: its words
 
 var ok_col := Color(0.35, 1.0, 0.45)
 var warn_col := Color(1.0, 0.75, 0.25)
@@ -306,7 +307,7 @@ func _ready() -> void:
 	_centre(down_text, 0, 30)
 	centre.add_child(down_text)
 	spec_label = _label(22, warn_col)
-	spec_label.text = "NO TEAMMATE LEFT - watching the host"
+	spec_label.text = watch.text()
 	_centre(spec_label, -160, 34)
 	centre.add_child(spec_label)
 
@@ -348,6 +349,7 @@ func _process(delta: float) -> void:
 			_cockpit(pk)
 		elif tag == "GLB":
 			lobby.feed(pk)
+			watch.lobby(lobby.st)                                 # (out of a mission: the next one starts afresh)
 		elif tag == "GEQ":
 			equip.feed(pk)
 		elif tag == "GMK" and pk.size() >= 12:
@@ -367,6 +369,7 @@ func _process(delta: float) -> void:
 			armour = pk.decode_s16(4)
 			armour_max = maxi(1, pk.decode_s16(6))
 			entity = pk.decode_u16(8)
+			watch.ghd(entity)                                     # (a suit of his in this mission: coop_spec.gd)
 			if pk.size() >= 14:
 				weapon_slot = pk.decode_u8(10)
 				weapon_type = pk.decode_u8(11)
@@ -458,6 +461,7 @@ func _update() -> void:
 	down_title.text = "EVAC MODE" if state == 3 else "SUIT DESTROYED"
 	down_text.text = "your suit is being flown out..." if state == 3 else "switching to the next teammate..."
 	spec_label.visible = state == 2
+	spec_label.text = watch.text()                                 # (none left, or none in this mission at all)
 	if state != 0:
 		return
 	var f := clampf(float(armour) / float(armour_max), 0.0, 1.0)

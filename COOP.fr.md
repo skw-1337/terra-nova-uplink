@@ -67,6 +67,7 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 
 - La campagne et ses sauvegardes sont celles de l'hôte, et lui seul donne les ordres à l'escouade.
 - Si l'armure de l'invité est détruite, il prend l'équipier suivant quelques secondes plus tard. S'il n'en reste aucun, il regarde par les yeux de l'hôte.
+- Dans une mission où l'hôte n'a aucun équipier (les entraînements et la première mission de la campagne, par exemple), l'invité regarde par les yeux de l'hôte. Pour jouer à deux dès le début, l'hôte choisit une mission plus loin dans **START AT** (page Play).
 - Si l'hôte meurt, la mission est finie pour les deux, comme dans le jeu.
 - La pause et le mode photo de l'hôte figent le jeu pour les deux.
 - Quand tu héberges, **Run instead of Bound** est coupé : Maj fait le bond du jeu.
@@ -77,7 +78,7 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 - le bond (Maj + une touche de déplacement) : son armure décolle à peine du sol ;
 - s'accroupir, Stop, les touches pour regarder, et courir au lieu de bondir ;
 - les alertes vocales de sa propre armure (carburant, chaleur, dégâts) ;
-- un débriefing chez lui (il n'a qu'une ligne de texte) ;
+- un débriefing chez lui (il n'a qu'une ligne de texte).
 
 ## En cas de problème
 

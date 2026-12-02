@@ -48,6 +48,13 @@ k32.WriteProcessMemory.argtypes = [wt.HANDLE, ctypes.c_uint64, ctypes.c_void_p,
 k32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
 STILL_ACTIVE = 259
 _gone_lock, _gone_said = threading.Lock(), []      # (Guest._gone: the game closed, said once)
+_quiet = [False]
+
+
+def quiet():
+    """the program's exit handlers are running (live_bridge.py registers this last: it runs first): a read of a game
+    that has closed gives None again, as their own care expects, and no SystemExit of theirs is written out"""
+    _quiet[0] = True
 u32.GetForegroundWindow.restype = ctypes.c_void_p
 u32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
 u32.BringWindowToTop.argtypes = [ctypes.c_void_p]
@@ -139,7 +146,7 @@ class Guest:
         main loop and its HUD thread both wrote a traceback at every close of the game (02/12/2026). A failed read
         of a game still running: None, as before"""
         code = wt.DWORD()
-        if k32.GetExitCodeProcess(self.h, ctypes.byref(code)) and code.value == STILL_ACTIVE:
+        if _quiet[0] or k32.GetExitCodeProcess(self.h, ctypes.byref(code)) and code.value == STILL_ACTIVE:
             return
         with _gone_lock:
             if not _gone_said:

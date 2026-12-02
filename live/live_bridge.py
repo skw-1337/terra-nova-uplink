@@ -2533,6 +2533,7 @@ coop_guard.release(g, 'bridge start')     # a guest on left his teammate in the 
 atexit.register(lambda: coop_guard.release(g, 'bridge exit'))   # the cave is)
 if viewer is not None:                    # le jeu ferme (lecture ratee) ou le pont arrete : le visualiseur aussi
     atexit.register(lambda: viewer.poll() is None and viewer.terminate())
+atexit.register(tnre.quiet)               # (last: runs first; a game gone, the handlers above read None as they expect)
 if PLAY:
     cursor_repare()
 menu_beat = time.time()

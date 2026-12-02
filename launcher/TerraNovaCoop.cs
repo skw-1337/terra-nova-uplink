@@ -2578,10 +2578,26 @@ static partial class Uplink
     {
         ContextMenuStrip m = Menu();
         m.Items.Add("What's new", null, delegate { WhatsNew(); });
+        m.Items.Add("Co-op guide", null, delegate { Open(CoopGuideUrl()); });
         m.Items.Add(logBox.Visible ? "Hide the log" : "Show the log", null, delegate { ToggleLog(); });
         m.Items.Add("Report a bug (a zip of the logs, without your name or folders)", null, delegate { Report(); });
         m.Items.Add("Discord", null, delegate { Open(DISCORD); });
         return m;
+    }
+
+    // Help > Co-op guide: the guide of the Uplink installed here. A beta's (the beta channel, or a pre-release
+    // installed) is on the beta branch: GitHub's front page shows the stable version's, whose keys differ. In French
+    // when Windows is and this version has one (COOP.fr.md, from 2.8 beta 3)
+    static string CoopGuideUrl()
+    {
+        return CoopGuideUrl(Cfg("upd_channel"), Installed, CultureInfo.CurrentUICulture.TwoLetterISOLanguageName,
+            File.Exists(Path.Combine(UplinkDir, "COOP.fr.md")));
+    }
+    static string CoopGuideUrl(string channel, string installed, string lang, bool frGuide)
+    {
+        SemVer v = SemVer.Parse(installed);
+        bool beta = channel == "beta" || (v != null && v.IsPre);
+        return "https://github.com/" + UPLINK_REPO + "/blob/" + (beta ? "beta" : "main") + "/COOP" + (lang == "fr" && frGuide ? ".fr" : "") + ".md";
     }
 
     // what changed, version by version (WHATSNEW.txt of the installed Uplink: a version number alone on its line, then

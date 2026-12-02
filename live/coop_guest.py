@@ -96,12 +96,13 @@ KEYS = {0x11, 0x1F, 0x1E, 0x20, 0x39}   # the only keys a guest can hold: W S A 
 # Damage to the jets (sputter, 0x27DF14) is left out
 JET_ACC = float(os.environ.get('TN_JET_ACC', '750'))
 JET_KICK, JET_FREE, AIR = 150, 200, 0x4000   # the ground kick, free airtime (ms), "near the ground" (0.25, 0x28927C)
-# Space held: the game reads its key up for one update about 300 ms after the press and then every 500 ms (its jets'
+# Space held: the game reads its key up for one update 260-365 ms after the press and then every ~500 ms (its jets'
 # flag, suit +0xA4, back to 0 for one update: measured on the host's suit on 02/12/2026, solo and in co-op, the same,
-# with the key's repeats as Windows makes them); that update its thrust drops to 0 and the next one restarts it, with
-# the game's 1940 each time (2 to 4 in a 2 s hold). His Space never goes through the game's keyboard: the same drops
-# here (TN_COOP_JET_BLIPS=0: none)
-JET_BLIP0, JET_BLIP = 300, 500
+# with the key's repeats as Windows makes them; now and then one is skipped); that update its thrust drops to 0 and
+# the next one restarts it, with the game's 1940 each time (3 or 4 in a 2 s hold). His Space never goes through the
+# game's keyboard: the same drops here, the first one in his jets' ignition as mostly for the host's
+# (TN_COOP_JET_BLIPS=0: none)
+JET_BLIP0, JET_BLIP = 270, 500
 JET_BLIPS = os.environ.get('TN_COOP_JET_BLIPS') != '0'
 # The ground under him: the game's height map (English exe: pointer at 0x36F50A, 513 x 513 points of 3 bytes, the
 # height s16 at +1, >> 4, / 24 units), each cell cut in two triangles as the game's 0x2949C4 does. His suit's contact

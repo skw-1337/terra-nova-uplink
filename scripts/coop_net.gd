@@ -431,7 +431,8 @@ func _read(ch: int) -> void:
 				var vp := get_parent()
 				if vp and mf != msn_want and (vp.current.is_empty() or str(vp.current["entry"]["file"]).get_file().to_upper() != mf):
 					msn_want = mf                           # once: not again every 2 s while it loads
-					vp._load_by_label(mf)
+					_hello()                                # (the load holds this window a second or more: the host
+					vp._load_by_label(mf)                   # hears from it just before, not taken for a guest gone)
 			elif tag == "WTH" and data.size() == 15:          # snow / rain (coop_guest.py weather)
 				var wf := "WTHR".to_ascii_buffer()
 				wf.append_array(data.slice(3))

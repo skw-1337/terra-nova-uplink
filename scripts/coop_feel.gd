@@ -178,11 +178,12 @@ func _clock(clock: int) -> void:
 # A view that came after its time is eased over a moment (a span of a ms or so: viewer.gd _cam_target): that is no
 # way of the game's to go on along, and gone on 1 + lead / 1 ms times it (46), each late view threw the camera further,
 # the other way each time, to 1e38 units and then NaN (online over a slow link, views later than DELAY_MAX: the guest's
-# window then logged thousands of warnings a second and stalled, hidden co-op tests of 02/12/2026): none past it
+# window then logged thousands of warnings a second and stalled, hidden co-op tests of 02/12/2026): none past it. And
+# never more than its own way once more: past that, a run of late pictures made each miss bigger than the one before
 func amax(span: float) -> float:
 	if not clock_set or span < 0.5 * step_med:
 		return 1.0
-	return 1.0 + lead / maxf(span, 1.0)
+	return 1.0 + minf(lead / maxf(span, 1.0), 1.0)
 
 
 # his look drawn: the last view's turned by his moves since, a turn not his eased away (after each _live_smooth)

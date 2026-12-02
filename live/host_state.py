@@ -8,7 +8,8 @@
 # bridge's own flag (its menu_step: the 3D stopped or a menu's mouse frame).
 #   'HST' + version (1) + state (u8) + mission number (u16, the MISSn file; 0: not known) + video (8 bytes, ASCII,
 #   zero-padded: the .SMK playing) + flags (u8: 1 the host is the one choosing, 2 the mission is a custom one, 4 the
-#   host is down: his suit burst or his pilot was killed, the mission is over for both, there is no debriefing)
+#   host is down: his suit burst or his pilot was killed, or the game's death menu came, the mission is over for
+#   both, there is no debriefing)
 #   then (a newer host) the frame of the video the game shows (u16; 0xFFFF: no video plays, 0xFFFE: not known), for
 #   the guest's window to play the same video in step (scripts/coop_movie.gd)
 # An older guest drops what it does not know; an older host sends none (the guest's window then says nothing).
@@ -26,6 +27,12 @@ NONE, INTRO, MENU, SAVES, LOADING, BASE, BRIEFING, OUTFIT, LAUNCH, MISSION_ON, P
 # the script's position where a screen waits -> the state (main menu, the saves list, a save loading, the base's
 # hall and its briefing room, Mission Outfitting)
 SCRIPT = {0x269B: MENU, 0x017A: SAVES, 0x207D: LOADING, 0x0720: BASE, 0x0975: BASE, 0x1A9B: OUTFIT}
+# where the script waits on the game's death menu (Replay Mission / Back to Main Menu / Exit), after the player's
+# death only: after each of 4 deaths it went 230 (the mission) -> 8317, 8327, 8583, 239 -> 5177, 4.4 to 4.6 s after
+# his entity cleared; after a win 6044 / 6083 (the debriefing). Measured 02/12/2026, English exe, mission 30. The
+# death camera and the pilot's health tell it sooner but not always: 1 death of 9 gave neither (the guest then read
+# "the host is on the debriefing" over the game's death menu)
+DEATH_MENU = 0x1439
 SEND_EVERY = 0.5
 SEND_EVERY_VIDEO = 0.25                 # (while a video plays: the guest's window keeps its step from these)
 MEMSIZE = 29 * 1024 * 1024
@@ -87,6 +94,8 @@ class HostState:
         self.said = None
         self.movie = MovieFrame(g)
         self.down = False                       # the host's suit burst in this mission (flag 4)
+        self.why = ''                           # (the log: what said he is down first)
+        self.stale = False                      # the death camera's dword already set as this mission began
 
     def _u16(self, a):
         return struct.unpack('<H', self.g.read(a, 2))[0]
@@ -124,12 +133,20 @@ class HostState:
         dead = self._dead()
         if in_mission:
             st = PAUSED if menu_flag else MISSION_ON
+            if not self.was_in:
+                self.stale = dead                       # (set as this mission begins: the last one's death)
+            elif not dead:
+                self.stale = False
             self.was_in, self.outfitted = True, False
-            self.down = dead or self._pilot_dead(me)    # (the death camera rides his suit's torso until the end)
+            dead = dead and not self.stale
+            if not self.down and (dead or self._pilot_dead(me)):   # (the death camera rides his suit's torso until
+                self.down = True                        # the end; kept: his pilot's record may clear before his entity)
+                self.why = 'the death camera' if dead else 'his pilot killed'
         elif pos in SCRIPT:                             # (first: the last video's name stays after it ended)
             st = SCRIPT[pos]
-            if st in (MENU, SAVES, BASE):
-                self.was_in = self.outfitted = self.down = False
+            if st in (MENU, SAVES, BASE, OUTFIT):       # (Mission Outfitting too: after Replay Mission the launch
+                self.was_in = self.outfitted = self.down = False   # read as the mission's end, the host down)
+                self.why = ''
             if st == OUTFIT:
                 self.outfitted = True
         elif movie.startswith('BRIEF'):
@@ -138,7 +155,10 @@ class HostState:
             st = INTRO
         elif self.was_in:
             st = AFTER                                  # the mission over: its end, the debriefing, back to the base
-            self.down = self.down or dead               # (or his death: no debriefing then, his death's video)
+            dead = dead and not self.stale
+            if not self.down and (dead or pos == DEATH_MENU):   # (or his death: no debriefing then, his death's video,
+                self.down = True                        # then the game's death menu)
+                self.why = 'the death camera' if dead else "the game's death menu"
         elif self.outfitted:
             st = LAUNCH                                 # Outfit Complete: its video, the mission loading
         else:
@@ -159,8 +179,8 @@ class HostState:
         key = (st, mission, movie, playing, 1 <= fr < 0xFFFE, self.down)   # (said at once when the game leaves its
         if key != self.said or now - self.seen_t > (SEND_EVERY_VIDEO if playing else SEND_EVERY):   # first frame)
             if (key[:3] != (self.said or ())[:3] and st != self.state) or self.down != bool(self.said and self.said[5]):
-                print('host state: %d mission %d video %r%s' % (st, mission, movie, ' (the host is down)' if self.down else ''),
-                      flush=True)
+                print('host state: %d mission %d video %r%s' % (st, mission, movie, (' (the host is down: %s)' % self.why
+                      if self.why else ' (the host is down)') if self.down else ''), flush=True)
             self.said, self.seen_t, self.state = key, now, st
             flags = (2 if self._u32(RSB) else 0) | (4 if self.down else 0)
             self.send(b'HST' + struct.pack('<BBH8sBH', 1, st, mission, movie.encode('ascii', 'replace')[:8], flags, fr))

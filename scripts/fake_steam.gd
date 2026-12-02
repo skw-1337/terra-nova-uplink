@@ -1,7 +1,7 @@
 # A stand-in for the GodotSteam singleton, for testing coop_net.gd without Steam (--fake-steam, live/test_coop_net.gd).
-# Only what coop_net.gd uses: init, persona names, lobbies (create, join, leave, data, members, owner, invites), the old
-# P2P API (sendP2PPacket / getAvailableP2PPacketSize / readP2PPacket per channel, session requests) and run_callbacks,
-# with the same signal and dictionary shapes as GodotSteam 4.23.
+# Only what coop_net.gd uses: init, persona names, lobbies (create, join, leave, data, members, owner, invites), rich
+# presence and its "Join game", the old P2P API (sendP2PPacket / getAvailableP2PPacketSize / readP2PPacket per channel,
+# session requests) and run_callbacks, with the same signal and dictionary shapes as GodotSteam 4.23.
 # Every FakeSteam is one Steam user; users that share a Net see each other (one process: the test runs a host and a
 # guest side by side). Net.loss drops that share of the packets: unreliable ones are gone, reliable ones come later
 # (one more round trip per loss, still in order). Net.delay (s, one way) and Net.jitter apply to packets and lobby
@@ -9,12 +9,16 @@
 # Net.blocked: the lobbies work but no packet gets from one PC to the other (a firewall, Steam's relays blocked):
 # sendP2PPacket still says yes, and one who keeps sending to the same user for Net.fail_after seconds gets
 # p2p_session_connect_fail (k_EP2PSessionErrorTimeout, 4), once, as from Steam.
+# up_kbps (tests): this user's upload, a slow home link: all he sends waits in one queue, each packet (+ UP_OVERHEAD
+# bytes) at that rate before the delay; an unreliable one that would wait more than UP_QMAX s is dropped (the modem's
+# buffer full). getP2PSessionState shows the queue as Steam's own (up_report false: a queue in the modem, Steam shows 0).
 extends RefCounted
 
 signal lobby_created(connect: int, lobby_id: int)
 signal lobby_joined(lobby_id: int, permissions: int, locked: bool, response: int)
 signal lobby_chat_update(lobby_id: int, changed_id: int, making_change_id: int, chat_state: int)
 signal join_requested(lobby_id: int, friend_id: int)
+signal join_game_requested(user: int, connect: String)
 signal p2p_session_request(remote_steam_id: int)
 signal p2p_session_connect_fail(remote_steam_id: int, session_error: int)
 
@@ -72,6 +76,12 @@ var order := 0
 var rich := {}
 var invites := []                    # lobby ids activateGameOverlayInviteDialog was called with
 var blocked_since := {}              # remote id -> when we began sending to it through a blocked net (-1: told)
+const UP_OVERHEAD := 42              # bytes a packet on the wire besides its data (IP, UDP, Steam)
+const UP_QMAX := 1.0
+var up_kbps := 0.0                   # (tests) his upload, kbit/s; 0: none
+var up_report := true
+var up_free := 0.0                   # the link busy until then
+var up_q: Array = []                 # [when it is out, bytes]
 
 
 func _init(net_: Net = null, name := "Fake player", id := 0) -> void:
@@ -163,11 +173,24 @@ func inviteUserToLobby(lobby: int, to: int) -> bool:
 	return true
 
 
-# the test's side of "Join game" / an accepted invite: join_requested on `to`
+# the test's side of an accepted invite: join_requested on `to`
 func invite(to: int, lobby: int) -> void:
 	var u: Object = net.user(to)
 	if u:
 		u._later("join_requested", [lobby, steam_id])
+
+
+# the test's side of "Join game" in `to`'s friends list on us, our rich presence having "connect": Steam sends him
+# that string (GameRichPresenceJoinRequested_t: join_game_requested), not a lobby request
+func join_game(to: int) -> void:
+	var u: Object = net.user(to)
+	if u and rich.has("connect"):
+		u._later("join_game_requested", [steam_id, str(rich["connect"])])
+
+
+func getFriendRichPresence(id: int, key: String) -> String:
+	var u: Object = net.user(id)
+	return str(u.rich.get(key, "")) if u else ""
 
 
 # --- lobbies
@@ -272,6 +295,15 @@ func sendP2PPacket(to: int, data: PackedByteArray, send_type: int, channel := 0)
 	blocked_since.erase(to)
 	net.sent += 1
 	var due := net.now() + net.latency()
+	if up_kbps > 0.0:                                       # (tests: a slow upload, one queue)
+		var now := net.now()
+		var start := maxf(now, up_free)
+		if not reliable and start - now > UP_QMAX:
+			net.lost += 1
+			return true
+		up_free = start + float(data.size() + UP_OVERHEAD * maxi(1, ceili(data.size() / 1200.0))) * 8.0 / (up_kbps * 1000.0)
+		up_q.append([up_free, data.size()])
+		due = up_free + net.latency()
 	if reliable:
 		while net.loss > 0.0 and net.rng.randf() < net.loss:
 			due += 2.0 * net.delay + 0.05                   # lost once: sent again a round trip later
@@ -305,6 +337,24 @@ func _queue(channel: int, pk: Array) -> void:
 		inbox[channel] = []
 	inbox[channel].append(pk)
 	inbox[channel].sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+
+
+# GodotSteam's getP2PSessionState (ISteamNetworking): only what coop_net.gd reads is true to the tests' link
+func getP2PSessionState(_remote: int) -> Dictionary:
+	var b := up_queued()
+	return {"connection_active": running, "connecting": false, "session_error": 0, "using_relay": true,
+		"bytes_queued_for_send": b if up_report else 0, "packets_queued_for_send": up_q.size() if up_report else 0,
+		"remote_ip": 0, "remote_port": 0}
+
+
+func up_queued() -> int:                                   # (tests) bytes in his upload's queue now
+	var now := net.now()
+	while not up_q.is_empty() and float(up_q[0][0]) <= now:
+		up_q.pop_front()
+	var b := 0
+	for e in up_q:
+		b += int(e[1])
+	return b
 
 
 func acceptP2PSessionWithUser(remote: int) -> bool:

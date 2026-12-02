@@ -45,8 +45,14 @@ const PAD_DEAD := 0.2
 const LIV_TAGS := ["SKYO", "WAYP", "HAZE", "SLEN", "ARMS", "GAIT", "SUBT", "DEBR"]   # (SUBT: the squad's subtitles, viewer.gd;
 # DEBR: a blown-up building's pieces)
 # host -> guest 'ANM', 'BLT' (unreliable) and 'TXL' (reliable): the effects' frames, the SIR's lightning and the ground
-# tiles made small for Steam (live/coop_fx_relay.py), turned back for his viewer by scripts/coop_fx_relay.gd (an older
-# guest drops them: no version change)
+# tiles made small for Steam (live/coop_fx_relay.py), turned back for his viewer by scripts/coop_fx_relay.gd; sent only
+# to a guest whose HELLO says he reads them ("+fx" after the versions: an older guest dropped them, ~5 KB/s of the
+# host's upload for nothing; an older host reads only the two versions: no version change)
+const FX_TAGS := ["ANM", "BLT", "TXL"]
+# The view rate the guest's link carries (scripts/coop_rate.gd): the host pings him 4 a second ('PNH' + its clock, u64
+# ms; a newer guest answers 'PNR' + the same 8 bytes, an older one drops it) and reads Steam's send queue, and tells the
+# bridge the rate ('VHZ' + u8 views a second, coop_guest.py)
+const PING_FAST := 0.25
 
 var steam: Object = null
 var fake_steam: Object = null        # set before _ready (tests): this instead of GodotSteam; --fake-steam: a lone one
@@ -61,6 +67,12 @@ var lobby_id := 0
 var peer := 0                        # the other player's Steam ID
 var peer_hello := false              # host: the guest said HELLO...
 var peer_ok := false                 # ... with our coop version (only then its input goes to the bridge)
+var peer_fx := false                 # ... and that he reads ANM / BLT / TXL ("+fx")
+var link: RefCounted = preload("res://scripts/coop_rate.gd").new()   # host: the view rate his link carries
+var rate_hz := 0                     # host: the rate the bridge was last told ('VHZ'; 0: not yet)
+var rate_told_t := -100.0
+var rate_log_t := -100.0
+var pnh_t := -100.0
 var version_msg := ""                # guest: the host runs another coop version
 var hello_t := -100.0
 var pad_t := -100.0
@@ -254,6 +266,8 @@ func _steam_online() -> void:
 	steam.connect("lobby_chat_update", _on_lobby_update)
 	steam.connect("lobby_joined", _on_lobby_joined)
 	steam.connect("join_requested", _on_join_requested)
+	if steam.has_signal("join_game_requested"):            # "Join game" in Steam's friends list (rich presence)
+		steam.connect("join_game_requested", _on_join_game)
 	steam.connect("p2p_session_request", _on_p2p_request)
 	if steam.has_signal("avatar_loaded"):
 		steam.connect("avatar_loaded", _on_avatar)
@@ -277,11 +291,28 @@ func _steam_online() -> void:
 
 
 func _lobby_arg() -> int:
-	var a := OS.get_cmdline_args() + OS.get_cmdline_user_args()
+	return lobby_in(OS.get_cmdline_args() + OS.get_cmdline_user_args())
+
+
+# the lobby of "+connect_lobby <id>" (or --connect-lobby) in a command line's words, 0 if none
+static func lobby_in(a: PackedStringArray) -> int:
 	for i in a.size() - 1:
 		if a[i] == "+connect_lobby" or a[i] == "--connect-lobby":
 			return int(a[i + 1])
 	return 0
+
+
+# "Join game" on the host in Steam's friends list: our rich presence has "connect" (_on_lobby_created), so Steam sends
+# that string (GameRichPresenceJoinRequested_t, GodotSteam's join_game_requested(friend, connect)) and not a lobby
+# request: its lobby joined as an invite's (with Uplink closed Steam starts the program with the string as arguments
+# instead: _lobby_arg)
+func _on_join_game(friend = 0, conn = "") -> void:
+	var s := str(conn) if conn is String else str(friend) if friend is String else ""
+	var id := lobby_in(s.split(" ", false))
+	if host_mode or id == 0:
+		return
+	_log("Join game from the friends list: %s" % s)
+	_on_join_requested(id, int(friend) if not (friend is String) else 0)
 
 
 func _process(delta: float) -> void:
@@ -308,6 +339,8 @@ func _process(delta: float) -> void:
 				# playing twice a second: a lost end is caught up) breaks nothing; sent reliable, they waited behind the
 				# big reliable messages (the cockpit's picture, keyframes, decor) and came late, more and more so
 				# (PTS: the shots' dust, with each view: the next replaces a lost one; ANM, BLT: effects' frames, lightning)
+				if not peer_fx and tag in FX_TAGS:
+					continue                                   # (an older guest: he drops them)
 				var fast := (tag == "VDL" or tag == "VDP" or tag == "BMS" or tag == "PTS" or tag == "GHD" or tag == "GMK" or tag == "SND" or tag == "MUS"
 						or tag == "ANM" or tag == "BLT") and pk.size() <= UNRELIABLE_MAX
 				if tag == "GHD" and pk.size() >= 40:
@@ -323,6 +356,8 @@ func _process(delta: float) -> void:
 		if peer_ok and mission_t > 2.0 and vp and not vp.current.is_empty():
 			mission_t = 0.0
 			steam.sendP2PPacket(peer, ("MSN" + str(vp.current["entry"]["file"]).get_file().to_upper()).to_ascii_buffer(), SEND_RELIABLE, CH_VIEW)
+		if peer_ok and clock - pnh_t >= PING_FAST:
+			_link_tick()
 		_read(CH_INPUT)
 		_drop(CH_VIEW)                                  # nothing comes this way: never let it pile up
 		_watch_guest()
@@ -371,7 +406,7 @@ func _process(delta: float) -> void:
 		if peer:
 			_log("status: %s, %s, ping %s, %s" % [steam.getFriendPersonaName(peer), rate,
 				"%d ms" % ping_ms if ping_ms >= 0 else "?",
-				("guest ok" if peer_ok else "guest not ok") if host_mode else ("last view %.1f s ago" % (clock - last_view))])
+				(("guest ok, views %d a second" % rate_hz) if peer_ok else "guest not ok") if host_mode else ("last view %.1f s ago" % (clock - last_view))])
 
 
 func _read(ch: int) -> void:
@@ -390,13 +425,17 @@ func _read(ch: int) -> void:
 					var pong := "PNO".to_ascii_buffer()
 					pong.append_array(data.slice(3, 11))
 					steam.sendP2PPacket(peer, pong, SEND_UNRELIABLE_NO_DELAY, CH_VIEW)
+					link.sample(clock, float(ping_ms), false)       # (an older guest's only round trip: his own)
+				elif tag == "PNR" and data.size() >= 11:          # our ping answered (coop_rate.gd)
+					link.sample(clock, float(Time.get_ticks_msec() - data.decode_u64(3)), true)
 				elif data.size() >= 5 and data.slice(0, 5).get_string_from_ascii() == "HELLO":
-					var said := data.get_string_from_ascii().substr(5).split(" ", false)    # HELLO<coop> [<uplink version>]
+					var said := data.get_string_from_ascii().substr(5).split(" ", false)    # HELLO<coop> [<uplink version> [+fx]]
 					var gc: String = said[0] if said.size() > 0 else ""
 					var gu: String = said[1] if said.size() > 1 else ""
 					var ok := gc == COOP_VERSION and same_release(gu, uplink_version)
 					var was := peer_release
 					peer_release = release_name(gu, gc)
+					peer_fx = said.has("+fx")
 					if ok != peer_ok or not peer_hello or peer_release != was:
 						_log("guest %s said HELLO: %s" % [steam.getFriendPersonaName(peer), "same version" if ok else "ANOTHER VERSION: " + data.get_string_from_ascii()])
 						if guest_gone:                    # (he had stopped answering: let go, now taken back)
@@ -408,15 +447,22 @@ func _read(ch: int) -> void:
 						if ok:
 							_remember(peer)               # first in the friends list next time
 						if ok:
+							link.reset()                      # (his link: the full rate again until it shows a queue)
+							rate_hz = 0
 							udp_out.put_packet("R".to_ascii_buffer())   # the bridge: full decor and a keyframe for him
 							udp_out.put_packet(("N" + steam.getFriendPersonaName(peer)).to_utf8_buffer())   # his name on our HUD
 							if steam.has_method("getPlayerAvatar"):
 								steam.getPlayerAvatar(2, peer)          # and his avatar as the portrait (avatar_loaded)
 						_refresh()
-				elif peer_ok:
+				elif peer_ok and tag != "VHZ":
 					udp_out.put_packet(data)               # guest input: the bridge validates and uses it
 			elif tag == "PNO" and data.size() >= 11:
 				ping_ms = int(Time.get_ticks_msec() - data.decode_u64(3))
+			elif tag == "PNH" and data.size() >= 11:          # the host's ping (coop_rate.gd): answered at once
+				var pnr := "PNR".to_ascii_buffer()
+				pnr.append_array(data.slice(3, 11))
+				steam.sendP2PPacket(peer, pnr, SEND_UNRELIABLE_NO_DELAY, CH_INPUT)
+				sent += pnr.size()
 			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit, lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
 				hud_out.put_packet(data)                   # HUD packet: to coop_hud.gd as it is (not zlib)
 			elif tag == "HST":                            # where the host's game is: to host_state.gd (host_state.py)
@@ -471,6 +517,33 @@ func _read(ch: int) -> void:
 					udp_out.put_packet(full)                   # the same packet as the local coop's
 					last_view = clock
 		n = steam.getAvailableP2PPacketSize(ch)
+
+
+# host: our ping (his answer gives the round trip), Steam's send queue, the view rate his link carries (coop_rate.gd)
+# told to the bridge when it changes and every 2 s
+func _link_tick() -> void:
+	pnh_t = clock
+	var p := "PNH".to_ascii_buffer()
+	p.resize(11)
+	p.encode_u64(3, Time.get_ticks_msec())
+	steam.sendP2PPacket(peer, p, SEND_UNRELIABLE_NO_DELAY, CH_VIEW)
+	var queued := 0
+	if steam.has_method("getP2PSessionState"):
+		var st = steam.getP2PSessionState(peer)
+		if st is Dictionary:
+			queued = int(st.get("bytes_queued_for_send", 0))
+	var hz: int = link.tick(clock, queued)
+	if hz == rate_hz and clock - rate_told_t < 2.0:
+		return
+	if hz != rate_hz and rate_hz != 0 and clock - rate_log_t >= 5.0:
+		rate_log_t = clock
+		_log("views to the guest: %d a second (round trip %d ms, the link's own %d ms, Steam's queue %d KB)" % [
+			hz, int(link.rtt), int(link.base()), queued / 1024])
+	rate_hz = hz
+	rate_told_t = clock
+	var m := "VHZ".to_ascii_buffer()
+	m.append(hz)
+	udp_out.put_packet(m)
 
 
 func _drop(ch: int) -> void:
@@ -826,7 +899,8 @@ func _on_lobby_joined(id: int, _permissions: int, _locked: int, response: int) -
 
 func _hello() -> void:
 	hello_t = clock
-	steam.sendP2PPacket(peer, ("HELLO" + COOP_VERSION + (" " + uplink_version if uplink_version != "" else "")).to_ascii_buffer(), SEND_RELIABLE, CH_INPUT)
+	# (+fx: we read ANM / BLT / TXL; only after a version: an older host takes the second word for it)
+	steam.sendP2PPacket(peer, ("HELLO" + COOP_VERSION + (" " + uplink_version + " +fx" if uplink_version != "" else "")).to_ascii_buffer(), SEND_RELIABLE, CH_INPUT)
 
 
 # guest: gamepad 0 through Godot, XInput signs (stick up = positive), at most 60 packets a second while it is used:
@@ -952,6 +1026,9 @@ func _on_lobby_update(lobby: int, changed: int, _maker: int, change: int) -> voi
 			peer_hello = false
 			peer_ok = false
 			_link_reset()
+			peer_fx = false
+			link.reset()
+			rate_hz = 0
 	elif lobby_id and peer and not _in_lobby(peer):         # guest: the host left (quit, crash, Steam closed)
 		steam.leaveLobby(lobby_id)
 		steam.closeP2PSessionWithUser(peer)

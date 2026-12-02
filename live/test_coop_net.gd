@@ -4,8 +4,8 @@
 # viewer (live port 47831, play port: here 47844) and the guest's coop_hud.gd (47832). Checks: the host's lobby, a
 # guest turned away by a host with another coop version, a guest with another version (and one that never says
 # HELLO) whose input stays out of the bridge, a late guest (HELLO, peer_ok, 'R', views rebuilt on its live port,
-# HUD packets, mission name, input), the guest's own 'R', 20% loss, the guest leaving and coming back, the host
-# leaving.
+# HUD packets, mission name, the effects' frames, lightning and ground tiles (ANM, BLT, TXL: live/coop_fx_relay.py),
+# input), the guest's own 'R', 20% loss, the guest leaving and coming back, the host leaving.
 #   godot --headless --path . --script res://live/test_coop_net.gd     (PYTHON: the python to run, else python3)
 extends SceneTree
 
@@ -53,6 +53,7 @@ var views := []                      # [t, md5] on the guest's live port
 var huds := []                       # [t, hex] on the guest's HUD port
 var fxs := []                        # [t, packet] FX29 on the guest's live port (what each 6/29 is)
 var livs := []                       # [t, packet] HAZE / IRVW on the guest's live port (relayed 'LIV')
+var fxl := []                        # [t, packet] ANIM / BOLT / TEXL on the guest's live port (coop_fx_relay.gd)
 var results := []                    # [ok, name, detail]
 
 
@@ -82,6 +83,8 @@ func _process(_delta: float) -> bool:
 			fxs.append([now(), lp])
 		elif lp.size() >= 4 and lp.slice(0, 4).get_string_from_ascii() in ["HAZE", "IRVW"]:
 			livs.append([now(), lp])
+		elif lp.size() >= 4 and lp.slice(0, 4).get_string_from_ascii() in ["ANIM", "BOLT", "TEXL"]:
+			fxl.append([now(), lp])
 		else:
 			views.append([now(), _md5(lp)])
 	while hud.get_available_packet_count() > 0:
@@ -325,6 +328,58 @@ func _run() -> void:
 	await wait(0.3)
 	check(count(livs, t_liv) == 1 and (livs[-1][1] as PackedByteArray) == haze.slice(3), "LIV: HAZE reaches the guest's viewer as the bridge sent it, IRVW does not",
 		"%d" % count(livs, t_liv))
+	# the effects' frames, the SIR's lightning and snow on two ground tiles as coop_guest.py sends them online
+	# (live/coop_fx_relay.py, from the simulator): ANM, BLT, TXL -> ANIM, BOLT, TEXL on his viewer, byte for byte as
+	# the Python decoding gives them (the tiles: the same 8192 palette indices); a whole SIR shot's lightning in
+	# several parts: all its lines once the last part is in
+	var t_fxl := now()
+	ctl.put_packet("F".to_ascii_buffer())
+	await until(func(): return count(fxl, t_fxl) >= 10, 3.0)
+	await wait(0.3)
+	var wants := []
+	var big := ""
+	var big_parts := 0
+	for l in FileAccess.get_file_as_string(sim_out).split("\n"):
+		if l.begins_with("F ") or l.begins_with("T "):
+			wants.append(l.strip_edges())
+		elif l.begins_with("B "):
+			big_parts = int(l.split(" ")[1])
+			big = "F " + l.split(" ")[2].strip_edges()
+	var got := []
+	for e in fxl:
+		if e[0] < t_fxl:
+			continue
+		var lp: PackedByteArray = e[1]
+		if lp.slice(0, 4).get_string_from_ascii() == "TEXL":
+			var tpx := lp.slice(6).decompress(lp[5] * 4096, FileAccess.COMPRESSION_DEFLATE)
+			var hc := HashingContext.new()
+			hc.start(HashingContext.HASH_MD5)
+			hc.update(tpx)
+			got.append("T %d %d %s" % [lp[4], lp[5], hc.finish().hex_encode()])
+		else:
+			got.append("F " + lp.hex_encode())
+	var missing := 0
+	for w in wants:
+		if not got.has(w):
+			missing += 1
+	# (8 and one a part of the big one, or 1 or 2 more when the jitter put an end before what it ends: then an end
+	# made by the guest's side after it)
+	check(wants.size() == 8 and big_parts >= 2 and got.size() >= 8 + big_parts and got.size() <= 10 + big_parts and missing == 0,
+		"ANM / BLT / TXL reach the guest's viewer as ANIM / BOLT / TEXL", "%d expected and %d parts, %d came, %d missing" % [
+		wants.size(), big_parts, got.size(), missing])
+	check(big != "" and got.has(big), "BLT in parts: the whole lightning on the guest's viewer", "%d parts, %d bytes" % [big_parts, big.length() / 2])
+	var tex := wants.filter(func(w): return w.begins_with("T "))
+	check(tex.size() == 2 and got.filter(func(w): return w.begins_with("T ")) == tex, "TXL: the tiles whole, then XOR the last sent, in order")
+	var t_end := now()                                       # a lightning and effects whose ends were lost: ended here
+	ctl.put_packet("G".to_ascii_buffer())
+	await wait(1.2)
+	var ends := {}
+	for e in fxl:
+		var lp: PackedByteArray = e[1]
+		if e[0] >= t_end and lp.size() == 6 and lp.decode_u16(4) == 0:
+			ends[lp.slice(0, 4).get_string_from_ascii()] = e[0] - t_end
+	check(ends.has("BOLT") and ends.has("ANIM") and ends["BOLT"] < 0.6 and ends["ANIM"] < 1.0,
+		"a lost end of the lightning / the effects: ended by the guest's side", str(ends))
 
 	# --- the guest's input, to the bridge (peer_ok)
 	var t_in := now()

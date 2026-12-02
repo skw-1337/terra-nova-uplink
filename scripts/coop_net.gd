@@ -9,7 +9,8 @@
 #               "Join game" in the friends list, or --connect-lobby ID / +connect_lobby ID), rebuilds the full view
 #               packet (coop_view.gd) for its own live port, asks for the decor again ('R') while it lacks it, and sends its keys, mouse and buttons (its --play port) to the host, plus its
 #               gamepad ('P' packets, ~60 a second: left stick move / strafe, right stick look, right trigger fire).
-#               HUD packets ('GHD') from the host go as they are to 127.0.0.1:47832 (coop_hud.gd). F8: next teammate.
+#               HUD packets ('GHD') from the host go as they are to 127.0.0.1:47832 (coop_hud.gd). F6: next teammate
+#               (F8: his objectives, coop_info.gd).
 # Both sides must run the same coop files: the lobby carries "coop_version" and the guest says "HELLO" + COOP_VERSION;
 # a guest with another version leaves, the host ignores the input of one that stays (an older guest).
 # Both must also run the same Uplink release (2.7 / 2.8: major and minor): the lobby carries "uplink_version" and the
@@ -42,6 +43,9 @@ const PAD_DEAD := 0.2
 # reach the guest's viewer (an older guest drops 'LIV': no version change)
 const LIV_TAGS := ["SKYO", "WAYP", "HAZE", "SLEN", "ARMS", "GAIT", "SUBT", "DEBR"]   # (SUBT: the squad's subtitles, viewer.gd;
 # DEBR: a blown-up building's pieces)
+# host -> guest 'ANM', 'BLT' (unreliable) and 'TXL' (reliable): the effects' frames, the SIR's lightning and the ground
+# tiles made small for Steam (live/coop_fx_relay.py), turned back for his viewer by scripts/coop_fx_relay.gd (an older
+# guest drops them: no version change)
 
 var steam: Object = null
 var fake_steam: Object = null        # set before _ready (tests): this instead of GodotSteam; --fake-steam: a lone one
@@ -87,6 +91,7 @@ var wait_title: Label
 var wait_text: Label
 var last_view := -100.0
 var view: RefCounted = preload("res://scripts/coop_view.gd").new()   # guest: rebuilds the host's view
+var fx_relay: RefCounted = preload("res://scripts/coop_fx_relay.gd").new()   # guest: effects' frames, lightning, tiles
 var resync_t := -100.0
 var clock := 0.0
 var mission_t := 0.0
@@ -248,7 +253,9 @@ func _process(delta: float) -> void:
 				# a lost delta, a moment's beams, a HUD state (10 a second) or a sound (the bridge says the voices still
 				# playing twice a second: a lost end is caught up) breaks nothing; sent reliable, they waited behind the
 				# big reliable messages (the cockpit's picture, keyframes, decor) and came late, more and more so
-				var fast := (tag == "VDL" or tag == "VDP" or tag == "BMS" or tag == "GHD" or tag == "GMK" or tag == "SND" or tag == "MUS") and pk.size() <= UNRELIABLE_MAX
+				# (PTS: the shots' dust, with each view: the next replaces a lost one; ANM, BLT: effects' frames, lightning)
+				var fast := (tag == "VDL" or tag == "VDP" or tag == "BMS" or tag == "PTS" or tag == "GHD" or tag == "GMK" or tag == "SND" or tag == "MUS"
+						or tag == "ANM" or tag == "BLT") and pk.size() <= UNRELIABLE_MAX
 				if tag == "GHD" and pk.size() >= 40:
 					guest_pos = Vector3(pk.decode_float(28), pk.decode_float(36) - 0.12, pk.decode_float(32))
 					if pk[3] != 0:                         # (no suit of his: destroyed, flown out in EVAC MODE, the
@@ -283,6 +290,8 @@ func _process(delta: float) -> void:
 				_hello()
 			_pad()
 		_read(CH_VIEW)
+		for fl in fx_relay.tick(clock):                 # (a lightning or effects whose end was lost: ended)
+			udp_out.put_packet(fl)
 		if peer and view.waiting_decor() and clock - resync_t > 1.0:   # joined late: the decor again, please
 			resync_t = clock
 			steam.sendP2PPacket(peer, "R".to_ascii_buffer(), SEND_RELIABLE, CH_INPUT)
@@ -377,6 +386,10 @@ func _read(ch: int) -> void:
 					var pf := "PART".to_ascii_buffer()
 					pf.append_array(pb)
 					udp_out.put_packet(pf)
+			elif tag == "ANM" or tag == "BLT" or tag == "TXL":   # effects' frames, the SIR's lightning, the ground's
+				var fl: PackedByteArray = fx_relay.to_live(tag, data, clock)   # tiles (live/coop_fx_relay.py)
+				if fl.size() > 0:
+					udp_out.put_packet(fl)
 			elif tag == "SMK" and data.size() > 3:           # smoke grenades' clouds (coop_guest.py smoke)
 				var sb := data.slice(3).decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE)
 				if sb.size() > 0:
@@ -933,7 +946,7 @@ func _waiting() -> void:
 	elif peer == 0:
 		wait_text.text = "Waiting for a game%s\nClick JOIN next to your friend below, or accept his Steam invite." % dots
 	else:
-		wait_text.text = "Connected to %s.\nWaiting for the host to start a mission%s\nYou will drive the teammate nearest to the host: W/S/A/D, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F8: next teammate." % [
+		wait_text.text = "Connected to %s.\nWaiting for the host to start a mission%s\nYou will drive the teammate nearest to the host: W/S/A/D, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F6: next teammate, F8: objectives." % [
 			steam.getFriendPersonaName(peer), dots]
 
 

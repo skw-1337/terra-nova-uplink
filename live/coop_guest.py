@@ -11,6 +11,7 @@ import host_state
 import coop_music
 import coop_lobby, coop_view
 import coop_shot_log, coop_gun_flash
+import coop_fx_relay
 from coop_name import NameTag
 from guest_equipment import GuestEquipment
 from coop_aim import GuestAim
@@ -69,7 +70,17 @@ PICK_HALF, PICK_GROW, PICK_SIZE, PICK_NEAR = 149.0, 20.0, 0.8, math.radians(8)  
 TARGET_KEYS = {0x14: 1, 0x15: -1}   # the game's next / previous target keys (T, Y; his own keys turned into them)
 LIVE_PORT, PLAY_PORT = 47831, 47834
 HOST_LIVE = 47821             # the host's own window (the guest's map marker for it: 'GNAV')
+# Each view ends with a stamp (coop_view.py carries it online; an older window stops reading before it, after an
+# empty list of limb references): 'GSTP', the game's clock of the picture the view was read from (ms), the last of
+# his mouse moves ('M' + dx, dy + u16 number, newer windows) that is in it, flags (1: the view is his suit's own, 2:
+# his moves are numbered, 4: a clock), and how one count of his mouse turns his suit (radians across, then up / down).
+# His window then turns his view as he moves his mouse, without waiting for the view that has the move in it, and
+# places each picture of the game at the game's own time (scripts/coop_feel.gd). TN_COOP_STAMP=0: no stamp (as before)
+STAMP_ON = os.environ.get('TN_COOP_STAMP') != '0'
+LOOK_PITCH = 0.003            # his pitch: radians per mouse count down (read_input), within +-PITCH_LIM
+PITCH_LIM, LOOK_MAX = 0.9, 200   # (and at most LOOK_MAX counts of one 'M' taken)
 REMOTE_VIEW = 47841           # online guest (--guest-remote): the host window's coop_net.gd sends it over Steam
+PTS_FAST = 1100               # online: the shots' dust with each view while its packet is no bigger (bytes)
 # online: the bridge's packets about the picture relayed to the guest (relay), and their least gap (s): the sky's
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
 RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1}
@@ -185,6 +196,22 @@ CONTACTS_AT = {1: (PBA, PBA_N, 0xB2), 2: (0x3A19E8, 0x128, 0x4D), 3: (0x39E590, 
 SQUAD_COLOURS, DRONE, FOOTPRINTS, WAYPOINTS = 0x35B3ED, 0x396868, 0x3C5DD0, 0x392170
 WAYPOINT_COLOURS = (0x38, 0x3F, 0x7E, 0x84)
 M_CROSS, M_SELF, M_SHAPE, M_WAYPOINT, M_NAV, M_RECT, M_ROUND, M_TEXT, M_MATE, M_NOTEZ, M_SYS, M_ROW, M_WPN = range(13)
+# his objectives and map options (F8, F9-F11: coop_info.gd; an older window draws neither kind). M_RANGE, a squad
+# member of the game's list (PILOTS, as its map draws them, 0x277f60 / 0x278688): entity, squad colour, map colour, pilot,
+# proximity and energy sensor ranges (suit +0xB2, +0xB6, 16.16: 1/64 units), his selected weapon's range (units);
+# M_OBJ: the mission, its three objectives' states ([OBJ_PTR] + 0x809: 1 complete, 2 incomplete, 3 failed, 4
+# aborted) and the game's clock (a mission started again: it goes back)
+M_RANGE, M_OBJ = 13, 14
+PROX, ENERGY_RANGE, OBJ_PTR, OBJ_STATES = 0xB2, 0xB6, 0x440978, 0x809
+# The cockpit's palette: the host's game fades it to black and back (a mission's start and end, its screens), and a
+# cockpit picture sent in a fading palette stayed dark on the guest's screen until the next one, up to 15 s (his
+# HUD's own pictures, made in the first one's palette, for the whole mission). Sent in the last still palette only
+# (its brightness within PAL_MOVE for PAL_STILL s, not near black), and again as soon as the still one changes
+PAL_MOVE, PAL_STILL, PAL_DARK, PAL_RESEND, PAL_LATE = 0.01, 0.3, 4000, 0.03, 3.0
+# ... nor while the host's map is in his HUD (the full-screen map's view, 0 when it is closed: 0x26aee0, 0x26af6a):
+# its picture filled the 3D window, joined to its edges, and was taken for the cockpit's frame: the host's map stayed
+# over the guest's view until the next picture, up to 15 s (seen in a hidden co-op test on 01/12/2026)
+BIG_MAP = 0x38FB20
 AI_REC, GROUPS, SPECIALTY, PILOT_REC, W_HEALTH = 0x3832F0, 0x380599, 0x39034D, 0x391F4D, 0x39511C   # (English exe)
 # M_NOTEZ: a map note of any zoom (the game draws a note on a map of zoom z when bit (word 0x35B3DC + 2 z) of its byte
 # +0xD is set: zooms 0-7 -> bits 4 3 3 2 2 1 1 0, 0x2784ae); an older guest window ignores the kind
@@ -219,6 +246,15 @@ VOICE_MAX, SFX_VOLUME = 0x35982D, 0x35982F
 STEP_SPEED = 0.5                                      # own_steps: none slower than this (units a second)
 STEP0 = 1941                                          # the player's footsteps: 1941 + 5 x ground + 0..3 (0x248EBC)
 SPEECH0, SPEECH_END = 3050, 3050 + 275 * 18          # the squad's radio (SPEECH\RESBRKnn.RES, coop_sound.gd): heard by both
+# The suit's own voice, the cockpit's messages (RESGAME.RES 379: "Laser damaged", "Power plant discharging", "Suit
+# temperature at critical level", "Jump jet fuel low", "Drone launched"...): the game's 0x2CEC20 (English exe) is
+# called for its player's suit only (each of its 17 callers tests the suit against the player word 0x441350) and
+# plays message m unplaced as kind 4 (the speech's volume, 0x359830): sound 2650 + m (0x2CEB20), for the A.S.F.'s
+# (0x52-0x67) first 2685 + m. The host's, not sent to the guest, but for two: "Dropship approaching pick-up" (0x69,
+# the mission's) and a weapon of HIS gone empty ("... depleted", 3 x kind + 2): the game's fire (0x28F0B4) raises it
+# while TN+ coop's cave fires his weapon as its player's (voice_mine). The squad's radio (3050 and up) and the
+# dropship's and command's (2800-3001), kind 4 too, go to both. TN_COOP_HOST_COCKPIT=1: all of them sent, as before
+VOICE0, HOST_VOICE, VOICE_KEEP = 2650, range(2650, 2789), {2650 + 0x69}
 # A map marker for each player. The host's is the game's own nav marker. The guest's is Uplink's: his window asks for
 # it ('W' + world x, y, floats; x = 0: none), the bridge keeps it (the game is not told: it has one marker only) and
 # says it back to both windows: to his in the marks of his map (M_MATE), to the host's as 'GNAV' + x, y (floats; x = 0:
@@ -320,6 +356,7 @@ class Guest:
         self.relayed = {}                                     # online: per tag, the last packet relayed and when
         self.fx_pk, self.fx_sent, self.fx_t = b'', b'', 0.0
         self.beam_pk, self.beam_sent, self.part_pk, self.part_sent, self.part_t = None, None, None, None, 0.0
+        self.fxr = coop_fx_relay.FxRelay() if remote else None   # online: effects' frames, lightning, ground tiles
         self.joined = not remote                               # online: once his window speaks (coop_net.gd's 'R' / 'N')
         self.enc, self.resync_t = coop_view.Encoder() if remote else None, 0.0
         self.g, self.master, self.pid_addr, self.nent, self.eye, self.sens_x = g, master, pid_addr, nent, eye, sens_x
@@ -339,6 +376,7 @@ class Guest:
         self.ghd_max = 0                                       # the biggest 'GHD' sent (logged)
         self.own_snd = OwnSounds(self.g)                       # his own cockpit sounds (coop_own_sound.py)
         self.private_said = set()                              # the host's own cockpit sounds seen (sounds: logged once)
+        self.voice_said = {}                                   # voice -> (sound, his): the suit's voice playing (sounds)
         self.rpad, self.rpad_t = None, 0.0                    # online: the guest's gamepad (lx, ly, rx, ry, fire, jets)
         self.shift, self.pad_jump, self.jump_clock = False, False, None   # jump_clock: no jump before (game clock)
         self.held, self.steps, self.feet, self.pad_t = {}, 0, None, [0.0, 0.0]   # held move keys (code -> [pressed,
@@ -355,6 +393,8 @@ class Guest:
         self.face = None                                      # and his Steam avatar (21 x 27 RGB) as the portrait
         self.post_key, self.drop_t = None, 0.0                   # the bridge's key poster (DOSBox window)
         self.hud_src, self.tpl_t, self.taken_t = None, 0.0, 0.0   # the bridge's last game screen, for his cockpit
+        self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
+        self.want = 0                                          # the squadmate he named ('T': his COMM panel)
         # the Mission Outfitting lobby (his column, pilot, loadout)
         self.data_dir = coop_lobby.find_data(g)
         self.lobby, self.lobby_t, self.lobby_msgs = coop_lobby.Lobby(g, self.data_dir), 0.0, []
@@ -370,6 +410,8 @@ class Guest:
         self.aim_on, self.pick_on = AIM_ON, os.environ.get('TN_COOP_PICK') != '0'
         self.view_delay, self.held_views, self.ctl_t = 0.0, [], 0.0   # (tests: test_ctl)
         self.view_jitter, self.test_hz = 0.0, 0.0
+        self.look_ack, self.look_num = 0, False               # his last numbered mouse move taken ('GSTP')
+        self.look_tot = None                                  # ... and his moves' totals in it (newer windows)
         # The host's suit in his window walks with the game's own walk ported to Uplink (suit_gait.gd, as every suit
         # the game does not pose), from its real motion. host_anim.py's learned cycle (TN_HOST_ANIM=1, the old way)
         # sent a pose every view: with no cycle learned yet (a new install) it was a standing pose for good, the
@@ -1047,6 +1089,10 @@ class Guest:
             marks += self.status_marks()
         except (OSError, struct.error, IndexError):
             pass
+        try:
+            marks = self.info_marks(pilots) + marks
+        except (OSError, struct.error, IndexError):
+            pass
         marks = marks[:255]
         tables = b''
         if time.time() - self.tint_t > 5.0:                    # the weapon box's two colour tables, now and then
@@ -1057,6 +1103,27 @@ class Guest:
         state, ammo = self.weapon_state()
         return b'M' + struct.pack('<BBHB', 1 if tables else 0, state, ammo, len(marks)) + tables + \
             b''.join(bytes([k, c, len(d)]) + d for k, c, d in marks)
+
+    def info_marks(self, pilots):
+        """M_RANGE for each member of the game's squad list, M_OBJ (see M_RANGE)"""
+        g, out = self.g, []
+        for k in range(4):
+            r = g.read(PILOTS + PILOT_N * k, 8)
+            e = struct.unpack_from('<H', r, 2)[0]
+            if not (r[0] | r[1]) or not 0 < e < 300:
+                continue
+            s = self.suit(e)
+            q = g.read(s, 0xD0)
+            wt = q[SLOTS + SLOT_N * (q[SEL] & 3)]
+            rng = lambda o: max(0, min(0xFFFF, struct.unpack_from('<i', q, o)[0] >> 10))
+            out.append((M_RANGE, 0, struct.pack('<HBBBHHH', e, g.read(SQUAD_COLOURS + (r[7] & 3), 1)[0],
+                                                 self.map_colour(e, g.read(self.master + 0x25 * e, 3), pilots), r[6],
+                                                 rng(PROX), rng(ENERGY_RANGE), self.u16(W_RANGE + W_N * wt))))
+        p = struct.unpack('<I', g.read(OBJ_PTR, 4))[0]
+        if 0x300000 < p < 0x2000000:
+            out.append((M_OBJ, 0, struct.pack('<H', struct.unpack('<I', g.read(MISSION, 4))[0] & 0xFFFF) +
+                        g.read(p + OBJ_STATES, 3) + g.read(CLOCK, 4)))
+        return out
 
     def host_maps(self):
         """the maps on the host's game screen now: [(x0, y0, x1, y1, world x, y of the corner, world length of a
@@ -1352,7 +1419,7 @@ class Guest:
         for e in [me] + list(self.squad) + ([self.gid] if self.gid else []):
             if 0 < e < 300:
                 owners.setdefault(self.i32(self.suit(e) + SOUND), e)
-        out, now = [], {}
+        out, now, vs_now = [], {}, {}
         for k in range(n):
             r = t[VOICE_N * k:VOICE_N * (k + 1)]
             drv = struct.unpack_from('<b', r, 0)[0]
@@ -1375,6 +1442,14 @@ class Guest:
                         self.private_said.add(sound)           # servos, alarms, beeps, and what the cave's pass for
                         print("coop: sound %d is the host's own, not sent to the guest" % sound, flush=True)
                     continue                                   # the guest's suit plays as the player's): not his
+            elif kind == 4 and sound in HOST_VOICE and os.environ.get('TN_COOP_HOST_COCKPIT') != '1':
+                was = self.voice_said.get(k)                   # the suit's voice (see HOST_VOICE): whose, decided
+                vs_now[k] = was if was and was[0] == sound else (sound, sound in VOICE_KEEP or self.voice_mine(sound))
+                if not vs_now[k][1]:                           # once as it starts
+                    if ('v', sound) not in self.private_said:
+                        self.private_said.add(('v', sound))
+                        print("coop: sound %d is the host's suit voice, not sent to the guest" % sound, flush=True)
+                    continue
             vol = r[0x15]
             mine = self.own_snd.shot(sound, kind, ent, self.gid, kind == 0 and ent == self.gid)
             if mine:                                           # his own shot: the player's sound, not placed, at its
@@ -1395,13 +1470,27 @@ class Guest:
                 out.append(b'E' + bytes([k]))
         out += self.own_steps(me)
         out += self.own_snd.packets()
-        self.voices = now
+        self.voices, self.voice_said = now, vs_now
         if time.time() - self.voices_t > 0.5:                 # twice a second, the voices playing: online the sounds
             self.voices_t = time.time()                        # go unreliable, an end lost is caught up this way
             out.append(b'A' + bytes([len(now)]) + b''.join(struct.pack('<BH', k, v[0]) for k, v in sorted(now.items())))
         if out:
             pk = b'SND' + bytes([g.read(SFX_VOLUME, 1)[0], min(len(out), 255)]) + b''.join(out[:255])
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
+
+    def voice_mine(self, sound):
+        """a suit voice message (HOST_VOICE) the game raised for HIS suit: only "... depleted" can be (the game's fire
+        0x28F0B4 tests the shooter against the player word, which holds his suit while TN+ coop's cave fires for him):
+        a weapon of his of that kind is empty and he fired a moment ago"""
+        m = sound - VOICE0
+        if not self.gid or m % 3 != 2 or not 2 <= m // 3 <= 14 or time.time() - self.fired_t > 3.0:
+            return False
+        try:
+            p = self.suit(self.gid)
+            return any(r[0] == m // 3 and struct.unpack_from('<H', r, 4)[0] == 0
+                       for r in (self.g.read(p + SLOTS + SLOT_N * k, 6) for k in range(4)))
+        except (OSError, struct.error):
+            return False
 
     def own_steps(self, me):
         """his own footsteps in his window. The game plays footsteps for its player only (0x27E5B8 -> 0x248EBC, the
@@ -1443,6 +1532,7 @@ class Guest:
             g.write(G_JUMP, b'\x00')                           # (a kick the last suit never took: not for this one)
             g.write(G_ON, b'\x01')
             self.amax, self.state, self.taken_t = self.armour_max(gid), OK, time.time()
+            self.pal_ok, self.pal_lvl, self.gck_lvl = None, None, None
             self.pending, self.jet_n, self.jet_air = [0, 0, 0], None, None
             self.steps, self.feet, self.stance, self.at, self.walk = 0, None, None, None, 0
             print('guest: entity %d' % gid, flush=True)
@@ -1525,8 +1615,10 @@ class Guest:
         eq = self.equip.packet() if self.gid and self.state == OK else None
         if eq:                                                 # his drone and A.S.F. (guest_equipment.gd)
             self.s.sendto(eq, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
-        # the cockpit: every 2 s for 20 s after a teammate is taken (his window may still be starting), then every 15 s
-        if time.time() - self.tpl_t > (2.0 if time.time() - self.taken_t < 20.0 else 15.0):
+        # the cockpit: every 2 s for 20 s after a teammate is taken (his window may still be starting), then every 15 s,
+        # and at once when the host's palette is still again after a fade (pal_watch)
+        self.pal_watch()
+        if time.time() - self.tpl_t > (2.0 if time.time() - self.taken_t < 20.0 else 15.0) or self.pal_moved():
             self.cockpit()
 
     def indicator(self):
@@ -1564,10 +1656,16 @@ class Guest:
         import numpy as np
         scr, alpha, (fx0, fy0, fw, fh), pal = src[:4]
         still = src[4] if len(src) > 4 else None
+        if self.pal_ok is not None:
+            pal = self.pal_ok                                  # (its pixels are the palette's numbers: the still one)
+        elif time.time() - self.taken_t < PAL_LATE:
+            return                                             # (none still yet: the host's game fading in)
         if fw < 100 or fh < 100:                               # the game's map or a menu: not the cockpit
             return
         if fh > 300:                                           # the host's full view (G): his, not the guest's, whose
             return                                             # window makes its own (coop_views.gd)
+        if struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
+            return                                             # (his map in his HUD: BIG_MAP)
         # ... nor while the game writes a line for the host at the bottom of his cockpit (what a button does: a box
         # drawn in its green, 161 pixels across): it stayed on the guest's cockpit until the next picture
         line = np.cumsum(scr[360:400] == 0x84, axis=1)
@@ -1628,11 +1726,30 @@ class Guest:
                                                                        b'RGN' + b''.join(struct.pack('<2h', *r[:2]) for r in reg), 6)
         if len(pk) < 60000:
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
+            self.gck_lvl = sum(pal)
 
-    def step(self, body, joints, arts=(), cam=None, seen=None, alarm=0):
+    def pal_watch(self):
+        """the host's palette in the bridge's last picture: still once its brightness has not moved for PAL_STILL s"""
+        src = self.hud_src() if self.hud_src else None
+        if not src or len(src) < 4 or len(src[3]) != 768:
+            return
+        lvl, now = sum(src[3]), time.time()
+        if self.pal_lvl is None or abs(lvl - self.pal_lvl) > PAL_MOVE * max(lvl, self.pal_lvl, 1):
+            self.pal_lvl, self.pal_t = lvl, now
+        elif now - self.pal_t >= PAL_STILL and lvl >= PAL_DARK:
+            if self.pal_ok is None or abs(lvl - sum(self.pal_ok)) > PAL_RESEND * lvl:
+                print('coop: %s cockpit palette still (%d)' % (time.strftime('%H:%M:%S'), lvl), flush=True)
+            self.pal_ok = src[3]                               # (a few of its colours turn: the same brightness)
+
+    def pal_moved(self):
+        """a still palette other than the one his cockpit was last sent in: the host's screen is back (or another)"""
+        return self.pal_ok is not None and self.gck_lvl is not None and \
+            abs(sum(self.pal_ok) - self.gck_lvl) > PAL_RESEND * max(self.gck_lvl, 1)
+
+    def step(self, body, joints, arts=(), cam=None, seen=None, alarm=0, clock=None):
         # cam: the bridge's main view (x, y, z, heading, pitch): the spectator's; seen: the entity it is seen from (the
-        # host, or his drone); alarm: the mission's alarm byte. The views end as the host's: the entity whose body the
-        # view hides, then the alarm (the type-57 lamps)
+        # host, or his drone); alarm: the mission's alarm byte; clock: the game's clock when body was read. The views
+        # end as the host's: the entity whose body the view hides, then the alarm (the type-57 lamps); then the stamp
         g, M = self.g, self.master
         host_state.tick(self)                                  # where the host's game is, for his window (host_state.py)
         coop_music.tick(self)                                  # the game's music, for his window (coop_music.py)
@@ -1689,6 +1806,11 @@ class Guest:
             if gid and gid != self.gid:
                 self.take(gid)
         self.next = False
+        if self.want:                                          # 'T': the squadmate he named (his COMM panel's right click)
+            e, self.want = self.want, 0
+            if self.state == OK and not self.versus and e != self.gid and e in self.squad_now(me):
+                print('guest: takes the squadmate he named', e, flush=True)
+                self.take(e)
         self.hud()
         try:
             self.sounds(me)
@@ -1705,7 +1827,8 @@ class Guest:
         if self.state != OK:                                   # the guest watches through the host's eyes
             self.send(struct.pack('<6f2i', *(cam or self.host_cam(me)), self.fov_now(), len(body), me) +
                       b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
-                      struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<2i', seen or me, 1 if alarm else 0))
+                      struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<2i', seen or me, 1 if alarm else 0) +
+                      self.stamp(clock, False))
             return
         eg = M + self.gid * 0x25
         self.bound_tick()
@@ -1811,10 +1934,31 @@ class Guest:
                 # after the index: the height of the feet in the world (the game's entity height minus its 0.12)
                 joints = joints + [struct.pack('<if', me, self.i32(M + 0x25 * me + 0x17) / 65536 - 0.12) + pose]
         dv = self.equip.camera((*eye, gh, self.pitch))         # his view through his drone: from it, the drone hidden
-        view = (struct.pack('<6f2i', *(dv[:5] if dv else (*eye, gh, self.pitch)), (self.fov_rest or self.fov_now)(), len(body), self.gid) +
+        ceye = self.picture_eye(body, eye, gz) if STAMP_ON else eye
+        view = (struct.pack('<6f2i', *(dv[:5] if dv else (*ceye, gh, self.pitch)), (self.fov_rest or self.fov_now)(), len(body), self.gid) +
                 b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
-                struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<2i', dv[5] if dv else self.gid, 1 if alarm else 0))
+                struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<2i', dv[5] if dv else self.gid, 1 if alarm else 0) +
+                self.stamp(clock, not dv))
         self.send(view)
+
+    def picture_eye(self, body, eye, gz):
+        """his eye where his suit is in body (the entities as the bridge read them with the clock of the stamp): his
+        camera and the units of a view from the same picture of the game (his suit read again here was a picture
+        newer now and then: his view stepped against the units). The eye's height over the suit as the game has it now"""
+        key = struct.pack('<i', self.gid)
+        for r in body:
+            if r[:4] == key:
+                x, y, z = struct.unpack_from('<3f', r, 16)
+                return (x, y, z + (eye[2] - gz))
+        return eye
+
+    def stamp(self, clock, own):
+        """the view's stamp ('GSTP', after an empty list of limb references: see STAMP_ON)"""
+        if not STAMP_ON:
+            return b''
+        flags = (1 if own else 0) | (2 if self.look_num else 0) | (4 if clock is not None else 0)
+        return struct.pack('<i', 0) + b'GSTP' + struct.pack('<IHBBff', (clock or 0) & 0xffffffff, self.look_ack, flags, 0,
+                                                            self.sens_x / 65536 * 2 * math.pi, LOOK_PITCH)
 
     def resync(self, pk):
         # 'R': the guest's decor table is not ours (it joined late), or it just connected (coop_net.gd)
@@ -1822,6 +1966,7 @@ class Guest:
             self.resync_t = time.time()
             self.enc.resync()
             self.taken_t = time.time()                     # and his cockpit again
+            self.fxr.resync()                              # and the ground tiles whole
 
     def read_input(self, active):
         """the guest window: keys, mouse, buttons, online gamepad; returns the turn. Key and button releases count
@@ -1866,10 +2011,29 @@ class Guest:
                 if sc in KEYS:
                     (self.keys.add if down else self.keys.discard)(sc)
             elif pk[:1] == b'M' and len(pk) >= 5:
+                dx, dy = struct.unpack('<hh', pk[1:5])
+                lim = LOOK_MAX
+                if len(pk) >= 7:                               # (newer windows: its number, in the stamp of the next
+                    n = struct.unpack_from('<H', pk, 5)[0]     # view; taken or not: without his suit his window does
+                    back = (self.look_ack - n) & 0xffff        # not turn by itself, flags; far back: his window again)
+                    again = 1000 < back < 0x8000
+                    newer = not self.look_num or (n - self.look_ack) & 0xffff < 0x8000 or again
+                    tot = struct.unpack_from('<ii', pk, 7) if len(pk) >= 15 else None
+                    if tot is not None and not newer:
+                        dx = dy = 0                            # (already in a newer one's totals)
+                    elif tot is not None and self.look_tot is not None and self.look_num and not again:
+                        # his totals: a move lost on the way is taken with this one (online his mouse moves go
+                        # unreliable: a lost one was a turn the game never made)
+                        lim = LOOK_MAX * max(1, (n - self.look_ack) & 0xffff)
+                        dx, dy = (((t - t0 + 0x80000000) & 0xffffffff) - 0x80000000 for t, t0 in zip(tot, self.look_tot))
+                    if newer:
+                        self.look_ack, self.look_num = n, True
+                        if tot is not None:
+                            self.look_tot = tot
                 if active:
-                    dx, dy = (max(-200, min(200, v)) for v in struct.unpack('<hh', pk[1:5]))
+                    dx, dy = (max(-lim, min(lim, v)) for v in (dx, dy))
                     turn += dx * self.sens_x
-                    self.pitch = max(-0.9, min(0.9, self.pitch - dy * 0.003))
+                    self.pitch = max(-PITCH_LIM, min(PITCH_LIM, self.pitch - dy * LOOK_PITCH))
             elif pk[:1] == b'B' and len(pk) >= 3 and pk[1] == 2:
                 if pk[2] and active:                           # (then the units his window drew under his crosshair)
                     self.lock_req = True
@@ -1883,6 +2047,9 @@ class Guest:
                 self.fire = False                              # (the left button let go with his mouse freed)
             elif pk[:1] == b'E' and len(pk) >= 2:                # his drone / A.S.F. (guest_equipment.py)
                 self.equip.message(pk, active)
+            elif pk[:1] == b'T' and len(pk) >= 3:                # the squadmate he named (coop_info.gd take)
+                if active:
+                    self.want = struct.unpack('<H', pk[1:3])[0]
             elif pk[:1] == b'W' and len(pk) == 9:                # his map marker: put there, or (x = 0) taken away
                 x, y = struct.unpack('<2f', pk[1:])
                 self.gnav = (x, y) if active and 1.0 <= x <= 511.0 and 1.0 <= y <= 511.0 else None
@@ -1953,8 +2120,8 @@ class Guest:
 
     def relay(self, pk, force=False):
         """What the bridge sends the host's window about his picture and the guest's needs as well: the sky's drift
-        and sway (SKYO), the waypoint (WAYP), the haze (HAZE), the soldiers' bone lengths, arms and walks (SLEN, ARMS, GAIT), the
-        ground tiles (TEXL, local only). Local: as it is. Online: 'LIV' + the packet (coop_net.gd hands the listed
+        and sway (SKYO), the waypoint (WAYP), the haze (HAZE), the soldiers' bone lengths, arms and walks (SLEN, ARMS,
+        GAIT), a building's pieces (DEBR). Local: as it is. Online: 'LIV' + the packet (coop_net.gd hands the listed
         ones to his viewer), when it changes, at most RELAY_GAP a second, and every 2 s."""
         if not self.remote:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
@@ -2008,18 +2175,51 @@ class Guest:
         else:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
 
+    def anims(self, pk):
+        """the animated effects' frames ('ANIM', live_bridge.py animations) for the guest's window: local as they are;
+        online 'ANM' with his views (coop_fx_relay.py)"""
+        if self.remote:
+            self.fxr.anims(pk)
+        else:
+            self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
+
+    def bolts(self, pk):
+        """the SIR's lightning ('BOLT', live_bridge.py eclairs): local as it is; online 'BLT' with his views"""
+        if self.remote:
+            self.fxr.bolts(pk)
+        else:
+            self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
+
+    def tiles(self, pk):
+        """the ground tiles as the game holds them ('TEXL', live_bridge.py tuiles_sol: the snow settling on them):
+        local as they are; online 'TXL', the pairs that changed (coop_fx_relay.py)"""
+        if self.remote:
+            self.fxr.texl(pk)
+        else:
+            self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
+
     def extras(self, now):
-        """online, with each view: the beams and the dust of that moment (an empty one once they are over)"""
+        """online, with each view: the beams and the dust of that moment (an empty one once they are over), and the
+        effects' frames, the lightning and the ground tiles due (coop_fx_relay.py)"""
         pk = self.beam_pk
         if pk is not None and (len(pk) > 6 or pk != self.beam_sent):
             self.beam_sent = pk
             n = min(40, struct.unpack_from('<H', pk, 4)[0])                            # (40 beams fit an unreliable packet)
             self.s.sendto(b'BMS' + struct.pack('<H', n) + pk[6:6 + 29 * n], ('127.0.0.1', REMOTE_VIEW))
         pk = self.part_pk
-        if pk is not None and (len(pk) > 6 or pk != self.part_sent) and now - self.part_t >= 0.1:
-            self.part_sent, self.part_t = pk, now
+        if pk is not None and (len(pk) > 6 or pk != self.part_sent) and pk is not self.part_sent:
+            # with each view while it fits Steam's fast path (PTS_FAST): a shot's dust is 8 to 32 particles (under 500
+            # bytes); 10 a second it went by jerks next to his gun. A fight's hundreds: 10 a second, as before
             n = min(300, struct.unpack_from('<H', pk, 4)[0])
-            self.s.sendto(b'PTS' + zlib.compress(struct.pack('<H', n) + pk[6:6 + 14 * n], 1), ('127.0.0.1', REMOTE_VIEW))
+            z = zlib.compress(struct.pack('<H', n) + pk[6:6 + 14 * n], 1)
+            if len(z) + 3 <= PTS_FAST or now - self.part_t >= 0.1:
+                self.part_sent, self.part_t = pk, now
+                self.s.sendto(b'PTS' + z, ('127.0.0.1', REMOTE_VIEW))
+        for m in self.fxr.with_view(now) + self.fxr.tiles_now(now):   # effects' frames, lightning, ground tiles
+            self.s.sendto(m, ('127.0.0.1', REMOTE_VIEW))
+        said = self.fxr.report(now)
+        if said:
+            print('coop: online effects sent, last minute: %s' % said, flush=True)
 
     def test_ctl(self):
         """tests (TN_COOP_TEST_CTL = a file, read again when it changes): 'aim=0|1 pick=0|1 hits=0|1 delay=MS', the last his

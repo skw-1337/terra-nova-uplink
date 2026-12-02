@@ -1473,6 +1473,7 @@ def handle_input():
         elif pk in (b'HOST', b'HOSTV') and guest is None:   # the viewer's "Host online" button: its coop_net.gd opens the lobby
             import coop_guest
             guest = coop_guest.Guest(g, A_MASTER, A_PID, NENT, EYE, SENS_X, fov_now, s, remote=True, versus=pk == b'HOSTV',
+                                     view_hz=arg('--view-hz', 40.0),   # (as --guest-remote: 20 a second before)
                                      eye_fixed='--eye' in sys.argv, oeil=OEIL)
             guest.hud_src, guest.post_key, guest.fov_rest = (lambda: hud_last), (post_key if PLAY else None), fov_rest
             print('coop: hosting online', flush=True)
@@ -2560,7 +2561,12 @@ while True:
     pitch = -tangage() / 65536 * 2 * math.pi           # le jeu : positif = vers le bas
     # entites du jeu (table de 0x25 octets) : classes 0 a 4 (decor, unites, vehicules, sondes, batiments), 5 = tirs
     # et 6 = eclats d'impact (ephemeres : envoyes seulement actifs)
-    tab = g.read(A_MASTER, 0x25 * NENT)
+    clk_tab = clk                             # (with a co-op guest: the table and the clock of the same frame, as above;
+    for _ in range(3 if guest else 1):        # his view is stamped with it, coop_guest.py stamp. Read after clk, the
+        clk_tab = d32(A_CLOCK) if guest else clk   # table was now and then a picture newer than its stamp)
+        tab = g.read(A_MASTER, 0x25 * NENT)
+        if not guest or d32(A_CLOCK) == clk_tab:
+            break
     fx = sortes_29(tab)
     if fx != fx_prev:
         pk = b'FX29' + struct.pack('<H', len(fx)) + b''.join(struct.pack('<iB', *f) for f in fx)
@@ -2578,7 +2584,7 @@ while True:
     if ec or bolt_prev:
         pk = b'BOLT' + struct.pack('<H', len(ec)) + b''.join(ec[:2000])
         s.sendto(pk, ('127.0.0.1', 47821))
-        if guest and not guest.remote: guest.s.sendto(pk, ('127.0.0.1', coop_guest.LIVE_PORT))
+        if guest: guest.bolts(pk)              # (the guest's window too; online: coop_fx_relay.py)
     bolt_prev = bool(ec)
     db = debris(tab)                          # a blown-up building's pieces, and an empty packet at their end
     if db or debris_prev:
@@ -2590,7 +2596,7 @@ while True:
     if an or anim_prev:
         pk = b'ANIM' + struct.pack('<H', len(an)) + b''.join(an)
         s.sendto(pk, ('127.0.0.1', 47821))
-        if guest and not guest.remote: guest.s.sendto(pk, ('127.0.0.1', coop_guest.LIVE_PORT))   # (the guest's window on this PC)
+        if guest: guest.anims(pk)              # (the guest's window too; online: coop_fx_relay.py)
     anim_prev = bool(an)
     if FUM and time.time() - part_t > 0.016:  # the shots' dust: 60 times a second, an empty packet at its end and every second
         pts = poussieres(tab)
@@ -2913,7 +2919,8 @@ while True:
     s.sendto(struct.pack('<6f2i', *cam, fov_now(), len(body), pid) + b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
              struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<i', vue if sonde else pid) +
              struct.pack('<i', alarm) + struct.pack('<i', len(refs)) + b''.join(refs), ('127.0.0.1', 47821))
-    if guest: guest.step(body, joints, arts, cam, vue if sonde else pid, alarm)   # (cam: what he sees with no suit)
+    if guest: guest.step(body, joints, arts, cam, vue if sonde else pid, alarm, clk_tab)   # (cam: what he sees with no
+                                              # suit; clk_tab: the game's clock of tab, his view's stamp)
     if guest and PLAY:                        # his suit in an AI group of its own: coop_squad.py
         import coop_squad
         coop_squad.keep_apart(guest.gid if guest.state == 0 else 0, lambda: ordres or __import__('orders').Orders(
@@ -3014,7 +3021,7 @@ while True:
                 texl = tuiles_sol()
                 if texl:
                     s.sendto(texl, ('127.0.0.1', 47821))
-                    if guest and not guest.remote: guest.relay(texl)   # (the guest's window on this PC)
+                    if guest: guest.tiles(texl)       # (the guest's window too; online: coop_fx_relay.py)
             except Exception as ex:
                 if time.time() - tuiles_t > 5.0:
                     tuiles_t = time.time()

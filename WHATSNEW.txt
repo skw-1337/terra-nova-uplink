@@ -15,7 +15,8 @@ TERRA NOVA UPLINK - WHAT'S NEW
 - Co-op: a guest who drops or freezes is let go after a few seconds and
   can come back on the same suit. A failed connection says so, with Retry
 - Co-op: the dropship, the zones and the end of a mission work for the
-  guest, and he reads "mission failed" when the host is down
+  guest. He reads "mission failed" when the host is down, and "aborted"
+  when the host aborts it
 - Co-op: his missile or grenade at a locked unit flies like the host's
 - Co-op: the host sends fewer views when his upload is full
 - Co-op: a full guide, in English and French (COOP.md, COOP.fr.md)

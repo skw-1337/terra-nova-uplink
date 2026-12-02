@@ -19,7 +19,7 @@ TERRA NOVA UPLINK - WHAT'S NEW
   when the host aborts it
 - Co-op: his missile or grenade at a locked unit flies like the host's
 - Co-op: the host sends fewer views when his upload is full
-- Co-op: a full guide, in English and French (COOP.md, COOP.fr.md)
+- Co-op: a full guide, in English and French: Help > Co-op guide
 - Look: the clouds of the map viewer and live mode move smoothly
 - Launcher: GOG Galaxy's old 1.08 build is recognized, with the steps to
   switch to its Beta branch

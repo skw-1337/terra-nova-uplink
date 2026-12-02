@@ -1024,6 +1024,10 @@ func _on_lobby_update(lobby: int, changed: int, _maker: int, change: int) -> voi
 			peer_fx = false
 			link.reset()
 			rate_hz = 0
+			if peer:
+				# his session at once: a packet of his still on its way when he last left (an answer to our ping) made
+				# Steam ask for a session we refused then, and it does not ask again: his HELLO waited behind it
+				steam.acceptP2PSessionWithUser(peer)
 	elif lobby_id and peer and not _in_lobby(peer):         # guest: the host left (quit, crash, Steam closed)
 		steam.leaveLobby(lobby_id)
 		steam.closeP2PSessionWithUser(peer)

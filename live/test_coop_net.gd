@@ -582,6 +582,10 @@ func _run() -> void:
 	hst.call(1)                                              # (back in the game's menus: the list itself again)
 	await until(func(): return host.friends_panel.visible, 1.0)
 	check(host.friends_panel.visible and not host.friends_open.visible, "... in the game's menus: the list again")
+	# a packet of his still on its way as he left (an answer to the host's ping): Steam asks the host for a session with
+	# him, refused then (he is gone), and does not ask again; his HELLO when he comes back must not wait behind it
+	gs.sendP2PPacket(hs.steam_id, "PNR\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008".to_ascii_buffer(), 0, CH_INPUT)
+	await wait(0.3)
 	var t_back := now()
 	hs.invite(gs.steam_id, host.lobby_id)
 	await until(func(): return host.peer_ok and count(views, t_back + 0.3) > 0, 5.0)

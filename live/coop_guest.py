@@ -18,6 +18,7 @@ from coop_aim import GuestAim
 from coop_unit_hits import UnitHits, ON as UNIT_HITS_ON
 import coop_map_split
 from coop_own_sound import OwnSounds
+import coop_guard                    # an error in the guest's code no longer stops the bridge (protect, end of file)
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -2265,3 +2266,6 @@ class Guest:
         self.extras(now)                                      # the beams and the dust of this moment
         for m in self.enc.encode(view, now):
             self.s.sendto(m, ('127.0.0.1', REMOTE_VIEW))
+
+
+coop_guard.protect(Guest)            # (coop_guard.py: the methods the bridge calls, an error logged and survived)

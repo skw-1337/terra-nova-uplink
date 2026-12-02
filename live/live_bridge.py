@@ -2448,6 +2448,9 @@ atexit.register(courir_fin)               # (the run: the suit's own pace and th
 atexit.register(photo_fin)                # (a mission paused for the photo mode: resumed)
 if not RUN: courir_fin()                  # (a bridge with the run on, stopped dead, left the Bound off: free again)
 atexit.register(lambda: guest and guest.tag.restore())   # coop: the pilot's own name back in the game
+import coop_guard                         # coop: TN+ coop's switch off as the bridge starts and ends (a bridge gone with
+coop_guard.release(g, 'bridge start')     # a guest on left his teammate in the cave's hands, its AI off; only where
+atexit.register(lambda: coop_guard.release(g, 'bridge exit'))   # the cave is)
 if viewer is not None:                    # le jeu ferme (lecture ratee) ou le pont arrete : le visualiseur aussi
     atexit.register(lambda: viewer.poll() is None and viewer.terminate())
 if PLAY:

@@ -43,8 +43,8 @@ HOST
 2. Run "Live (prototype).bat". In the Uplink window, while the mouse is free
    (game menus, or press Y), click "Host online" at the top left.
    (Or run "Coop online - host (prototype).bat" instead of Live.)
-3. Uplink opens. When it says ONLINE - CONNECTABLE, press F9 in its window
-   to send a Steam invite to your friend.
+3. Uplink opens. When it says ONLINE - CONNECTABLE, invite your friend from
+   the list at the top right of its window.
 4. Start or continue a mission. You play as usual.
 
 
@@ -63,7 +63,7 @@ CONTROLS (GUEST)
 - Mouse: look
 - Left button: fire
 - Gamepad: left stick move, right stick look, right trigger fire
-- F8: next teammate
+- F6: next teammate, F8: objectives
 
 
 WHAT THE HUD SHOWS (GUEST)

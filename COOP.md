@@ -36,7 +36,6 @@ Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test a
 | Key | Action |
 |---|---|
 | W / A / S / D | move |
-| Shift + a move key | bound (a leap that way, again while held) |
 | Space (hold) | jump jets |
 | Mouse | look |
 | Alt or middle button (hold) | look around without turning the suit |
@@ -75,16 +74,18 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 **Not there yet for the guest**:
 
 - the drone and the A.S.F.;
+- the Bound (Shift + a move key): his suit barely leaves the ground;
 - crouch, Stop, the look keys, and running instead of bounding;
 - the voice warnings of his own suit (fuel, heat, damage);
 - a debriefing on his screen (he gets one line of text);
-- a missile he fires at a locked target drops short.
+- a missile he fires at a locked target drops short (fixed in the next co-op build of Terra Nova Plus).
 
 ## If something goes wrong
 
 - **Your friend isn't in the list**: you must be Steam friends, neither of you set to Invisible, and he must have clicked HOST A GAME.
 - **"Your friend is on Uplink 2.8 beta, you on Uplink 2.7"** (or the other way round): you must both run the same version. Both close Uplink and open it again so it updates; for a beta, both switch **Beta updates** on (Settings), or both off.
 - **The guest keeps firing**: a gamepad trigger that doesn't go back to zero. Switch **Gamepad** off.
+- **The guest's view stutters**: a far link, or one that loses packets (Wi-Fi), shows on his screen. The player with the nearer, faster link should host.
 - **Anything else**: both of you click **Report a bug** (Settings) and send the zips it puts on your desktops on [Discord](https://discord.gg/UqtEpuUZh3), with the mission and a few words on what happened. Each zip holds the logs and settings of Uplink and Terra Nova Plus; your Windows user name, your folders and Steam names are taken out of it (it says so inside).
 
 <details>

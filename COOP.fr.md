@@ -36,7 +36,6 @@ Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal 
 | Touche | Action |
 |---|---|
 | W / A / S / D | se déplacer |
-| Maj + une touche de déplacement | bond dans cette direction (répété tant qu'elle est tenue) |
 | Espace (tenu) | jets |
 | Souris | regarder |
 | Alt ou bouton du milieu (tenu) | regarder autour sans tourner l'armure |
@@ -75,16 +74,18 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 **Pas encore là pour l'invité** :
 
 - le drone et les A.S.F. ;
+- le bond (Maj + une touche de déplacement) : son armure décolle à peine du sol ;
 - s'accroupir, Stop, les touches pour regarder, et courir au lieu de bondir ;
 - les alertes vocales de sa propre armure (carburant, chaleur, dégâts) ;
 - un débriefing chez lui (il n'a qu'une ligne de texte) ;
-- un missile qu'il tire sur une cible verrouillée tombe trop court.
+- un missile qu'il tire sur une cible verrouillée tombe trop court (corrigé dans la prochaine version coop de Terra Nova Plus).
 
 ## En cas de problème
 
 - **Ton ami n'est pas dans la liste** : il faut être amis sur Steam, aucun des deux en Invisible, et il doit avoir cliqué sur HOST A GAME.
 - **« Your friend is on Uplink 2.8 beta, you on Uplink 2.7 »** (ou l'inverse) : il faut la même version des deux côtés. Fermer Uplink chez les deux et le rouvrir pour qu'il se mette à jour ; pour une bêta, activer **Beta updates** (Settings) chez les deux, ou le couper chez les deux.
 - **L'invité tire sans arrêt** : une gâchette de manette qui ne revient pas à zéro. Couper **Gamepad**.
+- **La vue de l'invité saccade** : une liaison lointaine, ou qui perd des paquets (Wi-Fi), se voit sur son écran. C'est celui qui a la liaison la plus proche et la plus rapide qui doit héberger.
 - **Autre chose** : les deux joueurs cliquent sur **Report a bug** (Settings) et envoient sur [Discord](https://discord.gg/UqtEpuUZh3) le zip qu'il pose sur leur bureau, avec la mission et quelques mots sur ce qui s'est passé. Chaque zip contient les journaux et les réglages d'Uplink et de Terra Nova Plus ; le nom d'utilisateur Windows, les dossiers et les noms Steam en sont retirés (c'est écrit dedans).
 
 <details>

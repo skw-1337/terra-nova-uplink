@@ -184,8 +184,8 @@ class WorldSounds:
         """the game's tile under (x, y) is water (0x28BA34; its other case, 0x2D637C, taken as dry)"""
         try:
             g = self.q.g
-            row = struct.unpack('<I', g.read(struct.unpack('<I', g.read(TILES, 4))[0] + 4 * int(x) + TILE_ROWS, 4))[0]
-            k = g.read(row + 3 * int(y), 1)[0] & 0x3F
+            row = struct.unpack('<I', g.read(struct.unpack('<I', g.read(TILES, 4))[0] + 4 * int(y) + TILE_ROWS, 4))[0]
+            k = g.read(row + 3 * int(x), 1)[0] & 0x3F                  # (a row a y, 3 bytes an x)
             if not g.read(TILE_KIND + (k >> 3), 1)[0] & (1 << (k & 7)):
                 return False
             kind = g.read(struct.unpack('<I', g.read(TILE_MAP, 4))[0] + k, 1)[0]

@@ -35,10 +35,12 @@ class UnitHits:
         self.n = 0
         self.on = ON
 
-    def aimed(self, what):
-        """his fire this frame, aimed as the bridge's aim line says ('pick unit N', 'unit N', 'lock N')"""
+    def aimed(self, what, game=False):
+        """his fire this frame, aimed as the bridge's aim line says ('pick unit N', 'unit N', 'lock N'). game: the
+        game has that unit as the shot's target (his lock, TN+ coop6: coop_target.py) and hits it itself, as the
+        host's: no hit of ours for that shot"""
         w = what.split()
-        ent = int(w[-1]) if len(w) >= 2 and w[-2] in ('unit', 'lock') and w[-1].isdigit() else 0
+        ent = int(w[-1]) if not game and len(w) >= 2 and w[-2] in ('unit', 'lock') and w[-1].isdigit() else 0
         self.fired = (time.time(), ent)
 
     def tick(self):

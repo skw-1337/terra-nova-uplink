@@ -234,6 +234,9 @@ BAR_LEDS = [x for x in range(73, 149) if (x - 75) % 5] + [x for x in range(165, 
 # host's panels as each cockpit picture has them
 PANEL_FAST, PANEL_SLOW, PANEL_FULL = 0.25, 1.0, 2.0
 BAR_BOXES = ((73, BAR_ROWS[0], 149, BAR_ROWS[1]), (165, BAR_ROWS[0], 248, BAR_ROWS[1]))   # (not the energy's "E" between)
+# ... and, watching him, the mission's clock and his suit's heat on each side of the panels (his own screen's: the
+# cockpit picture had them as they were up to 15 s before, the clock stood still)
+SPEC_BOXES = ((8, 246, 36, 264), (284, 246, 312, 264))
 # His map panel and the small box over it (coop_hud.gd), as the game draws the host's. The box (the HUD's region at
 # 146, 226; 0x265094): the selected weapon's picture, washed through one of two colour tables when the weapon cannot
 # fire (0x28f024: 1 the slot is destroyed, 2 no ammunition, 5 not ready yet; pointers 0x389DD0 for 1 and 2, 0x389DC8
@@ -1941,14 +1944,15 @@ class Guest:
             return                                             # (not the cockpit: as cockpit())
         now = time.time()
         full = now - self.hz_low_t < GCK_SLOW                  # (online, his link full)
-        boxes = [b for b, _, _ in self.clear_boxes(self.regions())] + list(BAR_BOXES)
+        boxes = [b for b, _, _ in self.clear_boxes(self.regions())] + list(BAR_BOXES) + list(SPEC_BOXES)
         heads, data = [], []
         for k, (x0, y0, x1, y1) in enumerate(boxes):
             if x1 <= x0 or y1 <= y0:
                 continue
             px = scr[y0:y1, x0:x1].tobytes()
             last = self.gpn_last.get(k)
-            gap = PANEL_FAST if k in (3, 5, 6) else (PANEL_FULL if full else PANEL_SLOW)   # (3 the compass, 5 6 the bars)
+            gap = PANEL_FAST if k in (3, 5, 6, 7, 8) else (PANEL_FULL if full else PANEL_SLOW)   # (3 the compass, 5 6 the
+            # bars, 7 8 the clock and the heat)
             if last is not None and (last[0] == px or now - last[1] < gap):
                 continue
             self.gpn_last[k] = (px, now)

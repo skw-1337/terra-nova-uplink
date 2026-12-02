@@ -226,6 +226,14 @@ REGIONS = 0x389DF8
 REG_HOME = ((17, 276), (118, 264), (217, 264), (33, 6))
 BAR_ROWS = (30, 34)
 BAR_LEDS = [x for x in range(73, 149) if (x - 75) % 5] + [x for x in range(165, 248) if (x - 165) % 4 != 3]
+# Watching the host (SPECTATE: no teammate left for him, a training mission without a squad...): his window draws no
+# panel of its own then, and they stayed empty (02/12/2026). His cockpit picture keeps the host's panels and bars, as
+# the host's screen has them, and what CLEAR empties is sent again live as it changes ('GPN' + count + x, y, width,
+# height <4h each + zlib of their pixels, the cockpit's palette indices, row by row; coop_hud.gd): the compass and the
+# bars at most every PANEL_FAST s, the panels every PANEL_SLOW s (on a full link, PANEL_FULL). An older window: the
+# host's panels as each cockpit picture has them
+PANEL_FAST, PANEL_SLOW, PANEL_FULL = 0.25, 1.0, 2.0
+BAR_BOXES = ((73, BAR_ROWS[0], 149, BAR_ROWS[1]), (165, BAR_ROWS[0], 248, BAR_ROWS[1]))   # (not the energy's "E" between)
 # His map panel and the small box over it (coop_hud.gd), as the game draws the host's. The box (the HUD's region at
 # 146, 226; 0x265094): the selected weapon's picture, washed through one of two colour tables when the weapon cannot
 # fire (0x28f024: 1 the slot is destroyed, 2 no ammunition, 5 not ready yet; pointers 0x389DD0 for 1 and 2, 0x389DC8
@@ -447,6 +455,7 @@ class Guest:
         self.post_key, self.drop_t = None, 0.0                   # the bridge's key poster (DOSBox window)
         self.game_key = None                                   # the bridge's coop_keys.GameKey (call_dropship)
         self.hud_src, self.tpl_t, self.taken_t = None, 0.0, 0.0   # the bridge's last game screen, for his cockpit
+        self.gck_spec, self.gpn_last, self.gpn_said = False, {}, False   # (watching the host: spec_panels)
         self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
         self.want = 0                                          # the squadmate he named ('T': his COMM panel)
         # the Mission Outfitting lobby (his column, pilot, loadout)
@@ -1797,8 +1806,10 @@ class Guest:
             gap = GCK_AGAIN if now - self.taken_t < GCK_AGAIN + 1.0 else again
         else:
             gap = 2.0 if now - self.taken_t < 20.0 else again
-        if now - self.tpl_t > gap or self.pal_moved():
-            self.cockpit()
+        if now - self.tpl_t > gap or self.pal_moved() or (self.state == SPECTATE) != self.gck_spec:
+            self.cockpit()                                     # (at once as he starts or stops watching the host)
+        if self.state == SPECTATE:
+            self.spec_panels()
 
     def indicator(self):
         """the armour indicator's picture (palette indices, 42 x 21) from the game's files; None: not there"""
@@ -1892,20 +1903,63 @@ class Guest:
             if len(at) == 1:
                 self.ind_at = (fx0 + int(at[0][1]), fy0 + int(at[0][0]))
         reg = self.regions()
-        moves = [(reg[k][0] - REG_HOME[k][0], reg[k][1] - REG_HOME[k][1]) for k in range(4)]
-        for i, ((x0, y0, x1, y1), c, a) in enumerate(CLEAR):
-            dx, dy = moves[i] if i < 4 else (0, 0)          # (CLEAR: COMM, WEAPON, map, compass, rear view)
-            if i in (1, 2):
-                dx, dy = moves[3 - i]
-            x0, x1, y0, y1 = max(0, x0 + dx), min(320, x1 + dx), max(0, y0 + dy), min(400, y1 + dy)
-            scr[y0:y1, x0:x1] = c
-            alpha[y0:y1, x0:x1] = a
-        scr[BAR_ROWS[0]:BAR_ROWS[1], BAR_LEDS] = 0
+        spec = self.state == SPECTATE                          # (watching the host: his panels kept, PANEL_FAST)
+        for (x0, y0, x1, y1), c, a in self.clear_boxes(reg):
+            if not spec:
+                scr[y0:y1, x0:x1] = c
+                alpha[y0:y1, x0:x1] = a
+        if not spec:
+            scr[BAR_ROWS[0]:BAR_ROWS[1], BAR_LEDS] = 0
         pk = b'GCK' + struct.pack('<4h', fx0, fy0, fw, fh) + pal + zlib.compress(np.dstack([scr, alpha]).tobytes() +
                                                                        b'RGN' + b''.join(struct.pack('<2h', *r[:2]) for r in reg), 6)
         if len(pk) < 60000:
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
             self.gck_lvl = sum(pal)
+            self.gck_spec, self.gpn_last = spec, {}
+
+    @staticmethod
+    def clear_boxes(reg):
+        """CLEAR's boxes where the cockpit has its panels now (reg: regions()): [((x0, y0, x1, y1), colour, alpha)]"""
+        moves = [(reg[k][0] - REG_HOME[k][0], reg[k][1] - REG_HOME[k][1]) for k in range(4)]
+        out = []
+        for i, ((x0, y0, x1, y1), c, a) in enumerate(CLEAR):
+            dx, dy = moves[i] if i < 4 else (0, 0)          # (CLEAR: COMM, WEAPON, map, compass, rear view)
+            if i in (1, 2):
+                dx, dy = moves[3 - i]
+            out.append(((max(0, x0 + dx), max(0, y0 + dy), min(320, x1 + dx), min(400, y1 + dy)), c, a))
+        return out
+
+    def spec_panels(self):
+        """watching the host: the regions of his cockpit a guest's picture empties, live, each as it changes (see
+        PANEL_FAST)"""
+        src = self.hud_src() if self.hud_src else None
+        if not src:
+            return
+        scr, _, (fx0, fy0, fw, fh), _ = src[:4]
+        if fw < 100 or fh < 100 or fh > 300 or struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
+            return                                             # (not the cockpit: as cockpit())
+        now = time.time()
+        full = now - self.hz_low_t < GCK_SLOW                  # (online, his link full)
+        boxes = [b for b, _, _ in self.clear_boxes(self.regions())] + list(BAR_BOXES)
+        heads, data = [], []
+        for k, (x0, y0, x1, y1) in enumerate(boxes):
+            if x1 <= x0 or y1 <= y0:
+                continue
+            px = scr[y0:y1, x0:x1].tobytes()
+            last = self.gpn_last.get(k)
+            gap = PANEL_FAST if k in (3, 5, 6) else (PANEL_FULL if full else PANEL_SLOW)   # (3 the compass, 5 6 the bars)
+            if last is not None and (last[0] == px or now - last[1] < gap):
+                continue
+            self.gpn_last[k] = (px, now)
+            heads.append(struct.pack('<4h', x0, y0, x1 - x0, y1 - y0))
+            data.append(px)
+        if heads:
+            pk = b'GPN' + bytes([len(heads)]) + b''.join(heads) + zlib.compress(b''.join(data), 6)
+            self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
+            if not self.gpn_said:
+                self.gpn_said = True
+                print('coop: %s the host\'s panels for his window, live (%d bytes)' % (time.strftime('%H:%M:%S'), len(pk)),
+                      flush=True)
 
     def pal_watch(self):
         """the host's palette in the bridge's last picture: still once its brightness has not moved for PAL_STILL s"""

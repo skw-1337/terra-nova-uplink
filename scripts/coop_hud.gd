@@ -128,6 +128,8 @@ var down_title: Label
 var down_text: Label
 var spec_label: Label
 var cockpit: TextureRect             # the game's cockpit (from the host's screen), over the whole window
+var cockpit_img: Image               # ... its picture and its palette (watching the host: _panels_live)
+var cockpit_pal := PackedByteArray()
 var panel: Control                   # what is drawn on it, in the game's 320 x 400 screen units (_draw_panel)
 var ground: Image                    # the map: the game's picture of the whole ground (513 x 513, a pixel a unit)
 var ground_of := ""                  # ... of which map file
@@ -346,6 +348,8 @@ func _process(delta: float) -> void:
 		var tag := pk.slice(0, 3).get_string_from_ascii() if pk.size() >= 3 else ""
 		if tag == "GCK" and pk.size() > 11 + 768:
 			_cockpit(pk)
+		elif tag == "GPN" and pk.size() > 4:
+			_panels_live(pk)
 		elif tag == "GLB":
 			lobby.feed(pk)
 		elif tag == "GEQ":
@@ -518,7 +522,7 @@ func _cockpit(pk: PackedByteArray) -> void:
 		rgba[4 * i + 1] = pal[c + 1]
 		rgba[4 * i + 2] = pal[c + 2]
 		rgba[4 * i + 3] = raw[2 * i + 1]
-	if _ucol():                                              # the energy's "E": its greens in the leds' orange (his
+	if _ucol() and state != 2:                               # the energy's "E": its greens in the leds' orange (his
 		for y in range(ENERGY_E.position.y, ENERGY_E.end.y):     # own HUD colours: _ucol)
 			for x in range(ENERGY_E.position.x, ENERGY_E.end.x):
 				var i := 4 * (320 * y + x)
@@ -528,11 +532,44 @@ func _cockpit(pk: PackedByteArray) -> void:
 					rgba[i] = c.r8
 					rgba[i + 1] = c.g8
 					rgba[i + 2] = c.b8
-	cockpit.texture = ImageTexture.create_from_image(Image.create_from_data(320, 400, false, Image.FORMAT_RGBA8, rgba))
+	cockpit_img = Image.create_from_data(320, 400, false, Image.FORMAT_RGBA8, rgba)
+	cockpit_pal = pal
+	cockpit.texture = ImageTexture.create_from_image(cockpit_img)
 	info.cockpit_indices(raw)                                # (his zoom buttons, lit: coop_info.gd)
 	if views:
 		views.cockpit(raw, rgba, cockpit.texture, win)       # (his own view's picture and window: coop_views.gd)
 	_update()
+
+
+# Watching the host (state 2): his panels and bars as his screen has them, live ('GPN', coop_guest.py spec_panels):
+# each region's pixels (the cockpit's palette indices) put into the cockpit's picture
+func _panels_live(pk: PackedByteArray) -> void:
+	if state != 2 or cockpit_img == null or cockpit_pal.size() < 768 or not (cockpit.texture is ImageTexture):
+		return
+	var n: int = pk[3]
+	var at := 4 + 8 * n
+	if pk.size() <= at:
+		return
+	var raw := pk.slice(at).decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE)
+	var o := 0
+	for k in n:
+		var x0 := pk.decode_s16(4 + 8 * k)
+		var y0 := pk.decode_s16(6 + 8 * k)
+		var w := pk.decode_s16(8 + 8 * k)
+		var h := pk.decode_s16(10 + 8 * k)
+		if w <= 0 or h <= 0 or x0 < 0 or y0 < 0 or x0 + w > 320 or y0 + h > 400 or o + w * h > raw.size():
+			return
+		var rgba := PackedByteArray()
+		rgba.resize(w * h * 4)
+		for i in w * h:
+			var c := raw[o + i] * 3
+			rgba[4 * i] = cockpit_pal[c]
+			rgba[4 * i + 1] = cockpit_pal[c + 1]
+			rgba[4 * i + 2] = cockpit_pal[c + 2]
+			rgba[4 * i + 3] = 255
+		o += w * h
+		cockpit_img.blit_rect(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, rgba), Rect2i(0, 0, w, h), Vector2i(x0, y0))
+	(cockpit.texture as ImageTexture).update(cockpit_img)
 
 
 func _preview() -> void:

@@ -496,7 +496,7 @@ func _read(ch: int) -> void:
 				sent += pnr.size()
 			elif tag == "HLD":                               # the host took us back: what we hold, again
 				_held_again()
-			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit, lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
+			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GPN" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit (GPN: the host's panels, watching him), lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
 				hud_out.put_packet(data)                   # HUD packet: to coop_hud.gd as it is (not zlib)
 			elif tag == "HST":                            # where the host's game is: to host_state.gd (host_state.py)
 				if data.size() >= 5:

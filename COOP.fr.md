@@ -1,0 +1,101 @@
+# Coop en ligne (prototype)
+
+Deux joueurs, une mission, via Steam. L'hôte joue au vrai jeu, l'invité pilote un de ses équipiers depuis son propre PC.
+
+C'est un prototype : attends-toi à des bugs. Aide, bugs, ou quelqu'un avec qui jouer : [Discord](https://discord.gg/UqtEpuUZh3).
+
+*English version: [COOP.md](COOP.md)*
+
+## Ce qu'il faut
+
+- Windows, et Steam lancé et connecté sur les deux PC.
+- Être amis sur Steam, et aucun des deux en mode **Invisible** dans Steam : un ami invisible n'apparaît pas dans les listes d'Uplink.
+- Ta propre copie de Terra Nova (GOG ou Steam). Sur GOG, prendre sa branche Beta : [voir le README](README.fr.md#démarrage-rapide).
+- L'hôte doit avoir le jeu en anglais. Ceux de Steam et de GOG le sont. Une copie dans une autre langue peut rejoindre, mais pas héberger (si tu as aussi la version anglaise, le lanceur la prend tout seul pour **HOST A GAME**).
+- **[Terra Nova Uplink.exe](https://github.com/skw-1337/terra-nova-uplink/releases/latest)** sur les deux PC : le mettre dans un dossier vide et le lancer. Il télécharge le reste et le garde à jour. Windows peut prévenir d'une application inconnue (non signée) : Informations complémentaires, puis Exécuter quand même.
+- La même version d'Uplink des deux côtés : la version normale chez les deux, ou **Beta updates** activé chez les deux (Settings).
+<!-- c2-reseau : remplacer UPLOAD_TBD ici et dans COOP.md par le débit montant qu'il faut à l'hôte, une fois mesuré -->
+- Pour l'hôte, un débit montant d'au moins UPLOAD_TBD : son PC envoie toute la mission à l'invité.
+- De quoi se parler : Uplink n'a pas de chat vocal, et son chat écrit n'existe que dans le salon. Utiliser Discord ou un chat vocal Steam.
+
+Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal : c'est l'appli de test de Valve (App ID 480), qu'Uplink utilise pour vous connecter. Rien à installer, et aucun port à ouvrir sur ta box.
+
+## Hôte
+
+1. Cliquer sur **HOST A GAME**. Le jeu démarre, puis Uplink s'ouvre.
+2. Dans le jeu, aller à **Mission Outfitting** (l'écran des pilotes). Ou choisir d'abord une mission dans **START AT** (page Play), puis dans le jeu : Load Game, `COOP Mission NN`.
+3. Inviter ton ami depuis la liste en haut à droite d'Uplink.
+4. Quand il a cliqué sur **READY**, cliquer sur **Outfit Complete** dans le jeu, et jouer.
+
+## Invité
+
+1. Cliquer sur **JOIN A FRIEND**.
+2. Cliquer sur **JOIN** à côté de ton ami (il doit avoir cliqué sur HOST A GAME). S'il t'a invité, tu peux aussi accepter son invitation dans Steam, cette fenêtre ouverte.
+3. Cliquer sur **TAKE THIS COLUMN** sur un équipier, choisir ton pilote, ton armure et tes armes, puis **READY**.
+4. Quand la mission commence, cliquer dans la fenêtre pour prendre la souris.
+
+| Touche | Action |
+|---|---|
+| W / A / S / D | se déplacer |
+| Maj + une touche de déplacement | bond dans cette direction (répété tant qu'elle est tenue) |
+| Espace (tenu) | jets |
+| Souris | regarder |
+| Alt ou bouton du milieu (tenu) | regarder autour sans tourner l'armure |
+| Bouton gauche / droit | tirer / verrouiller une cible |
+| T / Y | cible suivante / précédente |
+| 1 - 4 | arme |
+| Tab | page WEAPON / STATUS |
+| [ / ] | page suivante du panneau de gauche / de droite |
+| M | grande carte |
+| , / . | zoom de la carte, avant / arrière (ou la molette sur une carte) |
+| F8 | objectifs (4 secondes, ou F8 à nouveau) |
+| F9 / F10 / F11 / F12 | options de la carte : noms de l'escouade, portées des capteurs, portées des armes, notes de la mission (ou un clic sur leur ligne dans le cadre de la grande carte) |
+| + / - | zoom du casque (pavé numérique aussi) |
+| I / G / B | infrarouge / vue plein écran / vue à 360° (les tiennes, quoi qu'utilise l'hôte) |
+| F6 | équipier suivant |
+| Entrée | appeler la navette |
+| F ou Pause | libérer la souris (ou ta touche **Free look** ; Y sur une installation plus ancienne) |
+| Échap | menu d'Uplink : réglages, Leave the game |
+
+Souris libérée, tu peux cliquer sur les boutons du cockpit, faire un clic droit sur un nom du panneau COMM pour prendre cet équipier, ou cliquer sur ta carte pour y poser un repère que l'hôte voit aussi (un clic droit l'enlève).
+
+Les touches comptent par leur place sur le clavier, et sont nommées ici comme sur un QWERTY : sur un AZERTY, tu te déplaces avec Z / Q / S / D, et M est la touche de la virgule. La page **Controls** du lanceur montre chaque touche avec les lettres de ton clavier. Les touches que tu y changes valent aussi pour l'invité, sauf M, Tab, F6 et F8.
+
+Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses boutons se règlent sur la page **Controls**.
+
+**Le son** : l'invité entend la mission depuis sa place : les sons du jeu, ses propres armes et ses jets, les voix radio avec leurs sous-titres, et la musique. Les vidéos de briefing et les cinématiques de départ passent sur les deux écrans. Son volume, sa musique, ses sous-titres, son zoom, son réticule et les couleurs de son HUD sont ses propres réglages.
+
+## Bon à savoir
+
+- La campagne et ses sauvegardes sont celles de l'hôte, et lui seul donne les ordres à l'escouade.
+- Si l'armure de l'invité est détruite, il prend l'équipier suivant quelques secondes plus tard. S'il n'en reste aucun, il regarde par les yeux de l'hôte.
+- Si l'hôte meurt, la mission est finie pour les deux, comme dans le jeu.
+- La pause et le mode photo de l'hôte figent le jeu pour les deux.
+- Quand tu héberges, **Run instead of Bound** est coupé : Maj fait le bond du jeu.
+
+**Pas encore là pour l'invité** :
+
+- le drone et les A.S.F. ;
+- s'accroupir, Stop, les touches pour regarder, et courir au lieu de bondir ;
+- les alertes vocales de sa propre armure (carburant, chaleur, dégâts) ;
+- un débriefing chez lui (il n'a qu'une ligne de texte) ;
+- un missile qu'il tire sur une cible verrouillée tombe trop court ;
+- loin de l'hôte, il entend peu le combat.
+
+## En cas de problème
+
+- **Ton ami n'est pas dans la liste** : il faut être amis sur Steam, aucun des deux en Invisible, et il doit avoir cliqué sur HOST A GAME.
+- **« Your friend is on Uplink 2.8 beta, you on Uplink 2.7 »** (ou l'inverse) : il faut la même version des deux côtés. Fermer Uplink chez les deux et le rouvrir pour qu'il se mette à jour ; pour une bêta, activer **Beta updates** (Settings) chez les deux, ou le couper chez les deux.
+- **L'invité tire sans arrêt** : une gâchette de manette qui ne revient pas à zéro. Couper **Gamepad**.
+- **Autre chose** : les deux joueurs cliquent sur **Report a bug** (Settings) et envoient sur [Discord](https://discord.gg/UqtEpuUZh3) le zip qu'il pose sur leur bureau, avec la mission et quelques mots sur ce qui s'est passé. Chaque zip contient les journaux et les réglages d'Uplink et de Terra Nova Plus ; le nom d'utilisateur Windows, les dossiers et les noms Steam en sont retirés (c'est écrit dedans).
+
+<details>
+<summary>Sans le lanceur (développeurs)</summary>
+
+Les deux : Godot 4.7 (version Windows standard) à côté des fichiers `.bat` de ce dépôt (`main`). L'hôte : aussi Python 3 64 bits avec `pip install numpy psutil`, et Terra Nova Plus compilé depuis sa [branche `coop-2.8-beta`](https://github.com/skw-1337/terra-nova-plus/tree/coop-2.8-beta) (`src\build.bat`), lancé en Display HD 848x480.
+
+- Hôte : dans Mission Outfitting, lancer `Coop online - host (prototype).bat`, attendre ONLINE · CONNECTABLE, puis inviter depuis la liste en haut à droite.
+- Invité : lancer `Coop online - join (prototype).bat`.
+
+Journaux : `%APPDATA%\Godot\app_userdata\Terra Nova Uplink\coop_logs`, et chez l'hôte `live\logs\coop_host_*.log`.
+</details>

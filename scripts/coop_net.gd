@@ -1,6 +1,6 @@
 # Coop over Steam (TN+ Coop build, prototype). Steam test App ID 480 ("Spacewar"), friends-only lobby for two, P2P
 # through Steam's relays: no port is opened on either PC.
-#  --coop-host  (the player's window): opens the lobby, shows ONLINE / CONNECTABLE / GUEST CONNECTED (F9 = invite).
+#  --coop-host  (the player's window): opens the lobby, shows ONLINE / CONNECTABLE / GUEST CONNECTED (invite: the list).
 #               The bridge (live_bridge.py --guest-remote) sends the guest's view to 127.0.0.1:47841 as coop_view.py
 #               messages: keyframes (VKF) and decor (VDC) go reliable, deltas (VDL, VDP parts) unreliable; the guest's
 #               input comes back and goes to 127.0.0.1:47834 (the bridge's coop module, which only turns it into move /
@@ -562,7 +562,7 @@ func _release_input() -> void:
 	udp_out.put_packet(PackedByteArray([80, 0, 0, 0, 0, 0]))
 
 
-# Steam's overlay (F9's invite dialog) doesn't open in Uplink: the host invites from a list of his online friends,
+# Steam's overlay (and its invite dialog) doesn't open in Uplink: the host invites from a list of his online friends,
 # the guest joins from a list of the friends who host one (their rich presence game is our lobby).
 func _build_friends() -> void:
 	var f := FileAccess.open(RECENT_FILE, FileAccess.READ)
@@ -719,7 +719,7 @@ func _fill_friends() -> void:
 	if rows.is_empty():
 		var l := Label.new()
 		l.text = ("No friend online matches \"%s\"." % q if q != "" else "No friend online in Steam.") if host_mode else \
-			"Nobody yet. Your friend clicks HOST in Terra Nova Coop,\nthen his name shows up here."
+			"Nobody yet. Your friend clicks HOST A GAME,\nthen his name shows up here."
 		l.add_theme_color_override("font_color", Color(0.75, 0.8, 0.85))
 		friends_box.add_child(l)
 	var section := -1
@@ -821,11 +821,6 @@ func _hide_friends(hide: bool) -> void:
 		get_viewport().gui_release_focus()
 	friends_sig = ""
 	_fill_friends()
-
-
-func _unhandled_input(event: InputEvent) -> void:
-	if steam and host_mode and lobby_id and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F9:
-		steam.activateGameOverlayInviteDialog(lobby_id)
 
 
 func _on_lobby_created(result: int, id: int) -> void:

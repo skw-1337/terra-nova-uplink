@@ -6,7 +6,7 @@
 
 - **Visualiseur de cartes** : survoler toutes les cartes du jeu.
 - **Mode Live** (prototype) : jouer au vrai jeu pendant qu'Uplink le redessine en direct, cockpit compris.
-- **Coop en ligne** (prototype) : deux joueurs dans la même mission via Steam, voir [COOP.md](COOP.md) (en anglais).
+- **Coop en ligne** (prototype) : deux joueurs dans la même mission via Steam, voir [COOP.fr.md](COOP.fr.md).
 
 *Fait avec l'aide de Claude Code (un outil de programmation par IA), surtout pour la rétro-ingénierie du jeu et l'écriture du code. Chaque changement est testé dans le vrai jeu avant publication.*
 

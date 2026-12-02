@@ -4645,20 +4645,7 @@ static partial class Uplink
         try
         {
             List<string[]> files = new List<string[]>();              // [its name in the zip, its text]
-            StringBuilder info = new StringBuilder();
-            string g = Game();
-            Version v = Environment.OSVersion.Version;
-            info.AppendLine(TITLE + " " + VERSION + ", Windows " + (v.Major == 10 ? (v.Build >= 22000 ? "11" : "10") : v.Major + "." + v.Minor) +
-                " (build " + v.Build + ")" + (Environment.Is64BitOperatingSystem ? ", 64-bit" : ""));
-            info.AppendLine("game: " + (g == null ? "none" : Edition(g) + (IsEnglish(g) ? " (English)" : " (not English)")));
-            info.AppendLine("uplink " + Cfg("uplink_sha") + ", tnplus " + Cfg("tnplus_sha") + ", tnplus coop " + Cfg("tnplus_coop_sha"));
-            info.AppendLine("options: mode " + Cfg("mode") + ", window " + Cfg("window") + ", mouse " + Cfg("mouse") +
-                            ", invert " + Cfg("invert_y") + ", gamepad " + Cfg("gamepad") + ", start at " + Cfg("start_at"));
-            info.AppendLine("music: " + MUSIC[Music()] + ", AWE32 ROM found: " + (AweHave() ? "yes" : "no"));
-            string session = sessionLabel != null ? sessionLabel.Text : "-";
-            info.AppendLine("session: " + (sessionName != "" ? session.Replace(sessionName, "friend") : session));
-            foreach (Proc p in Procs()) info.AppendLine("running: " + p.Name + " " + p.Id);
-            files.Add(new[] { "info.txt", info.ToString() });
+            files.Add(new[] { "info.txt", ReportInfo() });
             files.Add(new[] { "WHAT IS IN THIS REPORT.txt", REPORT_NOTE });
             Add(files, LogPath, "launcher.log");
             Add(files, Path.Combine(TnpDir, "TNPlus.ini"), "TNPlus.ini");
@@ -4675,6 +4662,114 @@ static partial class Uplink
             else Console.WriteLine(zip);
         }
         catch (Exception e) { Status("Report failed: " + e.Message, CRed); }
+    }
+
+    // The report's info.txt. The versions are read from the files themselves too (Uplink's project, each TNPlus.exe):
+    // the settings only say what this launcher last installed, and a folder with updates off (no_update.txt: a test
+    // folder passed around) or a TNPlus.exe put there by hand leaves them empty or old. On 02/12/2026 a host ran an
+    // older co-op build and his report said nothing of it (every version empty), and the guest's listed four Pythons
+    // of his PC that were not Uplink's as "running:". Only this folder's programs are listed now, the others counted
+    static string ReportInfo()
+    {
+        StringBuilder info = new StringBuilder();
+        string g = Game();
+        Version v = Environment.OSVersion.Version;
+        info.AppendLine(TITLE + " " + VERSION + ", Windows " + (v.Major == 10 ? (v.Build >= 22000 ? "11" : "10") : v.Major + "." + v.Minor) +
+            " (build " + v.Build + ")" + (Environment.Is64BitOperatingSystem ? ", 64-bit" : ""));
+        info.AppendLine("game: " + (g == null ? "none" : Edition(g) + (IsEnglish(g) ? " (English)" : " (not English)")));
+        info.AppendLine("uplink " + (Cfg("uplink_sha") != "" ? Cfg("uplink_sha") : "-") + ", files " + UplinkFilesVersion() +
+            (Cfg("upd_version") != "" ? ", release " + Cfg("upd_version") + " (" + (Cfg("upd_channel") != "" ? Cfg("upd_channel") : "no channel") + ")" : ", no release recorded") +
+            (NoUpdate ? ", updates off (no_update.txt)" : ""));
+        info.AppendLine("tnplus " + BuiltRef(Cfg("tnplus_sha"), Cfg("upd_tnplus_ref")) + ", tnplus coop " + BuiltRef(Cfg("tnplus_coop_sha"), Cfg("upd_tnplus_coop_ref")));
+        info.AppendLine("tnplus exe: " + TnpExeInfo(TnpExe));
+        info.AppendLine("tnplus coop exe: " + TnpExeInfo(TnpCoopExe));
+        info.AppendLine("options: mode " + Cfg("mode") + ", window " + Cfg("window") + ", mouse " + Cfg("mouse") +
+                        ", invert " + Cfg("invert_y") + ", gamepad " + Cfg("gamepad") + ", start at " + Cfg("start_at"));
+        info.AppendLine("music: " + MUSIC[Music()] + ", AWE32 ROM found: " + (AweHave() ? "yes" : "no"));
+        string session = sessionLabel != null ? sessionLabel.Text : "-";
+        info.AppendLine("session: " + (sessionName != "" ? session.Replace(sessionName, "friend") : session));
+        SortedDictionary<string, int> others = new SortedDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int n = 0;
+        foreach (Proc p in Procs())
+        {
+            if (Mine(p)) { info.AppendLine("running: " + p.Name + " " + p.Id + RunWhat(p)); continue; }
+            if (attachPid > 0 && p.Id == attachPid) { info.AppendLine("running: " + p.Name + " " + p.Id + " (the player's own game, attached)"); continue; }
+            int c;
+            others[p.Name] = others.TryGetValue(p.Name, out c) ? c + 1 : 1;
+            n++;
+        }
+        List<string> o = new List<string>();
+        foreach (KeyValuePair<string, int> kv in others) o.Add(kv.Key + " x" + kv.Value);
+        info.AppendLine("running, not this folder's: " + n + (n > 0 ? " (" + string.Join(", ", o.ToArray()) + ")" : ""));
+        return info.ToString();
+    }
+
+    // a TN+ build's commit as this launcher recorded it, and the release's when that says another ("-": none recorded)
+    static string BuiltRef(string built, string release)
+    {
+        if (built == "") return release == "" ? "-" : "- (release " + release + ")";
+        return release == "" || release == built ? built : built + " (release " + release + ")";
+    }
+
+    // the version Uplink's files say (components\uplink\project.godot's config/version; "none": not installed)
+    static string UplinkFilesVersion()
+    {
+        try
+        {
+            string f = Path.Combine(UplinkDir, "project.godot");
+            if (!File.Exists(f)) return "none";
+            Match m = Regex.Match(File.ReadAllText(f), "(?m)^\\s*config/version\\s*=\\s*\"([^\"]*)\"");
+            return m.Success && m.Groups[1].Value != "" ? m.Groups[1].Value : "-";
+        }
+        catch (Exception e) { return "unreadable (" + e.GetType().Name + ")"; }
+    }
+
+    // a TNPlus.exe in a few words: the version it names, its size, the start of its SHA-256 ("none": not there)
+    static string TnpExeInfo(string exe)
+    {
+        if (!File.Exists(exe)) return "none";
+        try
+        {
+            byte[] b;
+            using (FileStream f = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (MemoryStream m = new MemoryStream()) { f.CopyTo(m); b = m.ToArray(); }
+            string h;
+            using (System.Security.Cryptography.SHA256 s = System.Security.Cryptography.SHA256.Create()) h = Hex(s.ComputeHash(b));
+            return TnpVersion(b) + ", " + b.Length + " bytes, sha256 " + h.Substring(0, 12);
+        }
+        catch (Exception e) { return "unreadable (" + e.GetType().Name + ")"; }
+    }
+
+    // TN+ keeps its version in the exe as UTF-16 text: in the name of its web requests ("TerraNovaPlus/1.2.3-coop6") and
+    // its window's title ("Terra Nova Plus 1.2.8"); a build without either: the first 1.2.x it holds. "-": none
+    static readonly Regex[] TNP_VERSION = {
+        new Regex(@"TerraNovaPlus/(\d+\.\d+[0-9A-Za-z.\-]*)"), new Regex(@"Terra Nova Plus (\d+\.\d+[0-9A-Za-z.\-]*)"),
+        new Regex(@"(1\.2\.\d+(?:-coop\d+(?:\.\d+)?)?)") };
+
+    static string TnpVersion(byte[] b)
+    {
+        string[] t = { Encoding.Unicode.GetString(b, 0, b.Length & ~1), b.Length > 1 ? Encoding.Unicode.GetString(b, 1, (b.Length - 1) & ~1) : "" };
+        foreach (Regex r in TNP_VERSION)
+            foreach (string s in t)                           // (a string can start on an odd byte)
+            {
+                Match m = r.Match(s);
+                if (m.Success) return m.Groups[1].Value.TrimEnd('.', '-');
+            }
+        return "-";
+    }
+
+    // what a program of this folder is, for the report: a Python's script, Godot's mode, which TN+ (its folder)
+    static string RunWhat(Proc p)
+    {
+        if (p.Name.Equals("python.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            Match m = Regex.Match(p.Cmd, @"([^\\/""\s]+\.py)(?=[""\s]|$)", RegexOptions.IgnoreCase);
+            return m.Success ? " " + m.Groups[1].Value : "";
+        }
+        if (p.Name.StartsWith("Godot", StringComparison.OrdinalIgnoreCase))
+            return p.Cmd.Contains("--coop-guest") ? " co-op guest" : p.Cmd.Contains("--live") ? " live" : " map viewer";
+        Match c = Regex.Match(p.Exe + " " + p.Cmd, @"\\components\\(tnplus(?:_coop)?)\\", RegexOptions.IgnoreCase);
+        return c.Success ? " " + c.Groups[1].Value : "";
     }
 
     static void Add(List<string[]> files, string file, string name)

@@ -82,12 +82,14 @@ PITCH_LIM, LOOK_MAX = 0.9, 200   # (and at most LOOK_MAX counts of one 'M' taken
 REMOTE_VIEW = 47841           # online guest (--guest-remote): the host window's coop_net.gd sends it over Steam
 PTS_FAST = 1100               # online: the shots' dust with each view while its packet is no bigger (bytes)
 # Online, the host's upload: his coop_net.gd tells the view rate the guest's link carries ('VHZ' + u8, coop_rate.gd);
-# the views and what goes with them (beams, dust, effects) follow it, a fight's big dust (reliable) at most a quarter
-# as often. His cockpit picture (37 KB, reliable) goes at once and 2 s later when he takes a teammate or joins
-# (GCK_EARLY), then every 15 s: every 2 s for 20 s it was 18 KB/s of the host's upload, a queue of 0.3 s at 1 Mbit/s
-# and 2 s at 512 kbit/s (fake Steam with an upload cap, 02/12/2026); his window is up when he joins online (his
-# coop_net.gd is in it) and the picture comes reliable
-GCK_EARLY = 3.0
+# the views and what goes with them (beams, dust, effects) follow it, a fight's big dust (reliable) with one view in
+# four at most. His cockpit picture (37 KB, reliable) goes at once and GCK_AGAIN s later (his window may still be
+# loading the mission) when he takes a teammate or joins, then every 15 s, every GCK_SLOW s while his link is full
+# (the rate lowered within that time: on a 512 kbit/s upload each one is a second and a half of it): every 2 s for
+# 20 s it was 18 KB/s of the host's upload, a queue of 0.3 s at 1 Mbit/s and 2 s at 512 kbit/s (fake Steam with an
+# upload cap, 02/12/2026); his window is up when he joins online (his coop_net.gd is in it) and the picture comes
+# reliable
+GCK_AGAIN, GCK_SLOW = 5.0, 60.0
 # online: the bridge's packets about the picture relayed to the guest (relay), and their least gap (s): the sky's
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
 RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1}
@@ -359,6 +361,7 @@ class Guest:
         self.versus = versus or bool(os.environ.get('TN_COOP_VERSUS'))
         self.remote, self.sent_t, self.view_hz = remote, 0.0, max(1.0, view_hz)
         self.hz_cap, self.hz_said = None, 0.0                 # online: the rate his link carries ('VHZ'), None: view_hz
+        self.hz_low_t = -1e9                                  # ... last under view_hz (GCK_SLOW)
         self.smoke_t, self.smoke_on = 0.0, False
         self.weather_pk, self.weather_t = b'', 0.0
         self.relayed = {}                                     # online: per tag, the last packet relayed and when
@@ -1626,8 +1629,13 @@ class Guest:
         # the cockpit: every 2 s for 20 s after a teammate is taken (his window may still be starting), then every 15 s,
         # and at once when the host's palette is still again after a fade (pal_watch)
         self.pal_watch()
-        early = GCK_EARLY if self.remote else 20.0                # (online: GCK_EARLY)
-        if time.time() - self.tpl_t > (2.0 if time.time() - self.taken_t < early else 15.0) or self.pal_moved():
+        now = time.time()
+        again = GCK_SLOW if now - self.hz_low_t < GCK_SLOW else 15.0   # (online, his link full: GCK_SLOW)
+        if self.remote:                                           # (online: once more GCK_AGAIN s later)
+            gap = GCK_AGAIN if now - self.taken_t < GCK_AGAIN + 1.0 else again
+        else:
+            gap = 2.0 if now - self.taken_t < 20.0 else again
+        if now - self.tpl_t > gap or self.pal_moved():
             self.cockpit()
 
     def indicator(self):
@@ -1993,7 +2001,7 @@ class Guest:
                     self.joined = False
                     print('guest: left', flush=True)
                 self.gnav, self.fire = None, False             # (his map marker goes with him, and his fire)
-                self.hz_cap = None
+                self.hz_cap, self.hz_low_t = None, -1e9
                 continue
             if pk[:3] == b'VHZ' and len(pk) >= 4:              # the view rate his link carries (the host's coop_net.gd)
                 self.view_rate(pk[3])
@@ -2267,6 +2275,8 @@ class Guest:
             self.hz_said = time.time()
             print('coop: %s views to the guest: %d a second (his link)' % (time.strftime('%H:%M:%S'), min(hz, self.view_hz)), flush=True)
         self.hz_cap = hz
+        if hz < self.view_hz:
+            self.hz_low_t = time.time()
 
     def send(self, view):
         if not self.remote:

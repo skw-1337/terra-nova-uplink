@@ -29,6 +29,7 @@ OWN_VOICE0, OWN_VOICES = 20, 4
 OWN_VOL = 255
 HIT_SOUNDS, HIT_KINDS = 0x359858, 34                    # the damaging projectile's type -> the hit's sound (0: none)
 HIT_SIDE = {0: (64, 120), 1: (0, 120), 2: (64, 100), 3: (127, 120)}   # armour part (front, left, back, right): pan, volume
+PAN_LEFT = 1                    # the game's left (0) sent as 1, as far left in his window: an x of 0 there means no side
 HURT, HURT_VOL = 40, 127                                # pilot's health under this %: base + 3, 127, the middle
 PARTS = [0x15 + 7 * k for k in range(4)]                # the suit's armour parts (current values, signed words)
 HEALTH_PTR = 0x9C
@@ -116,7 +117,7 @@ class OwnSounds:
                 self.queue.append((base + 3 + random.randrange(3), 0, HURT_VOL, 64))
             else:
                 pan, vol = HIT_SIDE[k]
-                self.queue.append((base + random.randrange(3), 0, vol, pan))
+                self.queue.append((base + random.randrange(3), 0, vol, max(pan, PAN_LEFT)))
 
     def packets(self):
         """'S' starts for the sounds made since the last update (not placed, own volume or a hit's, played once)"""

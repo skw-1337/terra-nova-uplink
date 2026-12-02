@@ -2378,12 +2378,14 @@ static partial class Uplink
     class GameLine : Drawn
     {
         public string Dir;
+        public bool GogOld;                                       // (no game, but GOG's 1.08 build is here)
         public GameLine() : base(true) { F = F12; }
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = Begin(e);
             float x = Badge(g, Dir, 0, H / 2f);
-            StrIn(g, Dir ?? "No Terra Nova found: Change, then pick the folder that contains TNOVA", F, Dir == null ? CSoft : over || Cue ? Color.White : CText,
+            StrIn(g, Dir ?? (GogOld ? "GOG's 1.08 build found: switch it to its Beta branch in GOG Galaxy"
+                    : "No Terra Nova found: Change, then pick the folder that contains TNOVA"), F, Dir == null ? CSoft : over || Cue ? Color.White : CText,
                 new RectangleF(x + 10, 0, W - x - 10, H - 1), TFPath);
         }
         public static float Badge(Graphics g, string dir, float x, float cy)
@@ -2919,6 +2921,32 @@ static partial class Uplink
     static bool IsGame(string d) { return !string.IsNullOrEmpty(d) && File.Exists(Path.Combine(d, "TNOVA", "DATA", "RESMISS.RES")); }
     static bool IsSteam(string d) { return d.IndexOf("steamapps", StringComparison.OrdinalIgnoreCase) >= 0; }
 
+    // GOG Galaxy's default build (its "1.08", 2019) keeps the game in TN\ and runs it in DOSBox 0.74. Uplink needs the
+    // build Steam ships (TNOVA\, DOSBox Staging in _DOSBOX\), which GOG offers as its Beta branch: say so instead of
+    // "not found" (the same test as TN+ 1.2.4's)
+    static readonly string OLD_GOG = "This is GOG Galaxy's default build of Terra Nova (1.08). Uplink needs the newer build, the same as Steam's, which GOG offers as a beta." +
+        Environment.NewLine + Environment.NewLine +
+        "In GOG Galaxy, open the game's settings (the gear next to Play) > Manage installation > Configure... > Beta channels, pick Beta and let it update. Then come back here.";
+    static bool IsOldGog(string d)
+    {
+        return !string.IsNullOrEmpty(d) && !IsGame(d)
+            && (File.Exists(Path.Combine(d, "TN", "__FF.EXE")) || File.Exists(Path.Combine(d, "dosboxTerraNova.conf")));
+    }
+
+    // the first GOG 1.08 folder among the places a Terra Nova can be (null: none)
+    static string OldGog()
+    {
+        foreach (string c in Candidates())
+            try
+            {
+                string d = Path.GetFullPath(c.Trim().Trim('"'));
+                if (d.Length > 3) d = d.TrimEnd('\\');
+                if (IsOldGog(d)) return d;
+            }
+            catch { }
+        return null;
+    }
+
     static bool IsEnglish(string d)
     {   // the co-op code only knows the English exe; TN+ keeps the original next to its patched copy
         foreach (string f in new[] { "__FF.EXE.tnplus-original", "__FF.EXE" })
@@ -3031,6 +3059,7 @@ static partial class Uplink
     static void ShowGame()
     {
         gameLine.Dir = gameLine2.Dir = Game();
+        gameLine.GogOld = gameLine2.GogOld = gameLine.Dir == null && OldGog() != null;
         gameLine.Invalidate(); gameLine2.Invalidate();
         if (!loading) MusicUi();                              // (a ROM dump kept in that game's folder)
         LegacyUi();                                           // (an earlier beta's editor changed that game: Maps page)
@@ -3099,7 +3128,12 @@ static partial class Uplink
             if (d.ShowDialog(form) != DialogResult.OK) return;
             string p = d.SelectedPath;
             if (!IsGame(p) && IsGame(Path.GetDirectoryName(p) ?? "")) p = Path.GetDirectoryName(p);
-            if (!IsGame(p)) { MessageBox.Show(form, "No TNOVA\\DATA\\RESMISS.RES in that folder.", TITLE); return; }
+            if (!IsGame(p))
+            {
+                bool old = IsOldGog(p) || IsOldGog(Path.GetDirectoryName(p) ?? "");
+                MessageBox.Show(form, old ? OLD_GOG : "No TNOVA\\DATA\\RESMISS.RES in that folder.", TITLE);
+                return;
+            }
             if (!Installs().Exists(x => string.Equals(x, p, StringComparison.OrdinalIgnoreCase)))
                 Set("game_dirs", (Cfg("game_dirs") + "|" + p).Trim('|'));          // kept in the list
             Set("game_dir", p); SaveCfg(); ShowGame(); FillMissions(); RefreshUi();
@@ -3148,7 +3182,14 @@ static partial class Uplink
         if (stopper != null && stopper.IsAlive) { Status("Still stopping: click again in a moment.", CAmber); return; }
         AdoptNow();                                          // (what Uplink's menu changed: before the options are given)
         SaveOptions();
-        if (Game() == null) { PickGame(); if (Game() == null) return; }
+        if (Game() == null)
+        {
+            string old = OldGog();                              // (GOG's 1.08 build: what to do, before the folder picker)
+            if (old != null && MessageBox.Show(form, OLD_GOG + Environment.NewLine + Environment.NewLine + "Found in " + old + "." +
+                    Environment.NewLine + Environment.NewLine + "Pick another Terra Nova folder now?", TITLE, MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            PickGame();
+            if (Game() == null) return;
+        }
         if (m == Mode.Host && !IsEnglish(Game()))
         {   // the co-op code only knows the English exe: another install of the PC that has it
             string en = Installs().Find(IsEnglish);

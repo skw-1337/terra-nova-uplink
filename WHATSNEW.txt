@@ -1,42 +1,61 @@
 TERRA NOVA UPLINK - WHAT'S NEW
 
 2.8 beta 3
-- Co-op: smoother view for your friend: no repeated pictures while he
-  moves, his mouse look shows at once, units and shots keep moving
-- Co-op: the guest's F8 shows the objectives, F9 to F12 the map options,
-  + and - the helmet zoom. Next squadmate moves to F6, or right-click a
-  name in the COMM panel
-- Co-op: no more dark cockpit after a fade, and the guest no longer hears
-  the host's suit alerts
-- Co-op online: the game's animated effects, the SIR's lightning and the
-  snow on the ground reach your friend
-- Co-op: fights are heard far from the host, and the guest hears it when
-  he is hit
+- Turrets fire again. Because of a Terra Nova Plus bug, most of them only
+  tracked you. Now every turret in range shoots, as in the original game
+  (Terra Nova Plus 1.2.9)
+- Co-op: a smoother view for the guest. No repeated frames when he moves,
+  his mouse look reacts at once instead of waiting for the host, and units
+  and shots keep moving between the host's updates
+- Co-op: both players can run with Shift, each with his own "Run instead
+  of Bound" setting. Until now the run switched off for both as soon as a
+  guest joined. The guest's suit also moves at its own speed, not the
+  host's (needs Terra Nova Plus co-op 1.2.3-coop7)
+- Co-op: the dropship, the mission's zones and the end of a mission now
+  work for the guest. He sees "mission failed" when the host is down, and
+  "aborted" when the host aborts
+- Co-op: the guest looks up and down at the same mouse speed as the host.
+  It was about 2.6 times faster than turning sideways
+- Co-op: the guest hears the fights around him even far from the host, and
+  the hits he takes, but no longer the host's suit warnings
+- Co-op: the guest sees the game's animated effects, the SIR's lightning
+  and the snow on the ground, and his cockpit no longer stays dark after a
+  fade
+- Co-op: the guest can lock buildings too, not just units
+- Co-op: the guest's missiles and grenades at a locked unit fly like the
+  host's (they used to fly flat)
+- Co-op: with no squadmate left, the guest watches the host, now with the
+  host's whole cockpit live: panels, map, compass. In a mission with no
+  squadmate at all, he is told he can only watch
 - Co-op: a guest who drops or freezes is let go after a few seconds and
-  can come back on the same suit. A failed connection says so, with Retry
-- Co-op: the dropship, the zones and the end of a mission work for the
-  guest. He reads "mission failed" when the host is down, and "aborted"
-  when the host aborts it
-- Co-op: his missile or grenade at a locked unit flies like the host's
-- Co-op: the host sends fewer views when his upload is full
-- Co-op: both players can run with Shift, each suit at its own pace
-  (Terra Nova Plus co-op build 1.2.3-coop7)
-- Co-op: the guest can lock buildings, as the game lets its player
-- Co-op: a guest watching the host sees the host's whole cockpit, live
-- Co-op: the guest looks up and down as fast as sideways, and his own body
-  no longer shows under his view when he jumps
-- Co-op: an older Terra Nova Plus co-op build on the host is said in both
-  windows. A guest with no squadmate left is told he can watch
-- Co-op: a full guide, in English and French: Help > Co-op guide
-- Look: the clouds of the map viewer and live mode move smoothly
-- Look: no Uplink ripples on the water in the Original preset, as in 1996
-- Launcher: GOG Galaxy's old 1.08 build is recognized, with the steps to
-  switch to its Beta branch
-- Launcher: a second click while Uplink starts no longer stops it. Report
-  a bug lists the Terra Nova Plus builds
-- Fix: the bridge no longer stops with an error when the game closes
-- Terra Nova Plus 1.2.8 with a fix: every turret fires again. Its co-op
-  build 1.2.3-coop7 (beta)
+  can come back on the same suit. A failed connection says so, with a
+  Retry button
+- Co-op: for the guest, F8 shows the objectives, F9 to F12 the map
+  options, + and - the helmet zoom. Next squadmate is now on F6, or
+  right-click a name in the COMM panel
+- Co-op: the guest's own belly no longer shows at the bottom of his view
+  when he jumps or uses his jets
+- Co-op: when the host's upload is full, his game sends fewer updates, so
+  weak connections lag less
+- Co-op: if the host's Terra Nova Plus co-op build is too old for his
+  Uplink, both windows say what's missing and how to fix it. With updates
+  off, the launcher checks before hosting
+- Co-op: a full guide, in English and French. Help > Co-op guide opens the
+  one for your version
+- Look: clouds move smoothly in game and in the map viewer (they moved in
+  steps, ten times a second)
+- Look: the Original preset draws the water without Uplink's ripples, as
+  in 1996
+- Fix: a key held down at the wrong moment as a mission starts could leave
+  your suit turning on its own. That case is fixed
+- Fix: closing the game no longer ends with an error from Uplink's link to
+  the game
+- Launcher: GOG Galaxy's old default build (1.08) is recognized, with the
+  steps to switch to its Beta branch
+- Launcher: a second click while Uplink starts no longer stops it (it said
+  "Access denied")
+- Launcher: Report a bug says which Terra Nova Plus builds you have and
+  lists only Uplink's own programs
 
 2.8 beta 2
 - Game: strict orders, with the order wheel on: your squad keeps your last

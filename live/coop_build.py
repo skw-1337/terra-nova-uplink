@@ -23,7 +23,7 @@ CAVE_END = 0x46C000
 WANT = 6
 SEND_EVERY = 5.0                  # s between two looks at the game (and two 'TNB') once it is judged
 SETTLE = 1.0                      # s the cave has been in place before its pieces are judged (it is written first)
-HOST_LINE = "Older TN+ coop build: {what}. Fix: this Uplink's TN+ coop in components\\tnplus_coop, then host again."
+HOST_LINE = "Older TN+ coop build: {what}. Fix: put this Uplink's TN+ coop in components\\tnplus_coop and host again."
 GUEST_LINE = "The host's TN+ coop build is older than his Uplink: {what}. Ask him to update it."
 
 

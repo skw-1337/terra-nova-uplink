@@ -1401,6 +1401,10 @@ func _below_status() -> void:
 		return
 	var dy := 0.0
 	if tnp_label and tnp_label.visible:
+		# (wrapped left of the invite list: 320 wide and its margins, 12 from the window's right edge)
+		tnp_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tnp_label.custom_minimum_size.x = clampf(get_viewport().get_visible_rect().size.x - 400.0, 360.0, 980.0)
+		tnp_label.reset_size()
 		tnp_label.position = Vector2(12, label.position.y + label.get_combined_minimum_size().y)
 		dy = tnp_label.get_combined_minimum_size().y + 4.0
 	if lock_btn:

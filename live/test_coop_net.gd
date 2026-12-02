@@ -719,7 +719,7 @@ func _run() -> void:
 	guest_vp.add_child(gstate)
 	var tnb := func(ok: bool) -> void:
 		var j := {"v": 1, "want": 6, "ok": ok, "missing": [] if ok else ["target"],
-			"host": "" if ok else "Older TN+ coop build: the guest's missiles fly flat at his lock. Fix: this Uplink's TN+ coop in components\\tnplus_coop, then host again.",
+			"host": "" if ok else "Older TN+ coop build: the guest's missiles fly flat at his lock. Fix: put this Uplink's TN+ coop in components\\tnplus_coop and host again.",
 			"guest": "" if ok else "The host's TN+ coop build is older than his Uplink: your missiles fly flat at your lock. Ask him to update it."}
 		var p := "TNB".to_ascii_buffer()
 		p.append_array(JSON.stringify(j).to_utf8_buffer())
@@ -735,6 +735,9 @@ func _run() -> void:
 		"an older TN+ coop build: a line under the host's status, the column lock moved under it",
 		"line %.0f-%.0f, lock at %.0f (was %.0f): %s" % [nl.position.y if nl else 0.0, nl_end, host.lock_btn.position.y, lock_y,
 			nl.text.strip_edges() if nl else "no line"])
+	var fr: Rect2 = host.friends_panel.get_global_rect()
+	check(nl != null and nl.get_global_rect().end.x <= fr.position.x, "... wrapped left of the invite list",
+		"line %.0f-%.0f, list from %.0f" % [nl.get_global_rect().position.x if nl else 0.0, nl.get_global_rect().end.x if nl else 0.0, fr.position.x])
 	check(gstate.note.contains("older than his Uplink") and gstate.note_label != null and gstate.note_label.visible,
 		"... passed on to the guest: his window's notice", gstate.note)
 	tnb.call(true)

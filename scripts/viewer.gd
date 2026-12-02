@@ -464,6 +464,8 @@ func _ready() -> void:
 			versus_btn.add_theme_font_size_override("font_size", 16)
 			versus_btn.pressed.connect(_host_online.bind(true))
 			bl.add_child(versus_btn)
+	if live and hud and play and live_shot == "":
+		_boot_hold_begin()
 	_extras()
 	if live and play:                         # Uplink's own menu (Esc for a coop guest, F5 for the host) and the
 		uplink_menu = load("res://scripts/uplink_menu.gd").new()   # first mission's keys line (uplink_menu.gd)
@@ -6391,6 +6393,49 @@ var game_fade_t := 0
 var live_mis_name := ""
 var start_hold := false
 var start_hold_t := 0
+# The start (the launcher's PLAY): the window is black with one line from its first picture until the game's first
+# one, a screen of its menus or its cockpit over the mission's map once loaded (as start_hold: 4 s at most). The
+# small flat map (or the mission's, being loaded) was seen for several seconds before.
+const BOOT_AMBER := Color8(240, 178, 48)         # (the launcher's)
+var boot_hold := false
+var boot_t := 0
+var boot_label: Label
+var boot_px := 0
+
+
+func _boot_hold_begin() -> void:
+	boot_hold = true
+	menu_veil = 1.0
+	menu_bg.modulate.a = 1.0
+	menu_bg.visible = true
+	boot_label = Label.new()
+	boot_label.text = "Starting Terra Nova..."
+	var f := SystemFont.new()
+	f.font_names = PackedStringArray(["Bahnschrift", "Segoe UI", "Arial"])
+	boot_label.add_theme_font_override("font", f)
+	boot_label.add_theme_color_override("font_color", BOOT_AMBER)
+	boot_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	boot_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	boot_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_bg.add_child(boot_label)
+	boot_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_boot_hold_update()
+
+
+func _boot_hold_update() -> void:
+	var px := maxi(16, roundi(get_viewport().get_visible_rect().size.y / 33.0))   # (22 in a 720-row window)
+	if px != boot_px:
+		boot_px = px
+		boot_label.add_theme_font_size_override("font_size", px)
+	if menu_mode:
+		boot_hold = menu_fade <= 0.0
+	elif hud_version > 0:
+		if boot_t == 0:
+			boot_t = _ticks()
+		boot_hold = not (_start_ready() or _ticks() - boot_t > 4000)
+	if not boot_hold:
+		boot_label.queue_free()
+		boot_label = null
 
 
 func _menu_fade() -> void:
@@ -6411,9 +6456,11 @@ func _menu_fade() -> void:
 			menu_fade = move_toward(menu_fade, want, step)
 	else:
 		menu_fade = move_toward(menu_fade, 0.0, step)        # the screen to black first, then the view out of it
-		if menu_fade <= 0.0 and not start_hold:
+		if menu_fade <= 0.0 and not start_hold and not boot_hold:
 			menu_veil = move_toward(menu_veil, 0.0, step)
 		menu_veil = maxf(menu_veil, 1.0 - game_fade)         # the game's own fade, as it goes
+	if boot_hold:
+		_boot_hold_update()
 	menu_rect.visible = menu_fade > 0.0
 	(menu_rect.material as ShaderMaterial).set_shader_parameter("fade", menu_fade)   # (its shader writes COLOR: no modulate)
 	menu_bg.visible = menu_veil > 0.0
@@ -6753,7 +6800,7 @@ func _live_update() -> void:
 		_photo_tell()                                      # (left: said again, a lost packet would leave the game paused)
 		photo_again -= 1
 	if host_btn:
-		host_btn.visible = Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not photo_busy
+		host_btn.visible = Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and not photo_busy and not boot_hold
 		if versus_btn:
 			versus_btn.visible = host_btn.visible
 	if hud:

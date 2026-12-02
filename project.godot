@@ -14,6 +14,8 @@ config/name="Terra Nova Uplink"
 config/version="2.8.0-beta.3"
 config/description="Terra Nova: Strike Force Centauri redrawn in modern 3D (reads the original game files)"
 run/main_scene="res://main.tscn"
+boot_splash/bg_color=Color(0, 0, 0, 1)
+boot_splash/show_image=false
 config/features=PackedStringArray("4.7", "Forward Plus")
 
 [display]

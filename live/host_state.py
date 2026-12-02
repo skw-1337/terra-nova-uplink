@@ -8,7 +8,7 @@
 # bridge's own flag (its menu_step: the 3D stopped or a menu's mouse frame).
 #   'HST' + version (1) + state (u8) + mission number (u16, the MISSn file; 0: not known) + video (8 bytes, ASCII,
 #   zero-padded: the .SMK playing) + flags (u8: 1 the host is the one choosing, 2 the mission is a custom one, 4 the
-#   host is down: his suit burst, the mission is over for both, there is no debriefing)
+#   host is down: his suit burst or his pilot was killed, the mission is over for both, there is no debriefing)
 #   then (a newer host) the frame of the video the game shows (u16; 0xFFFF: no video plays, 0xFFFE: not known), for
 #   the guest's window to play the same video in step (scripts/coop_movie.gd)
 # An older guest drops what it does not know; an older host sends none (the guest's window then says nothing).
@@ -21,6 +21,7 @@
 import re, struct, sys, time
 
 TASK, MISSION, RSB = 0x36F4B4, 0x359708, 0x35CD9C
+SUITS, SUIT_N, PILOT_HP = 0x3A5608, 0x582, 0x9C   # suit records (English exe); +0x9C: its pilot's record (+1 max, +3 now)
 NONE, INTRO, MENU, SAVES, LOADING, BASE, BRIEFING, OUTFIT, LAUNCH, MISSION_ON, PAUSED, AFTER = range(12)
 # the script's position where a screen waits -> the state (main menu, the saves list, a save loading, the base's
 # hall and its briefing room, Mission Outfitting)
@@ -99,6 +100,19 @@ class HostState:
         a = getattr(sys.modules.get('__main__'), 'A_DEATH', None)
         return bool(a) and self._u32(a) != 0
 
+    def _pilot_dead(self, me):
+        """his pilot killed: his health at 0. A suit that bursts sets the death camera (_dead), but a pilot killed in
+        his suit does not (a blast with his health low: 2 deaths of 7 in hidden tests on 02/12/2026, the guest then read
+        "the host is on the debriefing"); his entity stays in use about a second after, read here meanwhile"""
+        try:
+            p = self._u32(SUITS + SUIT_N * self._u16(self.master + me * 0x25 + 3) + PILOT_HP)
+            if not 0x380000 <= p < 0x470000:
+                return False
+            hmax, hnow = struct.unpack('<HH', self.g.read(p + 1, 4))
+            return hmax > 0 and hnow == 0
+        except (OSError, struct.error):
+            return False
+
     def read(self, menu_flag=False, movie=''):
         g = self.g
         me = __import__('coop_guest').host_entity(g, self.pid_addr)   # (never the guest's suit: coop_guest)
@@ -111,7 +125,7 @@ class HostState:
         if in_mission:
             st = PAUSED if menu_flag else MISSION_ON
             self.was_in, self.outfitted = True, False
-            self.down = dead                            # (the death camera rides his suit's torso until the end)
+            self.down = dead or self._pilot_dead(me)    # (the death camera rides his suit's torso until the end)
         elif pos in SCRIPT:                             # (first: the last video's name stays after it ended)
             st = SCRIPT[pos]
             if st in (MENU, SAVES, BASE):

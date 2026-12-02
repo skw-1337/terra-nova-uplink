@@ -7,7 +7,8 @@
 # mission: the player's entity record in use (as coop_guest.py). Over the mission, one of the game's screens: the
 # bridge's own flag (its menu_step: the 3D stopped or a menu's mouse frame).
 #   'HST' + version (1) + state (u8) + mission number (u16, the MISSn file; 0: not known) + video (8 bytes, ASCII,
-#   zero-padded: the .SMK playing) + flags (u8: 1 the host is the one choosing, 2 the mission is a custom one)
+#   zero-padded: the .SMK playing) + flags (u8: 1 the host is the one choosing, 2 the mission is a custom one, 4 the
+#   host is down: his suit burst, the mission is over for both, there is no debriefing)
 #   then (a newer host) the frame of the video the game shows (u16; 0xFFFF: no video plays, 0xFFFE: not known), for
 #   the guest's window to play the same video in step (scripts/coop_movie.gd)
 # An older guest drops what it does not know; an older host sends none (the guest's window then says nothing).
@@ -17,7 +18,7 @@
 # (English exe, BRIEF30A and SOPHTA): one structure, at 0x733BB8; the counter 15 a second; the frame shown on the
 # game's screen = the counter - 1 (or - 2, the screen caught a little later). It holds the first frame about half a
 # second (a briefing; its sound loading?) before it goes on.
-import re, struct, time
+import re, struct, sys, time
 
 TASK, MISSION, RSB = 0x36F4B4, 0x359708, 0x35CD9C
 NONE, INTRO, MENU, SAVES, LOADING, BASE, BRIEFING, OUTFIT, LAUNCH, MISSION_ON, PAUSED, AFTER = range(12)
@@ -84,12 +85,19 @@ class HostState:
         self.state, self.last_t, self.was_in, self.seen_t, self.outfitted = NONE, 0.0, False, 0.0, False
         self.said = None
         self.movie = MovieFrame(g)
+        self.down = False                       # the host's suit burst in this mission (flag 4)
 
     def _u16(self, a):
         return struct.unpack('<H', self.g.read(a, 2))[0]
 
     def _u32(self, a):
         return struct.unpack('<I', self.g.read(a, 4))[0]
+
+    def _dead(self):
+        """the game's death camera is on: the player's (the host's) suit burst. Its dword (the bridge's A_DEATH, found
+        by its code: live_bridge.py camera_mort) stays set until the next mission loads. Not found: never down"""
+        a = getattr(sys.modules.get('__main__'), 'A_DEATH', None)
+        return bool(a) and self._u32(a) != 0
 
     def read(self, menu_flag=False, movie=''):
         g = self.g
@@ -99,13 +107,15 @@ class HostState:
         pos = self._u16(t + 0x10) if t else 0
         mission = self._u32(MISSION)
         mission = mission if 0 < mission < 0x10000 else 0
+        dead = self._dead()
         if in_mission:
             st = PAUSED if menu_flag else MISSION_ON
             self.was_in, self.outfitted = True, False
+            self.down = dead                            # (the death camera rides his suit's torso until the end)
         elif pos in SCRIPT:                             # (first: the last video's name stays after it ended)
             st = SCRIPT[pos]
             if st in (MENU, SAVES, BASE):
-                self.was_in = self.outfitted = False
+                self.was_in = self.outfitted = self.down = False
             if st == OUTFIT:
                 self.outfitted = True
         elif movie.startswith('BRIEF'):
@@ -114,6 +124,7 @@ class HostState:
             st = INTRO
         elif self.was_in:
             st = AFTER                                  # the mission over: its end, the debriefing, back to the base
+            self.down = self.down or dead               # (or his death: no debriefing then, his death's video)
         elif self.outfitted:
             st = LAUNCH                                 # Outfit Complete: its video, the mission loading
         else:
@@ -131,13 +142,14 @@ class HostState:
         self.last_t = now
         fr = self.movie.frame(movie) if st not in (MISSION_ON, PAUSED) else 0xFFFF
         playing = fr < 0xFFFE
-        key = (st, mission, movie, playing, 1 <= fr < 0xFFFE)   # (said at once when the game leaves its first frame)
-        if key != self.said or now - self.seen_t > (SEND_EVERY_VIDEO if playing else SEND_EVERY):
-            if key[:3] != (self.said or ())[:3] and st != self.state:
-                print('host state: %d mission %d video %r' % (st, mission, movie), flush=True)
+        key = (st, mission, movie, playing, 1 <= fr < 0xFFFE, self.down)   # (said at once when the game leaves its
+        if key != self.said or now - self.seen_t > (SEND_EVERY_VIDEO if playing else SEND_EVERY):   # first frame)
+            if (key[:3] != (self.said or ())[:3] and st != self.state) or self.down != bool(self.said and self.said[5]):
+                print('host state: %d mission %d video %r%s' % (st, mission, movie, ' (the host is down)' if self.down else ''),
+                      flush=True)
             self.said, self.seen_t, self.state = key, now, st
-            custom = 2 if self._u32(RSB) else 0
-            self.send(b'HST' + struct.pack('<BBH8sBH', 1, st, mission, movie.encode('ascii', 'replace')[:8], custom, fr))
+            flags = (2 if self._u32(RSB) else 0) | (4 if self.down else 0)
+            self.send(b'HST' + struct.pack('<BBH8sBH', 1, st, mission, movie.encode('ascii', 'replace')[:8], flags, fr))
 
 
 def bridge_view():

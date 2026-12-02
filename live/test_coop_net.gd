@@ -1,11 +1,12 @@
 # Test of scripts/coop_net.gd without Steam: a host and a guest coop_net in one process over scripts/fake_steam.gd,
 # the host bridge simulated by live/coop_net_sim_bridge.py (coop_view.py messages to the host's port 47841). This
-# script plays the rest: the bridge's coop port (47834: guest input, 'R' relayed to the simulator), the guest's
-# viewer (live port 47831, play port: here 47844) and the guest's coop_hud.gd (47832). Checks: the host's lobby, a
-# guest turned away by a host with another coop version, a guest with another version (and one that never says
-# HELLO) whose input stays out of the bridge, a late guest (HELLO, peer_ok, 'R', views rebuilt on its live port,
+# script plays the rest: the bridge's coop port (47834: guest input, 'R' and 'VHZ' relayed to the simulator), the
+# guest's viewer (live port 47831, play port: here 47844) and the guest's coop_hud.gd (47832). Checks: the host's
+# lobby, a guest turned away by a host with another coop version, a guest with another version (and one that never
+# says HELLO) whose input stays out of the bridge, a late guest (HELLO, peer_ok, 'R', views rebuilt on its live port,
 # HUD packets, mission name, the effects' frames, lightning and ground tiles (ANM, BLT, TXL: live/coop_fx_relay.py),
-# input), the guest's own 'R', 20% loss, the guest leaving and coming back, the host leaving.
+# input), the guest's own 'R', 20% loss, a slow upload on the host's side (the view rate, scripts/coop_rate.gd), the
+# guest leaving and coming back (by an invite, then by "Join game" in his friends list), the host leaving.
 #   godot --headless --path . --script res://live/test_coop_net.gd     (PYTHON: the python to run, else python3)
 extends SceneTree
 
@@ -49,6 +50,7 @@ var t0 := 0.0
 var inputs := []                     # [t, packet, host peer_ok then] at the bridge's coop port (not 'R')
 var resyncs := []                    # t of each 'R' at the bridge's coop port
 var lefts := []                      # t of each 'X' there (a guest left: his teammate back to the game's AI)
+var rates := []                      # [t, views a second] of each 'VHZ' there (the view rate his link carries)
 var views := []                      # [t, md5] on the guest's live port
 var huds := []                       # [t, hex] on the guest's HUD port
 var fxs := []                        # [t, packet] FX29 on the guest's live port (what each 6/29 is)
@@ -75,6 +77,9 @@ func _process(_delta: float) -> bool:
 			ctl.put_packet(pk)
 		elif pk.size() == 1 and pk[0] == 88:               # 'X': not the guest's input but the host's word on him
 			lefts.append([now()])
+		elif pk.size() == 4 and pk.slice(0, 3).get_string_from_ascii() == "VHZ":   # the view rate: to the simulator
+			rates.append([now(), int(pk[3])])
+			ctl.put_packet(pk)
 		else:
 			inputs.append([now(), pk, host.peer_ok if host else false])
 	while live.get_available_packet_count() > 0:
@@ -162,7 +167,7 @@ func _run() -> void:
 	if py == "":
 		py = "python" if OS.get_name() == "Windows" else "python3"
 	sim_pid = OS.create_process(py, [ProjectSettings.globalize_path("res://live/coop_net_sim_bridge.py"),
-		"--out", sim_out, "--seconds", "90", "--ctl", str(CTL)])
+		"--out", sim_out, "--seconds", "120", "--ctl", str(CTL)])
 	if sim_pid <= 0:
 		check(false, "bridge simulator started", py)
 		_end()
@@ -281,6 +286,26 @@ func _run() -> void:
 		"%d input, %d R" % [got_input(75, t_old), count(resyncs, t_old)])
 	old_guest.run_callbacks()
 	check(old_guest.getAvailableP2PPacketSize(0) == 0, "... and sends it no view", "%d bytes waiting" % old_guest.getAvailableP2PPacketSize(0))
+	# the same version but no "+fx" in his HELLO (a 2.8 beta 1 or 2 guest, which drops them): no ANM / BLT / TXL for
+	# him, the rest as before (here FXS)
+	old_guest.sendP2PPacket(hs.steam_id, ("HELLO" + CoopNet.COOP_VERSION + " " + host.uplink_version).to_ascii_buffer(), 2, CH_INPUT)
+	await until(func(): return host.peer_ok, 2.0)
+	await wait(0.3)
+	old_guest.run_callbacks()
+	while old_guest.getAvailableP2PPacketSize(0) > 0:
+		old_guest.readP2PPacket(old_guest.getAvailableP2PPacketSize(0), 0)
+	var fxp := PacketPeerUDP.new()
+	fxp.set_dest_address("127.0.0.1", VIEW_IN)
+	for tg in ["ANM", "BLT", "TXL", "FXS"]:
+		fxp.put_packet((tg + "\u0001\u0002\u0003\u0004").to_ascii_buffer())
+	await wait(0.5)
+	old_guest.run_callbacks()
+	var got_tags := {}
+	while old_guest.getAvailableP2PPacketSize(0) > 0:
+		var op: Dictionary = old_guest.readP2PPacket(old_guest.getAvailableP2PPacketSize(0), 0)
+		got_tags[(op.get("data", PackedByteArray()) as PackedByteArray).slice(0, 3).get_string_from_ascii()] = true
+	check(host.peer_ok and not host.peer_fx and got_tags.has("FXS") and not (got_tags.has("ANM") or got_tags.has("BLT") or got_tags.has("TXL")),
+		"a guest whose HELLO has no +fx: no ANM / BLT / TXL sent to him, the rest is", str(got_tags.keys()))
 	old_guest.leaveLobby(host.lobby_id)
 	await until(func(): return host.peer == 0, 2.0)
 	check(host.peer == 0 and not host.peer_hello and host.label.text.contains("CONNECTABLE"), "that guest leaves: host connectable again")
@@ -489,6 +514,35 @@ func _run() -> void:
 	var t_after := now()
 	await wait(1.0)
 	check(count(views, t_after) >= 15, "views back to full rate", "%d in 1 s" % count(views, t_after))
+
+	# --- a slow upload on the host's side (128 kbit/s, under the simulator's ~25 KB/s), the queue in his modem (Steam
+	# shows none: only the round trip of the host's pings does, 'PNH' / 'PNR', scripts/coop_rate.gd): the bridge is told
+	# fewer views a second ('VHZ'), the queue stays short and his views keep coming; the link back: the rate goes up
+	var t_cap := now()
+	var told0 := rates.size()
+	hs.up_kbps = 128.0
+	hs.up_report = false
+	var qs := []
+	for k in 24:
+		await wait(0.5)
+		qs.append(hs.up_queued())
+	var cut := 99
+	for e in rates.slice(told0):
+		cut = mini(cut, int(e[1]))
+	var q_end: int = pct(qs.slice(16), 1.0)
+	var late := count(views, t_cap + 8.0)
+	check(cut < 20 and q_end < 24000 and late >= 10,
+		"a slow upload (128 kbit/s, a queue Steam does not show): fewer views a second, the queue kept short, views keep coming",
+		"rate down to %d, queue at most %d bytes in the last 4 s (without the rate: it grows ~9 KB a second), %d views in the last 4 s"
+			% [cut, q_end, late])
+	hs.up_kbps = 0.0
+	var t_free := now()
+	await wait(6.0)
+	var back := 0
+	for e in rates:
+		if e[0] >= t_free:
+			back = maxi(back, int(e[1]))
+	check(back > cut, "the link back to normal: the rate goes up again", "%d -> %d" % [cut, back])
 
 	# --- the guest leaves (window closed) and comes back
 	var t_gone := now()

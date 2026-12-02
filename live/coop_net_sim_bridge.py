@@ -1,7 +1,8 @@
 # The host bridge's online side, simulated for live/test_coop_net.gd: a synthetic mission (test_coop_view.Mission,
 # ~150 entities) encoded by coop_view.Encoder at 20 views a second and sent to the host window's coop_net.gd
 # (127.0.0.1:47841), with a 'GHD' HUD packet every 0.5 s. 'R' on the control port (the test relays what coop_net.gd
-# sends to the bridge's coop port): decor and keyframe again; 'Q': stop. A lossless coop_view.Decoder follows every
+# sends to the bridge's coop port): decor and keyframe again; 'VHZ' + u8: that many views a second at most (the
+# host's link, coop_rate.gd, as coop_guest.py takes it); 'Q': stop. A lossless coop_view.Decoder follows every
 # message: the views a guest may rebuild are written to --out as 'V <md5>' lines, the HUD packets as 'H <hex>'.
 #   python live/coop_net_sim_bridge.py --out FILE [--seconds 60] [--view-port 47841] [--ctl 47851]
 import hashlib, os, socket, struct, sys, time, zlib
@@ -80,6 +81,7 @@ me = m.suits[0]
 enc, ref = cv.Encoder(), cv.Decoder()
 t0 = time.time()
 step, resyncs, msgs, hud_t, state = 0, 0, 0, 0.0, 0
+cap, view_t = HZ, -1.0
 while time.time() - t0 < SECONDS:
     quit_ = False
     while True:
@@ -90,6 +92,8 @@ while time.time() - t0 < SECONDS:
         if pk[:1] == b'R':
             enc.resync()
             resyncs += 1
+        elif pk[:3] == b'VHZ' and len(pk) >= 4:
+            cap = max(1, min(HZ, pk[3]))
         elif pk[:1] == b'Q':
             quit_ = True
         elif pk[:1] == b'F':
@@ -105,8 +109,9 @@ while time.time() - t0 < SECONDS:
         break
     step += 1
     m.step(1 / 60)
-    if step % 3 == 0:
-        t = time.time() - t0
+    t = time.time() - t0
+    if step % 3 == 0 and (cap >= HZ or t - view_t >= 1 / cap - 0.002):
+        view_t = t
         for msg in enc.encode(m.view(me), t):
             s.sendto(msg, ('127.0.0.1', VIEW_PORT))
             msgs += 1

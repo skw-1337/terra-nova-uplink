@@ -27,6 +27,9 @@ PART_RAW, PARTS_MAX = 1600, 16     # BLT: chains' bytes a part before zlib (spli
 BLT_AGAIN = 0.15                   # an unchanged lightning sent again after that long (a part may have been lost)
 BLT_HZ = 20.0                      # its states a second at most (the game makes one a picture; its end at once)
 TXL_HZ = 10.0
+WHOLE_HZ = 3.0                     # TXL: a pair sent whole (after his 'R': all of them, 3-4 KB each) at most this many a
+                                   # second, what changed since first (10 a second it was 30 KB/s of the host's upload
+                                   # for 4 s when he joined, on top of his cockpit and views: a queue on a slow link)
 TILE = 4096
 NEW_GROUND = 1024                  # bytes of a pair changed at once: another mission's ground, not snow (~60 a pass)
 
@@ -136,6 +139,7 @@ class FxRelay:
         self.anim, self.anim_sent, self.anim_t, self.anim_tail = None, None, 0.0, 0
         self.bolt, self.bolt_tail, self.bolt_sent, self.bolt_t, self.bolt_id = None, 0, None, 0.0, 0
         self.tiles, self.tiles_due, self.tiles_t = {}, {}, 0.0   # first tile -> its pair as sent / waiting
+        self.whole_t = -1.0                                      # (the last pair sent whole: WHOLE_HZ)
         self.base, self.seen = {}, {}                            # first tile -> its pair as the mission began / last
         self.sent, self.sent_t = {}, 0.0                         # tag -> bytes since sent_t (the bridge's log)
 
@@ -200,10 +204,16 @@ class FxRelay:
         return self.count(out)
 
     def tiles_now(self, now):
-        """the tile pair to send now (reliable), in the order they changed, at most TXL_HZ a second"""
+        """the tile pair to send now (reliable), in the order they changed, at most TXL_HZ a second; one he has: what
+        changed (small), first; one sent whole at most WHOLE_HZ a second"""
         if not self.tiles_due or now - self.tiles_t < 1 / TXL_HZ:
             return []
-        first = next(iter(self.tiles_due))
+        first = next((f for f in self.tiles_due if f in self.tiles), None)
+        if first is None:
+            if now - self.whole_t < 1 / WHOLE_HZ:
+                return []
+            first = next(iter(self.tiles_due))
+            self.whole_t = now
         px = self.tiles_due.pop(first)
         old = self.tiles.get(first)
         self.tiles[first], self.tiles_t = px, now

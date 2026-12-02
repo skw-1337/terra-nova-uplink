@@ -21,6 +21,7 @@ const DUST = preload("res://dust.gdshader")
 const HAZE = preload("res://haze.gdshader")
 const BEAM = preload("res://beam.gdshader")
 const WATER = preload("res://water.gdshader")
+const UplinkMenu = preload("res://scripts/uplink_menu.gd")   # (the water's ripples by graphics preset)
 const SPRITE = preload("res://sprite.gdshader")
 const SNOW = preload("res://snow.gdshader")
 const SKY_SHADER = preload("res://sky.gdshader")
@@ -148,6 +149,9 @@ var veg_values := PackedByteArray()
 var scorch_prev := PackedByteArray()
 var ground_mats := []        # ground materials of the map, for the sky they mirror (the water's too)
 var water_mats := []         # the water's (water.gdshader): plain in the infrared view
+# Uplink's ripples on the old school water (water.gdshader ripples): none in the Original graphics preset, as the game
+# of 1996 (uplink_menu.gd ripples_for); given to each water material (_water_mat), changed by the menu (set_water_ripples)
+var water_ripples := UplinkMenu.ripples_at_start()
 var sky_clouds: Texture2D
 var sky_haze_lut: ImageTexture = null    # the sky's haze rows (SKY 150) as colours: 256 indices x 16 levels
 var sky_haze_idx: ImageTexture = null    # the same as palette indices (R8)
@@ -1232,6 +1236,7 @@ func _water_mat(pl: Dictionary, grid: Dictionary, origin: Vector2, step: float, 
 	sm.set_shader_parameter("grid_n", float(grid["n"]))
 	sm.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
 	sm.set_shader_parameter("plain", ir_on)
+	sm.set_shader_parameter("ripples", water_ripples)
 	var far: Color = pl.get("water_far", Color(0.41, 0.54, 0.5))
 	sm.set_shader_parameter("water_far", far)
 	var fp: PackedColorArray = pl.get("palette", PackedColorArray())
@@ -1245,6 +1250,13 @@ func _water_mat(pl: Dictionary, grid: Dictionary, origin: Vector2, step: float, 
 	water_mats.append(sm)
 	_sky_to(sm)
 	return sm
+
+
+# the old school water's ripples on or off at once (Uplink's menu, a graphics preset), and on the water made later
+func set_water_ripples(on: bool) -> void:
+	water_ripples = on
+	for sm in water_mats:
+		sm.set_shader_parameter("ripples", on)
 
 
 func _ground_mat(pl: Dictionary, grid: Dictionary, origin: Vector2, step: float) -> ShaderMaterial:

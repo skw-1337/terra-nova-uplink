@@ -1007,8 +1007,20 @@ static partial class Uplink
         return Array.IndexOf(PRESET_IDS, p) >= 0 ? p : HadGfx() ? "custom" : "modern";
     }
 
+    // The old school water's ripples have no switch of their own (no row here, none in Uplink's menu): Original has none,
+    // as the game of 1996, the other presets have them, Custom keeps them as they were (water_ripples, kept at each change
+    // of preset, here and in Uplink's menu, taken over with its other settings). Told to Uplink (TN_WATER_RIPPLES). An
+    // ini of an earlier launcher (none kept): none in Original, on otherwise.
+    static bool Ripples()
+    {
+        string p = PresetNow();
+        if (p == "original") return false;
+        return p != "custom" || Cfg("water_ripples") != "0";
+    }
+
     static void PickPreset(int i)
     {
+        Set("water_ripples", (i < PRESET_VALUES.Length ? PRESET_IDS[i] != "original" : Ripples()) ? "1" : "0");
         Set("gfx_preset", PRESET_IDS[i]);
         if (i < PRESET_VALUES.Length)
         {
@@ -1024,6 +1036,7 @@ static partial class Uplink
     static void GfxTouched()
     {
         if (loading || presetting || PresetNow() == "custom") return;
+        Set("water_ripples", Ripples() ? "1" : "0");          // (the preset's water ripples stay: see Ripples)
         Set("gfx_preset", "custom");
         PresetUi();
     }
@@ -3880,6 +3893,7 @@ static partial class Uplink
         env["TN_FPS_CAP"] = Cfg("fps_cap") == "" ? "0" : Cfg("fps_cap");
         env["TN_OLDSCHOOL"] = Cfg("old_school") == "1" ? "1" : "0";
         env["TN_GFX_PRESET"] = PresetNow();                    // (the Esc menu's Graphics page shows it)
+        env["TN_WATER_RIPPLES"] = Ripples() ? "1" : "0";
         env["TN_NO_PAD"] = Cfg("gamepad") == "1" ? "0" : "1";
         env["TN_ORDER_WHEEL"] = Cfg("order_wheel") == "1" ? "1" : "0";
         env["TN_STRICT_ORDERS"] = Cfg("strict_orders") == "0" ? "0" : "1";
@@ -5534,7 +5548,7 @@ static partial class Uplink
         long stamp, had;
         string st;
         if (!s.TryGetValue("stamp", out st) || !long.TryParse(st, out stamp) || (long.TryParse(Cfg("game_stamp"), out had) && had >= stamp)) return false;
-        string[] allowed = { "mouse", "old_school", "fx_marks", "fx_lights", "fx_cloud_shadows", "fx_look_down", "fx_cliffs", "fx_stars", "fx_tracks", "gfx_preset",
+        string[] allowed = { "mouse", "old_school", "fx_marks", "fx_lights", "fx_cloud_shadows", "fx_look_down", "fx_cliffs", "fx_stars", "fx_tracks", "gfx_preset", "water_ripples",
             "key_menu", "key_order", "key_photo", "key_oldschool", "key_sharp", "key_shot", "key_fps",
             "hud_colours", "crosshair", "fps_cap", "fps_counter", "window",          // (its Graphics page)
             "subtitles", "invert_y", "gamepad", "shift_run", "order_wheel", "strict_orders", "skip_intro" };   // (its Options page)

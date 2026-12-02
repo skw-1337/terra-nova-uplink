@@ -1764,6 +1764,8 @@ func cockpit_key(sc: int, down: bool, raw := -1) -> bool:
 	if tcam_on and down and sc in panels.K_LEFT:      # (the left panel's page keys: the target camera off too)
 		tcam_on = false
 	if not (cockpit.visible and state == 0 and root.visible):
+		if raw == info.K_NEXT and sc == info.K_NEXT:  # (F6 before his first cockpit picture too: the bridge decides)
+			return info.key(sc, down, raw)
 		return sc == info.K_OBJ                       # (F8 is his objectives now: never the bridge's next teammate)
 	return info.key(sc, down, raw) or panels.key(sc, down)
 

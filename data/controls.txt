@@ -5,7 +5,7 @@
 # key_game_<id> and mouse_<id>), Tools (Terra Nova Plus's own keys: key_<id>), Uplink (Uplink's own keys: the
 # launcher's key_<id>). The key: a PC scancode in hex (80 + the code for a key of the grey block, as TN+ writes them;
 # E0xx for Uplink's), after SHIFT+, CTRL+ or ALT+; - : none; MID, M4, M5: a mouse button (Uplink's order wheel).
-# "fixed": the game's own, which cannot be changed. (mapout / mapin: TN+'s names for the game's 33 and 34, which zoom
+# "fixed": the game's own, which cannot be changed (and the co-op guest's F6, his window's own: coopnext). (mapout / mapin: TN+'s names for the game's 33 and 34, which zoom
 # the map in and out: the names shown are what the keys do in the game.) Centre view comes without a key (F is the freelook's).
 # The old school look on \ (2B: free in the game; it was on F12, the game's Mission info): an installation made before
 # keeps F12 (the launcher's keys_gen 1), shown as a clash.
@@ -47,6 +47,7 @@ Squad|sq2|Call squadmate 2|3C|game
 Squad|sq3|Call squadmate 3|3D|game
 Squad|sqall|Call entire squad|3E|game
 Squad|drop|Call dropship|1C|game
+Squad|coopnext|Next squadmate (co-op guest)|40|fixed
 Squad|o_attack|Aggressive attack|ALT+1E|game
 Squad|o_cover|Find cover|ALT+2E|game
 Squad|o_caution|Cautious advance|ALT+20|game

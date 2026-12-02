@@ -6,6 +6,8 @@
 # the mission's number (MISSn.RES -> [n]).
 # The video itself, when asked for (coop_movie.gd: TN_COOP_VIDEOS / the guest's Options): a newer host adds the
 # frame the game's video shows (u16 after the 16 bytes: 0xFFFF no video plays, 0xFFFE not known yet).
+# Flag 4 (a newer host): the host is down, his suit burst; the mission is over for both, with no debriefing (it read
+# "Mission over: the host is on the debriefing" while the host's game played his death's video).
 extends Node
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -26,6 +28,7 @@ var state := -1
 var mission := 0
 var movie := ""
 var custom := false
+var host_down := false                              # (flag 4: his suit burst, the mission failed)
 var last := -100.0
 var clock := 0.0
 var names := PackedStringArray()
@@ -68,6 +71,7 @@ func _process(delta: float) -> void:
 			mission = pk.decode_u16(5)
 			movie = pk.slice(7, 15).get_string_from_ascii().strip_edges()
 			custom = pk[15] & 2 != 0
+			host_down = pk[15] & 4 != 0
 			last = clock
 			movie_frame = -1
 			if pk.size() >= 18:
@@ -114,7 +118,7 @@ func _text() -> String:
 		SAVES:
 			return "The host is picking a saved game."
 		LOADING:
-			return "The host's game is loading."
+			return "Mission failed: the host is down." if host_down else "The host's game is loading."
 		BASE:
 			return "The host is in the base, on the way to the briefing" + (" of " + m if m != "" else "") + "."
 		BRIEFING:
@@ -126,7 +130,7 @@ func _text() -> String:
 		PAUSED:
 			return "The host's game is paused (a game screen: options, map, help)."
 		AFTER:
-			return "Mission over: the host is on the debriefing."
+			return "Mission failed: the host is down." if host_down else "Mission over: the host is on the debriefing."
 	return ""                                            # (in the mission: nothing in the way)
 
 

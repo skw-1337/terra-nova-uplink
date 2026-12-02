@@ -5,7 +5,9 @@
 # guest turned away by a host with another coop version, a guest with another version (and one that never says
 # HELLO) whose input stays out of the bridge, a late guest (HELLO, peer_ok, 'R', views rebuilt on its live port,
 # HUD packets, mission name, the effects' frames, lightning and ground tiles (ANM, BLT, TXL: live/coop_fx_relay.py),
-# input), the guest's own 'R', 20% loss, the guest leaving and coming back, the host leaving.
+# input), the guest's own 'R', 20% loss, the guest leaving and coming back (told on the host's screen; in a mission
+# the invite list folded to its button), a guest gone silent (let go, then taken back), a link that never comes up
+# (both told, Retry), Steam's refusals in words (a lobby not created, a place taken, a game closed), the host leaving.
 #   godot --headless --path . --script res://live/test_coop_net.gd     (PYTHON: the python to run, else python3)
 extends SceneTree
 
@@ -18,6 +20,7 @@ const HUD := 47832
 const PLAY := 47844                  # the guest's play port (47834 is the bridge's here: one machine)
 const CTL := 47851                   # the simulator's control port
 const VIEW_IN := 47841               # the host's coop_net.gd: what the bridge sends the guest
+const VIEW_IN3 := 47862              # (a third coop_net, a host whose lobby Steam refuses)
 const CH_INPUT := 1
 
 
@@ -29,6 +32,18 @@ class Viewer:
 	func _load_by_label(t: String) -> void:
 		loaded.append(t)
 		current = {"entry": {"file": t}}
+
+
+class RefusingSteam:                 # Steam's servers do not answer the first lobby asked for (EResult 16), then do
+	extends "res://scripts/fake_steam.gd"
+	var refuse := 1
+
+	func createLobby(type_: int, max_members: int) -> void:
+		if refuse > 0:
+			refuse -= 1
+			_later("lobby_created", [16, 0])
+			return
+		super(type_, max_members)
 
 
 var net: FakeSteam.Net
@@ -162,7 +177,7 @@ func _run() -> void:
 	if py == "":
 		py = "python" if OS.get_name() == "Windows" else "python3"
 	sim_pid = OS.create_process(py, [ProjectSettings.globalize_path("res://live/coop_net_sim_bridge.py"),
-		"--out", sim_out, "--seconds", "90", "--ctl", str(CTL)])
+		"--out", sim_out, "--seconds", "150", "--ctl", str(CTL)])
 	if sim_pid <= 0:
 		check(false, "bridge simulator started", py)
 		_end()
@@ -490,17 +505,124 @@ func _run() -> void:
 	await wait(1.0)
 	check(count(views, t_after) >= 15, "views back to full rate", "%d in 1 s" % count(views, t_after))
 
-	# --- the guest leaves (window closed) and comes back
+	# --- the guest leaves (window closed) and comes back; the host is in a mission (his bridge's 'HST': state 9)
+	var hst := func(st: int) -> void:
+		var h := "HST".to_ascii_buffer()
+		h.append_array(PackedByteArray([1, st, 30, 0]))
+		h.resize(18)
+		fx_out.put_packet(h)
+	hst.call(9)
+	await until(func(): return host.host_game == 9, 1.0)
 	var t_gone := now()
 	gs.leaveLobby(host.lobby_id)
 	await until(func(): return host.peer == 0, 2.0)
 	check(host.peer == 0 and not host.peer_ok and host.label.text.contains("CONNECTABLE"), "guest gone: host connectable again")
 	await until(func(): return count(lefts, t_gone) > 0, 1.0)
 	check(count(lefts, t_gone) == 1, "guest gone: his teammate back to the game's AI ('X' to the bridge)", "%d" % count(lefts, t_gone))
+	check(host.toast != null and host.toast.visible and host.toast.text.contains("Guest player left"), "guest gone: the host is told (a notice)",
+		host.toast.text if host.toast else "no notice")
+	await wait(0.2)
+	check(not host.friends_panel.visible and host.friends_open.visible, "... in a mission: the invite list folded to its button",
+		"list %s, button %s" % [host.friends_panel.visible, host.friends_open.visible])
+	hst.call(1)                                              # (back in the game's menus: the list itself again)
+	await until(func(): return host.friends_panel.visible, 1.0)
+	check(host.friends_panel.visible and not host.friends_open.visible, "... in the game's menus: the list again")
 	var t_back := now()
 	hs.invite(gs.steam_id, host.lobby_id)
 	await until(func(): return host.peer_ok and count(views, t_back + 0.3) > 0, 5.0)
 	check(host.peer_ok and count(views, t_back + 0.3) > 0, "guest comes back: peer_ok and views again", "%.2f s" % (now() - t_back))
+
+	# --- the guest goes silent without leaving the lobby (his window frozen, his network cut): after guest_drop_s
+	# the host lets him go (his keys, the jets and both Shifts released, 'X') and says so; his HELLO takes him back
+	host.guest_drop_s = 1.5
+	var t_frz := now()
+	guest.set_process(false)
+	await until(func(): return host.guest_gone, 6.0)
+	await wait(0.2)
+	var rel := {}
+	for e in inputs:
+		var ip: PackedByteArray = e[1]
+		if e[0] >= t_frz and ip.size() >= 4 and ip[0] == 0x4B and ip[3] == 0:
+			rel[ip[1]] = true
+	check(host.guest_gone and not host.peer_ok and count(lefts, t_frz) == 1, "a silent guest is let go ('X' to the bridge)",
+		"%.1f s" % (now() - t_frz))
+	check(rel.has(0x11) and rel.has(0x39) and rel.has(0x2A) and rel.has(0x36), "... his keys, the jets (Space) and both Shifts released",
+		str(rel.keys()))
+	check(host.label.text.contains("NOT ANSWERING") and host.toast.visible and host.toast.text.contains("not answering"),
+		"... and the host is told", host.label.text.replace("\n", " ") + " | " + host.toast.text)
+	var t_thaw := now()
+	guest.set_process(true)
+	await until(func(): return host.peer_ok, 6.0)
+	await wait(0.3)
+	check(host.peer_ok and not host.guest_gone and count(resyncs, t_thaw) > 0 and host.toast.text.contains("is back"),
+		"the silent guest answers again: taken back ('R', a notice)", "%.1f s" % (now() - t_thaw))
+	host.guest_drop_s = 5.0
+
+	# --- a link that never comes up (the lobby works, no packet gets through: a firewall): both told, then Retry
+	gs.leaveLobby(host.lobby_id)
+	await until(func(): return host.peer == 0, 2.0)
+	net.blocked = true
+	net.fail_after = 2.0
+	host.link_fail_s = 3.0
+	guest.link_fail_s = 3.0
+	var t_blk := now()
+	hs.invite(gs.steam_id, host.lobby_id)
+	await until(func(): return host.link_err != "" and guest.link_err != "", 8.0)
+	await wait(0.3)
+	check(not host.peer_ok and host.label.text.contains("CONNECTION FAILED") and host.link_box != null and host.link_box.visible,
+		"no link: the host says connection failed, with Retry", "%.1f s, %s" % [now() - t_blk, host.label.text.replace("\n", " ")])
+	check(guest.wait_panel.visible and guest.wait_text.text.contains("Could not connect") and guest.link_box != null and guest.link_box.visible,
+		"no link: the guest says it too, with Retry and Leave", guest.wait_text.text.replace("\n", " "))
+	net.blocked = false
+	var t_retry := now()
+	for b in [host.link_box.get_child(0), guest.link_box.get_child(0)]:
+		(b as Button).pressed.emit()
+	await until(func(): return host.peer_ok and count(views, t_retry + 0.3) > 0, 8.0)
+	check(host.peer_ok and host.link_err == "" and guest.link_err == "" and not guest.link_box.visible and count(views, t_retry + 0.3) > 0,
+		"Retry once the link is free: connected, views again", "%.1f s" % (now() - t_retry))
+	host.link_fail_s = 15.0
+	guest.link_fail_s = 15.0
+
+	# --- Steam's refusals in words: a place taken, a game closed, a lobby not created (and Retry)
+	guest._link_leave()                                      # (his own Leave: out of the lobby, back to the list)
+	await until(func(): return host.peer == 0, 2.0)
+	var other := FakeSteam.new(net, "Other friend")
+	other.steamInitEx()
+	other.joinLobby(host.lobby_id)
+	await until(func(): return host.peer == other.steam_id, 2.0)
+	guest.join_msg = ""
+	gs.joinLobby(host.lobby_id)
+	await until(func(): return guest.join_msg != "", 2.0)
+	await wait(0.1)
+	check(guest.join_msg.contains("place is taken") and guest.wait_text.text.contains("place is taken") and not guest.label.text.contains("(4)"),
+		"a full game: the guest reads the place is taken", guest.wait_text.text.replace("\n", " "))
+	other.leaveLobby(host.lobby_id)
+	await until(func(): return host.peer == 0, 2.0)
+	guest.join_msg = ""
+	gs.joinLobby(12345)
+	await until(func(): return guest.join_msg != "", 2.0)
+	await wait(0.1)
+	check(guest.join_msg.contains("game is closed"), "a closed game: the guest reads it is closed", guest.join_msg)
+	var rs := RefusingSteam.new(net, "Host three")
+	var host3 := CoopNet.new()
+	host3.role = "host"
+	host3.fake_steam = rs
+	host3.view_in = VIEW_IN3
+	var vp3 := Viewer.new()
+	root.add_child(vp3)
+	vp3.add_child(host3)
+	await until(func(): return host3.link_err != "", 2.0)
+	await wait(0.1)
+	check(host3.lobby_id == 0 and host3.label.text.contains("did not answer") and not host3.label.text.contains("result 16")
+		and host3.link_box != null and host3.link_box.visible, "a lobby Steam does not make: said in words, with Retry",
+		host3.label.text.replace("\n", " "))
+	(host3.link_box.get_child(0) as Button).pressed.emit()
+	await until(func(): return host3.lobby_id != 0, 2.0)
+	check(host3.lobby_id != 0 and host3.link_err == "" and not host3.link_box.visible, "... Retry: the lobby is made", "%d" % host3.lobby_id)
+	rs.leaveLobby(host3.lobby_id)
+	vp3.queue_free()
+	hs.invite(gs.steam_id, host.lobby_id)                    # (back with the host for what follows)
+	await until(func(): return host.peer_ok, 5.0)
 
 	# --- the host leaves
 	hs.leaveLobby(host.lobby_id)

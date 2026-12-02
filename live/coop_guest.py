@@ -18,6 +18,7 @@ from coop_aim import GuestAim
 from coop_unit_hits import UnitHits, ON as UNIT_HITS_ON
 import coop_map_split
 from coop_own_sound import OwnSounds
+import coop_guard                    # an error in the guest's code no longer stops the bridge (protect, end of file)
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -153,6 +154,7 @@ OK, DOWN, SPECTATE, EVAC = 0, 1, 2, 3
 # floated in the sky with his weapon still "charging"). Handled as his death: released, his window says so (coop_hud.gd
 # state 3; an older window shows its plain no-suit view), then the next teammate or the host's view
 EVAC_WAIT = 5.0                   # seconds his window shows it before the next teammate
+REJOIN_S = 120.0                  # back this soon after he left or stopped answering: the suit he had, if it lives
 # the eye, as the game's routine 0x27ec90 puts the main view: neck (joint 9, suit record +0x21B, 3 x 16.16 in the world)
 # + k x (neck - joint 8, +0x20F), k by the suit's kind (+0xDE, jump table 0x27ec64); then the camera's own height
 # (the bridge's OEIL, 0x38FB1C). Measured in mission 30: 0.35-0.40 above the entity for suits 2 and 7, 0.47 suit 8, 0.8 mechs
@@ -389,6 +391,7 @@ class Guest:
         self.shots, self.hits, self.retire = {}, [], []      # versus: the guest's projectiles (last spot), hits to send
         self.squad, self.state, self.down_t, self.hud_t, self.amax, self.next = [], OK, 0.0, 0.0, 1, False
         self.down_gid = 0                                      # the suit he lost (EVAC: the game may fly it out after)
+        self.left_gid, self.left_t = 0, 0.0                    # the suit he had when he left or stopped answering ('X')
         self.tag, self.name = NameTag(g), os.environ.get('TN_GUEST_NAME', 'Player 2')   # his name on the host's HUD
         self.face = None                                      # and his Steam avatar (21 x 27 RGB) as the portrait
         self.post_key, self.drop_t = None, 0.0                   # the bridge's key poster (DOSBox window)
@@ -1356,6 +1359,9 @@ class Guest:
             return 0
         if after in live:
             return live[(live.index(after) + 1) % len(live)]
+        if not after and self.left_gid in live and time.time() - self.left_t < REJOIN_S:
+            gid, self.left_gid = self.left_gid, 0              # (back after he left or stopped answering: that suit)
+            return gid
         return min(live, key=lambda e: self.dist(me, e))       # a new suit: the one nearest the host
 
     def laser_off(self, e, firing=False):
@@ -1983,7 +1989,7 @@ class Guest:
                 if self.joined:
                     self.joined = False
                     print('guest: left', flush=True)
-                self.gnav, self.fire = None, False             # (his map marker goes with him, and his fire)
+                self.let_go()
                 continue
             if not self.joined:
                 self.joined = True
@@ -2083,6 +2089,17 @@ class Guest:
                 self.pad_lock = bool(f & 4)
                 self.rpad_t = time.time()
         return turn
+
+    def let_go(self):
+        """he left, or stopped answering ('X' from the host's coop_net.gd): nothing of his stays held for the suit he
+        takes when he comes back (his keys, Shift and the Bound's repeats of his held move keys, the jets, his gamepad,
+        his fire, a lock or a teammate asked for); his map marker goes with him"""
+        if self.gid:
+            self.left_gid, self.left_t = self.gid, time.time()
+        self.gnav, self.fire, self.gpick = None, False, None
+        self.keys.clear()
+        self.shift, self.held, self.pad_jump, self.pad_lock, self.rpad = False, {}, False, False, None
+        self.lock_req, self.lock_step, self.next, self.want = False, 0, False, 0
 
     def pad_angle(self):
         return math.atan2(self.rpad[0], self.rpad[1]) if abs(self.rpad[0]) + abs(self.rpad[1]) > 0.3 else 0.0
@@ -2265,3 +2282,6 @@ class Guest:
         self.extras(now)                                      # the beams and the dust of this moment
         for m in self.enc.encode(view, now):
             self.s.sendto(m, ('127.0.0.1', REMOTE_VIEW))
+
+
+coop_guard.protect(Guest)            # (coop_guard.py: the methods the bridge calls, an error logged and survived)

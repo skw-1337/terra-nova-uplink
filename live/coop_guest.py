@@ -1483,8 +1483,13 @@ class Guest:
         if self.world_snd is None:
             self.world_snd = WorldSounds(self)
         gid = self.gid if self.state == OK else 0
-        out += self.world_snd.tick(me, gid, now, started, bool(self.snd_piece))   # (coop_world_sound.py)
-        self.own_snd.hurt(self.suit(gid) if gid else 0, lambda: self.world_snd.hit_kind(gid))   # his hits (coop_own_sound.py)
+        try:                                                   # (a fault there: logged once, never the bridge down)
+            out += self.world_snd.tick(me, gid, now, started, bool(self.snd_piece))   # (coop_world_sound.py)
+            self.own_snd.hurt(self.suit(gid) if gid else 0, lambda: self.world_snd.hit_kind(gid))   # his hits (coop_own_sound.py)
+        except Exception as ex:
+            if ('w', type(ex)) not in self.private_said:
+                self.private_said.add(('w', type(ex)))
+                print('coop: world / hit sounds:', repr(ex), flush=True)
         out += self.own_snd.packets()
         self.voices, self.voice_said = now, vs_now
         if time.time() - self.voices_t > 0.5:                 # twice a second, the voices playing: online the sounds

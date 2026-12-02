@@ -3,7 +3,7 @@
 export/
 /*.png
 live/base.txt
-live/__pycache__/
+__pycache__/
 live/snaps/
 live/shots/
 movies_hd/

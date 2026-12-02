@@ -9,7 +9,8 @@
 #               "Join game" in the friends list, or --connect-lobby ID / +connect_lobby ID), rebuilds the full view
 #               packet (coop_view.gd) for its own live port, asks for the decor again ('R') while it lacks it, and sends its keys, mouse and buttons (its --play port) to the host, plus its
 #               gamepad ('P' packets, ~60 a second: left stick move / strafe, right stick look, right trigger fire).
-#               HUD packets ('GHD') from the host go as they are to 127.0.0.1:47832 (coop_hud.gd). F8: next teammate.
+#               HUD packets ('GHD') from the host go as they are to 127.0.0.1:47832 (coop_hud.gd). F6: next teammate
+#               (F8: his objectives, coop_info.gd).
 # Both sides must run the same coop files: the lobby carries "coop_version" and the guest says "HELLO" + COOP_VERSION;
 # a guest with another version leaves, the host ignores the input of one that stays (an older guest).
 # Both must also run the same Uplink release (2.7 / 2.8: major and minor): the lobby carries "uplink_version" and the
@@ -945,7 +946,7 @@ func _waiting() -> void:
 	elif peer == 0:
 		wait_text.text = "Waiting for a game%s\nClick JOIN next to your friend below, or accept his Steam invite." % dots
 	else:
-		wait_text.text = "Connected to %s.\nWaiting for the host to start a mission%s\nYou will drive the teammate nearest to the host: W/S/A/D, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F8: next teammate." % [
+		wait_text.text = "Connected to %s.\nWaiting for the host to start a mission%s\nYou will drive the teammate nearest to the host: W/S/A/D, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F6: next teammate, F8: objectives." % [
 			steam.getFriendPersonaName(peer), dots]
 
 

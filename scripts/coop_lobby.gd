@@ -435,7 +435,7 @@ func feed(pk: PackedByteArray) -> void:
 
 func _process(delta: float) -> void:
 	clock += delta
-	var want: bool = not st.is_empty() and clock - last < TIMEOUT and not bool(st.get("mission", false))
+	var want: bool = not st.is_empty() and clock - last < TIMEOUT and not bool(st.get("mission", false)) and not _host_playing()
 	if want != shown:
 		shown = want
 		root.visible = want
@@ -455,6 +455,32 @@ func _process(delta: float) -> void:
 		link_led.color = LED_OK if ms >= 0 and ms < 100 else LED_WARN if ms >= 0 and ms < 200 else LED_BAD
 		link_label.text = "LINK  %s  ·  %s" % ["%d ms" % ms if ms >= 0 else "...", mate_name]
 	_map_aim()
+
+
+# The host's game is in its mission (host_state.gd's 'HST', sent as soon as it changes): the outfitting screen goes at
+# once. The lobby's own state says so only every 3 s in a mission (an older host's bridge): the screen stayed over his
+# first view of the mission for 1.5 to 2.5 s
+const HOST_IN_MISSION := [9, 10]                     # host_state.gd MISSION_ON, PAUSED
+var host_state_node: Node
+var host_state_look := -100.0                        # (looked for once a second while there is none)
+
+
+func _host_playing() -> bool:
+	if host_state_node == null or not is_instance_valid(host_state_node):
+		host_state_node = null
+		if clock - host_state_look < 1.0:
+			return false
+		host_state_look = clock
+		var vp := _viewer()
+		if vp == null:
+			return false
+		for n in vp.get_children():
+			if "movie_node" in n and "state" in n and "last" in n and "clock" in n:
+				host_state_node = n
+				break
+		if host_state_node == null:
+			return false
+	return int(host_state_node.state) in HOST_IN_MISSION and float(host_state_node.clock) - float(host_state_node.last) < 6.0
 
 
 func _send(msg: Dictionary) -> void:

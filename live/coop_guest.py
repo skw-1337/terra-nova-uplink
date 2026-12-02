@@ -400,6 +400,7 @@ class Guest:
         # the Mission Outfitting lobby (his column, pilot, loadout)
         self.data_dir = coop_lobby.find_data(g)
         self.lobby, self.lobby_t, self.lobby_msgs = coop_lobby.Lobby(g, self.data_dir), 0.0, []
+        self.lobby_in = None                                   # (in a mission when the lobby state was last sent)
         self.frames = {}                                       # 3D window -> its cockpit frame (mask, pixels), the host whole
         self.tint_t, self.map_said = 0.0, False                 # his weapon box's colour tables: when last sent
         self.plant_top = {}                                    # suit record -> the most energy max seen (status_marks)
@@ -1561,6 +1562,10 @@ class Guest:
         self.lobby_msgs = []
         self.lobby.guest_name = self.name
         self.lobby.tick(in_mission)
+        # the mission begins (or ends): his window told at once. It heard it with the next state, every 3 s in a mission:
+        # the outfitting screen stayed over his first view of the mission for 1.5 to 2.5 s
+        if in_mission != self.lobby_in:
+            self.lobby_in, self.lobby_t = in_mission, 0.0
         if time.time() - self.lobby_t >= (3.0 if in_mission else 0.5):
             self.lobby_t = time.time()
             self.s.sendto(self.lobby.packet(in_mission), ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))

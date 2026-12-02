@@ -135,6 +135,16 @@ static partial class Uplink
         { Console.WriteLine(Binds()); Environment.Exit(0); }
         if (args.Length > 1 && args[1] == "--running")     // checks: what is open, whose it is, and what PLAY / HOST / JOIN would say (nothing asked, nothing closed)
         { Console.WriteLine(RunningReport()); Environment.Exit(0); }
+        if (args.Length > 1 && args[1] == "--coop-build")  // checks: components\tnplus_coop\TNPlus.exe against what Uplink expects (exit 0 = as expected, 1 = not, 2 = none)
+        {
+            string build;
+            int want;
+            string off = TnpCoopOff(out build, out want);
+            bool have = File.Exists(TnpCoopExe);
+            Console.WriteLine("expects=" + (want > 0 ? "coop" + want : "(not said)") + "\nbuild=" + build + "\nverdict=" + (!have ? "none" : off == null ? "ok" : "off") +
+                (off != null ? "\nsays=" + off : ""));
+            Environment.Exit(!have ? 2 : off == null ? 0 : 1);
+        }
         if (args.Length > 1 && args[1] == "--env")         // checks: what Uplink is told when it starts (the options)
         { foreach (KeyValuePair<string, string> kv in Env()) Console.WriteLine(kv.Key + "=" + kv.Value); Environment.Exit(0); }
         if (args.Length > 1 && args[1] == "--conflicts")   // checks: the Controls page's keys and the clashes it shows
@@ -2949,6 +2959,106 @@ static partial class Uplink
         if (NoUpdate) throw new Exception(what + " is not in this folder, and updates are off here (no_update.txt).");
     }
 
+    // ---- the TN+ co-op build before HOST A GAME, with updates off. components\tnplus_coop\TNPlus.exe is then whatever
+    // was put there: on 02/12/2026 a host ran an older co-op build than his Uplink expected (the guest's missiles flew
+    // flat) and only the bridge's log said so; with none there the launcher only said "not in this folder", and HOST
+    // was clicked 8 times in 18 s. What this Uplink expects is in its live\coop_build.py (WANT, CAVE and its Piece
+    // lines: the build that brought each piece, its site in the game, what the host reads without it). The exe names
+    // its build in TN+'s version string ("1.2.3-coop6", kept in the exe as UTF-16) and carries the sites of its pieces
+    // (TNPlusCoop.cs's At table, 4 bytes each): as expected when it names WANT or later, or when it carries every site.
+    struct CoopPiece { public int Level; public string Name; public uint Site; public string Host; }
+
+    // what components\uplink expects: WANT (0: it does not say, an Uplink from before 2.8 beta 3), CAVE, the pieces
+    static int TnpCoopWant(out uint cave, out List<CoopPiece> pieces)
+    {
+        cave = 0;
+        pieces = new List<CoopPiece>();
+        string t;
+        try { t = File.ReadAllText(Path.Combine(UplinkDir, "live", "coop_build.py")); } catch { return 0; }
+        Match w = Regex.Match(t, @"(?m)^WANT\s*=\s*(\d+)"), c = Regex.Match(t, @"(?m)^CAVE\s*=\s*0x([0-9A-Fa-f]+)");
+        if (!w.Success) return 0;
+        if (c.Success) cave = Convert.ToUInt32(c.Groups[1].Value, 16);
+        foreach (Match m in Regex.Matches(t, "Piece\\(\\s*(\\d+)\\s*,\\s*'(\\w+)'\\s*,\\s*0x([0-9A-Fa-f]+)\\s*,\\s*\"([^\"]*)\""))
+            pieces.Add(new CoopPiece { Level = int.Parse(m.Groups[1].Value), Name = m.Groups[2].Value, Site = Convert.ToUInt32(m.Groups[3].Value, 16), Host = m.Groups[4].Value });
+        return int.Parse(w.Groups[1].Value);
+    }
+
+    // the co-op build a TNPlus.exe names ("1.2.3-coop6"; "" none: not a co-op build, or one that does not say)
+    static string TnpBuildName(byte[] b)
+    {
+        for (int k = 0; k < 2 && b.Length > 2; k++)
+        {
+            Match m = Regex.Match(Encoding.Unicode.GetString(b, k, (b.Length - k) & ~1), @"\d+\.\d+\.\d+-coop\d+(?:\.\d+)?");
+            if (m.Success) return m.Value;
+        }
+        return "";
+    }
+
+    static bool HasU32(byte[] b, uint v)
+    {
+        byte b0 = (byte)v, b1 = (byte)(v >> 8), b2 = (byte)(v >> 16), b3 = (byte)(v >> 24);
+        for (int i = 0; i + 3 < b.Length; i++)
+            if (b[i] == b0 && b[i + 1] == b1 && b[i + 2] == b2 && b[i + 3] == b3) return true;
+        return false;
+    }
+
+    // components\tnplus_coop\TNPlus.exe against what this Uplink expects: null when as expected (or nothing to say: no
+    // exe, an Uplink that does not tell), else what is off, in a sentence. build: the version the exe names ("" none);
+    // want: the build this Uplink expects (0: it does not say)
+    static string TnpCoopOff(out string build, out int want)
+    {
+        build = "";
+        uint cave;
+        List<CoopPiece> pieces;
+        want = TnpCoopWant(out cave, out pieces);
+        byte[] b;
+        try { b = File.ReadAllBytes(TnpCoopExe); } catch { return null; }
+        build = TnpBuildName(b);
+        Match lv = Regex.Match(build, @"-coop(\d+)");
+        int level = lv.Success ? int.Parse(lv.Groups[1].Value) : -1;
+        if (want == 0 || level >= want) return null;
+        if (level < 0 && cave != 0 && !HasU32(b, cave))
+            return "components\\tnplus_coop\\TNPlus.exe is not the co-op build of Terra Nova Plus: your friend could not play.";
+        int wanted = want;
+        List<CoopPiece> miss = pieces.FindAll(p => p.Level <= wanted && !HasU32(b, p.Site));
+        if (miss.Count == 0) return null;                  // (a build that does not say coopN but has every piece)
+        CoopPiece top = miss[0];
+        foreach (CoopPiece p in miss) if (p.Level > top.Level) top = p;
+        return "components\\tnplus_coop\\TNPlus.exe is an older co-op build of Terra Nova Plus (" + (build != "" ? build : "its version not said") +
+            ") than this Uplink expects (coop" + want + " or later): " + top.Host + ".";
+    }
+
+    // before HOST A GAME with updates off: none there, said plainly what to do (not started); an older one, said what is
+    // off and asked (No by default). false: not started
+    static bool TnpCoopReady()
+    {
+        string dir = TnpCoopDir;
+        if (!File.Exists(TnpCoopExe))
+        {
+            Log("HOST: no TN+ co-op build in " + dir + ", and updates are off here");
+            MessageBox.Show(form, "Hosting needs the co-op build of Terra Nova Plus, and this folder doesn't have it.\r\n\r\n" +
+                "Updates are off in this folder (no_update.txt), so the launcher doesn't download it. Put the co-op build's TNPlus.exe in:\r\n\r\n" +
+                dir + "\r\n\r\n(whoever gave you this folder has it), then click HOST A GAME again.", TITLE, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Status("Not started: put the co-op build's TNPlus.exe in components\\tnplus_coop, then click HOST A GAME again.", CRed);
+            return false;
+        }
+        string build;
+        int want;
+        string off = TnpCoopOff(out build, out want);
+        Log("HOST: TN+ co-op build " + (build != "" ? build : "(its version not said)") + (off != null ? ": " + off :
+            want > 0 ? ", as this Uplink expects (coop" + want + ")" : " (this Uplink does not say which it expects)"));
+        if (off == null) return true;
+        if (MessageBox.Show(form, off + "\r\n\r\nUpdates are off in this folder (no_update.txt), so the launcher doesn't replace it. " +
+                "Put this Uplink's co-op build of TNPlus.exe in " + dir + " (whoever gave you this folder has it).\r\n\r\nHost anyway?",
+                TITLE, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
+        {
+            Log("HOST: hosting anyway with that build");
+            return true;
+        }
+        Status("Not started: put this Uplink's TN+ co-op build in components\\tnplus_coop, then click HOST A GAME again.", CAmber);
+        return false;
+    }
+
     // ------------------------------------------------------------------ the game folder (GOG, Steam, or picked)
     static bool IsGame(string d) { return !string.IsNullOrEmpty(d) && File.Exists(Path.Combine(d, "TNOVA", "DATA", "RESMISS.RES")); }
     static bool IsSteam(string d) { return d.IndexOf("steamapps", StringComparison.OrdinalIgnoreCase) >= 0; }
@@ -3255,6 +3365,7 @@ static partial class Uplink
             Set("game_dir", en); SaveCfg(); ShowGame(); FillMissions(); RefreshUi();
             Log("hosting: the English game, " + en);
         }
+        if (m == Mode.Host && NoUpdate && !TnpCoopReady()) return;   // (updates off: the TN+ co-op build that is there)
         sessionName = sessionPing = "";
         coopRun = m == Mode.Host || m == Mode.Join;
         running = m;
@@ -4748,7 +4859,9 @@ static partial class Uplink
             (NoUpdate ? ", updates off (no_update.txt)" : ""));
         info.AppendLine("tnplus " + BuiltRef(Cfg("tnplus_sha"), Cfg("upd_tnplus_ref")) + ", tnplus coop " + BuiltRef(Cfg("tnplus_coop_sha"), Cfg("upd_tnplus_coop_ref")));
         info.AppendLine("tnplus exe: " + TnpExeInfo(TnpExe));
-        info.AppendLine("tnplus coop exe: " + TnpExeInfo(TnpCoopExe));
+        string tcb; int tcw;                                 // (b3-warn: the co-op build this Uplink expects, or why not)
+        string tco = File.Exists(TnpCoopExe) ? TnpCoopOff(out tcb, out tcw) : null;
+        info.AppendLine("tnplus coop exe: " + TnpExeInfo(TnpCoopExe) + (tco != null ? " (not what this Uplink expects)" : ""));
         info.AppendLine("options: mode " + Cfg("mode") + ", window " + Cfg("window") + ", mouse " + Cfg("mouse") +
                         ", invert " + Cfg("invert_y") + ", gamepad " + Cfg("gamepad") + ", start at " + Cfg("start_at"));
         info.AppendLine("music: " + MUSIC[Music()] + ", AWE32 ROM found: " + (AweHave() ? "yes" : "no"));

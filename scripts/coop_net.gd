@@ -173,6 +173,8 @@ var join_msg := ""                    # guest: Steam refused his JOIN (in words)
 var link_box: HBoxContainer           # Retry (and the guest's Leave) when the link failed or was lost
 var toast: Label                      # host: a few seconds' notice (the guest left, stopped answering, is back)
 var toast_t := -100.0
+var tnp_note := ""                    # host: the game's TN+ coop build is older than this Uplink expects (the bridge's
+var tnp_label: Label                  # 'TNB', live/coop_build.py): what is off and how to fix it, under the status
 var friends_opened := false           # host: the list opened by him in this mission (else it folds to its button)
 const TOAST_S := 6.0
 # Steam's refusals in words (they went to the screen as numbers: "lobby not created (result 16)"); the number goes to
@@ -350,6 +352,8 @@ func _process(delta: float) -> void:
 			var pk := udp_in.get_packet()
 			if pk.size() >= 5 and pk[0] == 72 and pk[1] == 83 and pk[2] == 84:   # 'HST': where our own game is
 				_host_game(pk[4])
+			elif pk.size() > 3 and pk[0] == 84 and pk[1] == 78 and pk[2] == 66:   # 'TNB': our game's TN+ coop build
+				_tnp_build(pk)
 			if peer_ok and pk.size() >= 3:                 # only to a guest that said HELLO with our version
 				var tag := pk.slice(0, 3).get_string_from_ascii()
 				if tag == "GLB" and lobby_label:
@@ -497,8 +501,8 @@ func _read(ch: int) -> void:
 				_held_again()
 			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit, lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
 				hud_out.put_packet(data)                   # HUD packet: to coop_hud.gd as it is (not zlib)
-			elif tag == "HST":                            # where the host's game is: to host_state.gd (host_state.py)
-				if data.size() >= 5:
+			elif tag == "HST" or tag == "TNB":            # where the host's game is, and his TN+ coop build (coop_build.py):
+				if tag == "HST" and data.size() >= 5:     # to host_state.gd (host_state.py)
 					host_game = data[4]
 				if hst_out == null:
 					hst_out = PacketPeerUDP.new()
@@ -1283,6 +1287,8 @@ func _show(t: String, d: String, c: Color) -> void:
 	label.text = "● " + t + ("\n   " + d if d != "" else "")
 	var cv := preload("res://scripts/colour_vision.gd")   # (colour-blind mode: its own fine / warning / bad colours)
 	label.add_theme_color_override("font_color", cv.led(0, c) if c == ok_col else (cv.led(1, c) if c == warn_col else (cv.led(2, c) if c == bad_col else c)))
+	if tnp_label:
+		_below_status()                                  # (the status has two lines, or three: the TN+ coop line under it)
 
 
 # ---------------------------------------------------------------- the link (see link_fail_s)
@@ -1356,6 +1362,77 @@ func _lobby_controls() -> void:
 		lobby_label.visible = show
 	if lock_btn:
 		lock_btn.visible = show and not (link_box != null and link_box.visible) and not (steam_box != null and steam_box.visible)
+	_below_status()
+
+
+# host: the bridge's word on our game's TN+ coop build ('TNB', live/coop_build.py), each look (5 s) and at once when it
+# changes. Older than this Uplink expects: a line under the status, what is off and how to fix it (session 2 of
+# 02/12/2026: the host ran an older build, it was only in the bridge's log). It also goes on to the guest like the
+# rest (his notice: host_state.gd; an older guest drops it)
+func _tnp_build(pk: PackedByteArray) -> void:
+	var j = JSON.parse_string(pk.slice(3).get_string_from_utf8())
+	if typeof(j) != TYPE_DICTIONARY:
+		return
+	var note: String = "" if bool(j.get("ok", true)) else str(j.get("host", ""))
+	if note == tnp_note:
+		return
+	tnp_note = note
+	_log("TN+ coop build: " + (note if note != "" else "as this Uplink expects"))
+	if tnp_label == null:
+		if note == "":
+			return
+		tnp_label = Label.new()
+		tnp_label.add_theme_font_size_override("font_size", 15)
+		tnp_label.add_theme_color_override("font_outline_color", Color.BLACK)
+		tnp_label.add_theme_constant_override("outline_size", 4)
+		tnp_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(tnp_label)
+	tnp_label.add_theme_color_override("font_color", preload("res://scripts/colour_vision.gd").led(1, warn_col))   # (colour-blind mode)
+	tnp_label.visible = note != ""
+	_lobby_controls()
+
+
+# host: the TN+ coop line right under the status line (two lines, three when OFFLINE), and what sits under the status
+# (the column lock, Retry, Steam's buttons, the lobby's text and chat: their places in _ready, _link_buttons and
+# _steam_buttons) moved down by its height while it shows
+func _below_status() -> void:
+	if not host_mode:
+		return
+	var dy := 0.0
+	if tnp_label and tnp_label.visible:
+		# (wrapped left of the invite list, 320 wide and its margins, 12 from the window's right edge; its own line breaks:
+		# an autowrapped Label is measured before its width applies, it came out 2900 high for a moment)
+		var t := "   " + wrap_words(tnp_note, clampf(get_viewport().get_visible_rect().size.x - 400.0, 360.0, 980.0),
+			tnp_label.get_theme_font("font"), tnp_label.get_theme_font_size("font_size"), "\n   ")
+		if tnp_label.text != t:
+			tnp_label.text = t
+		tnp_label.position = Vector2(12, label.position.y + label.get_combined_minimum_size().y)
+		dy = tnp_label.get_combined_minimum_size().y + 4.0
+	if lock_btn:
+		lock_btn.position.y = 64 + dy
+	if lobby_label:
+		lobby_label.position.y = 100 + dy
+	if chat_edit:
+		chat_edit.position.y = 300 + dy
+	if link_box:
+		link_box.position.y = 64 + dy
+	if steam_box:
+		steam_box.position.y = 84 + dy
+
+
+# t's words in lines of at most w pixels in that font and size, joined by sep (host_state.gd's notice too)
+static func wrap_words(t: String, w: float, f: Font, fs: int, sep := "\n") -> String:
+	var lines := PackedStringArray()
+	var line := ""
+	for word in t.split(" ", false):
+		var longer: String = word if line == "" else line + " " + word
+		if line != "" and f.get_string_size(longer, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > w:
+			lines.append(line)
+			line = word
+		else:
+			line = longer
+	lines.append(line)
+	return sep.join(lines)
 
 
 # host: the guest's link, each frame

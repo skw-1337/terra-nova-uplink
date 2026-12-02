@@ -14,9 +14,10 @@
 #   (bit 0: run instead of Bound; scripts/coop_run.gd), and an older window says nothing (no run, his Bound as before).
 #   While he holds Shift his suit's factor is RUN_F times its own. It is back when he lets go; when the suit is no
 #   longer his (he left, it was destroyed, it went back to the AI or he took another one, the mission ended:
-#   coop_guest.Guest.take); while one of the game's screens is up (a save would keep the raised value); while TN+ does
-#   the host's run itself (live_bridge.py tnp_court); and when the bridge stops (atexit). While his run is on, Shift
-#   with a move key runs instead of starting his Bound (coop_guest.py jump), as for the host.
+#   coop_guest.Guest.take); while one of the game's screens is up (a save would keep the raised value); and when the
+#   bridge stops (atexit). While his run is on, Shift with a move key runs instead of starting his Bound (coop_guest.py
+#   jump), as for the host. While TN+ does the host's run itself (live_bridge.py tnp_court: not under Uplink's
+#   launcher) the bridge leaves the run alone: his Shift is his Bound then.
 # With an older TN+ coop build (no such cave) nothing changes: the run is cut while a guest is there and both keep
 # the game's Bound.
 import struct, time
@@ -38,6 +39,7 @@ class GuestRun:
         self.adr = 0                  # his suit's factor: its address (0: none), the game's own value, the raised
         self.base = 0                 # value written there (None: nothing of ours there)
         self.wrote = None
+        self.tnp = False              # TN+ does the host's run itself (live_bridge.py tnp_court): none for him
         self.said_err = False
 
     def cave7(self):
@@ -69,8 +71,8 @@ class GuestRun:
         self.heard = None
 
     def on(self):
-        """his Shift runs instead of bounding"""
-        return self.choice and self.cave7()
+        """his Shift runs instead of bounding (not while TN+ does the host's run: then his Bound, as before)"""
+        return self.choice and not self.tnp and self.cave7()
 
     def rec(self, gid):
         """his suit's record (its entity's word +3, as the cave takes it)"""
@@ -83,9 +85,11 @@ class GuestRun:
         except Exception:
             return None
 
-    def tick(self, gid, shift, ok, factor_at, run_f):
+    def tick(self, gid, shift, menu, tnp, factor_at, run_f):
         """each turn of the bridge in a mission: his suit's factor RUN_F times its own while he holds Shift (gid: his
-        suit, 0 none; ok: none of the game's screens up and TN+ not doing the host's run)"""
+        suit, 0 none; menu: one of the game's screens is up; tnp: TN+ does the host's run itself)"""
+        self.tnp = bool(tnp)
+        ok = not menu and not tnp
         try:
             adr = factor_at + self.rec(gid) * 0x582 if gid and self.cave7() else 0
             if adr != self.adr:

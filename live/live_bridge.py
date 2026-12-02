@@ -3018,7 +3018,7 @@ while True:
                 elif run7: courir(guest.run.avoid(guest.gid))
                 else: courir_fin()
             if run7:                              # the guest's own run: his launcher's choice, his Shift (coop_run.py)
-                guest.run.tick(guest.gid, guest.shift, not curseur['menu'] and not tnp_court(), A_RUN_F, RUN_F)
+                guest.run.tick(guest.gid, guest.shift, curseur['menu'], tnp_court(), A_RUN_F, RUN_F)
         try:
             curseur_mission(time.time())
         except Exception as ex:                # (a read of the game gone wrong: the cursor stays the game's this turn)

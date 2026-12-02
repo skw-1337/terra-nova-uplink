@@ -287,7 +287,8 @@ func _ready() -> void:
 	bottom.add_child(mate_label)
 	hint_label = _label(14, Color(0.8, 0.85, 0.9))
 	hint_label.position = Vector2(16, -30)
-	hint_label.text = "F6: next teammate   F8: objectives   1-4: weapon   Space: jets   Shift+move: jump   right button: lock   Enter: dropship"
+	hint_label.text = "F6: next teammate   F8: objectives   1-4: weapon   Space: jets   %s   right button: lock   Enter: dropship" % \
+		("Shift: run" if OS.get_environment("TN_RUN") == "1" else "Shift+move: jump")   # (his own launcher's run, coop_run.gd)
 	bottom.add_child(hint_label)
 	var drop := Button.new()                 # the game's "Call dropship" (Enter), posted to the host's game
 	drop.text = "CALL DROPSHIP"

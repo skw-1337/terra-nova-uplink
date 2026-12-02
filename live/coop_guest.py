@@ -18,6 +18,7 @@ from coop_aim import GuestAim
 from coop_unit_hits import UnitHits, ON as UNIT_HITS_ON
 import coop_map_split
 from coop_own_sound import OwnSounds
+from coop_world_sound import WorldSounds
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -375,6 +376,8 @@ class Guest:
         self.steps_heard, self.step_due, self.step_n, self.step_at = 0, 0, 0, None   # (own_steps)
         self.ghd_max = 0                                       # the biggest 'GHD' sent (logged)
         self.own_snd = OwnSounds(self.g)                       # his own cockpit sounds (coop_own_sound.py)
+        self.world_snd = None                                  # the world's sounds far from the host (coop_world_sound.py)
+        self.raw_voices = {}                                   # (sounds) the game's voices as it plays them: slot -> key
         self.private_said = set()                              # the host's own cockpit sounds seen (sounds: logged once)
         self.voice_said = {}                                   # voice -> (sound, his): the suit's voice playing (sounds)
         self.rpad, self.rpad_t = None, 0.0                    # online: the guest's gamepad (lx, ly, rx, ry, fire, jets)
@@ -1420,6 +1423,7 @@ class Guest:
             if 0 < e < 300:
                 owners.setdefault(self.i32(self.suit(e) + SOUND), e)
         out, now, vs_now = [], {}, {}
+        started, raw_now = [], {}                              # (the game's new starts, for the world sounds)
         for k in range(n):
             r = t[VOICE_N * k:VOICE_N * (k + 1)]
             drv = struct.unpack_from('<b', r, 0)[0]
@@ -1450,6 +1454,9 @@ class Guest:
                         self.private_said.add(('v', sound))
                         print("coop: sound %d is the host's suit voice, not sent to the guest" % sound, flush=True)
                     continue
+            raw_now[k] = (sound, kind, ent, drv)
+            if self.raw_voices.get(k) != raw_now[k]:
+                started.append((sound, kind, ent, at))
             vol = r[0x15]
             mine = self.own_snd.shot(sound, kind, ent, self.gid, kind == 0 and ent == self.gid)
             if mine:                                           # his own shot: the player's sound, not placed, at its
@@ -1468,7 +1475,12 @@ class Guest:
         for k in self.voices:
             if k not in now:
                 out.append(b'E' + bytes([k]))
+        self.raw_voices = raw_now
         out += self.own_steps(me)
+        if self.world_snd is None:
+            self.world_snd = WorldSounds(self)
+        gid = self.gid if self.state == OK else 0
+        out += self.world_snd.tick(me, gid, now, started, bool(self.snd_piece))   # (coop_world_sound.py)
         out += self.own_snd.packets()
         self.voices, self.voice_said = now, vs_now
         if time.time() - self.voices_t > 0.5:                 # twice a second, the voices playing: online the sounds

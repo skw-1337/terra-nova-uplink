@@ -1,0 +1,362 @@
+# The game's world sounds around a co-op guest far from the host (coop_guest.py sounds, scripts/coop_sound.gd).
+# The game starts a sound placed in the world (kind 1 at a place, 2 at a unit) only if it would hear it at its
+# player's suit: 0x247A08 / 0x2471B0 give its volume from where the player's entity stands (none past 31 units on any
+# axis), and 0x247B60 drops a sound played once whose volume is 0 (0x247D2F). Its player is the host: a guest more
+# than ~31 units from him heard nothing of the fight around him (step 1 of the co-op checklist: 0 sounds by him with
+# 9-11 enemies firing at 330 u; volume 0 already at 69 u). The bridge makes those sounds itself, from the game's
+# entity table read each update, the game's way, with its sound numbers:
+#   - a shot (a new projectile, class 5: its shooter at +6 of its record 0x39BDF0 + 0x1E x n, the weapon = its type):
+#     0x290524 / 0x29079C: the weapon's shot sound (0x395128 + 0x24 x type, word +2); weapons 25-27 of a vehicle of
+#     class 2 / 3: 2096 / 2095; a shooter of the player's side (its brain's side byte, 0x3832F5 + 0x14E x brain, not
+#     2): + 13. At the shooter (kind 2), once; not while that shooter's last one still plays (its suit's voice +0x82:
+#     the game skips it), and at most the two nearest a game update (0x397A50's two slots).
+#   - an impact (a projectile gone, 0x2909CC -> 0x28C714): the record of its type in the game's tables (14 bytes:
+#     +0 sound, +2 the most at once (0x248CE4), +3 the effect it leaves): on a unit 0x35BC68 (sound -1: the unit's
+#     class's, 0x35BE60), on the ground 0x35BA8C, on water 0x35B8B0. What it hit: the effect the game leaves there at
+#     that moment (a class 6 entity of that table's type), else a unit within reach of its last place, else the ground
+#     under it; nothing (it flew out of range): no sound. At its place (kind 1), once.
+#   - a unit destroyed (0x28C300): its class's sound (0x35BE7A + 2 x class) + one of 0x35BE84[class] at random, at its
+#     place (kind 1), once, at most two at once.
+# Only what the game did not start: a sound it would hear at the host's suit (the same law) is the game's own, it
+# reaches the guest's window as before (coop_guest.py sounds), never twice; and only what he would hear at his suit.
+# The guest's own shots far from the host (TN+ coop's sound piece puts them on the squadmates' path, at his suit): the
+# player's sound, not placed, as coop_own_sound.py does with the game's. On voices 24-31 of his window (the game's
+# 16, his footsteps 16-19, his cockpit 20-23): an older window ignores them. TN_COOP_WORLD_SOUNDS=0: none.
+import math, os, random, struct, time
+
+import lgres
+
+PROJ, PROJ_N, SHOOTER = 0x39BDF0, 0x1E, 6
+W_SOUNDS, W_REC = 0x395128, 0x24                       # weapon type t: +0 selection, +2 shot, +4 flight sounds
+BRAIN_SIDE, BRAIN_N = 0x3832F5, 0x14E
+MATE = 13                                              # a player's side shooter's variant of a shot sound (0x290694)
+VEHICLE_SHOT = {2: 0x830, 3: 0x82F}                    # weapons 25-27 of a vehicle of class 2 / 3 (0x290626)
+ON_UNIT, ON_GROUND, ON_WATER, CLASS_SOUND = 0x35BC68, 0x35BA8C, 0x35B8B0, 0x35BE60
+IMPACT_N, IMPACT_REC = 34, 14
+DESTROY, DESTROY_N, DESTROY_MAX = 0x35BE7A, 0x35BE84, 2
+NO_BLAST, LOST_MAX = 0x3D, 3                          # a building of type 0x3D: none (0x28C42B); more gone at once: none
+PILOTS, PILOT_N = 0x391E50, 0x32                       # the squad's pilot records (+2 the entity)
+TILES, TILE_ROWS, TILE_KIND, TILE_MAP, TILE_WET = 0x35BFB4, 0x84E, 0x41DA28, 0x41DD58, 0x41DD84   # 0x28BA34
+DIST = (100, 80, 64, 54, 46, 40, 34, 30, 26, 23, 21, 18, 16, 14, 13, 12, 11, 10, 9, 8, 7, 6, 6, 5, 5, 4, 3, 3, 2, 2, 1, 1)
+SIDE = (128, 128, 128, 128, 128, 128, 127, 127, 127, 127, 126, 126, 126, 125, 125, 125, 124, 124, 123, 122, 122, 121,
+        121, 120, 120, 120, 119, 118, 117, 116, 116, 115, 115, 114, 113, 112, 111, 111, 110, 109, 109, 108, 107, 106,
+        106, 105, 104, 103, 102, 102, 101, 100, 99, 99, 98, 97, 96, 96, 95, 94, 94, 93, 92, 91)
+OWN_VOL, OWN_FIRST = 2204, 1900                        # RESSOUND.RES: a placed sound's own volume, 1900-2129
+VOICE0, VOICES = 24, 8
+REACH = 1.6                                            # a unit this near a projectile's last place: what it hit
+HIT_WAIT, HIT_REACH = 0.35, 4.5                        # hit_kind: a projectile gone this recently, this near him
+HEARD = 0.25                                           # a game start this recent, this sound, there: the same one
+ON = os.environ.get('TN_COOP_WORLD_SOUNDS') != '0'
+
+
+class WorldSounds:
+    def __init__(self, guest):
+        self.q = guest                                 # coop_guest.Guest: g, master, nent, data_dir, own_snd
+        self.proj = {}                                 # entity -> (type, record, x, y, z, shooter)
+        self.fx = {}                                   # class 6 entity -> (type, record)
+        self.units = {}                                # entity -> (class, x, y, z) of the living units
+        self.ends = []                                 # projectiles gone, waiting one update for the effect they leave
+        self.busy = {}                                 # shooter -> when his last shot sound ends
+        self.mine = []                                 # (end time, sound) of the sounds made here, still playing
+        self.voice_end = [0.0] * VOICES
+        self.n = 0
+        self.tables = None
+        self.own = None                                # RESSOUND.RES: own volume of 1900-2129, length of each sound (s)
+        self.length = {}
+        self.res = None
+        self.recent = []                               # (time, type, x, y, z) of the projectiles gone lately
+        self.heard = []                                # (time, sound, kind, entity, at) the game started lately
+        self.near_now = []                             # (type, x, y, z) of the projectiles flying now
+        self.made = 0
+
+    def hit_kind(self, gid):
+        """the type of the projectile that hit his suit (the one gone nearest him lately, else one flying at him),
+        None if none: the game's hit sound is that type's (0x287110; another source: none)"""
+        q = self.q
+        if not gid:
+            return None
+        me = struct.unpack('<3i', q.g.read(q.master + 0x25 * gid + 0x0F, 12))
+        me = tuple(v / 65536 for v in me)
+        c = [(math.dist(r[2:5], me), r[1]) for r in self.recent if math.dist(r[2:5], me) < HIT_REACH]
+        if not c:
+            c = [(math.dist(r[1:4], me), r[0]) for r in self.near_now if math.dist(r[1:4], me) < 1.5]
+        return min(c)[1] if c else None
+
+    # ------------------------------------------------------------------ the game's data
+    def _tables(self):
+        if self.tables is None:
+            g = self.q.g
+            self.tables = {}
+            for name, a in (('unit', ON_UNIT), ('ground', ON_GROUND), ('water', ON_WATER)):
+                r = g.read(a, IMPACT_N * IMPACT_REC)
+                self.tables[name] = [(struct.unpack_from('<h', r, IMPACT_REC * k)[0], r[IMPACT_REC * k + 2],
+                                      r[IMPACT_REC * k + 3]) for k in range(IMPACT_N)]
+            self.tables['class'] = struct.unpack('<6H', g.read(CLASS_SOUND, 12))
+            self.tables['destroy'] = struct.unpack('<5H', g.read(DESTROY, 10))
+            self.tables['destroy_n'] = tuple(g.read(DESTROY_N, 5))
+            self.tables['weapon'] = [struct.unpack_from('<H', g.read(W_SOUNDS + W_REC * t + 2, 2))[0] for t in range(IMPACT_N)]
+        return self.tables
+
+    def _res(self):
+        if self.own is None:
+            self.own = b''
+            d = getattr(self.q, 'data_dir', None)
+            try:
+                self.res = lgres.load(os.path.join(d, 'RESSOUND.RES')) if d else {}
+            except OSError:
+                self.res = {}
+            if OWN_VOL in self.res:
+                self.own = bytes(f[0] if f else 0 for f in lgres.frames(self.res[OWN_VOL][2]))
+        return self.own
+
+    def own_vol(self, sound):
+        own = self._res()
+        i = sound - OWN_FIRST
+        if not 0 <= i < len(own):
+            return 0
+        return own[i] - 256 if own[i] >= 128 else own[i]
+
+    def seconds(self, sound):
+        """how long the game's sample plays (its VOC: 8-bit mono blocks), 1 s if unknown"""
+        if sound not in self.length:
+            self._res()
+            n, rate = 0, 11025
+            d = self.res.get(sound, (0, 0, b''))[2] if self.res else b''
+            if d[:19] == b'Creative Voice File':
+                p = struct.unpack_from('<H', d, 0x14)[0]
+                while p + 4 <= len(d) and d[p]:
+                    k = d[p + 1] | d[p + 2] << 8 | d[p + 3] << 16
+                    if d[p] == 1 and k > 2:
+                        rate, n = int(1000000 / (256 - d[p + 4])), n + k - 2
+                    elif d[p] == 9 and k > 12:
+                        rate, n = struct.unpack_from('<I', d, p + 4)[0] or rate, n + k - 12
+                    elif d[p] == 2:
+                        n += k
+                    p += 4 + k
+            self.length[sound] = n / rate if n else 1.0
+        return self.length[sound]
+
+    # ------------------------------------------------------------------ the game's law (0x247A08, 0x2471B0)
+    def volume(self, sound, src, lis):
+        """the game's volume (0-127) of a sound placed at src, heard by a suit at lis = (x, y, z, heading)"""
+        if lis is None:
+            return 0
+        dx, dy, dz = src[0] - lis[0], src[1] - lis[1], src[2] - lis[2]
+        if max(abs(dx), abs(dy), abs(dz)) > 31.0:
+            return 0
+        d = int(math.sqrt(dx * dx + dy * dy + dz * dz))
+        if d > 31:
+            return 0
+        vol = DIST[d]
+        if vol and (abs(dx) > 1e-3 or abs(dy) > 1e-3):
+            rel = (math.atan2(dy, dx) - lis[3]) % (2 * math.pi)
+            pan = 64 + math.floor(math.sin(rel) * 63)
+            vol = vol * SIDE[min(pan, 127 - pan)] >> 7
+            if math.pi / 2 < rel < math.pi * 1.5:
+                vol = vol * 3 >> 2
+        if sound:
+            vol = vol * self.own_vol(sound) >> 6
+        return max(0, vol)
+
+    @staticmethod
+    def place(tab, e):
+        o = 0x25 * e
+        if e <= 0 or o + 0x25 > len(tab):
+            return None
+        x, y, z = (v / 65536 for v in struct.unpack_from('<3i', tab, o + 0x0F))
+        return (x, y, z, struct.unpack_from('<H', tab, o + 0x1B)[0] / 65536 * 2 * math.pi)
+
+    # ------------------------------------------------------------------ the game's sounds
+    def shot_sound(self, tab, shooter, wtype):
+        t = self._tables()
+        if not 0 < wtype < IMPACT_N:
+            return 0
+        sound = t['weapon'][wtype]
+        o = 0x25 * shooter
+        if 25 <= wtype <= 27 and tab[o + 1] in VEHICLE_SHOT:
+            sound = VEHICLE_SHOT[tab[o + 1]]
+        brain = tab[o + 0x21]
+        if brain and self.q.g.read(BRAIN_SIDE + BRAIN_N * brain, 1)[0] != 2:
+            sound += MATE
+        return sound
+
+    def wet(self, x, y):
+        """the game's tile under (x, y) is water (0x28BA34; its other case, 0x2D637C, taken as dry)"""
+        try:
+            g = self.q.g
+            row = struct.unpack('<I', g.read(struct.unpack('<I', g.read(TILES, 4))[0] + 4 * int(x) + TILE_ROWS, 4))[0]
+            k = g.read(row + 3 * int(y), 1)[0] & 0x3F
+            if not g.read(TILE_KIND + (k >> 3), 1)[0] & (1 << (k & 7)):
+                return False
+            kind = g.read(struct.unpack('<I', g.read(TILE_MAP, 4))[0] + k, 1)[0]
+            return bool(struct.unpack('<I', g.read(TILE_WET, 4))[0] & (1 << (kind & 31)))
+        except (OSError, struct.error, IndexError):
+            return False
+
+    def impact(self, end, born_fx, tab):
+        """(sound, most at once, where) of a projectile gone: what it hit, as the game's 0x2909CC finds it"""
+        wtype, x, y, z = end[1], end[2], end[3], end[4]
+        if not 0 <= wtype < IMPACT_N:
+            return None
+        t = self._tables()
+        unit, ground, water = t['unit'][wtype], t['ground'][wtype], t['water'][wtype]
+        where = (x, y, z)
+        fx = [f for f in born_fx if math.dist(f[1:4], where) < 3.0]
+        kinds = {f[0] for f in fx}
+        hit = None
+        if unit[2] and unit[2] in kinds and unit[2] not in (ground[2], water[2]):
+            hit = 'unit'
+        elif water[2] and water[2] in kinds and water[2] not in (ground[2], unit[2]):
+            hit = 'water'
+        elif ground[2] and ground[2] in kinds:
+            hit = 'ground'
+        elif unit[2] and unit[2] in kinds:
+            hit = 'unit'
+        elif not kinds and (unit[2] or ground[2]):
+            return None                                # (it left nothing: flew out of range, as 0x2909CC's 0xFFF)
+        near = [(math.dist(u[1:4], where), e, u[0]) for e, u in self.units.items() if e != end[5] and u[0] >= 1]
+        near = min(near) if near else None
+        if hit is None or (hit == 'unit' and not near):
+            hit = 'unit' if near and near[0] < REACH else ('water' if self.wet(x, y) else 'ground')
+        if hit == 'unit':
+            sound, most = unit[0], unit[1]
+            if sound == -1:
+                c = near[2] if near else 1
+                sound = t['class'][c] if c <= 4 else 0
+        elif hit == 'water':
+            sound, most = water[0], water[1]
+        else:
+            sound, most = ground[0], ground[1]
+        if fx:
+            where = min(fx, key=lambda f: math.dist(f[1:4], where))[1:4]
+        return (sound, most, where) if sound > 0 and most > 0 else None
+
+    def game_has(self, sound, kind, ent, where):
+        """the game started this sound itself a moment ago (at this unit, or within 2 units of there): not twice"""
+        for h in self.heard:
+            if h[1] != sound or h[2] != kind:
+                continue
+            if kind == 2 and h[3] == ent:
+                return True
+            if kind == 1 and math.dist(h[4][:2], where[:2]) < 2.0:
+                return True
+        return False
+
+    def playing(self, sound, game):
+        now = time.time()
+        self.mine = [m for m in self.mine if m[0] > now]
+        return sum(1 for m in self.mine if m[1] == sound) + sum(1 for v in game.values() if v[0] == sound)
+
+    def voice(self):
+        now = time.time()
+        k = min(range(VOICES), key=lambda i: (self.voice_end[i] > now, self.voice_end[i], (i - self.n) % VOICES))
+        self.n = (k + 1) % VOICES
+        return k
+
+    def item(self, sound, kind, ent, where, vol):
+        k = self.voice()
+        self.voice_end[k] = time.time() + self.seconds(sound)
+        self.mine.append((self.voice_end[k], sound))
+        self.made += 1
+        return b'S' + struct.pack('<BHBBBH3f', VOICE0 + k, sound, kind, 1, max(1, min(127, vol)), ent, *where)
+
+    # ------------------------------------------------------------------ each update
+    def tick(self, me, gid, game, started, snd_piece):
+        """the 'S' starts for the guest's window: the world sounds the game did not start near him this update.
+        game: the game's voices playing (voice -> (sound, kind, entity, ...)); started: (sound, kind, entity, at) of
+        the ones it started since the last update; snd_piece: his shots go the squadmates' path (TN+ coop)"""
+        q = self.q
+        tab = q.g.read(q.master, 0x25 * q.nent)
+        now = time.time()
+        host, guest = self.place(tab, me), self.place(tab, gid) if gid else None
+        cur, fx_now, fx_born, units = {}, {}, [], {}
+        for i in range(1, q.nent):
+            o = 0x25 * i
+            if not tab[o]:
+                continue
+            c, ty, rec = tab[o + 1], tab[o + 2], struct.unpack_from('<H', tab, o + 3)[0]
+            if c == 5:
+                cur[i] = (ty, rec) + tuple(v / 65536 for v in struct.unpack_from('<3i', tab, o + 0x0F))
+            elif c == 6:
+                fx_now[i] = (ty, rec)
+                if self.fx.get(i) != (ty, rec):
+                    fx_born.append((ty,) + tuple(v / 65536 for v in struct.unpack_from('<3i', tab, o + 0x0F)))
+            elif 1 <= c <= 4:
+                units[i] = (c,) + tuple(v / 65536 for v in struct.unpack_from('<3i', tab, o + 0x0F)) + (ty,)
+        out, shots = [], []
+        # projectiles fired this update (one shot a shooter), and the ones gone
+        for i, v in cur.items():
+            was = self.proj.get(i)
+            if was is not None and was[:2] == v[:2]:
+                cur[i] = v + (was[5],)
+                continue
+            sh = struct.unpack_from('<h', q.g.read(PROJ + PROJ_N * v[1], PROJ_N), SHOOTER)[0] if v[1] < 400 else -1
+            cur[i] = v + (sh,)
+            if 0 < sh < q.nent and sh != me and sh not in {s[0] for s in shots}:
+                shots.append((sh, v[0]))
+        gone = [(i,) + self.proj[i][:1] + self.proj[i][2:6] for i in self.proj if i not in cur or cur[i][:2] != self.proj[i][:2]]
+        self.recent = [r for r in self.recent if now - r[0] < HIT_WAIT] + [(now,) + e[1:5] for e in gone]
+        self.near_now = [(v[0],) + v[2:5] for v in cur.values()]
+        if not ON or not gid or guest is None or host is None:
+            self.proj, self.fx, self.units, self.ends = cur, fx_now, units, []
+            return out
+        self.heard = [h for h in self.heard if now - h[0] < HEARD] + [(now,) + tuple(s) for s in started]
+        made = []
+        for sh, wtype in shots:
+            src = self.place(tab, sh)
+            if src is None or self.busy.get(sh, 0.0) > now:
+                continue
+            sound = self.shot_sound(tab, sh, wtype)
+            if not sound or self.volume(sound, src, host) > 0 or self.game_has(sound, 2, sh, src):
+                continue                                       # (the game's own, heard at the host's suit)
+            if sh == gid:
+                if not snd_piece:
+                    continue                                   # (older TN+ coop: his shots are the player's)
+                base = sound - MATE if sound >= OWN_FIRST + MATE else sound
+                self.busy[sh] = now + self.seconds(sound)
+                q.own_snd.queue.append(base)                   # (his own: not placed, coop_own_sound.py)
+                self.made += 1
+                continue
+            vol = self.volume(sound, src, guest)
+            if vol > 0:
+                made.append((math.dist(src[:3], guest[:3]), sh, sound, src, vol))
+        for _, sh, sound, src, vol in sorted(made)[:2]:        # (the game: the two nearest an update)
+            self.busy[sh] = now + self.seconds(sound)
+            out.append(self.item(sound, 2, sh, src[:3], vol))
+        # projectiles gone: their impact, once the effect they leave has had an update to show
+        ends, self.ends = self.ends + [(e, fx_born, now) for e in gone], []
+        for end, born, t0 in ends:
+            if not born and not fx_born and now - t0 < 0.05:
+                self.ends.append((end, born, t0))              # (nothing yet: one more update)
+                continue
+            hit = self.impact(end, born + fx_born, tab)
+            if hit is None:
+                continue
+            sound, most, where = hit
+            if self.volume(sound, where, host) > 0 or self.game_has(sound, 1, 0, where):
+                continue
+            vol = self.volume(sound, where, guest)
+            if vol > 0 and self.playing(sound, game) < most:
+                out.append(self.item(sound, 1, 0, where, vol))
+        # units destroyed: their blast (0x28C300), then the game frees them (0x2894A0). Not the squad's suits (one
+        # flown out in EVAC MODE leaves without a blast) nor many at once (a mission's end)
+        lost = [e for e, u in self.units.items() if (e not in units or units[e][0] != u[0]) and e not in (me, gid)]
+        if lost and len(lost) <= LOST_MAX:
+            pr = q.g.read(PILOTS, 4 * PILOT_N)
+            squad = {struct.unpack_from('<H', pr, PILOT_N * k + 2)[0] for k in range(4)}
+            lost = [e for e in lost if e not in squad]
+        for e in lost if len(lost) <= LOST_MAX else ():
+            u = self.units[e]
+            t = self._tables()
+            c = u[0]
+            if c > 4 or not t['destroy'][c] or (c == 4 and u[4] == NO_BLAST):
+                continue
+            sound = t['destroy'][c] + random.randrange(max(1, t['destroy_n'][c]))
+            where = u[1:4]
+            if self.volume(sound, where, host) > 0 or self.game_has(sound, 1, 0, where):
+                continue
+            vol = self.volume(sound, where, guest)
+            if vol > 0 and self.playing(sound, game) < DESTROY_MAX:
+                out.append(self.item(sound, 1, 0, where, vol))
+        self.proj, self.fx, self.units = cur, fx_now, units
+        return out

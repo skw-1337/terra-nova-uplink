@@ -228,15 +228,13 @@ BAR_ROWS = (30, 34)
 BAR_LEDS = [x for x in range(73, 149) if (x - 75) % 5] + [x for x in range(165, 248) if (x - 165) % 4 != 3]
 # Watching the host (SPECTATE: no teammate left for him, a training mission without a squad...): his window draws no
 # panel of its own then, and they stayed empty (02/12/2026). His cockpit picture keeps the host's panels and bars, as
-# the host's screen has them, and what CLEAR empties is sent again live as it changes ('GPN' + count + x, y, width,
-# height <4h each + zlib of their pixels, the cockpit's palette indices, row by row; coop_hud.gd): the compass and the
-# bars at most every PANEL_FAST s, the panels every PANEL_SLOW s (on a full link, PANEL_FULL). An older window: the
-# host's panels as each cockpit picture has them
-PANEL_FAST, PANEL_SLOW, PANEL_FULL = 0.25, 1.0, 2.0
-BAR_BOXES = ((73, BAR_ROWS[0], 149, BAR_ROWS[1]), (165, BAR_ROWS[0], 248, BAR_ROWS[1]))   # (not the energy's "E" between)
-# ... and, watching him, the mission's clock and his suit's heat on each side of the panels (his own screen's: the
-# cockpit picture had them as they were up to 15 s before, the clock stood still)
-SPEC_BOXES = ((8, 246, 36, 264), (284, 246, 312, 264))
+# the host's screen has them, and all of the host's cockpit outside its 3D window is sent again live as it changes
+# ('GPN' + count + x, y, width, height <4h each + zlib of their pixels, the cockpit's palette indices, row by row;
+# coop_hud.gd), in tiles of PANEL_TILE (the mission's clock, the suit's heat and lights are where each cockpit has
+# them), with what CLEAR empties inside that window (the small box over the map): the top (compass, bars) at most every
+# PANEL_FAST s, the rest every PANEL_SLOW s (on a full link, PANEL_FULL). An older window: the host's panels as each
+# cockpit picture has them
+PANEL_FAST, PANEL_SLOW, PANEL_FULL, PANEL_TILE, PANEL_TOP = 0.25, 0.5, 2.0, 16, 48
 # His map panel and the small box over it (coop_hud.gd), as the game draws the host's. The box (the HUD's region at
 # 146, 226; 0x265094): the selected weapon's picture, washed through one of two colour tables when the weapon cannot
 # fire (0x28f024: 1 the slot is destroyed, 2 no ammunition, 5 not ready yet; pointers 0x389DD0 for 1 and 2, 0x389DC8
@@ -1933,9 +1931,21 @@ class Guest:
             out.append(((max(0, x0 + dx), max(0, y0 + dy), min(320, x1 + dx), min(400, y1 + dy)), c, a))
         return out
 
+    @staticmethod
+    def spec_boxes(reg, fx0, fy0, fw, fh):
+        """watching the host: his cockpit outside its 3D window in tiles, and what CLEAR empties within it"""
+        boxes = []
+        for x0, y0, x1, y1 in ((0, 0, 320, fy0), (0, fy0 + fh, 320, 400), (0, fy0, fx0, fy0 + fh), (fx0 + fw, fy0, 320, fy0 + fh)):
+            for y in range(max(0, y0), min(400, y1), PANEL_TILE):
+                for x in range(max(0, x0), min(320, x1), PANEL_TILE):
+                    boxes.append((x, y, min(x + PANEL_TILE, x1), min(y + PANEL_TILE, y1)))
+        for (x0, y0, x1, y1), _, _ in Guest.clear_boxes(reg):
+            if x0 < fx0 + fw and x1 > fx0 and y0 < fy0 + fh and y1 > fy0:
+                boxes.append((x0, y0, x1, y1))
+        return boxes
+
     def spec_panels(self):
-        """watching the host: the regions of his cockpit a guest's picture empties, live, each as it changes (see
-        PANEL_FAST)"""
+        """watching the host: his cockpit live, each part as it changes (see PANEL_FAST)"""
         src = self.hud_src() if self.hud_src else None
         if not src:
             return
@@ -1944,18 +1954,19 @@ class Guest:
             return                                             # (not the cockpit: as cockpit())
         now = time.time()
         full = now - self.hz_low_t < GCK_SLOW                  # (online, his link full)
-        boxes = [b for b, _, _ in self.clear_boxes(self.regions())] + list(BAR_BOXES) + list(SPEC_BOXES)
         heads, data = [], []
-        for k, (x0, y0, x1, y1) in enumerate(boxes):
+        for b in self.spec_boxes(self.regions(), fx0, fy0, fw, fh):
+            x0, y0, x1, y1 = b
             if x1 <= x0 or y1 <= y0:
                 continue
             px = scr[y0:y1, x0:x1].tobytes()
-            last = self.gpn_last.get(k)
-            gap = PANEL_FAST if k in (3, 5, 6, 7, 8) else (PANEL_FULL if full else PANEL_SLOW)   # (3 the compass, 5 6 the
-            # bars, 7 8 the clock and the heat)
+            last = self.gpn_last.get(b)
+            gap = PANEL_FAST if y1 <= PANEL_TOP else (PANEL_FULL if full else PANEL_SLOW)
             if last is not None and (last[0] == px or now - last[1] < gap):
                 continue
-            self.gpn_last[k] = (px, now)
+            if len(heads) == 255:
+                break                                          # (the rest with the next one)
+            self.gpn_last[b] = (px, now)
             heads.append(struct.pack('<4h', x0, y0, x1 - x0, y1 - y0))
             data.append(px)
         if heads:

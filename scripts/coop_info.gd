@@ -22,7 +22,9 @@
 #   others by x (0x2788c8, again every 5 s), in his squad colour (0x35B3ED). Mission info: the mission's notes.
 #   A ring of radius r (r = range x the map's pixels a unit, whole pixels) is drawn 2 r pixels across and 5 r / 3 rows
 #   up and down (the game's own ellipse, measured on its panel map). The ranges, colours and pilots: M_RANGE.
-# - + / -, the helmet zoom (0x26b800): levels 0-2 (3 for a suit of type 0x0E), the camera's zoom 1, 1.5, 2.25, 3.375
+# - + / -, the helmet zoom (0x26b800): levels 0-2 (3 when the player's entity is of type 0x0E: suit 0, "High Zoom" in
+#   the suits' specs, RESPTERM 0x5AB string 0x174; the guest's suit is a squadmate's entity, of type 0 for that suit),
+#   the camera's zoom 1, 1.5, 2.25, 3.375
 #   times (0x35C94C), the game's sound 2025 when it changes; its digit (level + 1, red leds 0x44 / 0x49 at 68, 30:
 #   region 0x389E98), the button lit 0.3 s (0x264c38 / 0x264d68: its red 0x46 as 0x43), and the compass brackets at
 #   the view's half field (atan(1 / zoom), 64 pixels for 90 degrees, read live: 39, 30, 22). = and the numpad + in,
@@ -52,6 +54,7 @@ const K_ZIN := [0x0D, 0x4E]
 const K_ZOUT := [0x0C, 0x4A]
 const K_NEXT := 0x40                           # F6
 const ZOOM := [1.0, 1.5, 2.25, 3.375]
+const HIGH_ZOOM := [0x0E, 0x00]                # entity types of suit 0: the player's (the game's test), a squadmate's
 const ZOOM_SOUND := 2025
 const ZOOM_DIGIT := Vector2(68, 30)
 const ZOOM_BTN := [Rect2i(40, 29, 24, 15), Rect2i(44, 45, 19, 16)]   # - and + (regions 0x389E04, 0x389E08)
@@ -157,7 +160,7 @@ func toggle(k: int) -> void:
 
 # one zoom level in (1) or out (-1), as the game's (0x26b800): nothing past its ends, no sound then
 func zoom_by(d: int) -> void:
-	zoom_max = 3 if _own_type() == 0x0E else 2
+	zoom_max = 3 if _own_type() in HIGH_ZOOM else 2
 	var z := clampi(zoom_level + d, 0, zoom_max)
 	zoom_lit[0 if d < 0 else 1] = _clock() + 0.3
 	if z == zoom_level:

@@ -23,6 +23,7 @@ import coop_guard                    # an error in the guest's code no longer st
 import coop_zones
 from coop_zones import ZonePlace
 from coop_target import GuestTarget, ON as TARGET_ON
+import coop_build                    # the game's TN+ coop build against this Uplink's, said to both windows
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -1861,6 +1862,7 @@ class Guest:
         g, M = self.g, self.master
         host_state.tick(self)                                  # where the host's game is, for his window (host_state.py)
         coop_music.tick(self)                                  # the game's music, for his window (coop_music.py)
+        coop_build.tick(self)                                  # an older TN+ coop build said to both windows (coop_build.py)
         if not self.ready:
             self.ready = g.read(CAVE, 4) != bytes(4)
             if self.ready:

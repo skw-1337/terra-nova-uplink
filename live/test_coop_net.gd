@@ -9,8 +9,9 @@
 # guest leaving and coming back (told on the host's screen; in a mission the invite list folded to its button; back by
 # an invite, then by "Join game" in his friends list), a guest gone silent (let go, then taken back; with his jets on:
 # his jets let go sooner, and what he still holds sent again), the lobby's controls hidden over the game's screens
-# after a mission, a link that never comes up (both told, Retry), Steam's refusals in words (a lobby not created, a
-# place taken, a game closed), the host leaving.
+# after a mission, an older TN+ coop build in the host's game (his line, the guest's notice), a link that never comes
+# up (both told, Retry), Steam's refusals in words (a lobby not created, a place taken, a game closed), the host
+# leaving.
 #   godot --headless --path . --script res://live/test_coop_net.gd     (PYTHON: the python to run, else python3)
 extends SceneTree
 
@@ -710,6 +711,38 @@ func _run() -> void:
 		"the lobby's controls: hidden over the game's screens after a mission (death menu), back on Mission Outfitting",
 		"between missions %s, after the mission %s (clicks the game's %s), its loading %s, outfitting %s" % [
 			lobby_on, lobby_off, owns_off, still_off, shown.call()])
+
+	# --- the game's TN+ coop build older than this Uplink expects (the bridge's 'TNB', live/coop_build.py): a line under
+	# the host's status, what sits under it moved down; passed on to the guest, his window's notice (host_state.gd, on
+	# its own port here); as expected again: both gone, the column lock back in its place
+	var gstate = load("res://scripts/host_state.gd").new()
+	guest_vp.add_child(gstate)
+	var tnb := func(ok: bool) -> void:
+		var j := {"v": 1, "want": 6, "ok": ok, "missing": [] if ok else ["target"],
+			"host": "" if ok else "Older TN+ coop build: the guest's missiles fly flat at his lock. Fix: this Uplink's TN+ coop in components\\tnplus_coop, then host again.",
+			"guest": "" if ok else "The host's TN+ coop build is older than his Uplink: your missiles fly flat at your lock. Ask him to update it."}
+		var p := "TNB".to_ascii_buffer()
+		p.append_array(JSON.stringify(j).to_utf8_buffer())
+		fx_out.put_packet(p)
+	var lock_y: float = host.lock_btn.position.y
+	tnb.call(false)
+	await until(func(): return host.tnp_note != "" and gstate.note != "", 2.0)
+	await wait(0.2)
+	var nl: Label = host.tnp_label
+	var nl_end: float = nl.position.y + nl.get_combined_minimum_size().y if nl else 0.0
+	check(nl != null and nl.visible and nl.text.contains("Older TN+ coop build") and host.lock_btn.visible and host.lock_btn.position.y >= nl_end
+		and nl.position.y >= host.label.position.y + host.label.get_combined_minimum_size().y - 0.5,
+		"an older TN+ coop build: a line under the host's status, the column lock moved under it",
+		"line %.0f-%.0f, lock at %.0f (was %.0f): %s" % [nl.position.y if nl else 0.0, nl_end, host.lock_btn.position.y, lock_y,
+			nl.text.strip_edges() if nl else "no line"])
+	check(gstate.note.contains("older than his Uplink") and gstate.note_label != null and gstate.note_label.visible,
+		"... passed on to the guest: his window's notice", gstate.note)
+	tnb.call(true)
+	await until(func(): return host.tnp_note == "" and gstate.note == "", 2.0)
+	await wait(0.1)
+	check(nl != null and not nl.visible and host.lock_btn.position.y == lock_y and gstate.note_label != null and not gstate.note_label.visible,
+		"as expected again: the line and the notice gone, the column lock back in its place", "lock at %.0f" % host.lock_btn.position.y)
+	gstate.queue_free()
 
 	# --- a link that never comes up (the lobby works, no packet gets through: a firewall): both told, then Retry
 	gs.leaveLobby(host.lobby_id)

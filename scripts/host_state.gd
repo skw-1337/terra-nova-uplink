@@ -10,6 +10,9 @@
 # "Mission over: the host is on the debriefing" while the host's game played his death's video).
 # Flag 8 (a newer host): the host aborted the mission (Ctrl+Esc or the options, or he left the map). The game shows
 # the same menu as after his death, but he is alive (it read "Mission failed: the host is down." there).
+# 'TNB' (a newer host, live/coop_build.py; online through coop_net.gd): the host's game runs an older TN+ coop build
+# than his Uplink expects. A short notice (NOTE_S s, once nothing plays over the window), once: again only when it
+# changes, or after the host said nothing of it for NOTE_AGAIN s (another session).
 extends Node
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -43,6 +46,13 @@ var panel_text: Label
 var panel_of := -1
 var movie_frame := -1                               # (-1 not said: an older host; -2 no video plays; -3 not known yet)
 var movie_node: CoopMovie                           # coop_movie.gd
+const NOTE_S := 12.0
+const NOTE_AGAIN := 30.0
+var note := ""                                      # the host's TN+ coop build is older: the notice ("" none)
+var note_said := ""                                 # the one last shown
+var note_t := -1.0                                  # when it began to show (-1: not yet)
+var note_seen := -100.0                             # the last 'TNB'
+var note_label: Label
 
 
 func _ready() -> void:
@@ -82,9 +92,12 @@ func _process(delta: float) -> void:
 				var fr := pk.decode_u16(16)
 				movie_frame = -2 if fr == 0xFFFF else (-3 if fr == 0xFFFE else fr)
 			movie_node.host(state, movie, movie_frame, mission, custom)
+		elif pk.size() > 3 and pk.slice(0, 3).get_string_from_ascii() == "TNB":
+			_tnp_build(pk)
 	if clock - last > 6.0 and movie_node.want != "":
 		movie_node.want = ""                            # (no news from the host: his video not played on)
 	_briefing_text()
+	_note()
 	var t := _text()
 	if movie_node.is_playing():
 		t = ""                                          # (his video over the whole window: nothing in the way)
@@ -212,3 +225,63 @@ func _briefing_text() -> void:
 	panel.reset_size()
 	panel.position = Vector2(roundf((vs.x - panel.size.x) * 0.5), roundf(vs.y * 0.13))
 	panel.visible = true
+
+
+# 'TNB': the host's TN+ coop build (live/coop_build.py): as his Uplink expects, or what the guest misses with it
+func _tnp_build(pk: PackedByteArray) -> void:
+	var j = JSON.parse_string(pk.slice(3).get_string_from_utf8())
+	if typeof(j) != TYPE_DICTIONARY:
+		return
+	note_seen = clock
+	var t: String = "" if bool(j.get("ok", true)) else str(j.get("guest", ""))
+	if t == note:
+		return
+	note = t
+	print("coop: the host's TN+ coop build: ", t if t != "" else "as his Uplink expects")
+	if t == "":
+		note_said = ""                                  # (put right: an older one later is said again)
+		note_t = -1.0
+
+
+# the notice of the host's older TN+ coop build, at the top: under the line of where his game is, or the briefing
+func _note() -> void:
+	if note_said != "" and clock - note_seen > NOTE_AGAIN:
+		note_said = ""                                  # (nothing from the host a while: another session says it again)
+	var hidden := movie_node.is_playing()               # (his video over the whole window: it waits)
+	if note != "" and note != note_said and not hidden:
+		note_said = note
+		note_t = clock
+	var on := note != "" and note == note_said and note_t >= 0.0 and clock - note_t < NOTE_S and not hidden
+	if note_label == null:
+		if not on:
+			return
+		note_label = Label.new()
+		note_label.add_theme_font_override("font", label.get_theme_font("font"))
+		note_label.add_theme_color_override("font_color", Color.WHITE)
+		note_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		note_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		layer.add_child(note_label)
+	note_label.visible = on
+	if not on:
+		return
+	var vs: Vector2 = get_viewport().get_visible_rect().size
+	var k := clampf(vs.y / 1080.0, 0.7, 2.2)
+	note_label.text = note
+	note_label.add_theme_font_size_override("font_size", maxi(12, roundi(20 * k)))
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.05, 0.10, 0.094, 0.9)
+	sb.border_color = ORANGE
+	sb.border_width_bottom = maxi(2, roundi(3 * k))
+	sb.content_margin_left = 18 * k
+	sb.content_margin_right = 18 * k
+	sb.content_margin_top = 8 * k
+	sb.content_margin_bottom = 8 * k
+	note_label.add_theme_stylebox_override("normal", sb)
+	note_label.modulate.a = clampf((NOTE_S - (clock - note_t)) / 0.5, 0.0, 1.0)
+	note_label.reset_size()
+	var y := roundf(vs.y * 0.06)
+	if panel and panel.visible:
+		y = panel.position.y + panel.size.y + roundf(10 * k)
+	elif label.visible:
+		y = label.position.y + label.size.y + roundf(10 * k)
+	note_label.position = Vector2(roundf((vs.x - note_label.size.x) * 0.5), y)

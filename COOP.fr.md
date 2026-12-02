@@ -37,7 +37,7 @@ Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal 
 | Touche | Action |
 |---|---|
 | W / A / S / D | se déplacer |
-| Maj + une touche de déplacement | bond dans cette direction (encore tant qu'elle est tenue) |
+| Maj + une touche de déplacement | bond dans cette direction (répété tant qu'elle est tenue) |
 | Espace (tenu) | jets |
 | Souris | regarder |
 | Alt ou bouton du milieu (tenu) | regarder autour sans tourner l'armure |
@@ -70,7 +70,7 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 - La campagne et ses sauvegardes sont celles de l'hôte, et lui seul donne les ordres à l'escouade.
 - Si l'armure de l'invité est détruite, il prend l'équipier suivant quelques secondes plus tard. S'il n'en reste aucun, il regarde par les yeux de l'hôte.
 - Si l'hôte meurt, la mission est finie pour les deux, comme dans le jeu.
-- La pause et le mode photo de l'hôte arrêtent le jeu pour les deux.
+- La pause et le mode photo de l'hôte figent le jeu pour les deux.
 - Quand tu héberges, **Run instead of Bound** est coupé : Maj fait le bond du jeu.
 
 **Pas encore là pour l'invité** :
@@ -87,7 +87,7 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 - **Ton ami n'est pas dans la liste** : il faut être amis sur Steam, aucun des deux en Invisible, et il doit avoir cliqué sur HOST A GAME.
 - **« Your friend is on Uplink 2.8 beta, you on Uplink 2.7 »** (ou l'inverse) : il faut la même version des deux côtés. Fermer Uplink chez les deux et le rouvrir pour qu'il se mette à jour ; pour une bêta, activer **Beta updates** (Settings) chez les deux, ou le couper chez les deux.
 - **L'invité tire sans arrêt** : une gâchette de manette qui ne revient pas à zéro. Couper **Gamepad**.
-- **Autre chose** : les deux joueurs cliquent sur **Report a bug** (Settings) et envoient sur [Discord](https://discord.gg/UqtEpuUZh3) le zip qu'il pose sur leur bureau, avec la mission et quelques mots sur ce qui s'est passé. Chaque zip contient les journaux et les réglages d'Uplink et de Terra Nova Plus ; ton nom d'utilisateur Windows, tes dossiers et les noms Steam en sont retirés (c'est écrit dedans).
+- **Autre chose** : les deux joueurs cliquent sur **Report a bug** (Settings) et envoient sur [Discord](https://discord.gg/UqtEpuUZh3) le zip qu'il pose sur leur bureau, avec la mission et quelques mots sur ce qui s'est passé. Chaque zip contient les journaux et les réglages d'Uplink et de Terra Nova Plus ; le nom d'utilisateur Windows, les dossiers et les noms Steam en sont retirés (c'est écrit dedans).
 
 <details>
 <summary>Sans le lanceur (développeurs)</summary>

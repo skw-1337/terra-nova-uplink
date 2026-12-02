@@ -70,7 +70,7 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 - The campaign and its saves are the host's, and only he gives the squad orders.
 - If the guest's suit is destroyed, he takes the next squadmate a few seconds later. With none left, he watches through the host's eyes.
 - If the host dies, the mission is over for both of you, as in the game.
-- The host's pause and photo mode stop the game for both.
+- The host's pause and photo mode freeze the game for both.
 - While you host, **Run instead of Bound** is off: Shift does the game's Bound.
 
 **Not there yet for the guest**:

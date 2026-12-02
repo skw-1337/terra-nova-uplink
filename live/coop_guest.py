@@ -18,6 +18,7 @@ from coop_aim import GuestAim
 from coop_unit_hits import UnitHits, ON as UNIT_HITS_ON
 import coop_map_split
 from coop_own_sound import OwnSounds
+from coop_target import GuestTarget, ON as TARGET_ON
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -406,6 +407,7 @@ class Guest:
         self.equip = GuestEquipment(self)                     # his drone and A.S.F. (guest_equipment.py, TN_COOP_EQUIP=1)
         self.aimer = GuestAim(self)                           # what his crosshair is on (coop_aim.py)
         self.unit_hits = UnitHits(self)                       # his shots' hits on that unit (coop_unit_hits.py)
+        self.tgt = GuestTarget(self.g, print)                 # his lock as his shot's target, his "depleted" (coop_target.py)
         self.gpick = None                                     # (time, 15 bytes): what it is on in his window (coop_fire_pick.gd)
         self.aim_on, self.pick_on = AIM_ON, os.environ.get('TN_COOP_PICK') != '0'
         self.view_delay, self.held_views, self.ctl_t = 0.0, [], 0.0   # (tests: test_ctl)
@@ -1469,6 +1471,8 @@ class Guest:
             if k not in now:
                 out.append(b'E' + bytes([k]))
         out += self.own_steps(me)
+        for s in self.tgt.voices():                            # his "... depleted", kept from the host (TN+ coop6)
+            self.own_snd.voice(s)
         out += self.own_snd.packets()
         self.voices, self.voice_said = now, vs_now
         if time.time() - self.voices_t > 0.5:                 # twice a second, the voices playing: online the sounds
@@ -1481,8 +1485,11 @@ class Guest:
     def voice_mine(self, sound):
         """a suit voice message (HOST_VOICE) the game raised for HIS suit: only "... depleted" can be (the game's fire
         0x28F0B4 tests the shooter against the player word, which holds his suit while TN+ coop's cave fires for him):
-        a weapon of his of that kind is empty and he fired a moment ago"""
+        a weapon of his of that kind is empty and he fired a moment ago. Not with TN+ coop6: its cave keeps his from
+        the host (coop_target.py), so any the game plays is the host's"""
         m = sound - VOICE0
+        if self.tgt.cave6():
+            return False
         if not self.gid or m % 3 != 2 or not 2 <= m // 3 <= 14 or time.time() - self.fired_t > 3.0:
             return False
         try:
@@ -1881,7 +1888,7 @@ class Guest:
                 self.lock = seen[(k + self.lock_step) % len(seen)]
                 print('guest: lock', self.lock, '(next)' if self.lock_step > 0 else '(previous)', flush=True)
             self.lock_step = 0
-        aim = None
+        aim, tent = None, 0
         if self.lock:
             t = self.target_pos(self.lock)
             if t is None:
@@ -1890,7 +1897,7 @@ class Guest:
             else:
                 side, up = self.off_aim(eye, view, t)
                 if side < LOCK_KEEP and up < LOCK_KEEP_V:
-                    aim = t
+                    aim, tent = t, self.lock                   # (and the unit itself, for the game: coop_target.py)
                 elif (side > LOCK_PICK or up > LOCK_PICK_V) and math.dist(t[:2], eye[:2]) > self.sensor():
                     print('guest: lock lost (%d: off his view, out of his sensor range)' % self.lock, flush=True)
                     self.lock = 0                              # (the game's rule: off its screen and out of range)
@@ -1909,11 +1916,13 @@ class Guest:
             what = 'view 30'
         if aim is None:
             aim = tuple(e + v * 30 for e, v in zip(eye, view))
+        game_tgt = self.tgt.aim(tent, self.versus)             # his lock as the target of his shot (TN+ coop6)
         if fire:
-            self.unit_hits.aimed(what)
+            self.unit_hits.aimed(what, game_tgt)               # (the game hits a target it has itself)
         if fire and AIM_LOG:
-            print('aim: %.3f eye %.3f %.3f %.3f view %.4f %.4f %.4f aim %.3f %.3f %.3f -> %s at %.2f' % (
-                time.time(), *eye, *view, *aim, what, math.dist(eye, aim)), flush=True)
+            print('aim: %.3f eye %.3f %.3f %.3f view %.4f %.4f %.4f aim %.3f %.3f %.3f -> %s at %.2f%s' % (
+                time.time(), *eye, *view, *aim, what, math.dist(eye, aim), ' (the game\'s target)' if game_tgt else ''),
+                flush=True)
         g.write(G_TGT, struct.pack('<3i', *(int(v * 65536) for v in aim)))
         if fire:
             g.write(G_FIRE, b'\x01')
@@ -2222,7 +2231,7 @@ class Guest:
             print('coop: online effects sent, last minute: %s' % said, flush=True)
 
     def test_ctl(self):
-        """tests (TN_COOP_TEST_CTL = a file, read again when it changes): 'aim=0|1 pick=0|1 hits=0|1 delay=MS', the last his
+        """tests (TN_COOP_TEST_CTL = a file, read again when it changes): 'aim=0|1 pick=0|1 hits=0|1 target=0|1 delay=MS', the last his
         views held back that long (the local guest window standing for one over Steam); 'jitter=MS' that much more or
         less at random each (kept in order, as one link keeps them), 'hz=N' only N views a second (online: --view-hz)"""
         f = os.environ.get('TN_COOP_TEST_CTL')
@@ -2242,6 +2251,7 @@ class Guest:
         self.view_jitter = float(kv.get('jitter', '0')) / 1000
         self.test_hz = float(kv.get('hz', '0'))
         self.unit_hits.on = kv.get('hits', '1' if UNIT_HITS_ON else '0') != '0'
+        self.tgt.on = kv.get('target', '1' if TARGET_ON else '0') != '0'
 
     def send(self, view):
         if not self.remote:

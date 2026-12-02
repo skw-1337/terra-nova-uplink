@@ -10,6 +10,7 @@
 #     twice in a 2 s burst (take-off, then when they start to cost energy). Landing: no sound of its own.
 #   - a weapon key: 2023, then the new weapon's selection sound (table word +0), when the slot changes (0x28aa30).
 # These go to his window on voices 20-23 (an older window ignores them) with volume 255: "the sound's own volume".
+# So does his suit's "... depleted" with TN+ coop6 (coop_target.py), as the suit's voice (kind 4) at the game's 0x4C.
 import struct
 
 W_SOUNDS, W_REC, W_TYPES = 0x395128, 0x24, 18          # weapon types 1-17: +0 selection sound, +2 shot sound
@@ -54,6 +55,11 @@ class OwnSounds:
     def jets(self):
         self.queue.append(JET_SOUND)
 
+    def voice(self, sound, vol=0x4C):
+        """his suit's voice message (coop_target.py: "... depleted"), as the game plays its player's: the speech kind
+        (4), not placed, at the game's volume for it (0x2CEB20), once"""
+        self.queue.append((sound, 4, vol))
+
     def selected(self, wtype):
         self._table()
         self.queue.append(SELECT_SOUND)
@@ -63,8 +69,9 @@ class OwnSounds:
     def packets(self):
         """'S' starts for the sounds made since the last update (not placed, own volume, played once)"""
         out = []
-        for sound in self.queue:
-            out.append(b'S' + struct.pack('<BHBBBH3f', OWN_VOICE0 + self.n % OWN_VOICES, sound, 0, 1, OWN_VOL, 0,
+        for q in self.queue:
+            sound, kind, vol = q if isinstance(q, tuple) else (q, 0, OWN_VOL)
+            out.append(b'S' + struct.pack('<BHBBBH3f', OWN_VOICE0 + self.n % OWN_VOICES, sound, kind, 1, vol, 0,
                                           0.0, 0.0, 0.0))
             self.n += 1
         self.queue = []

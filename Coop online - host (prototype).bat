@@ -1,6 +1,6 @@
 @echo off
 rem Terra Nova Uplink, online coop host (prototype, TN+ Coop build): you play in this window, a Steam friend
-rem drives a teammate from his PC (Coop online - join.bat). F9 in your window: Steam invite. English game.
+rem drives a teammate from his PC (Coop online - join.bat). Invite him from the list at the top right. English game.
 rem Start the game first with Terra Nova Plus (Display HD 848x480), then run this file.
 rem Needs 64-bit Python 3 with numpy and psutil (pip install numpy psutil).
 setlocal

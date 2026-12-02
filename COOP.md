@@ -4,66 +4,97 @@ Two players, one mission, over Steam. The host plays the real game, the guest dr
 
 It's a prototype: expect bugs. Help, bugs, or looking for someone to play with: [Discord](https://discord.gg/UqtEpuUZh3).
 
+*Version française : [COOP.fr.md](COOP.fr.md)*
+
 ## What you need
 
-- Windows, Steam running, and each other in your Steam friends.
-- Your own Terra Nova (GOG or Steam). On GOG, use its Beta branch: [see the README](README.md#quick-start). The host needs the English version (Steam's is).
-- **[Terra Nova Uplink.exe](https://github.com/skw-1337/terra-nova-uplink/releases/latest)**: put it in an empty folder and run it. It downloads everything else and keeps it up to date. Windows may warn about an unknown app (not signed): More info, then Run anyway.
+- Windows, and Steam running and logged in on both PCs.
+- Each other in your Steam friends, and neither of you set to **Invisible** in Steam: an invisible friend doesn't show up in Uplink's lists.
+- Your own Terra Nova (GOG or Steam). On GOG, use its Beta branch: [see the README](README.md#quick-start).
+- The host needs the English game. Steam's and GOG's both are. A copy in another language can join, not host (if you also have the English one, **HOST A GAME** switches to it by itself).
+- **[Terra Nova Uplink.exe](https://github.com/skw-1337/terra-nova-uplink/releases/latest)** on both PCs: put it in an empty folder and run it. It downloads everything else and keeps it up to date. Windows may warn about an unknown app (not signed): More info, then Run anyway.
+- The same Uplink version on both PCs: both on the normal one, or both with **Beta updates** on (Settings).
+<!-- c2-reseau: replace UPLOAD_TBD here and in COOP.fr.md with the upload the host needs, as measured -->
+- For the host, an upload of at least UPLOAD_TBD: his PC sends the whole mission to the guest.
+- A way to talk: Uplink has no voice chat, and its text chat is only in the lobby. Use Discord or a Steam voice chat.
+
+Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test app (App ID 480), which Uplink uses to connect you. Nothing to install, and no port to open in your router.
 
 ## Host
 
 1. Click **HOST A GAME**. The game starts, then Uplink opens.
-2. In the game, go to **Mission Outfitting** (the screen with the pilots). Or pick a mission in **Start at** first, then in the game: Load Game, `COOP Mission NN`.
+2. In the game, go to **Mission Outfitting** (the screen with the pilots). Or pick a mission in **START AT** (Play page) first, then in the game: Load Game, `COOP Mission NN`.
 3. Invite your friend from the list at the top right of Uplink.
 4. When he has pressed **READY**, click **Outfit Complete** in the game and play.
 
 ## Guest
 
 1. Click **JOIN A FRIEND**.
-2. Click **JOIN** next to your friend (he must have clicked HOST A GAME).
+2. Click **JOIN** next to your friend (he must have clicked HOST A GAME). If he invited you, you can also accept his invite in Steam, with this window open.
 3. Click **TAKE THIS COLUMN** on a squadmate, pick your pilot, suit and weapons, then **READY**.
 4. When the mission starts, click in the window to take the mouse.
 
 | Key | Action |
 |---|---|
-| W / S / A / D | move |
-| Shift + W / S / A / D | bound (a leap that way, again while held) |
+| W / A / S / D | move |
+| Shift + a move key | bound (a leap that way, again while held) |
+| Space (hold) | jump jets |
 | Mouse | look |
 | Alt or middle button (hold) | look around without turning the suit |
 | Left / right button | fire / lock a target |
-| Space (hold) | jump jets |
+| T / Y | next / previous target |
 | 1 - 4 | weapon |
 | Tab | WEAPON / STATUS page |
+| [ / ] | next page of the left / right panel |
 | M | big map |
-| F8 | objectives (as the game: 4 seconds, or F8 again) |
+| , / . | map zoom in / out (or the wheel over a map) |
+| F8 | objectives (4 seconds, or F8 again) |
 | F9 / F10 / F11 / F12 | map options: squad names, sensor ranges, weapon ranges, mission notes (or click them in the big map's box) |
 | + / - | helmet zoom (numpad too) |
-| F6 | next squadmate (or right-click a name in the COMM panel, mouse freed) |
+| I / G / B | infrared / full view / 360 view (your own, whatever the host uses) |
+| F6 | next squadmate |
 | Enter | call the dropship |
-| F | free the mouse (Y on an installation made before this version; the freelook key of **Game keys**) |
-| I / G / B | infrared / full view / 360 view (his own, whatever the host uses) |
+| F or Pause | free the mouse (or your **Free look** key; Y on an older installation) |
+| Esc | Uplink's menu: settings, Leave the game |
 
-A gamepad works too: switch on **Gamepad for the guest** on the launcher's Co-op page.
+With the mouse free, click the cockpit's buttons, right-click a name in the COMM panel to take that squadmate, or click your map to put a marker the host sees too (right-click takes it away).
 
-Keys changed in the launcher's **Game keys** follow for the guest too: forward, back, the side steps, the turns, the jets and the weapon keys.
+Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY keyboard you move with Z / Q / S / D, and M is the comma key. The launcher's **Controls** page shows every key with your keyboard's letters. The keys you change there work for the guest too, except M, Tab, F6 and F8.
+
+A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its buttons are on the **Controls** page.
 
 **Sound**: the guest hears the mission from where he stands: the game's sounds, his own weapons and jets, the radio voices with their subtitles, and the music. Briefing videos and launch cinematics play on both screens. His sound, music, subtitles, zoom, crosshair and HUD colours are his own settings.
 
-**Not there yet for the guest**: the drone, the A.S.F. and guided missiles.
+## Good to know
+
+- The campaign and its saves are the host's, and only he gives the squad orders.
+- If the guest's suit is destroyed, he takes the next squadmate a few seconds later. With none left, he watches through the host's eyes.
+- If the host dies, the mission is over for both of you, as in the game.
+- The host's pause and photo mode stop the game for both.
+- While you host, **Run instead of Bound** is off: Shift does the game's Bound.
+
+**Not there yet for the guest**:
+
+- the drone and the A.S.F.;
+- crouch, Stop, the look keys, and running instead of bounding;
+- the voice warnings of his own suit (fuel, heat, damage);
+- a debriefing on his screen (he gets one line of text);
+- a missile he fires at a locked target drops short;
+- far from the host, he hears little of the fighting.
 
 ## If something goes wrong
 
-- **Your friend isn't in the list**: you must be Steam friends, and he must have clicked HOST A GAME.
-- **"Your friend is on Uplink 2.8 beta, you on Uplink 2.7"** (or the other way round): you must both run the same version. Both close Uplink and open it again so it updates; for a beta, both switch **Beta updates** on (Settings > Updates), or both off.
-- **The guest keeps firing**: a gamepad trigger that doesn't go back to zero. Switch **Gamepad for the guest** off.
-- **Anything else**: click **Report a bug** in the launcher and send the zip it puts on your desktop on [Discord](https://discord.gg/UqtEpuUZh3), with a few words on what happened. The zip holds the logs and settings of Uplink and Terra Nova Plus; your Windows user name, your folders and Steam names are taken out of it (it says so inside).
+- **Your friend isn't in the list**: you must be Steam friends, neither of you set to Invisible, and he must have clicked HOST A GAME.
+- **"Your friend is on Uplink 2.8 beta, you on Uplink 2.7"** (or the other way round): you must both run the same version. Both close Uplink and open it again so it updates; for a beta, both switch **Beta updates** on (Settings), or both off.
+- **The guest keeps firing**: a gamepad trigger that doesn't go back to zero. Switch **Gamepad** off.
+- **Anything else**: both of you click **Report a bug** (Settings) and send the zips it puts on your desktops on [Discord](https://discord.gg/UqtEpuUZh3), with the mission and a few words on what happened. Each zip holds the logs and settings of Uplink and Terra Nova Plus; your Windows user name, your folders and Steam names are taken out of it (it says so inside).
 
 <details>
 <summary>Without the launcher (developers)</summary>
 
-Both: Godot 4.7 (standard Windows version) next to the `.bat` files of this repo (`main`). Host: also 64-bit Python 3 with `pip install numpy psutil`, and Terra Nova Plus built from its [`coop` branch](https://github.com/skw-1337/terra-nova-plus/tree/coop) (`src\build.bat`), started with Display HD 848x480.
+Both: Godot 4.7 (standard Windows version) next to the `.bat` files of this repo (`main`). Host: also 64-bit Python 3 with `pip install numpy psutil`, and Terra Nova Plus built from its [`coop-2.8-beta` branch](https://github.com/skw-1337/terra-nova-plus/tree/coop-2.8-beta) (`src\build.bat`), started with Display HD 848x480.
 
-- Host: in Mission Outfitting, run `Coop online - host (prototype).bat` and wait for ONLINE · CONNECTABLE.
+- Host: in Mission Outfitting, run `Coop online - host (prototype).bat`, wait for ONLINE · CONNECTABLE, then invite from the list at the top right.
 - Guest: run `Coop online - join (prototype).bat`.
 
 Logs: `%APPDATA%\Godot\app_userdata\Terra Nova Uplink\coop_logs`, and on the host `live\logs\coop_host_*.log`.

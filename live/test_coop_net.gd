@@ -8,9 +8,9 @@
 # input), the guest's own 'R', 20% loss, a slow upload on the host's side (the view rate, scripts/coop_rate.gd), the
 # guest leaving and coming back (told on the host's screen; in a mission the invite list folded to its button; back by
 # an invite, then by "Join game" in his friends list), a guest gone silent (let go, then taken back; with his jets on:
-# sooner, and what he still holds sent again), the lobby's controls hidden over the game's screens after a mission, a
-# link that never comes up (both told, Retry), Steam's refusals in words (a lobby not created, a place taken, a game
-# closed), the host leaving.
+# his jets let go sooner, and what he still holds sent again), the lobby's controls hidden over the game's screens
+# after a mission, a link that never comes up (both told, Retry), Steam's refusals in words (a lobby not created, a
+# place taken, a game closed), the host leaving.
 #   godot --headless --path . --script res://live/test_coop_net.gd     (PYTHON: the python to run, else python3)
 extends SceneTree
 
@@ -631,8 +631,17 @@ func _run() -> void:
 		"the silent guest answers again: taken back ('R', a notice)", "%.1f s" % (now() - t_thaw))
 	host.guest_drop_s = 5.0
 
-	# --- the same with his jets on (Space and W held as his window went silent): let go sooner (his suit no longer
-	# flies up until guest_drop_s), and when he is taken back his window sends again what he still holds ('HLD')
+	# --- the same with his jets on (Space and W held as his window went silent): his jets let go sooner (Space up for
+	# the bridge: his suit no longer climbs on them), not him (he is let go at guest_drop_s as before); heard again
+	# before that, or taken back after it, his window sends again what he still holds ('HLD')
+	host.guest_drop_s = 3.0
+	var downs := func(from: float) -> Dictionary:           # the keys pressed at the bridge since from
+		var d := {}
+		for e in inputs:
+			var ip: PackedByteArray = e[1]
+			if e[0] >= from and ip.size() >= 4 and ip[0] == 0x4B and ip[3] == 1:
+				d[ip.decode_u16(1)] = true
+		return d
 	await wait(0.6)
 	play.put_packet(PackedByteArray([0x4B, 0x11, 0, 1]))
 	play.put_packet(PackedByteArray([0x4B, 0x39, 0, 1]))
@@ -640,23 +649,40 @@ func _run() -> void:
 	await wait(0.5)
 	var t_jet := now()
 	guest.set_process(false)
-	await until(func(): return host.guest_gone, 7.0)
+	await until(func(): return host.jets_cut, 3.0)
 	var jet_s := now() - t_jet
-	check(host.guest_gone and jet_s < host.guest_drop_s - 2.0, "a silent guest with his jets on is let go sooner",
-		"%.1f s (without jets: %.1f s)" % [jet_s, host.guest_drop_s])
+	await wait(0.1)
+	var space_up := 0
+	for e in inputs:
+		var ip: PackedByteArray = e[1]
+		if e[0] >= t_jet and ip.size() >= 4 and ip[0] == 0x4B and ip.decode_u16(1) == 0x39 and ip[3] == 0:
+			space_up += 1
+	check(host.jets_cut and not host.guest_gone and space_up >= 1 and jet_s < host.guest_drop_s - 1.0,
+		"a silent guest with his jets on: his jets let go sooner (Space up for the bridge), not him",
+		"%.1f s (he is let go at %.1f s)" % [jet_s, host.guest_drop_s])
+	var t_j2 := now()
+	guest.set_process(true)
+	await until(func(): return not host.jets_cut, 3.0)
+	await wait(0.8)
+	var again: Dictionary = downs.call(t_j2)
+	check(not host.guest_gone and host.peer_ok and again.has(0x11) and again.has(0x39),
+		"... heard again before the let-go: what he still holds is sent again ('HLD': W, Space)", str(again.keys()))
+	await wait(0.5)
+	var t_j3 := now()
+	guest.set_process(false)
+	await until(func(): return host.guest_gone, 6.0)
+	var gone_s := now() - t_j3
 	var t_jb := now()
 	guest.set_process(true)
 	await until(func(): return host.peer_ok, 6.0)
 	await wait(0.8)
-	var again := {}
-	for e in inputs:
-		var ip: PackedByteArray = e[1]
-		if e[0] >= t_jb and ip.size() >= 4 and ip[0] == 0x4B and ip[3] == 1:
-			again[ip.decode_u16(1)] = true
-	check(host.peer_ok and again.has(0x11) and again.has(0x39), "taken back: what he still holds is sent again ('HLD': W, Space)",
-		str(again.keys()))
+	var again2: Dictionary = downs.call(t_jb)
+	check(gone_s > host.guest_drop_s - 0.3 and host.peer_ok and again2.has(0x11) and again2.has(0x39),
+		"... silent past guest_drop_s: let go as before, then taken back: what he still holds is sent again",
+		"let go after %.1f s; %s" % [gone_s, str(again2.keys())])
 	play.put_packet(PackedByteArray([0x4B, 0x11, 0, 0]))
 	play.put_packet(PackedByteArray([0x4B, 0x39, 0, 0]))
+	host.guest_drop_s = 5.0
 	await wait(0.3)
 
 	# --- the lobby's controls (the column lock, his column, the chat) over the game's own screens after a mission

@@ -150,12 +150,15 @@ var peer_t := -100.0                  # when the link with this peer began (join
 var rx_t := -100.0                    # the last packet from the peer
 var link_err := ""                    # the link failed: why, in words ("" while it is fine or still being made)
 var guest_gone := false               # host: the guest stopped answering (let go: his teammate is the AI's)
-# His jets: a window that stops with Space held left his suit flying up until the let-go (6.6 to 17 u in 5 s, hidden
-# test 02/12/2026). While his last word on Space is "held", a newer guest (he answers our pings, 4 a second) is let go
-# after jets_drop_s with JETS_PINGS of them unanswered (our own frames late are not his silence). When he is taken back
-# the host says 'HLD' and his window sends again the keys he still holds (_held_again): taken back with W still held,
-# his suit stood 8 s until he let W go and pressed it again. An older guest ignores 'HLD'; an older host never says it.
+# His jets: a window that stops with Space held left them on until the let-go, 5 s later (hidden test 02/12/2026:
+# 6.8 to 17.1 u). While his last word on Space is "held", a newer guest (he answers our pings, 4 a second) has his jets
+# let go after jets_drop_s with JETS_PINGS of them unanswered (our own frames late are not his silence): Space up at
+# the bridge, his suit kept for him until guest_drop_s as before. (Not his suit let go then: in the air, the game's AI
+# fires its own jets: the same test let go at 1.3 s climbed to 24.4 u.) When he is heard again (or taken back) the
+# host says 'HLD' and his window sends again the keys he still holds (_held_again): taken back with W still held, his
+# suit stood 8 s until he let W go and pressed it again. An older guest ignores 'HLD'; an older host never says it.
 var jets_held := false                # host: his last 'K' for Space was a press
+var jets_cut := false                 # host: his jets let go for his silence (he is not let go yet)
 var jets_drop_s := 1.2
 const JETS_PINGS := 4
 var pnh_unanswered := 0               # host: our pings sent since his last packet
@@ -436,6 +439,11 @@ func _read(ch: int) -> void:
 			recv += data.size()
 			_heard()
 			var tag := data.slice(0, 3).get_string_from_ascii()
+			if host_mode and jets_cut and peer_ok:           # (heard again before the let-go: what he still holds, Space
+				jets_cut = false                             # too, his window says it again)
+				jets_held = false
+				steam.sendP2PPacket(peer, "HLD".to_ascii_buffer(), SEND_RELIABLE, CH_VIEW)
+				_log("guest %s answers again: his jets were let go, what he holds asked again" % peer_name)
 			if host_mode:
 				if tag == "PNG" and data.size() >= 13:
 					ping_ms = data.decode_u16(11) if data.decode_u16(11) < 65535 else -1
@@ -594,6 +602,7 @@ func _release_input() -> void:
 	udp_out.put_packet(PackedByteArray([0x42, 1, 0]))
 	udp_out.put_packet(PackedByteArray([80, 0, 0, 0, 0, 0]))
 	jets_held = false
+	jets_cut = false
 
 
 # guest: what his window sends that he holds (a key of HELD_KEYS, his fire button), for _held_again
@@ -1353,9 +1362,14 @@ func _lobby_controls() -> void:
 func _watch_guest() -> void:
 	if not peer or not lobby_id:
 		return
-	# (his jets on: sooner, if he answered our pings until he went silent and enough of them since went unanswered)
-	var jets: bool = peer_ok and jets_held and link.fast_t >= rx_t - 1.0 and pnh_unanswered >= JETS_PINGS and clock - rx_t > jets_drop_s
-	if peer_ok and (clock - rx_t > guest_drop_s or jets):
+	# his jets on and his window silent: his jets let go sooner (if he answered our pings until he went silent and
+	# enough of them since went unanswered), his suit still his until guest_drop_s
+	if peer_ok and jets_held and not jets_cut and link.fast_t >= rx_t - 1.0 and pnh_unanswered >= JETS_PINGS \
+			and clock - rx_t > jets_drop_s:
+		jets_cut = true
+		udp_out.put_packet(PackedByteArray([0x4B, 0x39, 0, 0]))   # (Space up for the bridge)
+		_log("guest %s not answering with his jets on (nothing for %.1f s): his jets let go" % [peer_name, clock - rx_t])
+	if peer_ok and clock - rx_t > guest_drop_s:
 		# his window frozen, his network cut or his PC gone while he is still in the lobby: let go as one who left;
 		# his HELLO (every 2 s while his window runs) takes him back
 		guest_gone = true
@@ -1363,8 +1377,8 @@ func _watch_guest() -> void:
 		peer_hello = false
 		_release_input()
 		udp_out.put_packet("X".to_ascii_buffer())       # the bridge: his teammate back to the game's AI
-		_log("guest %s not answering (nothing for %.1f s%s): his keys released, his teammate back to the game's AI" % [
-			peer_name, clock - rx_t, ", his jets on" if jets else ""])
+		_log("guest %s not answering (nothing for %.1f s): his keys released, his teammate back to the game's AI" % [
+			peer_name, clock - rx_t])
 		_toast("%s is not answering: his squadmate is back with the AI." % peer_name)
 		_refresh()
 	elif not peer_hello and not guest_gone and link_err == "" and clock - peer_t > link_fail_s:

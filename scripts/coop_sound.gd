@@ -4,8 +4,8 @@
 # his suit instead of the host's: the distance in units (none past 31 on any axis) gives a volume from the game's table,
 # the side a pan (64 + 63 x sine of the angle from where he faces), a sound to a side a little softer, one behind 3/4,
 # then the sound's own volume (RESSOUND.RES 2204, sounds 1900-2129) and the game's sound volume. Another suit's shot
-# is placed at that suit; his own suit's shots, jets and weapon keys come as the game plays its player's (not
-# placed, at the sound's own volume: live/coop_own_sound.py). Far from the host the game
+# is placed at that suit; his own suit's shots, jets, weapon keys and hits come as the game plays its player's (not
+# placed, at the sound's own volume or the hit's with its side: live/coop_own_sound.py). Far from the host the game
 # starts nothing around him: the host's bridge makes those sounds (live/coop_world_sound.py) on voices 24-31, placed
 # the same way. Nothing while his window is minimised. The game's music (MIDI through the card's driver) is not
 # played: Godot has no MIDI synthesizer.
@@ -17,7 +17,7 @@ const SIDE := [128, 128, 128, 128, 128, 128, 127, 127, 127, 127, 126, 126, 126, 
 	121, 120, 120, 120, 119, 118, 117, 116, 116, 115, 115, 114, 113, 112, 111, 111, 110, 109, 109, 108, 107, 106, 106, 105,
 	104, 103, 102, 102, 101, 100, 99, 99, 98, 97, 96, 96, 95, 94, 94, 93, 92, 91]
 const VOICES := 32                       # the game's 16, 4 of his footsteps (coop_guest.py own_steps), 4 of his cockpit
-                                         # (jets, weapon keys: live/coop_own_sound.py), 8 of the world's sounds
+                                         # (jets, weapon keys, hits: live/coop_own_sound.py), 8 of the world's sounds
                                          # far from the host (live/coop_world_sound.py)
 const GAME_VOICES := 16
 const OWN_VOL := 2204                    # RESSOUND.RES: one byte a sound, for 1900 + n
@@ -134,6 +134,7 @@ func _start(k: int, sound: int, kind: int, once: int, vol: int, ent: int, at: Ve
 	v["at"] = at
 	v["vol"] = _own_vol(sound) if vol == 255 else vol    # (255: the sound's own volume, as the game plays its player's)
 	v["once"] = once
+	v["pan0"] = clampi(int(at.x), 0, 127) if kind == 0 and at.x >= 1.0 else 64   # (a hit's side: its pan, in x)
 	(v["player"] as AudioStreamPlayer).stop()
 	if s == null:
 		v["sound"] = 0
@@ -206,7 +207,7 @@ func _process(delta: float) -> void:
 # where the sound comes from, as the game would hear it at his suit: volume (0-127) and pan (1-127)
 func _place(v: Dictionary) -> void:
 	var vol: int = v["vol"]
-	var pan := 64
+	var pan: int = v.get("pan0", 64)
 	var src = null
 	if v["kind"] == 1:
 		src = v["at"]

@@ -1481,6 +1481,7 @@ class Guest:
             self.world_snd = WorldSounds(self)
         gid = self.gid if self.state == OK else 0
         out += self.world_snd.tick(me, gid, now, started, bool(self.snd_piece))   # (coop_world_sound.py)
+        self.own_snd.hurt(self.suit(gid) if gid else 0, lambda: self.world_snd.hit_kind(gid))   # his hits (coop_own_sound.py)
         out += self.own_snd.packets()
         self.voices, self.voice_said = now, vs_now
         if time.time() - self.voices_t > 0.5:                 # twice a second, the voices playing: online the sounds

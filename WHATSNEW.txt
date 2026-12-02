@@ -19,11 +19,24 @@ TERRA NOVA UPLINK - WHAT'S NEW
   when the host aborts it
 - Co-op: his missile or grenade at a locked unit flies like the host's
 - Co-op: the host sends fewer views when his upload is full
+- Co-op: both players can run with Shift, each suit at its own pace
+  (Terra Nova Plus co-op build 1.2.3-coop7)
+- Co-op: the guest can lock buildings, as the game lets its player
+- Co-op: a guest watching the host sees the host's whole cockpit, live
+- Co-op: the guest looks up and down as fast as sideways, and his own body
+  no longer shows under his view when he jumps
+- Co-op: an older Terra Nova Plus co-op build on the host is said in both
+  windows. A guest with no squadmate left is told he can watch
 - Co-op: a full guide, in English and French: Help > Co-op guide
 - Look: the clouds of the map viewer and live mode move smoothly
+- Look: no Uplink ripples on the water in the Original preset, as in 1996
 - Launcher: GOG Galaxy's old 1.08 build is recognized, with the steps to
   switch to its Beta branch
-- Terra Nova Plus 1.2.8 and its co-op build 1.2.3-coop6 (beta)
+- Launcher: a second click while Uplink starts no longer stops it. Report
+  a bug lists the Terra Nova Plus builds
+- Fix: the bridge no longer stops with an error when the game closes
+- Terra Nova Plus 1.2.8 with a fix: every turret fires again. Its co-op
+  build 1.2.3-coop7 (beta)
 
 2.8 beta 2
 - Game: strict orders, with the order wheel on: your squad keeps your last

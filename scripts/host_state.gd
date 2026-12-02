@@ -243,7 +243,8 @@ func _tnp_build(pk: PackedByteArray) -> void:
 		note_t = -1.0
 
 
-# the notice of the host's older TN+ coop build, at the top: under the line of where his game is, or the briefing
+# the notice of the host's older TN+ coop build, at the top: under the line of where his game is, or the briefing, or
+# (in a mission) under the cockpit's top bars
 func _note() -> void:
 	if note_said != "" and clock - note_seen > NOTE_AGAIN:
 		note_said = ""                                  # (nothing from the host a while: another session says it again)
@@ -280,7 +281,7 @@ func _note() -> void:
 	note_label.add_theme_stylebox_override("normal", sb)
 	note_label.modulate.a = clampf((NOTE_S - (clock - note_t)) / 0.5, 0.0, 1.0)
 	note_label.reset_size()
-	var y := roundf(vs.y * 0.06)
+	var y := roundf(vs.y * 0.13)                        # (in a mission: under the cockpit's top bars, at the top of the view)
 	if panel and panel.visible:
 		y = panel.position.y + panel.size.y + roundf(10 * k)
 	elif label.visible:

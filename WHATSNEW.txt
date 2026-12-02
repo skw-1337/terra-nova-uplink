@@ -1,5 +1,29 @@
 TERRA NOVA UPLINK - WHAT'S NEW
 
+2.8 beta 3
+- Co-op: smoother view for your friend: no repeated pictures while he
+  moves, his mouse look shows at once, units and shots keep moving
+- Co-op: the guest's F8 shows the objectives, F9 to F12 the map options,
+  + and - the helmet zoom. Next squadmate moves to F6, or right-click a
+  name in the COMM panel
+- Co-op: no more dark cockpit after a fade, and the guest no longer hears
+  the host's suit alerts
+- Co-op online: the game's animated effects, the SIR's lightning and the
+  snow on the ground reach your friend
+- Co-op: fights are heard far from the host, and the guest hears it when
+  he is hit
+- Co-op: a guest who drops or freezes is let go after a few seconds and
+  can come back on the same suit. A failed connection says so, with Retry
+- Co-op: the dropship, the zones and the end of a mission work for the
+  guest, and he reads "mission failed" when the host is down
+- Co-op: his missile or grenade at a locked unit flies like the host's
+- Co-op: the host sends fewer views when his upload is full
+- Co-op: a full guide, in English and French (COOP.md, COOP.fr.md)
+- Look: the clouds of the map viewer and live mode move smoothly
+- Launcher: GOG Galaxy's old 1.08 build is recognized, with the steps to
+  switch to its Beta branch
+- Terra Nova Plus 1.2.8 and its co-op build 1.2.3-coop6 (beta)
+
 2.8 beta 2
 - Game: strict orders, with the order wheel on: your squad keeps your last
   order until you give another. Switch them off in In game > Squad or in
@@ -26,7 +50,7 @@ TERRA NOVA UPLINK - WHAT'S NEW
   with your changes. STOP waits for your answer about unsaved changes
 - Updates: when an update is ready, Update now shows bottom left, its files
   already downloaded
-- Terra Nova Plus 1.2.8 (stable and beta): its own notes are on its page
+- Terra Nova Plus 1.2.8 (beta): its own notes are on its page
 
 2.8 beta 1
 - Co-op: your friend's cockpit now matches the game: HUD, map with zoom,

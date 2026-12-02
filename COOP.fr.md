@@ -78,7 +78,6 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 - s'accroupir, Stop, les touches pour regarder, et courir au lieu de bondir ;
 - les alertes vocales de sa propre armure (carburant, chaleur, dégâts) ;
 - un débriefing chez lui (il n'a qu'une ligne de texte) ;
-- un missile qu'il tire sur une cible verrouillée tombe trop court (corrigé dans la prochaine version coop de Terra Nova Plus).
 
 ## En cas de problème
 

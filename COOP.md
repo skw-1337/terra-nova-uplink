@@ -78,7 +78,6 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 - crouch, Stop, the look keys, and running instead of bounding;
 - the voice warnings of his own suit (fuel, heat, damage);
 - a debriefing on his screen (he gets one line of text);
-- a missile he fires at a locked target drops short (fixed in the next co-op build of Terra Nova Plus).
 
 ## If something goes wrong
 

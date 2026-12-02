@@ -266,12 +266,9 @@ func _note() -> void:
 		return
 	var vs: Vector2 = get_viewport().get_visible_rect().size
 	var k := clampf(vs.y / 1080.0, 0.7, 2.2)
-	note_label.text = note
 	var fs := maxi(12, roundi(20 * k))
 	note_label.add_theme_font_size_override("font_size", fs)
-	note_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART           # (at most 9 tenths of the window across)
-	note_label.custom_minimum_size.x = minf(note_label.get_theme_font("font").get_string_size(note, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x + 36 * k + 4,
-			vs.x * 0.9)
+	note_label.text = preload("res://scripts/coop_net.gd").wrap_words(note, vs.x * 0.9 - 36 * k, note_label.get_theme_font("font"), fs)   # (9 tenths of the window at most)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.05, 0.10, 0.094, 0.9)
 	sb.border_color = ORANGE

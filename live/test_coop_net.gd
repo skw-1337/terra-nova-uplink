@@ -735,9 +735,15 @@ func _run() -> void:
 		"an older TN+ coop build: a line under the host's status, the column lock moved under it",
 		"line %.0f-%.0f, lock at %.0f (was %.0f): %s" % [nl.position.y if nl else 0.0, nl_end, host.lock_btn.position.y, lock_y,
 			nl.text.strip_edges() if nl else "no line"])
+	# (its lines at most as wide as left of the invite list leaves, 360 px or more: this headless window is narrow)
 	var fr: Rect2 = host.friends_panel.get_global_rect()
-	check(nl != null and nl.get_global_rect().end.x <= fr.position.x, "... wrapped left of the invite list",
-		"line %.0f-%.0f, list from %.0f" % [nl.get_global_rect().position.x if nl else 0.0, nl.get_global_rect().end.x if nl else 0.0, fr.position.x])
+	var room: float = clampf(host.get_viewport().get_visible_rect().size.x - 400.0, 360.0, 980.0)
+	var widest := 0.0
+	for l in (nl.text if nl else "").split("\n"):
+		widest = maxf(widest, nl.get_theme_font("font").get_string_size(l.strip_edges(), HORIZONTAL_ALIGNMENT_LEFT, -1, nl.get_theme_font_size("font_size")).x)
+	check(nl != null and nl.text.count("\n") >= 1 and widest <= room and (fr.position.x < 12.0 + room or nl.get_global_rect().end.x <= fr.position.x),
+		"... in lines that keep left of the invite list", "%d lines, widest %.0f of %.0f px, list from %.0f" % [
+			nl.text.count("\n") + 1 if nl else 0, widest, room, fr.position.x])
 	check(gstate.note.contains("older than his Uplink") and gstate.note_label != null and gstate.note_label.visible,
 		"... passed on to the guest: his window's notice", gstate.note)
 	tnb.call(true)

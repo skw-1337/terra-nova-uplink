@@ -1388,7 +1388,6 @@ func _tnp_build(pk: PackedByteArray) -> void:
 		tnp_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(tnp_label)
 	tnp_label.add_theme_color_override("font_color", preload("res://scripts/colour_vision.gd").led(1, warn_col))   # (colour-blind mode)
-	tnp_label.text = "   " + note
 	tnp_label.visible = note != ""
 	_lobby_controls()
 
@@ -1401,10 +1400,12 @@ func _below_status() -> void:
 		return
 	var dy := 0.0
 	if tnp_label and tnp_label.visible:
-		# (wrapped left of the invite list: 320 wide and its margins, 12 from the window's right edge)
-		tnp_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		tnp_label.custom_minimum_size.x = clampf(get_viewport().get_visible_rect().size.x - 400.0, 360.0, 980.0)
-		tnp_label.reset_size()
+		# (wrapped left of the invite list, 320 wide and its margins, 12 from the window's right edge; its own line breaks:
+		# an autowrapped Label is measured before its width applies, it came out 2900 high for a moment)
+		var t := "   " + wrap_words(tnp_note, clampf(get_viewport().get_visible_rect().size.x - 400.0, 360.0, 980.0),
+			tnp_label.get_theme_font("font"), tnp_label.get_theme_font_size("font_size"), "\n   ")
+		if tnp_label.text != t:
+			tnp_label.text = t
 		tnp_label.position = Vector2(12, label.position.y + label.get_combined_minimum_size().y)
 		dy = tnp_label.get_combined_minimum_size().y + 4.0
 	if lock_btn:
@@ -1417,6 +1418,21 @@ func _below_status() -> void:
 		link_box.position.y = 64 + dy
 	if steam_box:
 		steam_box.position.y = 84 + dy
+
+
+# t's words in lines of at most w pixels in that font and size, joined by sep (host_state.gd's notice too)
+static func wrap_words(t: String, w: float, f: Font, fs: int, sep := "\n") -> String:
+	var lines := PackedStringArray()
+	var line := ""
+	for word in t.split(" ", false):
+		var longer: String = word if line == "" else line + " " + word
+		if line != "" and f.get_string_size(longer, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x > w:
+			lines.append(line)
+			line = word
+		else:
+			line = longer
+	lines.append(line)
+	return sep.join(lines)
 
 
 # host: the guest's link, each frame

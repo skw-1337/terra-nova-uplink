@@ -6,7 +6,8 @@
 # gives the projectile its target (0x2D9DC4): his missile at a unit is lofted (5 units up, 4.3 s over 22 units). The
 # older caves pushed 0: the guest's missile at his locked unit flew flat at its point and met the ground after 3.4
 # units (01/12/2026). coop6 pushes the word G_TENT instead (when it is a living unit, else 0): the bridge writes there
-# his lock while his shot aims at it, else 0, each frame with the aim point. The game then hits that unit itself, as
+# his lock while his shot aims at it and his crosshair is on its box as the game's rule has it (coop_guest.on_box),
+# else 0, each frame with the aim point. The game then hits that unit itself, as
 # it does for the host's shot (coop_unit_hits.py hands the game a hit only for his other shots). Not in versus (1v1):
 # there his shots at the host stay as they were (coop_guest.versus_hits). TN_COOP_TARGET=0: 0 always (as before).
 #

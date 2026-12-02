@@ -72,6 +72,13 @@ LOCK_PICK, LOCK_KEEP, LOCK_RANGE = math.radians(42.25), math.radians(30), 120.0
 LOCK_PICK_V, LOCK_KEEP_V = math.radians(32), math.radians(60)   # (the view's height: 3/4 of its width)
 SENSOR = 0xB6
 PICK_HALF, PICK_GROW, PICK_SIZE, PICK_NEAR = 149.0, 20.0, 0.8, math.radians(8)   # (the game's 3D window's half width, its click margin, a unit's half size, the nearest's cone)
+# His lock as his shot's target (coop_target.py, TN+ coop6): the game hands its player's lock to his fire only while
+# its crosshair is on that unit's box (0x269E7C -> 0x269DBC: within 20 pixels across of the middle of the box it draws
+# round the unit, and 20 rows up or down, 40 while the byte 0x38FBFE is set), else no target. The same window here
+# round his crosshair (the game's 3D window as above: PICK_HALF pixels for LOCK_PICK each side, rows half a pixel
+# high), or his window's pick on that unit (what his crosshair is on as he sees it). It was within LOCK_KEEP (30
+# degrees across, 60 up or down) of his view: a wider help than the host has.
+BOX_X, BOX_ROWS, BOX_ROWS_FLAG = 20, 20, 0x38FBFE
 TARGET_KEYS = {0x14: 1, 0x15: -1}   # the game's next / previous target keys (T, Y; his own keys turned into them)
 LIVE_PORT, PLAY_PORT = 47831, 47834
 HOST_LIVE = 47821             # the host's own window (the guest's map marker for it: 'GNAV')
@@ -617,6 +624,21 @@ class Guest:
         side = abs((math.atan2(d[1], d[0]) - math.atan2(view[1], view[0]) + math.pi) % (2 * math.pi) - math.pi)
         up = abs(math.atan2(d[2], math.hypot(d[0], d[1])) - math.asin(max(-1.0, min(1.0, view[2]))))
         return side, up
+
+    def on_box(self, e, eye, view, t):
+        """his crosshair on the unit e's box, as the game hands its player's lock to his fire (see BOX_X): his window's
+        pick on e (fresh, while he fires), or the middle of e within the game's window round his crosshair"""
+        if self.pick_on and self.gpick and time.time() - self.gpick[0] < PICK_FRESH:
+            raw = self.gpick[1]
+            if len(raw) >= 3 and raw[0] == 1 and struct.unpack_from('<H', raw, 1)[0] == e:
+                return 'his window: on it'
+        side, up = self.off_aim(eye, view, t)
+        if side >= math.pi / 2 or up >= math.pi / 2:
+            return ''
+        f = PICK_HALF / math.tan(LOCK_PICK)                    # (pixels a unit of tangent)
+        rows = BOX_ROWS * (2 if self.g.read(BOX_ROWS_FLAG, 1)[0] else 1)
+        sx, sy = f * math.tan(side), 2 * f * math.tan(up)
+        return '%.0f px, %.0f rows off' % (sx, sy) if sx < BOX_X and sy < rows else ''
 
     def lock_info(self):
         """the end of 'GHD' while he has a target, what the game writes beside its player's (0x26A7C8): 'LCK', the
@@ -1971,7 +1993,7 @@ class Guest:
                 self.lock = seen[(k + self.lock_step) % len(seen)]
                 print('guest: lock', self.lock, '(next)' if self.lock_step > 0 else '(previous)', flush=True)
             self.lock_step = 0
-        aim, tent = None, 0
+        aim, tent, box = None, 0, ''
         if self.lock:
             t = self.target_pos(self.lock)
             if t is None:
@@ -1980,7 +2002,9 @@ class Guest:
             else:
                 side, up = self.off_aim(eye, view, t)
                 if side < LOCK_KEEP and up < LOCK_KEEP_V:
-                    aim, tent = t, self.lock                   # (and the unit itself, for the game: coop_target.py)
+                    # (and the unit itself, for the game, while his crosshair is on its box: coop_target.py, BOX_X)
+                    box = self.on_box(self.lock, eye, view, t)
+                    aim, tent = t, self.lock if box else 0
                 elif (side > LOCK_PICK or up > LOCK_PICK_V) and math.dist(t[:2], eye[:2]) > self.sensor():
                     print('guest: lock lost (%d: off his view, out of his sensor range)' % self.lock, flush=True)
                     self.lock = 0                              # (the game's rule: off its screen and out of range)
@@ -2003,9 +2027,9 @@ class Guest:
         if fire:
             self.unit_hits.aimed(what, game_tgt)               # (the game hits a target it has itself)
         if fire and AIM_LOG:
-            print('aim: %.3f eye %.3f %.3f %.3f view %.4f %.4f %.4f aim %.3f %.3f %.3f -> %s at %.2f%s' % (
-                time.time(), *eye, *view, *aim, what, math.dist(eye, aim), ' (the game\'s target)' if game_tgt else ''),
-                flush=True)
+            print('aim: %.3f eye %.3f %.3f %.3f view %.4f %.4f %.4f aim %.3f %.3f %.3f -> %s at %.2f%s%s' % (
+                time.time(), *eye, *view, *aim, what, math.dist(eye, aim), ' (the game\'s target)' if game_tgt else '',
+                ' [his crosshair: %s]' % (box or 'off its box') if what.startswith('lock') else ''), flush=True)
         g.write(G_TGT, struct.pack('<3i', *(int(v * 65536) for v in aim)))
         if fire:
             g.write(G_FIRE, b'\x01')

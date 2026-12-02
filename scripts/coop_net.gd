@@ -933,6 +933,7 @@ func _on_lobby_update(lobby: int, changed: int, _maker: int, change: int) -> voi
 	if host_mode:
 		var was := peer
 		var was_name := peer_name
+		var had := peer_ok or guest_gone                     # (he had a teammate: one who never got linked had none)
 		peer = 0
 		for i in steam.getNumLobbyMembers(lobby_id):
 			var m: int = steam.getLobbyMemberByIndex(lobby_id, i)
@@ -945,8 +946,9 @@ func _on_lobby_update(lobby: int, changed: int, _maker: int, change: int) -> voi
 				udp_out.put_packet("X".to_ascii_buffer())   # the bridge: his teammate back to the game's AI
 				# (said on screen and in the log: only the status line changed, and the invite list came over the mission)
 				var how := "left" if change & 2 else "was lost by Steam" if change & 4 else "was removed" if change & 24 else "is gone"
-				_log("guest %s %s (lobby change %d): his keys released, his teammate back to the game's AI" % [was_name, how, change])
-				_toast("%s %s: his squadmate is back with the AI." % [was_name if was_name != "" else "Your friend", how])
+				_log("guest %s %s (lobby change %d)%s" % [was_name, how, change,
+					": his keys released, his teammate back to the game's AI" if had else ", never linked"])
+				_toast("%s %s%s" % [was_name if was_name != "" else "Your friend", how, ": his squadmate is back with the AI." if had else "."])
 			peer_hello = false
 			peer_ok = false
 			_link_reset()
@@ -1152,6 +1154,7 @@ func _heard() -> void:
 	if link_err != "" and lobby_id != 0:
 		_log("the link with %s works" % peer_name)
 		link_err = ""
+		peer_t = clock                                   # (his HELLO may come a frame later: not "failed" again)
 		_link_buttons(false)
 		_refresh()
 

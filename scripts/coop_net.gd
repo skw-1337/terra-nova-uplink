@@ -149,6 +149,18 @@ var peer_t := -100.0                  # when the link with this peer began (join
 var rx_t := -100.0                    # the last packet from the peer
 var link_err := ""                    # the link failed: why, in words ("" while it is fine or still being made)
 var guest_gone := false               # host: the guest stopped answering (let go: his teammate is the AI's)
+# His jets: a window that stops with Space held left his suit flying up until the let-go (6.6 to 17 u in 5 s, hidden
+# test 02/12/2026). While his last word on Space is "held", a newer guest (he answers our pings, 4 a second) is let go
+# after jets_drop_s with JETS_PINGS of them unanswered (our own frames late are not his silence). When he is taken back
+# the host says 'HLD' and his window sends again the keys he still holds (_held_again): taken back with W still held,
+# his suit stood 8 s until he let W go and pressed it again. An older guest ignores 'HLD'; an older host never says it.
+var jets_held := false                # host: his last 'K' for Space was a press
+var jets_drop_s := 1.2
+const JETS_PINGS := 4
+var pnh_unanswered := 0               # host: our pings sent since his last packet
+const HELD_KEYS := [0x11, 0x1F, 0x1E, 0x20, 0x39, 0x2A, 0x36]   # W S A D, Space (jets), both Shifts (Bound)
+var held := {}                        # guest: the keys of HELD_KEYS he holds, as his window sent them
+var fire_held := false                # guest: his fire button, the same
 var host_game := -1                   # the state of the host's game ('HST', host_state.py): 9 in a mission, 10 paused
 var join_msg := ""                    # guest: Steam refused his JOIN (in words)
 var link_box: HBoxContainer           # Retry (and the guest's Leave) when the link failed or was lost
@@ -364,6 +376,7 @@ func _process(delta: float) -> void:
 	else:
 		while udp_in.get_available_packet_count() > 0:
 			var pk := udp_in.get_packet()
+			_held_seen(pk)
 			if peer and pk.size() > 0:
 				# mouse moves may be dropped; keys and buttons must arrive
 				steam.sendP2PPacket(peer, pk, SEND_UNRELIABLE_NO_DELAY if pk[0] == 77 else SEND_RELIABLE, CH_INPUT)
@@ -438,6 +451,7 @@ func _read(ch: int) -> void:
 					peer_fx = said.has("+fx")
 					if ok != peer_ok or not peer_hello or peer_release != was:
 						_log("guest %s said HELLO: %s" % [steam.getFriendPersonaName(peer), "same version" if ok else "ANOTHER VERSION: " + data.get_string_from_ascii()])
+						var back := guest_gone
 						if guest_gone:                    # (he had stopped answering: let go, now taken back)
 							guest_gone = false
 							_log("guest %s answers again: his teammate is his again" % peer_name)
@@ -453,9 +467,13 @@ func _read(ch: int) -> void:
 							udp_out.put_packet(("N" + steam.getFriendPersonaName(peer)).to_utf8_buffer())   # his name on our HUD
 							if steam.has_method("getPlayerAvatar"):
 								steam.getPlayerAvatar(2, peer)          # and his avatar as the portrait (avatar_loaded)
+							if back:                          # (the keys he still holds: again, his window says them)
+								steam.sendP2PPacket(peer, "HLD".to_ascii_buffer(), SEND_RELIABLE, CH_VIEW)
 						_refresh()
 				elif peer_ok and tag != "VHZ":
 					udp_out.put_packet(data)               # guest input: the bridge validates and uses it
+					if data.size() >= 4 and data[0] == 0x4B and data.decode_u16(1) == 0x39:
+						jets_held = data[3] != 0             # (his jets: _watch_guest)
 			elif tag == "PNO" and data.size() >= 11:
 				ping_ms = int(Time.get_ticks_msec() - data.decode_u64(3))
 			elif tag == "PNH" and data.size() >= 11:          # the host's ping (coop_rate.gd): answered at once
@@ -463,6 +481,8 @@ func _read(ch: int) -> void:
 				pnr.append_array(data.slice(3, 11))
 				steam.sendP2PPacket(peer, pnr, SEND_UNRELIABLE_NO_DELAY, CH_INPUT)
 				sent += pnr.size()
+			elif tag == "HLD":                               # the host took us back: what we hold, again
+				_held_again()
 			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit, lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
 				hud_out.put_packet(data)                   # HUD packet: to coop_hud.gd as it is (not zlib)
 			elif tag == "HST":                            # where the host's game is: to host_state.gd (host_state.py)
@@ -527,6 +547,7 @@ func _link_tick() -> void:
 	p.resize(11)
 	p.encode_u64(3, Time.get_ticks_msec())
 	steam.sendP2PPacket(peer, p, SEND_UNRELIABLE_NO_DELAY, CH_VIEW)
+	pnh_unanswered += 1
 	var queued := 0
 	if steam.has_method("getP2PSessionState"):
 		var st = steam.getP2PSessionState(peer)
@@ -564,10 +585,34 @@ func _drop(ch: int) -> void:
 # host: the guest left (or another one came, or he stopped answering): let go of his keys and fire, their releases will
 # never arrive: W S A D, the jets (Space: a returning guest's new teammate went off on its jets) and both Shifts (Bound)
 func _release_input() -> void:
-	for sc in [0x11, 0x1F, 0x1E, 0x20, 0x39, 0x2A, 0x36]:
+	for sc in HELD_KEYS:
 		udp_out.put_packet(PackedByteArray([0x4B, sc, 0, 0]))
 	udp_out.put_packet(PackedByteArray([0x42, 1, 0]))
 	udp_out.put_packet(PackedByteArray([80, 0, 0, 0, 0, 0]))
+	jets_held = false
+
+
+# guest: what his window sends that he holds (a key of HELD_KEYS, his fire button), for _held_again
+func _held_seen(pk: PackedByteArray) -> void:
+	if pk.size() >= 4 and pk[0] == 0x4B and pk.decode_u16(1) in HELD_KEYS:
+		if pk[3] != 0:
+			held[pk.decode_u16(1)] = true
+		else:
+			held.erase(pk.decode_u16(1))
+	elif pk.size() >= 3 and (pk[0] == 0x42 or pk[0] == 0x43) and pk[1] == 1:   # 'B' 1 his fire; 'C' 1 0 let go freed
+		fire_held = pk[2] != 0 and pk[0] == 0x42
+
+
+# guest: the host took him back ('HLD'): the keys he still holds, again (the host let them go when he went silent)
+func _held_again() -> void:
+	var names := []
+	for sc in held:
+		steam.sendP2PPacket(peer, PackedByteArray([0x4B, int(sc) & 0xFF, int(sc) >> 8, 1]), SEND_RELIABLE, CH_INPUT)
+		names.append("%02X" % int(sc))
+	if fire_held:
+		steam.sendP2PPacket(peer, PackedByteArray([0x42, 1, 1]), SEND_RELIABLE, CH_INPUT)
+		names.append("fire")
+	_log("the host took us back: what we hold sent again (%s)" % (", ".join(names) if not names.is_empty() else "nothing"))
 
 
 # Steam's overlay (and its invite dialog) doesn't open in Uplink: the host invites from a list of his online friends,
@@ -1235,6 +1280,7 @@ var link_was_lost := false            # guest: _link_lost() at the last look (sa
 # a packet from the other player: the link works (said again if it had been called failed)
 func _heard() -> void:
 	rx_t = clock
+	pnh_unanswered = 0
 	if link_err != "" and lobby_id != 0:
 		_log("the link with %s works" % peer_name)
 		link_err = ""
@@ -1281,7 +1327,9 @@ func _host_game(st: int) -> void:
 func _watch_guest() -> void:
 	if not peer or not lobby_id:
 		return
-	if peer_ok and clock - rx_t > guest_drop_s:
+	# (his jets on: sooner, if he answered our pings until he went silent and enough of them since went unanswered)
+	var jets: bool = peer_ok and jets_held and link.fast_t >= rx_t - 1.0 and pnh_unanswered >= JETS_PINGS and clock - rx_t > jets_drop_s
+	if peer_ok and (clock - rx_t > guest_drop_s or jets):
 		# his window frozen, his network cut or his PC gone while he is still in the lobby: let go as one who left;
 		# his HELLO (every 2 s while his window runs) takes him back
 		guest_gone = true
@@ -1289,8 +1337,8 @@ func _watch_guest() -> void:
 		peer_hello = false
 		_release_input()
 		udp_out.put_packet("X".to_ascii_buffer())       # the bridge: his teammate back to the game's AI
-		_log("guest %s not answering (nothing for %.1f s): his keys released, his teammate back to the game's AI" % [
-			peer_name, clock - rx_t])
+		_log("guest %s not answering (nothing for %.1f s%s): his keys released, his teammate back to the game's AI" % [
+			peer_name, clock - rx_t, ", his jets on" if jets else ""])
 		_toast("%s is not answering: his squadmate is back with the AI." % peer_name)
 		_refresh()
 	elif not peer_hello and not guest_gone and link_err == "" and clock - peer_t > link_fail_s:

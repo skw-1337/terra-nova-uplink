@@ -7,9 +7,9 @@
 # HUD packets, mission name, the effects' frames, lightning and ground tiles (ANM, BLT, TXL: live/coop_fx_relay.py),
 # input), the guest's own 'R', 20% loss, a slow upload on the host's side (the view rate, scripts/coop_rate.gd), the
 # guest leaving and coming back (told on the host's screen; in a mission the invite list folded to its button; back by
-# an invite, then by "Join game" in his friends list), a guest gone silent (let go, then taken back), a link that never
-# comes up (both told, Retry), Steam's refusals in words (a lobby not created, a place taken, a game closed), the host
-# leaving.
+# an invite, then by "Join game" in his friends list), a guest gone silent (let go, then taken back; with his jets on:
+# sooner, and what he still holds sent again), a link that never comes up (both told, Retry), Steam's refusals in
+# words (a lobby not created, a place taken, a game closed), the host leaving.
 #   godot --headless --path . --script res://live/test_coop_net.gd     (PYTHON: the python to run, else python3)
 extends SceneTree
 
@@ -628,6 +628,34 @@ func _run() -> void:
 	check(host.peer_ok and not host.guest_gone and count(resyncs, t_thaw) > 0 and host.toast.text.contains("is back"),
 		"the silent guest answers again: taken back ('R', a notice)", "%.1f s" % (now() - t_thaw))
 	host.guest_drop_s = 5.0
+
+	# --- the same with his jets on (Space and W held as his window went silent): let go sooner (his suit no longer
+	# flies up until guest_drop_s), and when he is taken back his window sends again what he still holds ('HLD')
+	await wait(0.6)
+	play.put_packet(PackedByteArray([0x4B, 0x11, 0, 1]))
+	play.put_packet(PackedByteArray([0x4B, 0x39, 0, 1]))
+	await until(func(): return host.jets_held, 2.0)
+	await wait(0.5)
+	var t_jet := now()
+	guest.set_process(false)
+	await until(func(): return host.guest_gone, 7.0)
+	var jet_s := now() - t_jet
+	check(host.guest_gone and jet_s < host.guest_drop_s - 2.0, "a silent guest with his jets on is let go sooner",
+		"%.1f s (without jets: %.1f s)" % [jet_s, host.guest_drop_s])
+	var t_jb := now()
+	guest.set_process(true)
+	await until(func(): return host.peer_ok, 6.0)
+	await wait(0.8)
+	var again := {}
+	for e in inputs:
+		var ip: PackedByteArray = e[1]
+		if e[0] >= t_jb and ip.size() >= 4 and ip[0] == 0x4B and ip[3] == 1:
+			again[ip.decode_u16(1)] = true
+	check(host.peer_ok and again.has(0x11) and again.has(0x39), "taken back: what he still holds is sent again ('HLD': W, Space)",
+		str(again.keys()))
+	play.put_packet(PackedByteArray([0x4B, 0x11, 0, 0]))
+	play.put_packet(PackedByteArray([0x4B, 0x39, 0, 0]))
+	await wait(0.3)
 
 	# --- a link that never comes up (the lobby works, no packet gets through: a firewall): both told, then Retry
 	gs.leaveLobby(host.lobby_id)

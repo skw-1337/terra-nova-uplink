@@ -89,7 +89,11 @@ HOST_LIVE = 47821             # the host's own window (the guest's map marker fo
 # His window then turns his view as he moves his mouse, without waiting for the view that has the move in it, and
 # places each picture of the game at the game's own time (scripts/coop_feel.gd). TN_COOP_STAMP=0: no stamp (as before)
 STAMP_ON = os.environ.get('TN_COOP_STAMP') != '0'
-LOOK_PITCH = 0.003            # his pitch: radians per mouse count down (read_input), within +-PITCH_LIM
+LOOK_PITCH = 0.003            # his pitch: radians per mouse count down (read_input), within +-PITCH_LIM (an older window)
+# ... as the host's own look turns the game's head (live_bridge.py SENS_Y: 8 of its 65536 a count; across, SENS_X 12, as
+# TN+'s freelook), for a window that says its look takes the pitch a count from the views' stamp (bit 0 of the 16th
+# byte of its 'M'): 0.003 was 3.9 times the host's, his look up / down 2.6 times as quick as across (02/12/2026)
+LOOK_PITCH_HOST = 8 / 65536 * 2 * math.pi
 PITCH_LIM, LOOK_MAX = 0.9, 200   # (and at most LOOK_MAX counts of one 'M' taken)
 REMOTE_VIEW = 47841           # online guest (--guest-remote): the host window's coop_net.gd sends it over Steam
 PTS_FAST = 1100               # online: the shots' dust with each view while its packet is no bigger (bytes)
@@ -454,6 +458,7 @@ class Guest:
         self.view_jitter, self.test_hz = 0.0, 0.0
         self.look_ack, self.look_num = 0, False               # his last numbered mouse move taken ('GSTP')
         self.look_tot = None                                  # ... and his moves' totals in it (newer windows)
+        self.look_k = LOOK_PITCH                              # his pitch a count: as his window's 'M' says (read_input)
         # The host's suit in his window walks with the game's own walk ported to Uplink (suit_gait.gd, as every suit
         # the game does not pose), from its real motion. host_anim.py's learned cycle (TN_HOST_ANIM=1, the old way)
         # sent a pose every view: with no cycle learned yet (a new install) it was a standing pose for good, the
@@ -2074,7 +2079,7 @@ class Guest:
             return b''
         flags = (1 if own else 0) | (2 if self.look_num else 0) | (4 if clock is not None else 0)
         return struct.pack('<i', 0) + b'GSTP' + struct.pack('<IHBBff', (clock or 0) & 0xffffffff, self.look_ack, flags, 0,
-                                                            self.sens_x / 65536 * 2 * math.pi, LOOK_PITCH)
+                                                            self.sens_x / 65536 * 2 * math.pi, self.look_k)
 
     def resync(self, pk):
         # 'R': the guest's decor table is not ours (it joined late), or it just connected (coop_net.gd)
@@ -2150,10 +2155,15 @@ class Guest:
                         self.look_ack, self.look_num = n, True
                         if tot is not None:
                             self.look_tot = tot
+                k = LOOK_PITCH_HOST if STAMP_ON and len(pk) >= 16 and pk[15] & 1 else LOOK_PITCH   # (LOOK_PITCH_HOST)
+                if k != self.look_k:
+                    self.look_k = k
+                    print('guest: his look up / down %.6f rad a mouse count%s' % (
+                        k, ' (as the host\'s)' if k == LOOK_PITCH_HOST else ' (an older window)'), flush=True)
                 if active:
                     dx, dy = (max(-lim, min(lim, v)) for v in (dx, dy))
                     turn += dx * self.sens_x
-                    self.pitch = max(-PITCH_LIM, min(PITCH_LIM, self.pitch - dy * LOOK_PITCH))
+                    self.pitch = max(-PITCH_LIM, min(PITCH_LIM, self.pitch - dy * self.look_k))
             elif pk[:1] == b'B' and len(pk) >= 3 and pk[1] == 2:
                 if pk[2] and active:                           # (then the units his window drew under his crosshair)
                     self.lock_req = True

@@ -74,24 +74,34 @@ var legs_of: Node3D                          # the body they were made for
 var mark: Control
 var test_t := -1.0
 
-# the co-op guest's window (setup_guest): his look is his bridge's own (coop_guest.py: 0.003 rad a mouse count, stopped 0.9
-# rad down), not the game's head; his head is then counted here in mouse counts and set again from his view's pitch
-# whenever the mouse rests (his gamepad turns it too)
+# the co-op guest's window (setup_guest): his look is his bridge's own (coop_guest.py, stopped 0.9 rad down: 0.003 rad a
+# mouse count from an older bridge, as the host's look from a newer one, the views' stamp says which: guest_rad), not the
+# game's head; his head is then counted here in mouse counts and set again from his view's pitch whenever the mouse
+# rests (his gamepad turns it too)
 var guest := false
 var lim := LIMIT                             # the head's stop, in its units
 var unit := UNIT                             # its units a mouse count
 var rad := RAD                               # radians a mouse count
 var max_extra := MAX
+const GUEST_LIM := 0.9                       # (coop_guest.py PITCH_LIM)
 
 
 func setup_guest() -> void:
 	guest = true
 	unit = 1
-	rad = 0.003
-	lim = int(round(0.9 / rad))
-	max_extra = minf(MAX, PI / 2.0 - 0.04 - 0.9)       # (down to nearly straight under him, as the host)
-	_cap()
+	guest_rad(0.003)
 	known = true
+
+
+# the guest's pitch a mouse count, as his bridge turns it (the views' stamp: coop_feel.gd k)
+func guest_rad(r: float) -> void:
+	if r <= 0.0 or is_equal_approx(r, rad):
+		return
+	head = int(round(head * rad / r))            # (his head in counts of the new size)
+	rad = r
+	lim = int(round(GUEST_LIM / rad))
+	max_extra = minf(MAX, PI / 2.0 - 0.04 - GUEST_LIM)   # (down to nearly straight under him, as the host)
+	_cap()
 
 
 func _ready() -> void:
@@ -145,6 +155,8 @@ func _process(dt: float) -> void:
 		return
 	if OS.has_environment(TRACE):
 		_trace()
+	if guest and v.coop_feel != null and v.coop_feel.stamped:
+		guest_rad(float(v.coop_feel.k.y))          # (his bridge's: coop_guest.py stamp)
 	if guest and Time.get_ticks_msec() / 1000.0 - moved > 0.2:
 		head = clampi(int(round(-float(v.cam_to[2]) / rad)), -lim, lim)
 	if OS.has_environment(TEST) and known:

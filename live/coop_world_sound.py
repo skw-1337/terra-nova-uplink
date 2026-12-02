@@ -64,23 +64,24 @@ class WorldSounds:
         self.own = None                                # RESSOUND.RES: own volume of 1900-2129, length of each sound (s)
         self.length = {}
         self.res = None
-        self.recent = []                               # (time, type, x, y, z) of the projectiles gone lately
+        self.recent = []                               # (time, type, x, y, z, shooter) of the projectiles gone lately
         self.heard = []                                # (time, sound, kind, entity, at) the game started lately
-        self.near_now = []                             # (type, x, y, z) of the projectiles flying now
+        self.near_now = []                             # (type, x, y, z, shooter) of the projectiles flying now
         self.made = 0
 
     def hit_kind(self, gid):
-        """the type of the projectile that hit his suit (the one gone nearest him lately, else one flying at him),
-        None if none: the game's hit sound is that type's (0x287110; another source: none)"""
+        """the type of the projectile that hit his suit (the one gone nearest him lately, else one flying at him;
+        another's before one of his own: his bolts end by him on a slope), None if none: the game's hit sound is that
+        type's (0x287110; another source: none)"""
         q = self.q
         if not gid:
             return None
         me = struct.unpack('<3i', q.g.read(q.master + 0x25 * gid + 0x0F, 12))
         me = tuple(v / 65536 for v in me)
-        c = [(math.dist(r[2:5], me), r[1]) for r in self.recent if math.dist(r[2:5], me) < HIT_REACH]
+        c = [(r[5] == gid, math.dist(r[2:5], me), r[1]) for r in self.recent if math.dist(r[2:5], me) < HIT_REACH]
         if not c:
-            c = [(math.dist(r[1:4], me), r[0]) for r in self.near_now if math.dist(r[1:4], me) < 1.5]
-        return min(c)[1] if c else None
+            c = [(r[4] == gid, math.dist(r[1:4], me), r[0]) for r in self.near_now if math.dist(r[1:4], me) < 1.5]
+        return min(c)[2] if c else None
 
     # ------------------------------------------------------------------ the game's data
     def _tables(self):
@@ -295,8 +296,8 @@ class WorldSounds:
             if 0 < sh < q.nent and sh != me and sh not in {s[0] for s in shots}:
                 shots.append((sh, v[0]))
         gone = [(i,) + self.proj[i][:1] + self.proj[i][2:6] for i in self.proj if i not in cur or cur[i][:2] != self.proj[i][:2]]
-        self.recent = [r for r in self.recent if now - r[0] < HIT_WAIT] + [(now,) + e[1:5] for e in gone]
-        self.near_now = [(v[0],) + v[2:5] for v in cur.values()]
+        self.recent = [r for r in self.recent if now - r[0] < HIT_WAIT] + [(now,) + e[1:6] for e in gone]
+        self.near_now = [(v[0],) + v[2:6] for v in cur.values()]
         if not ON or not gid or guest is None or host is None:
             self.proj, self.fx, self.units, self.ends = cur, fx_now, units, []
             return out

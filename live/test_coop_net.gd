@@ -8,8 +8,9 @@
 # input), the guest's own 'R', 20% loss, a slow upload on the host's side (the view rate, scripts/coop_rate.gd), the
 # guest leaving and coming back (told on the host's screen; in a mission the invite list folded to its button; back by
 # an invite, then by "Join game" in his friends list), a guest gone silent (let go, then taken back; with his jets on:
-# sooner, and what he still holds sent again), a link that never comes up (both told, Retry), Steam's refusals in
-# words (a lobby not created, a place taken, a game closed), the host leaving.
+# sooner, and what he still holds sent again), the lobby's controls hidden over the game's screens after a mission, a
+# link that never comes up (both told, Retry), Steam's refusals in words (a lobby not created, a place taken, a game
+# closed), the host leaving.
 #   godot --headless --path . --script res://live/test_coop_net.gd     (PYTHON: the python to run, else python3)
 extends SceneTree
 
@@ -73,6 +74,7 @@ var fxs := []                        # [t, packet] FX29 on the guest's live port
 var livs := []                       # [t, packet] HAZE / IRVW on the guest's live port (relayed 'LIV')
 var fxl := []                        # [t, packet] ANIM / BOLT / TEXL on the guest's live port (coop_fx_relay.gd)
 var results := []                    # [ok, name, detail]
+var own_huds := {}                   # (hex) HUD packets this script sent as the bridge would (the lobby's 'GLB')
 
 
 func now() -> float:
@@ -657,6 +659,32 @@ func _run() -> void:
 	play.put_packet(PackedByteArray([0x4B, 0x39, 0, 0]))
 	await wait(0.3)
 
+	# --- the lobby's controls (the column lock, his column, the chat) over the game's own screens after a mission
+	# (its death menu: 'HST' 11): hidden, and back on Mission Outfitting (7)
+	var glb := "GLB".to_ascii_buffer()
+	glb.append_array(JSON.stringify({"mission": false, "col": 2, "ready": false, "chat": [[1, "guest", "hi"]]}).to_utf8_buffer())
+	own_huds[glb.hex_encode()] = true
+	fx_out.put_packet(glb)
+	await until(func(): return host.lobby_heard, 1.0)
+	var shown := func() -> bool: return host.lock_btn.visible and host.chat_edit.visible and host.lobby_label.visible
+	var lobby_on: bool = shown.call()
+	hst.call(11)
+	await until(func(): return host.host_game == 11, 1.0)
+	await wait(0.1)
+	var lobby_off: bool = not host.lock_btn.visible and not host.chat_edit.visible and not host.lobby_label.visible
+	var owns_off: bool = not host.owns_point(host.lock_btn.position + Vector2(5, 5)) and not host.owns_point(host.chat_edit.position + Vector2(5, 5))
+	hst.call(4)
+	await until(func(): return host.host_game == 4, 1.0)
+	await wait(0.1)
+	var still_off: bool = not host.lock_btn.visible and not host.chat_edit.visible
+	hst.call(7)
+	await until(func(): return host.host_game == 7, 1.0)
+	await wait(0.1)
+	check(lobby_on and lobby_off and owns_off and still_off and shown.call(),
+		"the lobby's controls: hidden over the game's screens after a mission (death menu), back on Mission Outfitting",
+		"between missions %s, after the mission %s (clicks the game's %s), its loading %s, outfitting %s" % [
+			lobby_on, lobby_off, owns_off, still_off, shown.call()])
+
 	# --- a link that never comes up (the lobby works, no packet gets through: a firewall): both told, then Retry
 	gs.leaveLobby(host.lobby_id)
 	await until(func(): return host.peer == 0, 2.0)
@@ -749,7 +777,7 @@ func _run() -> void:
 	check(views.size() > 0 and wrong == 0, "every rebuilt view is the host's (byte for byte)", "%d views, %d wrong" % [views.size(), wrong])
 	wrong = 0
 	for h in huds:
-		if not ref_huds.has(h[1]):
+		if not ref_huds.has(h[1]) and not own_huds.has(h[1]):
 			wrong += 1
 	check(huds.size() > 0 and wrong == 0, "every GHD packet as the bridge sent it", "%d, %d wrong" % [huds.size(), wrong])
 	var snds := 0

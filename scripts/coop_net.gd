@@ -111,6 +111,7 @@ var mission_t := 0.0
 var msn_want := ""                   # guest: the host's mission last asked of the viewer (loading takes a while)
 var lock_btn: Button                 # host: locks the guest's column on the Mission Outfitting screen (coop_lobby.py)
 var lobby_mission := false           # host: the bridge's lobby state says the mission is on (the lock button hidden)
+var lobby_heard := false             # host: a lobby state came (the chat shows from then on)
 var lobby_label: Label               # host: the guest's column / ready, and the lobby chat ('GLB' packets going by)
 var chat_edit: LineEdit
 var guest_locked := false
@@ -162,6 +163,9 @@ const HELD_KEYS := [0x11, 0x1F, 0x1E, 0x20, 0x39, 0x2A, 0x36]   # W S A D, Space
 var held := {}                        # guest: the keys of HELD_KEYS he holds, as his window sent them
 var fire_held := false                # guest: his fire button, the same
 var host_game := -1                   # the state of the host's game ('HST', host_state.py): 9 in a mission, 10 paused
+var over_mission := false             # host: the game shows its own screens over a mission's end ('HST' 11: its death
+                                      # menu, the debriefing; and the loading the death goes through): the lobby's
+                                      # controls hidden (they sat over the death menu's Replay Mission button)
 var join_msg := ""                    # guest: Steam refused his JOIN (in words)
 var link_box: HBoxContainer           # Retry (and the guest's Leave) when the link failed or was lost
 var toast: Label                      # host: a few seconds' notice (the guest left, stopped answering, is back)
@@ -1108,10 +1112,9 @@ func _lobby_seen(pk: PackedByteArray) -> void:
 	if typeof(j) != TYPE_DICTIONARY:
 		return
 	var show: bool = not bool(j.get("mission", false))
-	chat_edit.visible = show
+	lobby_heard = true
 	lobby_mission = not show                             # (the lock button belongs to the outfitting screen only:
-	if lock_btn:                                         # it stayed at the top left all through the mission)
-		lock_btn.visible = show and not (steam_box != null and steam_box.visible)
+	_lobby_controls()                                    # it stayed at the top left all through the mission)
 	if not show:
 		lobby_label.text = ""
 		return
@@ -1316,11 +1319,34 @@ func _host_in_mission() -> bool:
 func _host_game(st: int) -> void:
 	var was := _host_in_mission()
 	host_game = st
+	var over := over_mission
+	if st == 11:                                         # AFTER: the mission's end, its death menu, the debriefing
+		over_mission = true
+	elif st != 4:                                        # (LOADING: the death goes through it, kept as it was)
+		over_mission = false
+	if over_mission != over:
+		_lobby_controls()
 	if _host_in_mission() != was:
 		friends_opened = false                           # (each mission: the invite list folded to its button)
 		friends_sig = ""
 		_fill_friends()
 		_refresh()
+
+
+# host: the lobby's controls (the guest's column lock, his column and the lobby chat) are for the game's screens
+# between missions: hidden in a mission (the bridge's lobby state) and while the game shows its own screens over a
+# mission's end (HST): they sat over the death menu's Replay Mission button and owns_point() kept the clicks there;
+# the lock button also under Retry / Steam's buttons (same place)
+func _lobby_controls() -> void:
+	var show := not lobby_mission and not over_mission
+	if chat_edit:
+		if not show and chat_edit.has_focus():
+			chat_edit.release_focus()
+		chat_edit.visible = show and lobby_heard             # (the chat: once the bridge's lobby has spoken)
+	if lobby_label:
+		lobby_label.visible = show
+	if lock_btn:
+		lock_btn.visible = show and not (link_box != null and link_box.visible) and not (steam_box != null and steam_box.visible)
 
 
 # host: the guest's link, each frame
@@ -1402,8 +1428,7 @@ func _link_buttons(on: bool) -> void:
 			link_box.position = Vector2(12, 64)
 			add_child(link_box)
 	link_box.visible = on
-	if lock_btn:
-		lock_btn.visible = not on and not lobby_mission and not (steam_box != null and steam_box.visible)
+	_lobby_controls()
 
 
 func _link_retry() -> void:
@@ -1564,8 +1589,7 @@ func _steam_buttons(on: bool) -> void:
 			steam_box.position = Vector2(12, 84)
 			add_child(steam_box)
 	steam_box.visible = on
-	if lock_btn:
-		lock_btn.visible = not on and not lobby_mission
+	_lobby_controls()
 
 
 func _steam_retry() -> void:

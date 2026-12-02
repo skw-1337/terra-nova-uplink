@@ -8,6 +8,8 @@
 # frame the game's video shows (u16 after the 16 bytes: 0xFFFF no video plays, 0xFFFE not known yet).
 # Flag 4 (a newer host): the host is down, his suit burst; the mission is over for both, with no debriefing (it read
 # "Mission over: the host is on the debriefing" while the host's game played his death's video).
+# Flag 8 (a newer host): the host aborted the mission (Ctrl+Esc or the options, or he left the map). The game shows
+# the same menu as after his death, but he is alive (it read "Mission failed: the host is down." there).
 extends Node
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -29,6 +31,7 @@ var mission := 0
 var movie := ""
 var custom := false
 var host_down := false                              # (flag 4: his suit burst, the mission failed)
+var host_aborted := false                           # (flag 8: he aborted the mission)
 var last := -100.0
 var clock := 0.0
 var names := PackedStringArray()
@@ -72,6 +75,7 @@ func _process(delta: float) -> void:
 			movie = pk.slice(7, 15).get_string_from_ascii().strip_edges()
 			custom = pk[15] & 2 != 0
 			host_down = pk[15] & 4 != 0
+			host_aborted = pk[15] & 8 != 0
 			last = clock
 			movie_frame = -1
 			if pk.size() >= 18:
@@ -118,7 +122,7 @@ func _text() -> String:
 		SAVES:
 			return "The host is picking a saved game."
 		LOADING:
-			return "Mission failed: the host is down." if host_down else "The host's game is loading."
+			return _ended("The host's game is loading.")
 		BASE:
 			return "The host is in the base, on the way to the briefing" + (" of " + m if m != "" else "") + "."
 		BRIEFING:
@@ -130,8 +134,15 @@ func _text() -> String:
 		PAUSED:
 			return "The host's game is paused (a game screen: options, map, help)."
 		AFTER:
-			return "Mission failed: the host is down." if host_down else "Mission over: the host is on the debriefing."
+			return _ended("Mission over: the host is on the debriefing.")
 	return ""                                            # (in the mission: nothing in the way)
+
+
+# the line after a mission: his death or his abort (a newer host's flags), else what the state says
+func _ended(otherwise: String) -> String:
+	if host_down:
+		return "Mission failed: the host is down."
+	return "Mission aborted by the host." if host_aborted else otherwise
 
 
 func _mission_name() -> String:

@@ -9,7 +9,7 @@
 #   'HST' + version (1) + state (u8) + mission number (u16, the MISSn file; 0: not known) + video (8 bytes, ASCII,
 #   zero-padded: the .SMK playing) + flags (u8: 1 the host is the one choosing, 2 the mission is a custom one, 4 the
 #   host is down: his suit burst or his pilot was killed, or the game's death menu came, the mission is over for
-#   both, there is no debriefing)
+#   both, there is no debriefing; 8 the host aborted the mission: the same death menu, he is alive)
 #   then (a newer host) the frame of the video the game shows (u16; 0xFFFF: no video plays, 0xFFFE: not known), for
 #   the guest's window to play the same video in step (scripts/coop_movie.gd)
 # An older guest drops what it does not know; an older host sends none (the guest's window then says nothing).
@@ -27,12 +27,20 @@ NONE, INTRO, MENU, SAVES, LOADING, BASE, BRIEFING, OUTFIT, LAUNCH, MISSION_ON, P
 # the script's position where a screen waits -> the state (main menu, the saves list, a save loading, the base's
 # hall and its briefing room, Mission Outfitting)
 SCRIPT = {0x269B: MENU, 0x017A: SAVES, 0x207D: LOADING, 0x0720: BASE, 0x0975: BASE, 0x1A9B: OUTFIT}
-# where the script waits on the game's death menu (Replay Mission / Back to Main Menu / Exit), after the player's
-# death only: after each of 4 deaths it went 230 (the mission) -> 8317, 8327, 8583, 239 -> 5177, 4.4 to 4.6 s after
-# his entity cleared; after a win 6044 / 6083 (the debriefing). Measured 02/12/2026, English exe, mission 30. The
-# death camera and the pilot's health tell it sooner but not always: 1 death of 9 gave neither (the guest then read
-# "the host is on the debriefing" over the game's death menu)
+# where the script waits on the game's death menu (Replay Mission / Back to Main Menu / Exit). It comes after the
+# player's death AND after an aborted mission. The script is RESBABL2.RES's module 'base' (its function 16; a position
+# is an offset in that resource): once the mission is over it shows its loading picture (8317, 8327), then if the game
+# says the mission failed (0x35B77C) or was aborted (0x35A95C) it goes to that menu: aborted, through 5062 (a fade,
+# under 0.1 s); not aborted (his death), through his death's video (8583, then 239 for about 4 s). Measured on
+# 02/12/2026, English exe, mission 30: 9 deaths went 230 (the mission) -> 8317, 8327, 8583, 239 -> 5177, 4.4 to 4.7 s
+# after his entity cleared; a Ctrl+Esc abort went 8317, 8327, 5062 -> 5177 in 1.1 s; a win 6044 / 6083 (the
+# debriefing). The death camera and the pilot's health tell a death sooner but not always: 1 death of 9 gave neither
+# (the guest then read "the host is on the debriefing" over the game's death menu)
 DEATH_MENU = 0x1439
+# an aborted mission: the game's own dword (the script's variable 20: its table of variables at 0x35DBE8), set to 1
+# when the player confirms "Abort Mission?" (Ctrl+Esc or the options: 0x283DD5, 0x244B98, 0x2CCB1A) or walks off the
+# map (0x289D07), cleared as a mission begins (0x26180D); and the script's position on that way to the death menu
+ABORTED, SCRIPT_VAR20, ABORT_PATH = 0x35A95C, 0x35DBE8 + 20 * 4, 0x13C6
 SEND_EVERY = 0.5
 SEND_EVERY_VIDEO = 0.25                 # (while a video plays: the guest's window keeps its step from these)
 MEMSIZE = 29 * 1024 * 1024
@@ -94,8 +102,10 @@ class HostState:
         self.said = None
         self.movie = MovieFrame(g)
         self.down = False                       # the host's suit burst in this mission (flag 4)
-        self.why = ''                           # (the log: what said he is down first)
+        self.aborted = False                    # the host aborted this mission (flag 8)
+        self.why = ''                           # (the log: what said he is down, or aborted, first)
         self.stale = False                      # the death camera's dword already set as this mission began
+        self.abort_at = None                    # the game's abort dword (0: not this exe; None: not checked yet)
 
     def _u16(self, a):
         return struct.unpack('<H', self.g.read(a, 2))[0]
@@ -122,6 +132,16 @@ class HostState:
         except (OSError, struct.error):
             return False
 
+    def _aborted(self, pos):
+        """the mission just over was aborted, not lost by his death: what says so ('' nothing). The game's own dword
+        (ABORTED), looked for once through the script's table of variables (another exe: not used), or the script seen
+        on its abort's way to the death menu (under 0.1 s there: mostly missed)"""
+        if self.abort_at is None:
+            self.abort_at = ABORTED if self._u32(SCRIPT_VAR20) == ABORTED else 0
+        if self.abort_at and self._u32(self.abort_at) == 1:
+            return "the game's abort flag"
+        return "the script's abort path" if pos == ABORT_PATH else ''
+
     def read(self, menu_flag=False, movie=''):
         g = self.g
         me = __import__('coop_guest').host_entity(g, self.pid_addr)   # (never the guest's suit: coop_guest)
@@ -131,13 +151,17 @@ class HostState:
         mission = self._u32(MISSION)
         mission = mission if 0 < mission < 0x10000 else 0
         dead = self._dead()
+        if not in_mission and self.was_in and not self.down and not self.aborted:
+            why = self._aborted(pos)                    # (before the death menu below: an abort ends there too, and
+            if why:                                     # from the loading picture on, the guest reads it)
+                self.aborted, self.why = True, why
         if in_mission:
             st = PAUSED if menu_flag else MISSION_ON
             if not self.was_in:
                 self.stale = dead                       # (set as this mission begins: the last one's death)
             elif not dead:
                 self.stale = False
-            self.was_in, self.outfitted = True, False
+            self.was_in, self.outfitted, self.aborted = True, False, False   # (an abort: said once it is over)
             dead = dead and not self.stale
             if not self.down and (dead or self._pilot_dead(me)):   # (the death camera rides his suit's torso until
                 self.down = True                        # the end; kept: his pilot's record may clear before his entity)
@@ -145,8 +169,8 @@ class HostState:
         elif pos in SCRIPT:                             # (first: the last video's name stays after it ended)
             st = SCRIPT[pos]
             if st in (MENU, SAVES, BASE, OUTFIT):       # (Mission Outfitting too: after Replay Mission the launch
-                self.was_in = self.outfitted = self.down = False   # read as the mission's end, the host down)
-                self.why = ''
+                self.was_in = self.outfitted = self.down = self.aborted = False   # read as the mission's end, the
+                self.why = ''                           # host down)
             if st == OUTFIT:
                 self.outfitted = True
         elif movie.startswith('BRIEF'):
@@ -156,9 +180,9 @@ class HostState:
         elif self.was_in:
             st = AFTER                                  # the mission over: its end, the debriefing, back to the base
             dead = dead and not self.stale
-            if not self.down and (dead or pos == DEATH_MENU):   # (or his death: no debriefing then, his death's video,
-                self.down = True                        # then the game's death menu)
-                self.why = 'the death camera' if dead else "the game's death menu"
+            if not self.down and (dead or (pos == DEATH_MENU and not self.aborted)):   # (or his death: no debriefing,
+                self.down = True                        # his death's video, then the game's death menu; that menu
+                self.why = 'the death camera' if dead else "the game's death menu"   # also ends an abort)
         elif self.outfitted:
             st = LAUNCH                                 # Outfit Complete: its video, the mission loading
         else:
@@ -176,13 +200,16 @@ class HostState:
         self.last_t = now
         fr = self.movie.frame(movie) if st not in (MISSION_ON, PAUSED) else 0xFFFF
         playing = fr < 0xFFFE
-        key = (st, mission, movie, playing, 1 <= fr < 0xFFFE, self.down)   # (said at once when the game leaves its
-        if key != self.said or now - self.seen_t > (SEND_EVERY_VIDEO if playing else SEND_EVERY):   # first frame)
-            if (key[:3] != (self.said or ())[:3] and st != self.state) or self.down != bool(self.said and self.said[5]):
-                print('host state: %d mission %d video %r%s' % (st, mission, movie, (' (the host is down: %s)' % self.why
-                      if self.why else ' (the host is down)') if self.down else ''), flush=True)
+        # (said at once when the game leaves its first frame, or when the host is down or has aborted the mission)
+        key = (st, mission, movie, playing, 1 <= fr < 0xFFFE, self.down, self.aborted)
+        if key != self.said or now - self.seen_t > (SEND_EVERY_VIDEO if playing else SEND_EVERY):
+            was = self.said or (None, None, None, None, None, False, False)
+            if (key[:3] != was[:3] and st != self.state) or key[5:] != was[5:]:
+                note = ((' (the host is down: %s)' % self.why if self.why else ' (the host is down)') if self.down else
+                        ' (the host aborted the mission: %s)' % self.why if self.aborted else '')
+                print('host state: %d mission %d video %r%s' % (st, mission, movie, note), flush=True)
             self.said, self.seen_t, self.state = key, now, st
-            flags = (2 if self._u32(RSB) else 0) | (4 if self.down else 0)
+            flags = (2 if self._u32(RSB) else 0) | (4 if self.down else 0) | (8 if self.aborted else 0)
             self.send(b'HST' + struct.pack('<BBH8sBH', 1, st, mission, movie.encode('ascii', 'replace')[:8], flags, fr))
 
 

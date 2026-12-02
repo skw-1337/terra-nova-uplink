@@ -177,6 +177,7 @@ var tnp_note := ""                    # host: the game's TN+ coop build is older
 var tnp_label: Label                  # 'TNB', live/coop_build.py): what is off and how to fix it, under the status
 var friends_opened := false           # host: the list opened by him in this mission (else it folds to its button)
 const TOAST_S := 6.0
+const MARKER_MARGIN := 200.0         # host: the guest's name drawn while his head is this many pixels off the window at most
 # Steam's refusals in words (they went to the screen as numbers: "lobby not created (result 16)"); the number goes to
 # the log. createLobby: EResult; joinLobby: EChatRoomEnterResponse; the P2P session: EP2PSessionError
 const LOBBY_RESULTS := {
@@ -499,7 +500,7 @@ func _read(ch: int) -> void:
 				sent += pnr.size()
 			elif tag == "HLD":                               # the host took us back: what we hold, again
 				_held_again()
-			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit, lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
+			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GPN" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit (GPN: the host's panels, watching him), lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
 				hud_out.put_packet(data)                   # HUD packet: to coop_hud.gd as it is (not zlib)
 			elif tag == "HST" or tag == "TNB":            # where the host's game is, and his TN+ coop build (coop_build.py):
 				if tag == "HST" and data.size() >= 5:     # to host_state.gd (host_state.py)
@@ -1225,6 +1226,11 @@ func _draw_marker() -> void:
 	var font := ThemeDB.fallback_font
 	# (not cam.unproject_position: wrong with the cockpit's frustum camera, see the viewer's _order_pixel)
 	var c: Vector2 = vp._order_pixel(top) if vp != null and vp.has_method("_order_pixel") and vp.get("camera") == cam else cam.unproject_position(top)
+	# off the window: nothing to draw. (Nearly level with the camera's side plane, just past its near plane, his head
+	# came out tens of thousands of pixels away: Godot's triangulation of the name's little triangle then failed, in
+	# float32, and wrote "Invalid polygon data" dozens of times a mission, 02/12/2026)
+	if not c.is_finite() or not Rect2(Vector2.ZERO, marker.size).grow(MARKER_MARGIN).has_point(c):
+		return
 	var fs := int(clampf(marker.size.y * 0.028, 12.0, 26.0))
 	var t := "%s  %dm" % [steam.getFriendPersonaName(peer), int(round(cam.global_position.distance_to(top) * 6.0))]   # the game's metres (its lock reads 51 m where 8.5 units)
 	var w := font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x

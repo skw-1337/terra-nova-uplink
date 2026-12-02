@@ -7928,6 +7928,60 @@ func _own_body_place() -> void:
 	n.set_meta("own_vh", vh)
 
 
+# The co-op guest's own body held under his eye as the host's is under his (TN_COOP_BODY_RIGID=0: as before). His eye
+# is the game's for his suit (coop_guest.py game_eye), his body Uplink's walk (suit_gait.gd), which springs the pelvis
+# after a jump or a landing and lags a fast climb: the two came apart, his neck 0.10 to 0.13 under his eye for moments
+# as he took off and landed (0.025 standing; the host's 0.050 all the time), for seconds online, and his torso's
+# belly, dissolved while the eye is that near it (look_down.gd PIECE_FADE), showed whole, a grey dome under his view
+# (02/12/2026). His drawn neck is kept no lower under his eye than it stands, plus RIGID_TOL, and in the air at the
+# gap he stands with: the whole body raised (or, in the air, lowered with its feet kept clear of the ground), its pose
+# its own. The gap standing is learnt while he stands still on the ground. Every frame after the walk (_gait_update)
+var own_rigid_on := OS.get_environment("TN_COOP_BODY_RIGID") != "0"
+var own_gap := -1.0                               # his eye over his neck, standing (-1: not known yet)
+var own_gap_of: Node3D                            # (for that suit)
+var own_eye_y := 0.0                              # (his eye's height a frame before: its speed)
+const RIGID_TOL := 0.035                          # (his walk's own sway stays within it)
+const RIGID_STILL := Vector2(0.1, 0.15)           # standing: under this speed across, his eye under this one up / down
+const RIGID_AIR := Vector2(0.1, 0.2)              # in the air from his feet this high over the ground, fully this much higher
+const RIGID_CLEAR := 0.05
+
+
+func _own_body_rigid(dt: float) -> void:
+	if not guest_win or not own_rigid_on or dt <= 0.0:
+		return
+	var n: Node3D = own_node
+	if n == null or not is_instance_valid(n) or n != live_player_node or not n.visible or not n.has_meta("ez_own") \
+			or not n.has_meta("gait_y"):
+		return
+	var sg: RefCounted = (n.get_meta("gait", {}) as Dictionary).get("sg")
+	if sg == null or (sg.D as Array).size() < 10:
+		return
+	if n != own_gap_of:
+		own_gap_of = n
+		own_gap = -1.0
+	var eye: float = camera.position.y
+	var neck: float = n.position.y + float((sg.D[9] as Vector3).z) - float(n.get_meta("gait_y"))
+	var gap := eye - neck
+	var vy := (eye - own_eye_y) / dt
+	own_eye_y = eye
+	var ground := TNData.height_at(current["map"], n.position.x, n.position.z) if current.has("map") else n.position.y
+	var up := float(n.get_meta("ez_own")) - ground
+	if up < 0.08 and absf(vy) < RIGID_STILL.y and _own_body_vel(n).length() < RIGID_STILL.x and gap > 0.0 and gap < 0.2:
+		own_gap = gap if own_gap < 0.0 else lerpf(own_gap, gap, 1.0 - exp(-dt * 2.0))
+	if own_gap < 0.0:
+		return
+	var want := minf(gap, own_gap + RIGID_TOL)
+	# in the air (his feet RIGID_AIR over the ground), held at the gap he stands with, as the host's in the air: raised,
+	# or lowered no further than his feet RIGID_CLEAR over the ground (it hung up to 0.055 higher in a jump: the thighs
+	# nearer the eye)
+	var clear := n.position.y - ground
+	want = lerpf(want, own_gap, clampf((clear - RIGID_AIR.x) / RIGID_AIR.y, 0.0, 1.0))
+	var lift := gap - want
+	if lift < 0.0:
+		lift = minf(0.0, maxf(lift, RIGID_CLEAR - clear))
+	n.position.y += lift
+
+
 # his speed as he is drawn moving (for his legs, _gait_game)
 func _own_body_vel(n: Node3D) -> Vector2:
 	var vh: Array = n.get_meta("own_vh", [])
@@ -9934,6 +9988,7 @@ func _process(delta: float) -> void:
 		_dust_update()
 		_own_body_place()
 		_gait_update(0.0 if still else delta)
+		_own_body_rigid(0.0 if still else delta)      # (co-op guest: his body under his eye)
 		_own_body_follow()
 		_waypoint_update(0.0 if still else delta)
 		if hud and not _photo_hides():

@@ -72,6 +72,16 @@ CONTACT = ((0xE2, (1, 2)), (0x353, (1,)), (0x397, (1,)))   # suit bytes: any of 
 # target locked nothing.)
 LOCK_PICK, LOCK_KEEP, LOCK_RANGE = math.radians(42.25), math.radians(30), 120.0
 LOCK_PICK_V, LOCK_KEEP_V = math.radians(32), math.radians(60)   # (the view's height: 3/4 of its width)
+# What the game lets its player lock (read in its code, 02/12/2026; the guest could lock units only, his right button
+# on a building locked nothing): its click (0x269F28) takes a unit it drew whose class (entity +1) is 1 to 4 (suits,
+# vehicles, probes, buildings), or class 0 when its type's flag is set (LOCK_FLAG + 3 x type: the lamps, ...). Its
+# next / previous target keys (0x292FC4) go round the units it drew within the suit's sensor range that its filter
+# 0x292E20 lets through: classes 1 to 3 but the types of CYCLE_SKIP, class 4 of the types CYCLE_BUILDINGS only, left
+# to right on its screen (the left edge of each one's box). Its aim at a target (0x298730): a unit's entity height
+# (classes 1-3: their middle, here + 0.35 as before), a building's (class 4, flagged class 0) from its base up half the
+# height of its model (its class's table CLASS_TABLE, the type's record, by the model's kind)
+LOCK_FLAG, CLASS_TABLE = 0x3960C4, 0x3C5DD0
+CYCLE_SKIP, CYCLE_BUILDINGS = {1: (0, 1, 2, 13), 2: (2,), 3: (0, 1, 7)}, (0x45, 0x46, 0x47)
 SENSOR = 0xB6
 PICK_HALF, PICK_GROW, PICK_SIZE, PICK_NEAR = 149.0, 20.0, 0.8, math.radians(8)   # (the game's 3D window's half width, its click margin, a unit's half size, the nearest's cone)
 # His lock as his shot's target (coop_target.py, TN+ coop6): the game hands its player's lock to his fire only while
@@ -91,7 +101,11 @@ HOST_LIVE = 47821             # the host's own window (the guest's map marker fo
 # His window then turns his view as he moves his mouse, without waiting for the view that has the move in it, and
 # places each picture of the game at the game's own time (scripts/coop_feel.gd). TN_COOP_STAMP=0: no stamp (as before)
 STAMP_ON = os.environ.get('TN_COOP_STAMP') != '0'
-LOOK_PITCH = 0.003            # his pitch: radians per mouse count down (read_input), within +-PITCH_LIM
+LOOK_PITCH = 0.003            # his pitch: radians per mouse count down (read_input), within +-PITCH_LIM (an older window)
+# ... as the host's own look turns the game's head (live_bridge.py SENS_Y: 8 of its 65536 a count; across, SENS_X 12, as
+# TN+'s freelook), for a window that says its look takes the pitch a count from the views' stamp (bit 0 of the 16th
+# byte of its 'M'): 0.003 was 3.9 times the host's, his look up / down 2.6 times as quick as across (02/12/2026)
+LOOK_PITCH_HOST = 8 / 65536 * 2 * math.pi
 PITCH_LIM, LOOK_MAX = 0.9, 200   # (and at most LOOK_MAX counts of one 'M' taken)
 REMOTE_VIEW = 47841           # online guest (--guest-remote): the host window's coop_net.gd sends it over Steam
 PTS_FAST = 1100               # online: the shots' dust with each view while its packet is no bigger (bytes)
@@ -214,6 +228,15 @@ REGIONS = 0x389DF8
 REG_HOME = ((17, 276), (118, 264), (217, 264), (33, 6))
 BAR_ROWS = (30, 34)
 BAR_LEDS = [x for x in range(73, 149) if (x - 75) % 5] + [x for x in range(165, 248) if (x - 165) % 4 != 3]
+# Watching the host (SPECTATE: no teammate left for him, a training mission without a squad...): his window draws no
+# panel of its own then, and they stayed empty (02/12/2026). His cockpit picture keeps the host's panels and bars, as
+# the host's screen has them, and all of the host's cockpit outside its 3D window is sent again live as it changes
+# ('GPN' + count + x, y, width, height <4h each + zlib of their pixels, the cockpit's palette indices, row by row;
+# coop_hud.gd), in tiles of PANEL_TILE (the mission's clock, the suit's heat and lights are where each cockpit has
+# them), with what CLEAR empties inside that window (the small box over the map): the top (compass, bars) at most every
+# PANEL_FAST s, the rest every PANEL_SLOW s (on a full link, PANEL_FULL). An older window: the host's panels as each
+# cockpit picture has them
+PANEL_FAST, PANEL_SLOW, PANEL_FULL, PANEL_TILE, PANEL_TOP = 0.25, 0.5, 2.0, 16, 48
 # His map panel and the small box over it (coop_hud.gd), as the game draws the host's. The box (the HUD's region at
 # 146, 226; 0x265094): the selected weapon's picture, washed through one of two colour tables when the weapon cannot
 # fire (0x28f024: 1 the slot is destroyed, 2 no ammunition, 5 not ready yet; pointers 0x389DD0 for 1 and 2, 0x389DC8
@@ -425,6 +448,7 @@ class Guest:
         self.pending, self.clk, self.jet_n, self.jet_air = [0, 0, 0], None, None, None
         self.lock, self.lock_req, self.pad_lock, self.lock_step = 0, False, False, 0
         self.lock_seen = []
+        self.heights, self.heights_t = {}, 0.0                 # the models' heights (model_height)
         self.shots, self.hits, self.retire = {}, [], []      # versus: the guest's projectiles (last spot), hits to send
         self.squad, self.state, self.down_t, self.hud_t, self.amax, self.next = [], OK, 0.0, 0.0, 1, False
         self.down_gid = 0                                      # the suit he lost (EVAC: the game may fly it out after)
@@ -434,6 +458,7 @@ class Guest:
         self.post_key, self.drop_t = None, 0.0                   # the bridge's key poster (DOSBox window)
         self.game_key = None                                   # the bridge's coop_keys.GameKey (call_dropship)
         self.hud_src, self.tpl_t, self.taken_t = None, 0.0, 0.0   # the bridge's last game screen, for his cockpit
+        self.gck_spec, self.gpn_last, self.gpn_said = False, {}, False   # (watching the host: spec_panels)
         self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
         self.want = 0                                          # the squadmate he named ('T': his COMM panel)
         # the Mission Outfitting lobby (his column, pilot, loadout)
@@ -457,6 +482,7 @@ class Guest:
         self.view_jitter, self.test_hz = 0.0, 0.0
         self.look_ack, self.look_num = 0, False               # his last numbered mouse move taken ('GSTP')
         self.look_tot = None                                  # ... and his moves' totals in it (newer windows)
+        self.look_k = LOOK_PITCH                              # his pitch a count: as his window's 'M' says (read_input)
         # The host's suit in his window walks with the game's own walk ported to Uplink (suit_gait.gd, as every suit
         # the game does not pose), from its real motion. host_anim.py's learned cycle (TN_HOST_ANIM=1, the old way)
         # sent a pose every view: with no cycle learned yet (a new install) it was a standing pose for good, the
@@ -613,12 +639,43 @@ class Guest:
         return math.hypot(x - hx, y - hy) < HIT_R and hz + HIT_Z[0] < z < hz + HIT_Z[1]
 
     def target_pos(self, e):
-        """middle of a living unit (classes 1-3), or None"""
+        """where a unit the game lets its player lock is aimed at (see LOCK_FLAG), or None: the middle of a unit
+        (classes 1-3), half way up a building (class 4, a flagged class 0)"""
         b = self.g.read(self.master + 0x25 * e, 0x1B)
-        if not b[0] or not 1 <= b[1] <= 3:
+        if not b[0]:
             return None
         x, y, z = (v / 65536 for v in struct.unpack_from('<3i', b, 0x0F))
-        return (x, y, z + 0.35)
+        if 1 <= b[1] <= 3:
+            return (x, y, z + 0.35)
+        if b[1] == 4 or (b[1] == 0 and self.g.read(LOCK_FLAG + (self.master - 0x3C3240) + 3 * b[2], 1)[0]):
+            return (x, y, z + self.model_height(b[1], b[2]) / 2)
+        return None
+
+    def model_height(self, cls, typ):
+        """the height of a class / type's model as the game's aim takes it (0x298730, see LOCK_FLAG): its class's
+        table, the type's record (+ the word at 2 + 4 x type), its kind (word 0) and number (word 2), then by the kind:
+        1 a pointer at + 0x14 + 8 x number, its +0x50; 2 the word at + 4 + 8 x number; 3 at + 8 + 8 x number (16.16); 0
+        none. Read again every few seconds (each mission has its own)"""
+        if time.time() - self.heights_t > 5.0:
+            self.heights, self.heights_t = {}, time.time()
+        h = self.heights.get((cls, typ))
+        if h is None:
+            h = 0.0
+            try:
+                t = struct.unpack('<I', self.g.read(CLASS_TABLE + (self.master - 0x3C3240) + 4 * cls, 4))[0]
+                if 0x100000 <= t < 0x2000000:
+                    rec = t + struct.unpack('<i', self.g.read(t + 4 * typ + 2, 4))[0]
+                    kind, k = struct.unpack('<Hh', self.g.read(rec, 4))
+                    if kind == 1:
+                        p = struct.unpack('<I', self.g.read(rec + 8 * k + 0x14, 4))[0]
+                        h = self.i32(p + 0x50) / 65536 if 0x100000 <= p < 0x2000000 else 0.0
+                    elif kind in (2, 3):
+                        h = self.i32(rec + 8 * k + (4 if kind == 2 else 8)) / 65536
+            except (OSError, struct.error, TypeError):
+                h = 0.0
+            h = h if 0.0 <= h < 40.0 else 0.0
+            self.heights[(cls, typ)] = h
+        return h
 
     @staticmethod
     def off_aim(eye, view, t):
@@ -712,26 +769,50 @@ class Guest:
 
     def lockable(self, i, me):
         """a unit he may lock: not himself, not the host (co-op), not one of his squad, not a suit of his own side
-        without a pilot record; and where the game has it (types 1-3)"""
+        without a pilot record; and one the game's click takes (target_pos: see LOCK_FLAG)"""
         if not 0 < i < self.nent or i == self.gid or (i == me and not self.versus) or i in self.squad:
             return False
         if not self.versus and self.g.read(self.master + 0x25 * i + 1, 1)[0] == 1 and self.side(i) == 1:
             return False
         return self.target_pos(i) is not None
 
+    def cyclable(self, i, me):
+        """a unit his next / previous target keys may take: the game's filter (0x292E20, see LOCK_FLAG) and lockable"""
+        cls, typ = self.g.read(self.master + 0x25 * i + 1, 2)
+        if cls in CYCLE_SKIP:
+            if typ in CYCLE_SKIP[cls]:
+                return False
+        elif cls != 4 or typ not in CYCLE_BUILDINGS:
+            return False
+        return self.lockable(i, me)
+
+    @staticmethod
+    def across(eye, view, t):
+        """how far t is from the middle of his view, across (radians, < 0: to its left)"""
+        return (math.atan2(t[1] - eye[1], t[0] - eye[0]) - math.atan2(view[1], view[0]) + math.pi) % (2 * math.pi) - math.pi
+
     def in_view(self, me, eye, view):
-        """the units he could lock now (the game's list of those on its screen): [(distance, entity)], nearest first"""
+        """the units his next / previous target keys go round, as the game's (0x292FC4): of those it drew (here in his
+        field of view) within his suit's sensor range, those its filter takes (cyclable), left to right as on his
+        screen: [(angle across, entity)]. (They were all he could lock within 120 units, nearest first)"""
         out = []
+        reach = self.sensor()
         for i in range(1, self.nent):
-            if not self.lockable(i, me):
+            if not self.cyclable(i, me):
                 continue
             t = self.target_pos(i)
-            if math.dist(t[:2], eye[:2]) > LOCK_RANGE:
+            if math.dist(t[:2], eye[:2]) >= reach:
                 continue
             side, up = self.off_aim(eye, view, t)
             if side < LOCK_PICK and up < LOCK_PICK_V:
-                out.append((math.dist(t, eye), i))
+                out.append((self.across(eye, view, t), i))
         return sorted(out)
+
+    def pick_size(self, i):
+        """an older window's click (pick_target): the half size of unit i round its middle (units): a unit's
+        PICK_SIZE, a building's half its model's height at least"""
+        cls, typ = self.g.read(self.master + 0x25 * i + 1, 2)
+        return PICK_SIZE if 1 <= cls <= 3 else max(PICK_SIZE, self.model_height(cls, typ) / 2)
 
     def pick_target(self, me, eye, view, seen=()):
         """his right button, as the game's click on its 3D view picks its player's target (0x269F28): of the units it
@@ -762,7 +843,7 @@ class Guest:
                 near, near_a = i, a
             d = max(0.5, math.dist(t, eye))
             sx, sy = f * math.tan(side), 2 * f * math.tan(up)  # (rows: two a pixel)
-            r = f * PICK_SIZE / d
+            r = f * self.pick_size(i) / d
             if sx > r + PICK_GROW or sy > 2 * r + PICK_GROW:
                 continue
             score = sx * sx + sy * sy
@@ -1730,8 +1811,10 @@ class Guest:
             gap = GCK_AGAIN if now - self.taken_t < GCK_AGAIN + 1.0 else again
         else:
             gap = 2.0 if now - self.taken_t < 20.0 else again
-        if now - self.tpl_t > gap or self.pal_moved():
-            self.cockpit()
+        if now - self.tpl_t > gap or self.pal_moved() or (self.state == SPECTATE) != self.gck_spec:
+            self.cockpit()                                     # (at once as he starts or stops watching the host)
+        if self.state == SPECTATE:
+            self.spec_panels()
 
     def indicator(self):
         """the armour indicator's picture (palette indices, 42 x 21) from the game's files; None: not there"""
@@ -1825,20 +1908,78 @@ class Guest:
             if len(at) == 1:
                 self.ind_at = (fx0 + int(at[0][1]), fy0 + int(at[0][0]))
         reg = self.regions()
-        moves = [(reg[k][0] - REG_HOME[k][0], reg[k][1] - REG_HOME[k][1]) for k in range(4)]
-        for i, ((x0, y0, x1, y1), c, a) in enumerate(CLEAR):
-            dx, dy = moves[i] if i < 4 else (0, 0)          # (CLEAR: COMM, WEAPON, map, compass, rear view)
-            if i in (1, 2):
-                dx, dy = moves[3 - i]
-            x0, x1, y0, y1 = max(0, x0 + dx), min(320, x1 + dx), max(0, y0 + dy), min(400, y1 + dy)
-            scr[y0:y1, x0:x1] = c
-            alpha[y0:y1, x0:x1] = a
-        scr[BAR_ROWS[0]:BAR_ROWS[1], BAR_LEDS] = 0
+        spec = self.state == SPECTATE                          # (watching the host: his panels kept, PANEL_FAST)
+        for (x0, y0, x1, y1), c, a in self.clear_boxes(reg):
+            if not spec:
+                scr[y0:y1, x0:x1] = c
+                alpha[y0:y1, x0:x1] = a
+        if not spec:
+            scr[BAR_ROWS[0]:BAR_ROWS[1], BAR_LEDS] = 0
         pk = b'GCK' + struct.pack('<4h', fx0, fy0, fw, fh) + pal + zlib.compress(np.dstack([scr, alpha]).tobytes() +
                                                                        b'RGN' + b''.join(struct.pack('<2h', *r[:2]) for r in reg), 6)
         if len(pk) < 60000:
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
             self.gck_lvl = sum(pal)
+        if spec != self.gck_spec:                              # (sent or too big: not tried again each HUD tick; the
+            self.gck_spec, self.gpn_last = spec, {}            # host's panels then come with 'GPN' alone)
+
+    @staticmethod
+    def clear_boxes(reg):
+        """CLEAR's boxes where the cockpit has its panels now (reg: regions()): [((x0, y0, x1, y1), colour, alpha)]"""
+        moves = [(reg[k][0] - REG_HOME[k][0], reg[k][1] - REG_HOME[k][1]) for k in range(4)]
+        out = []
+        for i, ((x0, y0, x1, y1), c, a) in enumerate(CLEAR):
+            dx, dy = moves[i] if i < 4 else (0, 0)          # (CLEAR: COMM, WEAPON, map, compass, rear view)
+            if i in (1, 2):
+                dx, dy = moves[3 - i]
+            out.append(((max(0, x0 + dx), max(0, y0 + dy), min(320, x1 + dx), min(400, y1 + dy)), c, a))
+        return out
+
+    @staticmethod
+    def spec_boxes(reg, fx0, fy0, fw, fh):
+        """watching the host: his cockpit outside its 3D window in tiles, and what CLEAR empties within it"""
+        boxes = []
+        for x0, y0, x1, y1 in ((0, 0, 320, fy0), (0, fy0 + fh, 320, 400), (0, fy0, fx0, fy0 + fh), (fx0 + fw, fy0, 320, fy0 + fh)):
+            for y in range(max(0, y0), min(400, y1), PANEL_TILE):
+                for x in range(max(0, x0), min(320, x1), PANEL_TILE):
+                    boxes.append((x, y, min(x + PANEL_TILE, x1), min(y + PANEL_TILE, y1)))
+        for (x0, y0, x1, y1), _, _ in Guest.clear_boxes(reg):
+            if x0 < fx0 + fw and x1 > fx0 and y0 < fy0 + fh and y1 > fy0:
+                boxes.append((x0, y0, x1, y1))
+        return boxes
+
+    def spec_panels(self):
+        """watching the host: his cockpit live, each part as it changes (see PANEL_FAST)"""
+        src = self.hud_src() if self.hud_src else None
+        if not src:
+            return
+        scr, _, (fx0, fy0, fw, fh), _ = src[:4]
+        if fw < 100 or fh < 100 or fh > 300 or struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
+            return                                             # (not the cockpit: as cockpit())
+        now = time.time()
+        full = now - self.hz_low_t < GCK_SLOW                  # (online, his link full)
+        heads, data = [], []
+        for b in self.spec_boxes(self.regions(), fx0, fy0, fw, fh):
+            x0, y0, x1, y1 = b
+            if x1 <= x0 or y1 <= y0:
+                continue
+            px = scr[y0:y1, x0:x1].tobytes()
+            last = self.gpn_last.get(b)
+            gap = PANEL_FAST if y1 <= PANEL_TOP else (PANEL_FULL if full else PANEL_SLOW)
+            if last is not None and (last[0] == px or now - last[1] < gap):
+                continue
+            if len(heads) == 255:
+                break                                          # (the rest with the next one)
+            self.gpn_last[b] = (px, now)
+            heads.append(struct.pack('<4h', x0, y0, x1 - x0, y1 - y0))
+            data.append(px)
+        if heads:
+            pk = b'GPN' + bytes([len(heads)]) + b''.join(heads) + zlib.compress(b''.join(data), 6)
+            self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
+            if not self.gpn_said:
+                self.gpn_said = True
+                print('coop: %s the host\'s panels for his window, live (%d bytes)' % (time.strftime('%H:%M:%S'), len(pk)),
+                      flush=True)
 
     def pal_watch(self):
         """the host's palette in the bridge's last picture: still once its brightness has not moved for PAL_STILL s"""
@@ -1992,7 +2133,7 @@ class Guest:
                 print('guest: lock cleared (%d: nothing under his crosshair)' % was, flush=True)
             self.lock_seen = []
         if self.lock_step:                                     # the game's next / previous target keys (T, Y): the
-            seen = [i for _, i in self.in_view(me, eye, view)]   # units in his view by distance, round from his target
+            seen = [i for _, i in self.in_view(me, eye, view)]   # next one to the right / left of his target, round
             if seen:
                 k = seen.index(self.lock) if self.lock in seen else (-1 if self.lock_step > 0 else 0)
                 self.lock = seen[(k + self.lock_step) % len(seen)]
@@ -2079,7 +2220,7 @@ class Guest:
             return b''
         flags = (1 if own else 0) | (2 if self.look_num else 0) | (4 if clock is not None else 0)
         return struct.pack('<i', 0) + b'GSTP' + struct.pack('<IHBBff', (clock or 0) & 0xffffffff, self.look_ack, flags, 0,
-                                                            self.sens_x / 65536 * 2 * math.pi, LOOK_PITCH)
+                                                            self.sens_x / 65536 * 2 * math.pi, self.look_k)
 
     def resync(self, pk):
         # 'R': the guest's decor table is not ours (it joined late), or it just connected (coop_net.gd)
@@ -2155,10 +2296,15 @@ class Guest:
                         self.look_ack, self.look_num = n, True
                         if tot is not None:
                             self.look_tot = tot
+                k = LOOK_PITCH_HOST if STAMP_ON and len(pk) >= 16 and pk[15] & 1 else LOOK_PITCH   # (LOOK_PITCH_HOST)
+                if k != self.look_k:
+                    self.look_k = k
+                    print('guest: his look up / down %.6f rad a mouse count%s' % (
+                        k, ' (as the host\'s)' if k == LOOK_PITCH_HOST else ' (an older window)'), flush=True)
                 if active:
                     dx, dy = (max(-lim, min(lim, v)) for v in (dx, dy))
                     turn += dx * self.sens_x
-                    self.pitch = max(-PITCH_LIM, min(PITCH_LIM, self.pitch - dy * LOOK_PITCH))
+                    self.pitch = max(-PITCH_LIM, min(PITCH_LIM, self.pitch - dy * self.look_k))
             elif pk[:1] == b'B' and len(pk) >= 3 and pk[1] == 2:
                 if pk[2] and active:                           # (then the units his window drew under his crosshair)
                     self.lock_req = True

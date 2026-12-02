@@ -67,14 +67,17 @@ static func stamp_of(pk: PackedByteArray) -> Dictionary:
 			"k": Vector2(pk.decode_float(n - 8), pk.decode_float(n - 4))}
 
 
-# his 'M' (5 bytes) numbered, with his totals: 'M' dx dy (i16) number (u16) totals (2 i32); older bridges read 5 bytes
+# his 'M' (5 bytes) numbered, with his totals: 'M' dx dy (i16) number (u16) totals (2 i32), then flags (bit 0: his look
+# takes the pitch a count from the views' stamp, look_down.gd too: the bridge then turns it as the host's own look,
+# coop_guest.py LOOK_PITCH_HOST); older bridges read 5 or 15 bytes
 func look_sent(b: PackedByteArray, dx: int, dy: int) -> PackedByteArray:
 	seq = (seq + 1) & 0xFFFF
 	tot = Vector2i(_wrap32(tot.x + dx), _wrap32(tot.y + dy))
-	b.resize(15)
+	b.resize(16)
 	b.encode_u16(5, seq)
 	b.encode_s32(7, tot.x)
 	b.encode_s32(11, tot.y)
+	b[15] = 1
 	if stamped:
 		pend.append([seq, dx, dy])
 		if pend.size() > PEND_MAX:

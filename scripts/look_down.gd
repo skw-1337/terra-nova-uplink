@@ -37,6 +37,11 @@ const BELLY_FROM := 0.25                      # (model) the torso's lowest 30 %:
 const BELLY_W := 20.0                        # ... held to this half width (its pictures hold the arms too)
 const BELLY_DOME := 6.0                      # ... its top rounded back over this many rows (no flat lid)
 const BODY_GAIN := 1.35                      # (model) brighter than the pictures: lit from above, the suit's dark armour went black
+# (model) The co-op guest's belly: the host's eye stays 0.050 over his neck and his belly is never seen; the guest's body,
+# held under his eye within a tolerance (viewer.gd _own_body_rigid), let it show a moment as he landed, his eye pushed
+# forward looking straight down. While his eye is further over his neck than it stands (viewer.gd own_gap) by more than
+# BELLY_GAP, his belly stays dissolved
+const BELLY_GAP := 0.005
 const PIECE_FADE := Vector2(0.065, 0.08)       # (model) a piece whose surface comes this near the eye dissolves, whole (a thigh
                                              # swinging up; cut by the camera's near plane its inside showed)
 const THIGH_TAPER := 0.75                    # (model) the thighs' tops held to this much of their middle
@@ -74,24 +79,40 @@ var legs_of: Node3D                          # the body they were made for
 var mark: Control
 var test_t := -1.0
 
-# the co-op guest's window (setup_guest): his look is his bridge's own (coop_guest.py: 0.003 rad a mouse count, stopped 0.9
-# rad down), not the game's head; his head is then counted here in mouse counts and set again from his view's pitch
-# whenever the mouse rests (his gamepad turns it too)
+# the co-op guest's window (setup_guest): his look is his bridge's own (coop_guest.py, stopped 0.9 rad down: 0.003 rad a
+# mouse count from an older bridge, as the host's look from a newer one, the views' stamp says which: guest_rad), not the
+# game's head; his head is then counted here in mouse counts and set again from his view's pitch whenever the mouse
+# rests (his gamepad turns it too)
 var guest := false
 var lim := LIMIT                             # the head's stop, in its units
 var unit := UNIT                             # its units a mouse count
 var rad := RAD                               # radians a mouse count
 var max_extra := MAX
+const GUEST_LIM := 0.9                       # (coop_guest.py PITCH_LIM)
 
 
 func setup_guest() -> void:
 	guest = true
 	unit = 1
-	rad = 0.003
-	lim = int(round(0.9 / rad))
-	max_extra = minf(MAX, PI / 2.0 - 0.04 - 0.9)       # (down to nearly straight under him, as the host)
-	_cap()
+	guest_rad(0.003)
 	known = true
+
+
+# the guest's eye is further over his neck (gap, units) than it stands (see BELLY_GAP); unknown: no
+func _guest_low(gap: float) -> bool:
+	var g = v.get("own_gap") if v != null else null
+	return g != null and float(g) >= 0.0 and gap > float(g) + BELLY_GAP
+
+
+# the guest's pitch a mouse count, as his bridge turns it (the views' stamp: coop_feel.gd k)
+func guest_rad(r: float) -> void:
+	if r <= 0.0 or is_equal_approx(r, rad):
+		return
+	head = int(round(head * rad / r))            # (his head in counts of the new size)
+	rad = r
+	lim = int(round(GUEST_LIM / rad))
+	max_extra = minf(MAX, PI / 2.0 - 0.04 - GUEST_LIM)   # (down to nearly straight under him, as the host)
+	_cap()
 
 
 func _ready() -> void:
@@ -145,6 +166,8 @@ func _process(dt: float) -> void:
 		return
 	if OS.has_environment(TRACE):
 		_trace()
+	if guest and v.coop_feel != null and v.coop_feel.stamped:
+		guest_rad(float(v.coop_feel.k.y))          # (his bridge's: coop_guest.py stamp)
 	if guest and Time.get_ticks_msec() / 1000.0 - moved > 0.2:
 		head = clampi(int(round(-float(v.cam_to[2]) / rad)), -lim, lim)
 	if OS.has_environment(TEST) and known:
@@ -290,6 +313,8 @@ func _legs(on: bool) -> void:
 					# the whole piece dissolves alike (a fade by the pixel's own distance showed the piece's inside through
 					# its front's holes)
 					var keep := smoothstep(PIECE_FADE.x, PIECE_FADE.y, d - float(l.get_meta("radius", 0.04)))
+					if guest and l.get_meta("belly", false) and _guest_low(eye.y - maxf(a.y, b.y)):
+						keep = 0.0                   # (his belly as the host's: see BELLY_GAP)
 					l.set_instance_shader_parameter("piece_keep", keep)
 					near = keep < 0.03
 				else:

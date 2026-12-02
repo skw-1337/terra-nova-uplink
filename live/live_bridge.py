@@ -1059,6 +1059,69 @@ def repeter_touches():
             post_key(sc, True, True)
 
 
+# The view that turned by itself as he walked (02/12/2026, once in co-op; the same on 18/11, then with Alt or Ctrl +
+# Shift down as Q or D went down, fixed in TN+ since). TN+ translates the keys it moves only while its translation is
+# on (KB_TNP_ON: TN+ itself turns it on, polling the mission every 0.25 s): a key pressed while it is off is marked
+# raw (bit 14 of its word, KB_TNP_ACT) and goes to the game as it is, its repeats too, until it is let go. The game's
+# own meaning of Q and D (scancodes 0x1E, 0x20) is turn left / right: held from a menu or from the mission's first
+# quarter of a second, they turned the suit as long as they stayed down. Once the translation is on, a key he holds
+# that TN+ moves (its plain entry in KB_TNP_TAB, bit 15) and that went raw is let go and pressed again: translated from
+# then on (TN_RAW_KEYS=0: not)
+KB_TNP_ON, KB_TNP_TAB = 0x469A10, 0x469B30
+crues = {'t': 0.0, 'on': os.environ.get('TN_RAW_KEYS') != '0'}
+
+
+def touches_crues():
+    now = time.time()
+    if not crues['on'] or not tenues or now - crues['t'] < 0.1: return
+    crues['t'] = now
+    try:
+        if not tnp_touches() or struct.unpack('<I', g.read(KB_TNP_ON, 4))[0] != 1: return
+        for sc in list(tenues):
+            if not 0 < sc < 0x80 or sc in (0x1D, 0x2A, 0x36, 0x38): continue     # (not Shift, Ctrl, Alt)
+            w = struct.unpack('<H', g.read(KB_TNP_ACT + 2 * sc, 2))[0]
+            if w & 0x4000 and struct.unpack('<H', g.read(KB_TNP_TAB + 8 * sc, 2))[0] & 0x8000:
+                with touches:
+                    post_key(sc, False)
+                    post_key(sc, True)
+                print('keys: %s key %02X held from before TN+ translated the keys (the game took it as its own): '
+                      'pressed again' % (time.strftime('%H:%M:%S'), sc), flush=True)
+    except BaseException:
+        pass
+
+
+# ... and the next time it happens, what it was: the player's heading turned by more than 2 degrees within 0.3 s with
+# no mouse move from his window ('M') meanwhile, said once in 10 s with TN+'s translation (on or off), its Shift /
+# Ctrl / Alt word, the words of the two turn keys (Q, D: bit 14 raw, 15 translated), the game's own state of them and
+# the keys he held through Uplink
+cap_vu = {'e': None, 'hist': [], 'dit': 0.0}
+
+
+def cap_seul(ent):
+    now = time.time()
+    if cap_vu['e'] != ent:
+        cap_vu['e'], cap_vu['hist'] = ent, []
+    h = u16(A_MASTER + 0x25 * ent + 0x1B)
+    hist = cap_vu['hist']
+    hist.append((now, h))
+    while now - hist[0][0] > 0.3: hist.pop(0)
+    if now - regard['t'] < 0.4 or now - cap_vu['dit'] < 10.0: return
+    turn = max(abs(((h - h0 + 0x8000) & 0xffff) - 0x8000) for _, h0 in hist) * 360 / 65536
+    if turn <= 2.0: return
+    cap_vu['dit'] = now
+    try:
+        on, pm = struct.unpack('<II', g.read(KB_TNP_ON, 4) + g.read(KB_TNP_PM, 4)) if tnp_touches() else (-1, 0)
+        ws = [struct.unpack('<H', g.read(KB_TNP_ACT + 2 * sc, 2))[0] for sc in (0x1E, 0x20)] if on >= 0 else []
+        kb = d32(KB_PTR)
+        st = [g.read(kb + 0x410 + sc, 1)[0] & 1 for sc in (0x1E, 0x20)] if 0x100000 < kb < 0x2000000 else []
+    except BaseException as ex:
+        on, pm, ws, st = '?', 0, [], [repr(ex)]
+    print('keys: %s the view turned %.1f deg in 0.3 s with no mouse move (TN+ translation %s, Shift/Ctrl/Alt %X, '
+          'Q D words %s, Q D down in the game %s, held %s)' % (time.strftime('%H:%M:%S'), turn, on, pm,
+                                                               ' '.join('%04X' % w for w in ws), st,
+                                                               ' '.join('%02X' % k for k in tenues) or 'none'), flush=True)
+
+
 # Shift held (ticket #10). A Shift posted to DOSBox does not stay down: its SDL lets go of a Shift it does not find
 # down on the real keyboard (a check it makes for a Windows oddity with the two Shift keys), and with the repeats
 # above the game saw Shift pressed and released 30 times a second. Shift with a move key is the game's Bound (its key
@@ -2475,6 +2538,7 @@ coop_guard.release(g, 'bridge start')     # a guest on left his teammate in the 
 atexit.register(lambda: coop_guard.release(g, 'bridge exit'))   # the cave is)
 if viewer is not None:                    # le jeu ferme (lecture ratee) ou le pont arrete : le visualiseur aussi
     atexit.register(lambda: viewer.poll() is None and viewer.terminate())
+atexit.register(tnre.quiet)               # (last: runs first; a game gone, the handlers above read None as they expect)
 if PLAY:
     cursor_repare()
 menu_beat = time.time()
@@ -3006,6 +3070,9 @@ while True:
             except Exception as ex:
                 if os.environ.get('TN_DEBUG'): print('orders, map:', repr(ex), flush=True)
         repeter_touches()
+        if x + y > 0 and not curseur['menu']:   # (in a mission: TN+'s keys, the view that turns by itself)
+            touches_crues()
+            cap_seul(pid)
         glisser(time.time())
         maj_garder(time.time())
         if x + y > 0:                             # (in a mission: the player has a place)

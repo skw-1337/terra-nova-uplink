@@ -7,7 +7,7 @@ It's a prototype: expect bugs. Help, bugs, or looking for someone to play with: 
 ## What you need
 
 - Windows, Steam running, and each other in your Steam friends.
-- Your own Terra Nova (GOG or Steam; on GOG, its Beta branch: see the README). The host needs the English version (Steam's is).
+- Your own Terra Nova (GOG or Steam). On GOG, use its Beta branch: [see the README](README.md#quick-start). The host needs the English version (Steam's is).
 - **[Terra Nova Uplink.exe](https://github.com/skw-1337/terra-nova-uplink/releases/latest)**: put it in an empty folder and run it. It downloads everything else and keeps it up to date. Windows may warn about an unknown app (not signed): More info, then Run anyway.
 
 ## Host

@@ -19,6 +19,8 @@ from coop_unit_hits import UnitHits, ON as UNIT_HITS_ON
 import coop_map_split
 from coop_own_sound import OwnSounds
 import coop_guard                    # an error in the guest's code no longer stops the bridge (protect, end of file)
+import coop_zones
+from coop_zones import ZonePlace
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -115,7 +117,8 @@ BODY, BODY_SLOT, BODY_STATE, BODY_N, BODY_Z = 0x22, 0x44B9E4, 0x44E0DD, 0x30, 0x
 MISSION, NO_JETS, NO_FUEL, ENERGY_F = 0x359708, 0x2E, 0x2F, 0x442439
 J_RATING, J_FUEL, J_HALF = 0xA6, 0xAA, 0x0D   # suit record: jets' rating (word), fuel (word), dword 4 = half the fuel
 F8 = 0x42                     # next teammate
-DROPSHIP = 0x1C               # Enter: the game's "Call dropship" key, posted to the host's game (the mission's end)
+DROPSHIP = 0x1C               # Enter: the game's "Call dropship" key, pressed in the host's game (the mission's end;
+                              # the host's own key for it: call_dropship)
 WEAPON_KEYS = {0x02: 0, 0x03: 1, 0x04: 2, 0x05: 3}   # 1-4: weapon slot (suit record +0xCE, the fire uses it)
 SEL, SLOTS, SLOT_N = 0xCE, 0x45, 0xF                # selected slot, 4 weapon slots (+0 type: weapon names 1-17)
 # a weapon key as the game's cockpit handles it (0x2760d1, then 0x28ab1c): slot +0xA = its ready time (game clock
@@ -395,12 +398,14 @@ class Guest:
         self.tag, self.name = NameTag(g), os.environ.get('TN_GUEST_NAME', 'Player 2')   # his name on the host's HUD
         self.face = None                                      # and his Steam avatar (21 x 27 RGB) as the portrait
         self.post_key, self.drop_t = None, 0.0                   # the bridge's key poster (DOSBox window)
+        self.game_key = None                                   # the bridge's coop_keys.GameKey (call_dropship)
         self.hud_src, self.tpl_t, self.taken_t = None, 0.0, 0.0   # the bridge's last game screen, for his cockpit
         self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
         self.want = 0                                          # the squadmate he named ('T': his COMM panel)
         # the Mission Outfitting lobby (his column, pilot, loadout)
         self.data_dir = coop_lobby.find_data(g)
         self.lobby, self.lobby_t, self.lobby_msgs = coop_lobby.Lobby(g, self.data_dir), 0.0, []
+        self.lobby_in = None                                   # (in a mission when the lobby state was last sent)
         self.frames = {}                                       # 3D window -> its cockpit frame (mask, pixels), the host whole
         self.tint_t, self.map_said = 0.0, False                 # his weapon box's colour tables: when last sent
         self.plant_top = {}                                    # suit record -> the most energy max seen (status_marks)
@@ -409,6 +414,7 @@ class Guest:
         self.equip = GuestEquipment(self)                     # his drone and A.S.F. (guest_equipment.py, TN_COOP_EQUIP=1)
         self.aimer = GuestAim(self)                           # what his crosshair is on (coop_aim.py)
         self.unit_hits = UnitHits(self)                       # his shots' hits on that unit (coop_unit_hits.py)
+        self.zones = ZonePlace(self, log=lambda *a: print(*a, flush=True))   # his group's place on his suit (coop_zones.py)
         self.gpick = None                                     # (time, 15 bytes): what it is on in his window (coop_fire_pick.gd)
         self.aim_on, self.pick_on = AIM_ON, os.environ.get('TN_COOP_PICK') != '0'
         self.view_delay, self.held_views, self.ctl_t = 0.0, [], 0.0   # (tests: test_ctl)
@@ -927,12 +933,20 @@ class Guest:
         self.own_snd.selected(t)                               # (the game's selection sounds, for his window)
 
     def call_dropship(self):
-        """the guest's "Call dropship": Enter in the host's game, as if the host pressed it; once in 5 s, said in the chat"""
+        """the guest's "Call dropship": the game's command in the host's game, as if the host pressed it; once in 5 s,
+        said in the chat. Through the bridge's game_key (coop_keys.py): the host's own key for it (Terra Nova Plus may
+        have moved it), his Shift / Ctrl / Alt up meanwhile; a bridge without it: Enter as it is"""
         if not self.post_key or time.time() - self.drop_t < 5.0:
             return
+        if self.game_key is not None:
+            if not self.game_key.press(DROPSHIP):
+                print('guest: dropship NOT called (%s)' % ('a key of the guest is still going' if self.game_key.going()
+                                                           else 'the host\'s keyboard has no key for it'), flush=True)
+                return
+        else:
+            self.post_key(DROPSHIP, True)
+            self.post_key(DROPSHIP, False)
         self.drop_t = time.time()
-        self.post_key(DROPSHIP, True)
-        self.post_key(DROPSHIP, False)
         self.lobby.say('guest', '* called the dropship *')
         print('guest: dropship called', flush=True)
 
@@ -1557,6 +1571,10 @@ class Guest:
         self.lobby_msgs = []
         self.lobby.guest_name = self.name
         self.lobby.tick(in_mission)
+        # the mission begins (or ends): his window told at once. It heard it with the next state, every 3 s in a mission:
+        # the outfitting screen stayed over his first view of the mission for 1.5 to 2.5 s
+        if in_mission != self.lobby_in:
+            self.lobby_in, self.lobby_t = in_mission, 0.0
         if time.time() - self.lobby_t >= (3.0 if in_mission else 0.5):
             self.lobby_t = time.time()
             self.s.sendto(self.lobby.packet(in_mission), ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
@@ -1837,6 +1855,10 @@ class Guest:
                       self.stamp(clock, False))
             return
         eg = M + self.gid * 0x25
+        try:
+            self.zones.tick()                                  # the mission's zones see his suit (coop_zones.py)
+        except (OSError, struct.error):
+            pass
         self.bound_tick()
         k = lambda sc: 1 if sc in self.keys else 0
         fwd, side, fire = k(0x11) - k(0x1F), k(0x20) - k(0x1E), self.fire
@@ -2259,6 +2281,7 @@ class Guest:
         self.view_jitter = float(kv.get('jitter', '0')) / 1000
         self.test_hz = float(kv.get('hz', '0'))
         self.unit_hits.on = kv.get('hits', '1' if UNIT_HITS_ON else '0') != '0'
+        self.zones.on = kv.get('zones', '1' if coop_zones.ON else '0') != '0'
 
     def send(self, view):
         if not self.remote:

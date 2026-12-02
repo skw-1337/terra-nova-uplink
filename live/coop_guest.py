@@ -18,6 +18,8 @@ from coop_aim import GuestAim
 from coop_unit_hits import UnitHits, ON as UNIT_HITS_ON
 import coop_map_split
 from coop_own_sound import OwnSounds
+import coop_zones
+from coop_zones import ZonePlace
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -409,6 +411,7 @@ class Guest:
         self.equip = GuestEquipment(self)                     # his drone and A.S.F. (guest_equipment.py, TN_COOP_EQUIP=1)
         self.aimer = GuestAim(self)                           # what his crosshair is on (coop_aim.py)
         self.unit_hits = UnitHits(self)                       # his shots' hits on that unit (coop_unit_hits.py)
+        self.zones = ZonePlace(self, log=lambda *a: print(*a, flush=True))   # his group's place on his suit (coop_zones.py)
         self.gpick = None                                     # (time, 15 bytes): what it is on in his window (coop_fire_pick.gd)
         self.aim_on, self.pick_on = AIM_ON, os.environ.get('TN_COOP_PICK') != '0'
         self.view_delay, self.held_views, self.ctl_t = 0.0, [], 0.0   # (tests: test_ctl)
@@ -1846,6 +1849,10 @@ class Guest:
                       self.stamp(clock, False))
             return
         eg = M + self.gid * 0x25
+        try:
+            self.zones.tick()                                  # the mission's zones see his suit (coop_zones.py)
+        except (OSError, struct.error):
+            pass
         self.bound_tick()
         k = lambda sc: 1 if sc in self.keys else 0
         fwd, side, fire = k(0x11) - k(0x1F), k(0x20) - k(0x1E), self.fire
@@ -2257,6 +2264,7 @@ class Guest:
         self.view_jitter = float(kv.get('jitter', '0')) / 1000
         self.test_hz = float(kv.get('hz', '0'))
         self.unit_hits.on = kv.get('hits', '1' if UNIT_HITS_ON else '0') != '0'
+        self.zones.on = kv.get('zones', '1' if coop_zones.ON else '0') != '0'
 
     def send(self, view):
         if not self.remote:

@@ -6431,6 +6431,19 @@ func _boot_hold_begin() -> void:
 	boot_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	boot_t0 = Time.get_ticks_msec()
 	_boot_hold_update()
+	_boot_said()
+
+
+# The launcher's own start screen (the same black, the same line) lies over this window until this one is drawn: it
+# goes when this file is there (the launcher removes it before each start), so that one follows the other without a
+# blink. (This window's prints do not reach the launcher: the bridge starts it.)
+func _boot_said() -> void:
+	for i in 3:
+		await RenderingServer.frame_post_draw
+	var f := FileAccess.open("user://start_screen.txt", FileAccess.WRITE)
+	if f != null:
+		f.store_string("up")
+		f.close()
 
 
 func _boot_hold_update() -> void:

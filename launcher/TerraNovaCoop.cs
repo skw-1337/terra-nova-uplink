@@ -2539,6 +2539,128 @@ static partial class Uplink
         }
     }
 
+    // The start screen. PLAY and HOST A GAME start the game in a window of its own several seconds before Uplink's
+    // window comes over it: that window, and the game's first screens in it, were seen meanwhile (03/12/2026: "a
+    // window, then a piece of the intro in a window, then a cut, then the menu"). From the click until Uplink's window
+    // is there, the screen Uplink opens on is black with the line Uplink's own loading screen shows (viewer.gd
+    // _boot_hold_begin: same words, colour, font and size), so that one follows the other without a seam. Above every
+    // window, never the active one (the game keeps the keyboard, and nothing changes hands when it goes). It goes when
+    // Uplink's own start screen is drawn, when the start ends or fails, on a click, and after a minute at most.
+    class StartCover : Form
+    {
+        readonly Font font;
+        public StartCover()
+        {
+            FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; BackColor = Color.Black;
+            Bounds = Screen.PrimaryScreen.Bounds;
+            DoubleBuffered = true; Text = "";
+            // the line at the size Uplink's window will draw it (viewer.gd _boot_hold_update): its height / 33. A size
+            // that does not fit the screen as a window is opened fullscreen (live_bridge.py)
+            int high = Bounds.Height;
+            Match m = Regex.Match(Cfg("window"), @"^\s*(\d+)\s*x\s*(\d+)\s*$", RegexOptions.IgnoreCase);
+            if (m.Success && !(int.Parse(m.Groups[1].Value) >= Bounds.Width && int.Parse(m.Groups[2].Value) >= Bounds.Height)) high = int.Parse(m.Groups[2].Value);
+            float px = Math.Max(16, (float)Math.Round(high / 33.0));
+            font = new Font(FontThere("Bahnschrift") ? "Bahnschrift" : "Segoe UI", px, FontStyle.Regular, GraphicsUnit.Pixel);
+            Click += delegate { CoverHide("clicked"); };
+        }
+        static bool FontThere(string name) { try { using (Font t = new Font(name, 10f)) return t.Name == name; } catch { return false; } }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams
+        {
+            get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80 | 0x8; return p; }   // never active, no button of its own, topmost
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+            using (StringFormat f = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+            using (SolidBrush b = new SolidBrush(CAmber))
+                e.Graphics.DrawString("Starting Terra Nova...", font, b, ClientRectangle, f);
+        }
+        protected override void Dispose(bool disposing) { if (disposing) font.Dispose(); base.Dispose(disposing); }
+    }
+    static StartCover cover;
+    static int coverRun = 0;
+    // Uplink writes this file once its own start screen is drawn (viewer.gd _boot_said); removed before each start
+    static string StartScreenFile { get { return Path.Combine(GodotData, "start_screen.txt"); } }
+
+    // Uplink's own window (the Godot this launcher started: its --path is our uplink folder), once it is there
+    static IntPtr UplinkWindow()
+    {
+        foreach (Process g in Process.GetProcesses())
+            try { if (g.ProcessName.StartsWith("Godot") && g.MainWindowHandle != IntPtr.Zero && OurUplink(g)) return g.MainWindowHandle; } catch { }
+        return IntPtr.Zero;
+    }
+
+    static Dictionary<int, bool> ourUplink = new Dictionary<int, bool>();
+
+    static bool OurUplink(Process p)
+    {
+        bool b = false;
+        lock (ourUplink)
+        {
+            if (ourUplink.TryGetValue(p.Id, out b)) return b;
+            try
+            {
+                using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + p.Id))
+                    foreach (ManagementObject o in s.Get())
+                        b = Regex.IsMatch((string)o["CommandLine"] ?? "", Regex.Escape(UplinkDir) + "(?![^\\\\\" ])", RegexOptions.IgnoreCase);
+            }
+            catch { return false; }
+            return ourUplink[p.Id] = b;
+        }
+    }
+
+    static void CoverShow()
+    {
+        if (Cfg("start_cover") == "0" || form == null || form.IsDisposed) return;       // (start_cover = 0 in the ini: as before)
+        int run = ++coverRun;
+        try { File.Delete(StartScreenFile); } catch { }
+        try
+        {
+            form.Invoke((Action)delegate {
+                if (cover != null && !cover.IsDisposed) cover.Close();
+                cover = new StartCover();
+                cover.Show();
+            });
+        }
+        catch (Exception e) { Log("start screen: " + e.Message); return; }
+        Log("start screen shown");
+        new Thread(delegate () {
+            DateTime t0 = DateTime.Now, seen = DateTime.MinValue;
+            while (run == coverRun)
+            {
+                Thread.Sleep(100);
+                double s = (DateTime.Now - t0).TotalSeconds;
+                if (!busy || stopping) { CoverHide("the start ended"); return; }
+                if (s > 60) { CoverHide("a minute"); return; }
+                if (seen == DateTime.MinValue)
+                {   // (no window of Uplink's after half a minute: something went wrong, the launcher's own lines say what)
+                    if (UplinkWindow() != IntPtr.Zero) seen = DateTime.Now;
+                    else if (s > 30) { CoverHide("no window of Uplink's after 30 s"); return; }
+                    continue;
+                }
+                // Uplink's window is there (it came over the game's): once it says its own start screen is drawn (an
+                // Uplink from before that file: 5 s after its window came)
+                double w = (DateTime.Now - seen).TotalSeconds;
+                bool uplinkUp = false;
+                try { uplinkUp = File.Exists(StartScreenFile); } catch { }
+                if (!uplinkUp && w < 5) continue;
+                CoverHide(string.Format("Uplink's {0}, {1:0.0} s after the click", uplinkUp ? "start screen is drawn" : "window has been there for 5 s", s));
+                return;
+            }
+        }) { IsBackground = true }.Start();
+    }
+
+    static void CoverHide(string why)
+    {
+        coverRun++;
+        Ui(delegate {
+            if (cover == null || cover.IsDisposed) return;
+            cover.Close(); cover = null;
+            Log("start screen gone: " + why);
+        });
+    }
+
     // what the launcher has to say: a small box at the top right of the page, gone by itself after a few seconds.
     // What went wrong (red) or is still going on (amber) stays until the next one, or a click on it.
     class Toast : Form
@@ -3463,6 +3585,7 @@ static partial class Uplink
                 File.WriteAllLines(conf, lines);
             }
             PruneMstat(Game(), host);
+            CoverShow();                                        // (the game's window and first screens: never seen)
             tnp = Run(exe, "--launch --conf \"" + conf + "\"", dir, null, false);
         }
         else Log("the game is already running: Uplink attaches to it (it needs TN+ Display HD 848x480)");
@@ -5113,7 +5236,11 @@ static partial class Uplink
         Dictionary<string, string> want = new Dictionary<string, string> {
             { "display", "HD" }, { "widescreen", "2" }, { "update_check", "0" }, { "game_dir", game },
             { "terrain_detail", "SHARPER" }, { "object_distance", "MAX" }, { "view_distance", "NORMAL" },
-            { "small_views", "0" }, { "edge_objects", "0" }, { "field_of_view", "GAME" }, { "wide_menus", "1" } };
+            { "small_views", "0" }, { "edge_objects", "0" }, { "field_of_view", "GAME" }, { "wide_menus", "1" },
+            // no beeps of TN+'s behind Uplink (its "game found" beep was heard at every start; its own keys, whose
+            // beeps they are, are Uplink's here). "Skip the intro videos": TN+ takes the game straight to its main
+            // menu (a TN+ that does not know the key yet leaves them to the bridge, which skips them once it sees them)
+            { "sound", "0" }, { "skip_intro", Cfg("skip_intro") == "1" ? "1" : "0" } };
         List<string> lines = File.Exists(ini) ? new List<string>(File.ReadAllLines(ini)) : new List<string> { "; Terra Nova Plus settings (written by Terra Nova Uplink)" };
         foreach (KeyValuePair<string, string> kv in want)
         {

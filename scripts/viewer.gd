@@ -3288,6 +3288,10 @@ var note_label: Label
 var note_n := 0
 
 
+# the bridge's noclip (the launcher's Cheats, a solo mission: live/noclip.py), what it says when its key is pressed
+const NOCLIP_NEWS := {1: "Noclip ON  -  move keys to fly, Space / Ctrl up / down, Shift faster", 0: "Noclip OFF",
+		2: "Noclip: only in a mission", 3: "Noclip: not in co-op", 4: "Noclip OFF"}
+
 func _note(text: String) -> void:
 	if note_label == null:
 		var nl := CanvasLayer.new()
@@ -6859,6 +6863,8 @@ func _live_update() -> void:
 			_subs_packet(q)                                 # a squadmate speaks (live_bridge.py, subtitles.py)
 		elif q.size() == 5 and q.slice(0, 4).get_string_from_ascii() == "PHOT":
 			photo_state = q[4]                              # the photo mode's pause, as the bridge has it (_photo_update)
+		elif q.size() == 5 and q.slice(0, 4).get_string_from_ascii() == "NCLP":
+			_note(NOCLIP_NEWS.get(q[4], "Noclip"))          # the launcher's Cheats: the bridge's noclip (live/noclip.py NEWS)
 		elif q.size() == 5 and q.slice(0, 4).get_string_from_ascii() == "IRVW":
 			_ir_set(q[4] == 1)                              # the game's infrared view (key I)
 		elif q.size() >= 5 and q.slice(0, 4).get_string_from_ascii() == "SUBV":

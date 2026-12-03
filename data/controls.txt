@@ -77,7 +77,7 @@ System|exit|Exit game|ALT+2D|game
 System|options|Options|18|fixed
 System|abort|Abort mission|CTRL+01|fixed
 Tools|freelook|Free look / game cursor|21|tnplus|B8
-Tools|noclip|Noclip (TN+)|16|tnplus
+Tools|noclip|Noclip (needs Cheats)|16|tnplus
 Tools|distance|View distance (TN+)|24|tnplus
 Tools|stereo|Stereo swap (TN+)|41|tnplus
 Gamepad|p_fire|Fire|-|pad|A5+

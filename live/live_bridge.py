@@ -1233,6 +1233,23 @@ if ordres is not None and os.environ.get('TN_STRICT_ORDERS', '1') != '0':
     except Exception as ex:
         print('strict orders: %r' % (ex,), flush=True)
 strict_t = [0.0, -1, False]               # its last look, the game's clock then, an error already told
+# Noclip (noclip.py): the launcher's Cheats (TN_CHEATS=1), nothing of it otherwise. Its key is TN+'s noclip key
+# (TN_KEY_NOCLIP: U unless the player changed it; TN+ itself only sees it with the game's own window in front), the
+# keys that fly are the player's own for Forward, Back and the two Sidesteps (TN_NOCLIP_KEYS). A solo mission only.
+# Its news for Uplink's window: 'NCLP' + a code (noclip.NEWS)
+vol = None
+VOL_KEY = 0
+vol_presse = [False, False]               # its key was pressed; an error already told
+if PLAY and os.environ.get('TN_CHEATS') == '1':
+    try:
+        import noclip
+        try: VOL_KEY = int(os.environ.get('TN_KEY_NOCLIP') or '16', 16)
+        except ValueError: VOL_KEY = 0x16
+        vol = noclip.Noclip(g, noclip.keys_from(os.environ.get('TN_NOCLIP_KEYS')),
+                            tell=lambda c: s.sendto(b'NCLP' + bytes([c]), ('127.0.0.1', 47821)), log=lambda *a: print(*a, flush=True))
+        print('cheats: on (noclip on key %02X)' % VOL_KEY, flush=True)
+    except Exception as ex:
+        print('noclip: %r' % (ex,), flush=True)
 
 # The order wheel on the game's map shown in the HUD (carte_hud: the full screen map): where the map is on the game's
 # screen and what it shows, for the viewer to turn a click on it into a place of the world or a unit.
@@ -1501,6 +1518,8 @@ def handle_input():
             with touches:
                 (joueur.add if down else joueur.discard)(sc)
                 post_key(sc, bool(down))
+            if vol is not None and sc == VOL_KEY and down:
+                vol_presse[0] = True
         elif pk[:1] == b'M' and len(pk) >= 5:
             dx, dy = struct.unpack('<hh', pk[1:5])
             e = A_MASTER + (guest.host_id() if guest else u16(A_PID + 2)) * 0x25
@@ -3069,6 +3088,17 @@ while True:
                 carte_ordres()
             except Exception as ex:
                 if os.environ.get('TN_DEBUG'): print('orders, map:', repr(ex), flush=True)
+        if vol is not None:                      # the launcher's Cheats: noclip (a solo mission)
+            try:
+                ici = 2 <= x <= 510 and 2 <= y <= 510
+                if vol_presse[0]:
+                    vol_presse[0] = False
+                    vol.press(e, ici and not curseur['menu'], guest is None, time.time())
+                vol.tick(e, ici, guest is None, joueur, time.time(), clk)
+            except Exception as ex:
+                if not vol_presse[1] or os.environ.get('TN_DEBUG'): print('noclip: %r' % (ex,), flush=True)
+                vol_presse[1] = True
+                vol.on = False
         repeter_touches()
         if x + y > 0 and not curseur['menu']:   # (in a mission: TN+'s keys, the view that turns by itself)
             touches_crues()

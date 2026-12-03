@@ -145,6 +145,8 @@ static partial class Uplink
                 (off != null ? "\nsays=" + off : ""));
             Environment.Exit(!have ? 2 : off == null ? 0 : 1);
         }
+        if (args.Length > 1 && args[1] == "--reached")     // checks: how far START AT goes (the missions reached; all with Cheats)
+        { Console.WriteLine("cheats=" + (Cheats() ? "1" : "0") + "\nreached=" + Reached(Game()) + "\nlisted=" + (Cheats() ? CAMPAIGN.Length : Reached(Game()))); Environment.Exit(0); }
         if (args.Length > 1 && args[1] == "--env")         // checks: what Uplink is told when it starts (the options)
         { foreach (KeyValuePair<string, string> kv in Env()) Console.WriteLine(kv.Key + "=" + kv.Value); Environment.Exit(0); }
         if (args.Length > 1 && args[1] == "--conflicts")   // checks: the Controls page's keys and the clashes it shows
@@ -216,7 +218,7 @@ static partial class Uplink
     static Surface[] pages;
     static Surface side;
     static Nav[] navs;
-    static Switch fpsBox, oldBox, runTick, introBox, wheelTick, strictTick, subsTick, invertBox, padBox, hudTick, editTick;
+    static Switch fpsBox, oldBox, runTick, introBox, wheelTick, strictTick, subsTick, invertBox, padBox, hudTick, editTick, cheatTick;
     static Btn wheelKeyBtn, photoKeyBtn, shotKeyBtn, oldKeyBtn, sharpKeyBtn, gameBtn, gameBtn2, toolsBtn, keysBtn, checkBtn;
     static Big playBtn, mapBtn;
     static CoopTile hostBtn, joinBtn;
@@ -431,6 +433,7 @@ static partial class Uplink
             AdoptNow();
             // no game shown, and one is found now (GOG switched to its Beta branch meanwhile): show it
             if (!loading && !busy && gameLine != null && gameLine.Dir == null && Game() != null) { FillMissions(); ShowGame(); RefreshUi(); }
+            else if (!loading && !busy && !Cheats() && missionBox != null && missionBox.Items.Count != Reached(Game()) + 1) FillMissions();   // (a mission reached meanwhile)
         };
 
         KeyLabels();
@@ -464,6 +467,19 @@ static partial class Uplink
         Btn saves = Ghost("Saves", MW - 18 - 60, MH - 16 - 30, 60);
         saves.Click += delegate { Saves(); };
         pg.Controls.Add(saves);
+        // Cheats (off unless asked for; see Cheats): over the Saves button
+        Surface ch = GhostBox(MW - 18 - 104, MH - 16 - 30 - 8 - 28, 104, 28, Color.FromArgb(96, CDim), delegate(Graphics g) { Str(g, "Cheats", F12, CText, 11, 5); });
+        pg.Controls.Add(ch);
+        cheatTick = new Switch { Text = "Cheats", PillOnly = true, Location = new Point(104 - 9 - 34, 4), Size = new Size(34, 20) };
+        cheatTick.CheckedChanged += delegate {
+            if (loading) return;
+            SaveOptions(); FillMissions(); SaveOptions();     // (the list changes with it, and the mission picked with the list)
+            ControlsLoad();
+            Cmd nk = FindCmd("noclip");
+            Status(cheatTick.Checked ? "Cheats on: START AT lists every mission. In a solo mission, " + (nk != null && nk.Sc > 0 ? ScanName(nk.Sc) : "the noclip key") +
+                " turns noclip on and off." : "Cheats off: START AT lists the missions you have reached.", cheatTick.Checked ? CAmber : CGreen);
+        };
+        ch.Controls.Add(cheatTick);
         pg.Look = delegate(Graphics g) { Hero(g, heroes[0]); if (!playBtn.Stop) Glow(g, Rectangle.Round(Logical(playBtn)), COrange); };
     }
 
@@ -2856,6 +2872,8 @@ static partial class Uplink
         hudTick.Checked = Cfg("hud_colours") != "0";             // (on unless turned off)
         editTick.Checked = Cfg("mission_editor") == "1";         // (off unless asked for)
         introBox.Checked = Cfg("skip_intro") == "1";
+        cheatTick.Checked = Cheats();                            // (off unless asked for)
+        FillMissions();                                          // (the list depends on it)
         oldBox.Checked = Cfg("old_school") == "1";          // off unless the player turned it on (2.8: new installs start modern)
         wheelTick.Checked = Cfg("order_wheel") == "1";           // (off unless asked for)
         strictTick.Checked = Cfg("strict_orders") != "0";        // (on unless turned off; it needs the wheel)
@@ -2911,6 +2929,7 @@ static partial class Uplink
         Set("hud_colours", hudTick.Checked ? "1" : "0");
         Set("mission_editor", editTick.Checked ? "1" : "0");
         Set("skip_intro", introBox.Checked ? "1" : "0");
+        Set("cheats", cheatTick.Checked ? "1" : "0");
         Set("old_school", oldBox.Checked ? "1" : "0");
         Set("order_wheel", wheelTick.Checked ? "1" : "0");
         Set("strict_orders", strictTick.Checked ? "1" : "0");
@@ -3422,6 +3441,8 @@ static partial class Uplink
         int pick;
         if (playMission <= 0 && int.TryParse(Cfg("start_at"), out pick) && pick > 0)
         {
+            if (!Cheats() && pick > Reached(Game()))
+            { Status("START AT: you have not reached that mission yet (Cheats, on the Play page, lists them all).", CRed); return; }
             load = MakeSave(Game(), pick - 1, host ? COOP_SAVE : PLAY_SAVE);
             if (load == null) return;
         }
@@ -4011,6 +4032,16 @@ static partial class Uplink
         env["TN_NO_PAD"] = Cfg("gamepad") == "1" ? "0" : "1";
         env["TN_ORDER_WHEEL"] = Cfg("order_wheel") == "1" ? "1" : "0";
         env["TN_STRICT_ORDERS"] = Cfg("strict_orders") == "0" ? "0" : "1";
+        // Cheats: the bridge's noclip (live\noclip.py; a solo mission only), on TN+'s noclip key, flown with the player's
+        // own keys for Forward, Back and the two Sidesteps
+        env["TN_CHEATS"] = Cheats() ? "1" : "0";
+        if (Cheats())
+        {
+            if (cmds.Count == 0) ControlsLoad();
+            Func<string, int, string> key = (id, def) => { Cmd c = FindCmd(id); return (c != null && c.Sc > 0 ? c.Sc : def).ToString("X2"); };
+            env["TN_KEY_NOCLIP"] = key("noclip", 0x16);
+            env["TN_NOCLIP_KEYS"] = key("fwd", 0x11) + "," + key("back", 0x2D) + "," + key("sidel", 0x2C) + "," + key("sider", 0x2E);
+        }
         AccessEnv(env);
         // the music device and whether the AWE32 ROM is there: shown by Uplink's menu (Options), changed there for the
         // game's next start (taken over in AdoptGameSettings, which writes it to the TNPlus.ini files)
@@ -4462,13 +4493,15 @@ static partial class Uplink
     // copied into a free slot as "UPLINK Mission NN" (PLAY) or "COOP Mission NN" (HOST), its header (resource 1776,
     // read by the game into 0x359708 = the mission's MISSn.RES and 0x35D0EC = the campaign position + 3) set on the
     // picked mission. The player loads it.
+    // The list: every mission of the campaign with Cheats on; without, those the player has reached (Reached)
     static void FillMissions()
     {
         int keep = missionBox.Selected;
         List<string> l = new List<string> { "From the game's menus" };
         string g = Game();
         string[] names = g != null ? MissionNames(g) : null;
-        for (int i = 0; i < CAMPAIGN.Length; i++)
+        int count = Cheats() ? CAMPAIGN.Length : Reached(g);
+        for (int i = 0; i < count; i++)
         {
             int n = CAMPAIGN[i];
             string nm = names != null && n - 1 < names.Length && names[n - 1].Trim() != "" ? names[n - 1].Trim() : "MISS" + n;
@@ -4479,6 +4512,34 @@ static partial class Uplink
         missionBox.Items = l;
         missionBox.Selected = keep < l.Count ? keep : 0;
         loading = was;
+    }
+
+    // Cheats (off unless asked for, the Play page's switch): START AT lists every mission of the campaign instead of
+    // those reached, and Uplink's bridge flies the suit through everything in a solo mission (TN_CHEATS, see Env)
+    static bool Cheats() { return Cfg("cheats") == "1"; }
+
+    // How far the player's own saves go in the campaign: the number of the last mission reached (1: the first one, also
+    // without any save). The saves START AT makes are not his. A save's header: see MakeSave (the campaign position
+    // + 3, counted from 0)
+    static int Reached(string game)
+    {
+        int best = 1;
+        if (game == null) return best;
+        for (int slot = 1; slot <= 9; slot++)
+        {
+            string f = Path.Combine(game, "TNOVA", "SAVE" + slot.ToString("00") + ".RES");
+            if (!File.Exists(f)) continue;
+            try
+            {
+                Res r = Res.Load(f);
+                string name = Encoding.ASCII.GetString(r.Data(1775)).TrimEnd('\0');
+                if (Array.Exists(OUR_SAVES, s => name.StartsWith(s))) continue;
+                byte[] h = r.Data(1776);
+                if (BitConverter.ToInt32(h, 0) == 0x06EF0018) best = Math.Max(best, BitConverter.ToInt32(h, 8) - 2);
+            }
+            catch { }
+        }
+        return Math.Min(best, CAMPAIGN.Length);
     }
 
     static string[] MissionNames(string game)

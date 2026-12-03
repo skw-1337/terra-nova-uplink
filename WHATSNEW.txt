@@ -4,6 +4,9 @@ TERRA NOVA UPLINK - WHAT'S NEW
 - Turrets fire again. Because of a Terra Nova Plus bug, most of them
   turned toward you but never fired. Now every turret in range shoots, as
   in the original game (Terra Nova Plus 1.2.9)
+- AWE32 music: the synth lead of the combat music is no longer far too
+  loud, and no longer reversed between your left and right ear (Terra
+  Nova Plus 1.2.9)
 - Co-op: a smoother view for the guest. No more stutter when he moves, his
   mouse look reacts at once instead of waiting for the host, and units and
   shots move smoothly instead of jumping
@@ -50,6 +53,8 @@ TERRA NOVA UPLINK - WHAT'S NEW
 - Fix: your suit could keep turning on its own if a key was held at the
   wrong moment, as a mission starts
 - Fix: closing the game no longer leaves an error in the launcher's log
+- Launcher: a black loading screen while the game starts, instead of an
+  empty green map
 - Launcher: GOG Galaxy's old default build (1.08) is recognized, with the
   steps to switch to its Beta branch
 - Launcher: a second click while Uplink starts no longer stops it (it said

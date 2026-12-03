@@ -6429,7 +6429,7 @@ func _boot_hold_update() -> void:
 		boot_label.add_theme_font_size_override("font_size", px)
 	if menu_mode:
 		boot_hold = menu_fade <= 0.0
-	elif hud_version > 0:
+	elif hud_version > 0 or live_units_seen >= 2:        # (in a mission with no cockpit picture: its units arrive)
 		if boot_t == 0:
 			boot_t = _ticks()
 		boot_hold = not (_start_ready() or _ticks() - boot_t > 4000)

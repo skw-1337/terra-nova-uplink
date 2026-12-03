@@ -186,7 +186,7 @@ static partial class Uplink
             Environment.Exit(0);
         }
         Build();
-        form.Shown += delegate { RefreshUi(); new Thread(CheckUpdates) { IsBackground = true }.Start(); };
+        form.Shown += delegate { RefreshUi(); new Thread(delegate() { LauncherRebuild(); CheckUpdates(); }) { IsBackground = true }.Start(); };
         form.FormClosing += delegate { AdoptNow(); loading = false; SaveOptions(); stopping = true; quitting = true; UpdPrepStop(); };
         Application.Run(form);
     }
@@ -7399,12 +7399,12 @@ static partial class Uplink
         return res;
     }
     // the launcher of t, from t's sources with its build.bat's line, tested (--selftest: it must start and say its version)
-    static string UpdBuildLauncher(string tree, string want)
+    static string UpdBuildLauncher(string tree, string want, string into = "launcher", bool quiet = false)
     {
         string dir = Path.Combine(tree, "launcher"), cs = Path.Combine(dir, "TerraNovaUplink.cs");
         Match v = File.Exists(cs) ? Regex.Match(File.ReadAllText(cs), "const string VERSION = \"([^\"]+)\"") : Match.Empty;
         if (!v.Success || v.Groups[1].Value != want) throw new UpdFail("manifest", "Uplink's launcher sources are not version " + want + ": nothing was changed.");
-        string outDir = Path.Combine(UpdDir, "launcher");
+        string outDir = Path.Combine(UpdDir, into);
         UDel(outDir);
         Directory.CreateDirectory(outDir);
         string exe = Path.Combine(outDir, Path.GetFileName(Application.ExecutablePath)), args = null, bat = Path.Combine(dir, "build.bat");
@@ -7422,7 +7422,7 @@ static partial class Uplink
             args = "/nologo /optimize /target:winexe /platform:anycpu /win32manifest:app.manifest /win32icon:icon.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll " +
                 "/r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:System.Management.dll " + res + "/out:\"" + exe + "\" TerraNovaUplink.cs";
         }
-        Status("Building the launcher of Uplink " + VerShort(want) + "...", CAmber);
+        if (!quiet) Status("Building the launcher of Uplink " + VerShort(want) + "...", CAmber);
         string log;
         int code = UExec(Csc(), args, dir, 180000, out log);
         if (code != 0 || !File.Exists(exe))
@@ -7458,6 +7458,34 @@ static partial class Uplink
         if (form == null) { Console.WriteLine("launcher updated"); Environment.Exit(3); }
         Process.Start(new ProcessStartInfo(me) { UseShellExecute = false, WorkingDirectory = Root });
         Environment.Exit(0);
+    }
+    // A launcher built by one from before 2.7.1 (SelfUpdate: the pages' pictures only, not build.bat's line) is not the
+    // file of the Release page, and some antivirus programs take that small one for an unknown program. Once per
+    // version, when the window opens, the same version is built again from Uplink's files as build.bat does, tested,
+    // and put in this one's place: this one, renamed .plain, runs on to its end and is deleted by the next start.
+    // Nothing is downloaded, nothing restarts, and a build that fails changes nothing
+    static void LauncherRebuild()
+    {
+        try
+        {
+            string me = Application.ExecutablePath, plain = me + ".plain";
+            try { if (File.Exists(plain)) File.Delete(plain); } catch { }
+            if (form == null || Cfg("launcher_rebuilt") == VERSION || Cfg("upd_resume") != "") return;
+            if (Array.Exists(typeof(Uplink).Assembly.GetManifestResourceNames(), n => n.StartsWith("previews."))) return;
+            string dir = Path.Combine(UplinkDir, "launcher");
+            if (File.Exists(plain) || !File.Exists(Path.Combine(dir, "TerraNovaUplink.cs")) || PreviewRes(dir) == "" || !File.Exists(Csc())) return;
+            string exe;
+            try { exe = UpdBuildLauncher(UplinkDir, VERSION, "rebuild", true); }
+            catch (Exception e) { Log("launcher not built again: " + e.Message); Set("launcher_rebuilt", VERSION); SaveCfg(); return; }
+            if (busy) return;                                 // (something started meanwhile: at the next start)
+            File.Move(me, plain);
+            try { File.Move(exe, me); }
+            catch { File.Move(plain, me); throw; }
+            Set("launcher_rebuilt", VERSION);
+            SaveCfg();
+            Log("launcher " + VERSION + " built again as the released one (" + new FileInfo(me).Length + " bytes)");
+        }
+        catch (Exception e) { Log("launcher not built again: " + e.Message); }
     }
     // restarted (the settings put back are what the window must show): what to say, said by the next start
     static void UpdRestartWith(string say)

@@ -6396,9 +6396,15 @@ var start_hold_t := 0
 # The start (the launcher's PLAY): the window is black with one line from its first picture until the game's first
 # one, a screen of its menus or its cockpit over the mission's map once loaded (as start_hold: 4 s at most). The
 # small flat map (or the mission's, being loaded) was seen for several seconds before.
+# Nothing from the game after BOOT_SLOW ms (it did not start, or it stopped on the way): a second line says so and
+# what to do; the black stays (behind it there is only the small flat map), and it lifts as usual if the game comes.
 const BOOT_AMBER := Color8(240, 178, 48)         # (the launcher's)
+const BOOT_SLOW := 60000
+const BOOT_SLOW_TEXT := "Starting Terra Nova...\n\nThe game is taking a long time to start.\nIf nothing comes, close this window and press PLAY again in the launcher."
 var boot_hold := false
 var boot_t := 0
+var boot_t0 := 0                                 # (the real clock: the game's own is not running yet)
+var boot_slow := false
 var boot_label: Label
 var boot_px := 0
 
@@ -6419,6 +6425,7 @@ func _boot_hold_begin() -> void:
 	boot_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu_bg.add_child(boot_label)
 	boot_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	boot_t0 = Time.get_ticks_msec()
 	_boot_hold_update()
 
 
@@ -6433,6 +6440,10 @@ func _boot_hold_update() -> void:
 		if boot_t == 0:
 			boot_t = _ticks()
 		boot_hold = not (_start_ready() or _ticks() - boot_t > 4000)
+	elif not boot_slow and Time.get_ticks_msec() - boot_t0 > BOOT_SLOW:
+		boot_slow = true
+		boot_label.text = BOOT_SLOW_TEXT
+		print("start: nothing from the game after %d s" % (BOOT_SLOW / 1000))
 	if not boot_hold:
 		boot_label.queue_free()
 		boot_label = null

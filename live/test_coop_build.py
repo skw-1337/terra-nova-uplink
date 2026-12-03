@@ -1,5 +1,5 @@
 # Test of live/coop_build.py without the game: a fake memory with the bytes TN+ coop builds leave at the pieces' sites
-# (the game's own code, coop3 = the stable build, coop5, coop6), the verdict, the log line and the 'TNB' packet. Also:
+# (the game's own code, coop3 = the stable build, coop5, coop6, coop7), the verdict, the log line and the 'TNB' packet. Also:
 # the sites agree with the bridge's own (coop_target.py, coop_guest.py), and the lines the launcher reads
 # (TerraNovaUplink.cs TnpCoopWant: WANT, CAVE, Piece) still read as the table.   python live/test_coop_build.py
 import json, os, re, struct, sys
@@ -17,10 +17,12 @@ def check(name, ok, detail=''):
 
 
 class Mem:
-    def __init__(self, cave=True, **sites):
+    def __init__(self, cave=True, pace=False, **sites):
         self.b = {}
         if cave:
             self.put(cb.CAVE, b'\xe8\x1b\xc9\xe6\xff')         # (coop6's first bytes there; any non-zero)
+        if pace:
+            self.put(cb.CAVE + 0xB4, cb.PACE_SIG)              # (coop7: the record word saved, somewhere in the cave)
         for a, v in sites.values():
             self.put(a, v)
 
@@ -41,6 +43,7 @@ GAME_VOICE = bytes.fromhex('E851F40300')                      # (a call too: to 
 SOUND = (0x29055D, bytes.fromhex('E817AD1D009090'))           # coop4 and later (TNPlusCoop.cs New)
 VOICE = (0x28F7CA, bytes.fromhex('E8C2BA1D00'))               # coop6
 BUILDS = {
+    'coop7': Mem(pace=True, s=SOUND, v=VOICE),
     'coop6': Mem(s=SOUND, v=VOICE),
     'coop5': Mem(s=SOUND, v=(0x28F7CA, GAME_VOICE)),
     'coop3': Mem(s=(0x29055D, GAME_SOUND), v=(0x28F7CA, GAME_VOICE)),
@@ -51,7 +54,7 @@ def judge(mem):
     said, sent = [], []
     b = cb.Build(mem, sent.append, lambda *a, **k: said.append(' '.join(map(str, a))))
     b.tick(100.0)                                             # (the cave just seen: not judged yet)
-    first = (b.has('target'), len(sent))
+    first = (b.has('pace'), len(sent))
     b.tick(100.6)
     b.tick(101.2)                                             # (in place SETTLE s: judged)
     return b, said, sent, first
@@ -61,25 +64,27 @@ check('the sites are the bridge\'s own', cb.CAVE == __import__('coop_target').CA
       cb.CAVE_END == __import__('coop_target').CAVE_END and
       [p.site for p in cb.PIECES if p.name == 'target'] == [__import__('coop_target').VOICE_PIECE] and
       [p.site for p in cb.PIECES if p.name == 'sound'] ==
-      [int(re.search(r'(?m)^SND_PIECE = (0x[0-9A-Fa-f]+)', open(os.path.join(HERE, 'coop_guest.py'), encoding='utf-8').read()).group(1), 16)])
+      [int(re.search(r'(?m)^SND_PIECE = (0x[0-9A-Fa-f]+)', open(os.path.join(HERE, 'coop_guest.py'), encoding='utf-8').read()).group(1), 16)] and
+      cb.PACE_SIG == __import__('coop_run').SIG and (cb.CAVE, cb.CAVE_END) == (__import__('coop_run').CAVE, __import__('coop_run').CAVE_END))
 check('the calls into the cave as TN+ coop writes them', call(0x29055D, 0x46B279) == SOUND[1][:5] and call(0x28F7CA, 0x46B291) == VOICE[1])
 
 for name, mem in BUILDS.items():
     b, said, sent, first = judge(mem)
     j = json.loads(sent[-1][3:].decode('utf-8')) if sent and sent[-1][:3] == b'TNB' else {}
-    want_ok = name == 'coop6'
+    want_ok = name == 'coop7'
     check('%s: not judged before the cave has been in place %.0f s' % (name, cb.SETTLE), first == (None, 0), first)
-    check('%s: %s' % (name, 'as expected' if want_ok else 'older'), j.get('ok') == want_ok and (b.has('target') is True) == want_ok
+    check('%s: %s' % (name, 'as expected' if want_ok else 'older'), j.get('ok') == want_ok and (b.has('pace') is True) == want_ok
           and j.get('want') == cb.WANT and j.get('v') == 1, j)
     if want_ok:
         check('%s: no text, a log line that says so' % name, j.get('host') == '' and j.get('guest') == '' and
               len(said) == 1 and 'as this Uplink expects' in said[0], said)
     else:
         check('%s: the host\'s line and the guest\'s notice name the newest missing piece' % name,
-              'missiles fly flat' in j.get('host', '') and 'components\\tnplus_coop' in j.get('host', '') and
-              'your missiles fly flat' in j.get('guest', '') and 'Ask him to update it' in j.get('guest', ''), j)
-        check('%s: the log line names what is missing' % name, len(said) == 1 and 'OLDER' in said[0] and 'target (coop6)' in said[0]
-              and (('sound (coop4)' in said[0]) == (name == 'coop3')), said)
+              'nobody can run' in j.get('host', '') and 'components\\tnplus_coop' in j.get('host', '') and
+              'Shift cannot run' in j.get('guest', '') and 'Ask him to update it' in j.get('guest', ''), j)
+        check('%s: the log line names what is missing' % name, len(said) == 1 and 'OLDER' in said[0] and 'pace (coop7)' in said[0]
+              and (('target (coop6)' in said[0]) == (name in ('coop5', 'coop3'))) and (('sound (coop4)' in said[0]) == (name == 'coop3'))
+              and j.get('missing') == {'coop6': ['pace'], 'coop5': ['target', 'pace'], 'coop3': ['sound', 'target', 'pace']}[name], said)
     n = len(sent)
     b.tick(102.0)
     b.tick(101.2 + cb.SEND_EVERY + 0.01)
@@ -95,10 +100,10 @@ b = cb.Build(mem, sent.append, lambda *a, **k: said.append(a))
 b.tick(100.0)
 mem.put(cb.CAVE, b'\x01\x02\x03\x04')                         # (TN+ writes the cave, then its calls a moment later)
 b.tick(100.5)
-mem.put(SOUND[0], SOUND[1]); mem.put(VOICE[0], VOICE[1])
+mem.put(SOUND[0], SOUND[1]); mem.put(VOICE[0], VOICE[1]); mem.put(cb.CAVE + 0xB4, cb.PACE_SIG)
 b.tick(101.0)
 b.tick(101.6)
-check('the calls written just after the cave: judged as they are once settled', b.has('target') is True and len(said) == 1
+check('the calls written just after the cave: judged as they are once settled', b.has('target') is True and b.has('pace') is True and len(said) == 1
       and 'as this Uplink expects' in str(said[0]), said)
 
 # the launcher's reading of this file (TerraNovaUplink.cs TnpCoopWant): the same regular expressions

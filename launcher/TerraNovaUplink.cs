@@ -3019,8 +3019,11 @@ static partial class Uplink
         if (want == 0 || level >= want) return null;
         if (level < 0 && cave != 0 && !HasU32(b, cave))
             return "components\\tnplus_coop\\TNPlus.exe is not the co-op build of Terra Nova Plus: your friend could not play.";
+        // an exe that names its build: what came after it (a piece can be a change inside the cave, with no site of
+        // its own: coop7's). One that does not: the sites it carries
         int wanted = want;
-        List<CoopPiece> miss = pieces.FindAll(p => p.Level <= wanted && !HasU32(b, p.Site));
+        List<CoopPiece> miss = level >= 0 ? pieces.FindAll(p => p.Level > level && p.Level <= wanted)
+                                          : pieces.FindAll(p => p.Level <= wanted && !HasU32(b, p.Site));
         if (miss.Count == 0) return null;                  // (a build that does not say coopN but has every piece)
         CoopPiece top = miss[0];
         foreach (CoopPiece p in miss) if (p.Level > top.Level) top = p;

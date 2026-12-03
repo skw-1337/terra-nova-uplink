@@ -144,14 +144,22 @@ class Guest:
         """a read failed: the game itself closed? Then one line and the end, from any thread (a thread just stops;
         SystemExit is silent there). Before, None went on to the callers, whose unpack raised TypeError: the bridge's
         main loop and its HUD thread both wrote a traceback at every close of the game (02/12/2026). A failed read
-        of a game still running: None, as before"""
+        of a game still running: None, as before.
+        A DOSBox that ends by itself (the game's Exit followed by DOS's EXIT, its window closed) frees the game's
+        memory a moment before its process ends: its reads fail while it still counts as running, and the two
+        tracebacks came back (seen 03/12/2026, the game left by its Exit with no DOS menu behind it). So a process
+        still running whose emulated memory no longer reads at all (its BIOS date, always there) is a closed game
+        too; a read that merely asked for a wrong address leaves that one readable"""
         code = wt.DWORD()
-        if _quiet[0] or k32.GetExitCodeProcess(self.h, ctypes.byref(code)) and code.value == STILL_ACTIVE:
+        if _quiet[0]:
+            return
+        ended = not (k32.GetExitCodeProcess(self.h, ctypes.byref(code)) and code.value == STILL_ACTIVE)
+        if not ended and self._raw_read(self.base + BIOS_DATE_OFF, 8) is not None:
             return
         with _gone_lock:
             if not _gone_said:
                 _gone_said.append(1)
-                print('the game was closed (DOSBox pid %d ended): the bridge stops' % self.pid, flush=True)
+                print('the game was closed (DOSBox pid %d %s): the bridge stops' % (self.pid, 'ended' if ended else 'is closing'), flush=True)
         raise SystemExit(0)
 
     def write(self, lin, data):

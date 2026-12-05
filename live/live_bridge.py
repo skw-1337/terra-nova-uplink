@@ -1000,6 +1000,7 @@ def articulations(tab):
 PLAY = '--play' in sys.argv
 SENS_X, SENS_Y, PITCH_MIN, PITCH_MAX = 12, 8, -0x2000, 0x2000
 OWN_LOOK = os.environ.get('TN_OWN_LOOK') != '0'
+HUD_SLIP = os.environ.get('TN_HUD_SLIP') != '0'
 LOOK_DOWN = PLAY and os.environ.get('TN_FX_LOOK_DOWN') != '0'   # (an extra of Uplink's: on unless turned off)
 if PLAY:
     import ctypes
@@ -1699,6 +1700,7 @@ def glisser(now):
 
 hud_rate, hud_rect, hud_fixe = None, None, {}
 hud_mobile = None                         # the HUD's pixels of the last picture that are not the frame's
+hud_slip = {}                             # (send_hud: what of the 3D window is the cockpit's, not a mark)
 # the colours of the game's brackets on the units it drew (0x26A188, colour from 0x27D458: coop_guest.py SQUAD_COL): the
 # squadmates' (the table's entries 1-3; 0, the player's own, is the white of the HUD's dots), the hostiles', the
 # vehicles', the buildings', the mission's special one, all-units mode and the target's green
@@ -1819,6 +1821,7 @@ def send_hud():
     hud_copies = c                            # une seule tentative par image (elle ne se represente pas)
     scr = np.frombuffer(g.read(sbuf, 640 * 400), np.uint8).reshape(400, 640)[:, :320]
     lock = hud_lock()                         # (the unit the game wrote its text for in this picture)
+    camh = struct.unpack('<Hh', g.read(A_SAVH, 2) + g.read(A_SAVP, 2)) if A_SAVH is not None else None    # (the camera it drew this picture with)
     alpha = np.full((400, 320), 255, np.uint8)
     still = None
     fx0, fy0, fw, fh, fww, fside = d32(FX), d32(FY), d32(FWV), d32(FHV), d32(FWWV), d32(FSI)
@@ -1964,6 +1967,42 @@ def send_hud():
     pal = g.read(PAL, 768)
     if pal_fade(pal) < 0.999 and pal_ref is not None:
         pal = pal_ref                         # (fading: the viewer darkens the whole window itself, 'FAD')
+    # The game's marks on what it sees (its brackets, the lock's box, bar and lines) are drawn where its own picture
+    # has the units: a picture behind the player's view, which turns at his window's rate (own_look.gd). They are
+    # told apart here (alpha 253) and the camera of this picture goes with it ('HCM': heading, pitch as the game
+    # saved them): the viewer draws them where his view has that direction now (viewer.gd _hud_slip). A mark: in the
+    # 3D window, opaque, in one of the brackets' colours, and not the cockpit's. The cockpit's (276 pixels of the
+    # dashboard in two of those colours, 05/12/2026): what kept its colour through 20 pictures in which the view
+    # turned (a pixel's worth or more: a mark moved then), or has never changed since the window came (30 pictures
+    # at least). Not "still for 30 pictures": the lock's lines, read at rest for a second, were then the cockpit's,
+    # stayed behind in the next turn and the text came out in pieces. TN_HUD_SLIP=0: not.
+    if HUD_SLIP and camh is not None and 0 < fw <= 320 and 0 < fh <= 400 and not carte:
+        win_s = scr[fy0:fy0 + fh, fx0:fx0 + fw]
+        st = hud_slip
+        if st.get('rect') != (fx0, fy0, fw, fh):
+            st.update(rect=(fx0, fy0, fw, fh), val=win_s.copy(), age=np.zeros((fh, fw), np.int32),
+                      turn=np.zeros((fh, fw), np.int32), n=0, cam=camh)
+        ch = win_s != st['val']
+        st['val'] = win_s.copy()
+        st['n'] += 1
+        st['age'] += 1; st['age'][ch] = 0
+        dh = abs(((camh[0] - st['cam'][0] + 0x8000) & 0xffff) - 0x8000); dpp = abs(camh[1] - st['cam'][1])
+        st['cam'] = camh
+        if dh >= 0x40 or dpp >= 0x40:
+            st['turn'] += 1
+        st['turn'][ch] = 0
+        cockpit = (st['turn'] >= 20) | ((st['age'] >= st['n'] - 1) & (st['n'] >= 30))
+        wa = alpha[fy0:fy0 + fh, fx0:fx0 + fw]
+        mk = hud_cadres[win_s] & (wa == 255) & ~cockpit
+        # (and the white dot at each end of the lock's armour bar, 0x1D: next to a mark on its row)
+        nb = np.zeros_like(mk); nb[:, 1:] |= mk[:, :-1]; nb[:, :-1] |= mk[:, 1:]
+        mk |= (win_s == 0x1D) & (wa == 255) & ~cockpit & nb
+        wa[mk] = 253
+        s.sendto(b'HCM' + struct.pack('<IHh', hud_n, camh[0], camh[1]), ('127.0.0.1', 47823))
+        if os.environ.get('TN_HUD_SLIP_DEBUG') and hud_n % 60 == 0:
+            cc = hud_cadres[win_s] & (wa >= 253)
+            print('slip debug: picture %d, bracket-coloured opaque %d, marks %d, cockpit %d' % (
+                hud_n, int(cc.sum()), int((wa == 253).sum()), int((cc & cockpit).sum())), flush=True)
     s.sendto(b'PAL' + struct.pack('<I4h', hud_n, fx0, fy0, fw, fh) + pal + struct.pack('<8h', *hud_places((fx0, fy0, fw, fh)))
              + lock, ('127.0.0.1', 47823))
     # what is clear goes without its colour (the viewer never shows it): in the full view (G) the screen is all 3D, and

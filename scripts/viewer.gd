@@ -3585,12 +3585,34 @@ uniform int cvd_area_kind[4];      // red only, 3: both),
 uniform int cvd_areas = 0;
 uniform vec4 cvd_map = vec4(0.0);  // the map panel (its dots) and the armour indicator
 uniform vec4 cvd_arm = vec4(0.0);
+uniform bool slip_on = false;      // the game's marks (alpha 253: its brackets, the lock's lines) where the view has them
+uniform mat3 slip_m = mat3(1.0);   // now (_hud_slip): a ray of the view now -> of the camera the game drew the picture with
+uniform vec4 slip_v = vec4(1.0);   // the window's width, height, the view's centre row and focal, in its pixels
 const vec3 LIT = vec3(255.0, 165.0, 40.0) / 255.0;
 const vec3 DIM = vec3(170.0, 95.0, 25.0) / 255.0;
 const vec3 BLUE = vec3(135.0, 200.0, 255.0) / 255.0;
 bool inside(vec2 p, vec4 r) { return p.x >= r.x && p.x < r.z && p.y >= r.y && p.y < r.w; }
 void fragment() {
 	vec4 t = texture(TEXTURE, UV);
+	if (slip_on) {
+		vec2 s = UV * slip_v.xy;
+		vec3 d = slip_m * vec3(s.x - slip_v.x * 0.5, slip_v.z - s.y, -slip_v.w);
+		vec4 t2 = vec4(0.0);
+		if (d.z < 0.0) {
+			vec2 q = vec2(slip_v.x * 0.5 - d.x / d.z * slip_v.w, slip_v.z + d.y / d.z * slip_v.w) / slip_v.xy;
+			if (q.x >= 0.0 && q.x < 1.0 && q.y >= 0.0 && q.y < 1.0) {
+				t2 = texture(TEXTURE, q);
+			}
+		}
+		if (abs(t2.g * 255.0 - 253.0) < 0.5) {
+			t = t2;                         // a mark of the game's: where the view has it now
+		} else if (abs(t.g * 255.0 - 253.0) < 0.5) {
+			t.g = 0.0;                      // ... and not where the game's picture had it
+		}
+	}
+	if (abs(t.g * 255.0 - 253.0) < 0.5) {
+		t.g = 1.0;
+	}
 	float i = floor(t.r * 255.0 + 0.5);
 	vec3 c = texture(pal, vec2((i + 0.5) / 256.0, 0.5)).rgb;
 	vec2 p = UV * vec2(320.0, 400.0);
@@ -3938,6 +3960,10 @@ func _hud_update() -> void:
 			cv_note(frame, pk)
 		elif tag == "HUZ":
 			last_huz = pk
+		elif tag == "HCM" and pk.size() >= 11:      # the camera the game drew that picture with (_hud_slip)
+			if hud_cams.size() > 8:
+				hud_cams.clear()
+			hud_cams[frame] = Vector2(pk.decode_u16(7), pk.decode_s16(9))
 		elif tag == "HUD":
 			if frame != hud_frame:
 				hud_parts.clear()
@@ -3977,6 +4003,7 @@ func _hud_update() -> void:
 			hud_img.set_data(320, 400, false, Image.FORMAT_RG8, raw)
 			hud_tex.update(hud_img)
 			hud_version += 1
+			hud_cam = hud_cams.get(last_huz.decode_u32(3))
 			cv_game = cv_seen.get(last_huz.decode_u32(3), cv_game)
 			cv_scan()
 
@@ -3991,6 +4018,45 @@ const ColourVision = preload("res://scripts/colour_vision.gd")
 const MAP_PANEL := Rect2i(112, 256, 96, 124)   # the map panel (118, 264, 84 x 108) and the training suit's 8 lower
 var cv_cues: Control
 var cv_arm := Vector4.ZERO
+var hud_cams := {}                # the game's camera (its saved heading, pitch: 'HCM') by HUD picture, until it comes
+var hud_cam = null                # ... of the picture shown (null: not told)
+var hud_slip_on := OS.get_environment("TN_HUD_SLIP") != "0"
+var hud_slip_set := false
+
+
+# The game's marks on what it sees (brackets, the lock's box and lines) are in its HUD picture where its own view had
+# the units when it drew it: a picture or two behind the player's view, which turns at the window's rate (own_look.gd):
+# they trembled behind their units. The bridge tells them apart in the picture (alpha 253) and says the camera of
+# each picture; the HUD's shader draws them where the view now has the direction they were drawn at (a turn only: the
+# few centimetres walked in a picture are not taken). The view as the game's own: nothing moved.
+func _hud_slip() -> void:
+	if hud_rect == null:
+		return
+	var on: bool = hud_slip_on and hud_cam != null and play and not guest_win and not photo_on and not menu_mode \
+			and camera.projection == Camera3D.PROJECTION_FRUSTUM and camera.size > 0.0
+	var dy := 0.0
+	var dp := 0.0
+	if on:
+		var h: float = hud_cam.x / 65536.0 * TAU
+		dy = wrapf(yaw - atan2(-cos(h), -sin(h)), -PI, PI)
+		dp = pitch + hud_cam.y / 65536.0 * TAU
+		on = absf(dy) < 0.5 and absf(dp) < 0.5 and (absf(dy) > 0.00002 or absf(dp) > 0.00002)
+	if not on:
+		if hud_slip_set:
+			hud_slip_set = false
+			(hud_rect.material as ShaderMaterial).set_shader_parameter("slip_on", false)
+		return
+	var vs := get_viewport().get_visible_rect().size
+	var now := Basis.from_euler(camera.rotation)
+	var then := Basis.from_euler(camera.rotation - Vector3(dp, dy, 0))
+	var m := hud_rect.material as ShaderMaterial
+	m.set_shader_parameter("slip_m", then.inverse() * now)
+	m.set_shader_parameter("slip_v", Vector4(vs.x, vs.y, vs.y * 0.5 + camera.frustum_offset.y / camera.size * vs.x,
+			vs.x * 0.5 / tan(deg_to_rad(camera.fov) * 0.5)))
+	m.set_shader_parameter("slip_on", true)
+	hud_slip_set = true
+
+
 var cv_game := [0, 0, Rect2i()]   # the bridge's lock for the picture shown (cv_note)
 var cv_seen := {}                 # ... by picture, until that picture comes
 
@@ -8113,6 +8179,7 @@ func _live_smooth() -> void:
 		coop_feel.apply()                            # (co-op guest: his look, coop_feel.gd)
 	if own_look != null:
 		own_look.apply()                             # (the host, solo: his look, own_look.gd)
+	_hud_slip()
 
 
 # The co-op guest's own view and shots between two views of the host (coop_feel.gd, coop_motion.gd), his window only

@@ -9352,6 +9352,8 @@ func _beam_flash_note(idx: int) -> void:
 			return
 	if beam_flash.size() < 64:
 		beam_flash.append([idx, b, _ticks(), false])
+	if idx < GUN_FLASH_ID and beam_held_on:
+		_beam_held_shot(b)
 
 
 # with each view: the noted beams the game's state no longer has, not drawn yet (or held: TN_BEAM_HOLD)
@@ -9456,6 +9458,8 @@ func _screen_exact(c: Color) -> Color:
 
 
 func _live_beam(idx: int, b: Array) -> void:
+	if held_mi != null and held_mi.visible and _beam_at_gun(b):
+		return                                          # the held beam stands for it (_beam_held_shot)
 	var mi: MeshInstance3D = live_fx.get(idx)
 	if mi == null or mi.get_meta("kind", -1) != 13:
 		if mi != null:
@@ -9467,6 +9471,14 @@ func _live_beam(idx: int, b: Array) -> void:
 		mi.set_meta("kind", 13)
 		world.add_child(mi)
 		live_fx[idx] = mi
+	_beam_ribbon(mi, b, Transform3D.IDENTITY)
+	mi.global_transform = Transform3D.IDENTITY
+	mi.extra_cull_margin = 4.0
+	mi.visible = true
+
+
+# a beam's ribbon facing the camera, its corners through "into" (the held beam: into the camera's own space)
+func _beam_ribbon(mi: MeshInstance3D, b: Array, into: Transform3D) -> void:
 	var col: int = b[2]
 	if not beam_mats.has(col):
 		var bm := ShaderMaterial.new()
@@ -9498,11 +9510,80 @@ func _live_beam(idx: int, b: Array) -> void:
 	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES, mat)
 	for c in [[p0 - a0, 0.0], [p0 + a0, 1.0], [p1 + a1, 1.0], [p0 - a0, 0.0], [p1 + a1, 1.0], [p1 - a1, 0.0]]:
 		im.surface_set_uv(Vector2(0.5, c[1]))
-		im.surface_add_vertex(c[0])
+		im.surface_add_vertex(into * (c[0] as Vector3))
 	im.surface_end()
-	mi.global_transform = Transform3D.IDENTITY
-	mi.extra_cull_margin = 4.0
-	mi.visible = true
+
+
+# The held beam. The game's laser is a string of shots, one every 0.125 s while the trigger is held, each showing its
+# beam for one picture: at Uplink's pace a flicker ("stutter", "a-coups"). From the second shot of a string the beam
+# stays on screen until the next one is due: the last shot's own line, kept where it was in the view (a child of the
+# camera: it turns with the look), gone a moment after the last shot. What the shots do is the game's, unchanged.
+# Off with the shots' marks (their switch in the launcher), or TN_BEAM_HELD=0: as the game.
+const HELD_STRING := 450                        # ms: two shots closer than this are one string
+const HELD_GUN := 0.3                           # a shot's first piece: its end this near the eye (units)
+const HELD_FAR := 40.0                          # the held beam's length when nothing tells where the shots end
+var beam_held_on := OS.get_environment("TN_BEAM_HELD") != "0" and OS.get_environment("TN_FX_MARKS") != "0"   # (the marks' switch)
+var held_mi: MeshInstance3D
+var held_t := -100000                           # the last shot of the player's gun (msec)
+var held_for := 0                               # how long its beam is held (ms)
+var held_ends := []                             # its two ends in the camera's space
+var held_reach := HELD_FAR                      # how far the last shot went (fx_marks: its impact) ...
+var held_reach_t := -100000                     # ... and when
+
+
+# a piece of the game's beam the held beam stands for: lying along it
+func _beam_at_gun(b: Array) -> bool:
+	if held_ends.size() != 2:
+		return false
+	var mid: Vector3 = camera.global_transform.affine_inverse() * (((b[0] as Vector3) + (b[1] as Vector3)) * 0.5)
+	var e0: Vector3 = held_ends[0]
+	var d: Vector3 = ((held_ends[1] as Vector3) - e0).normalized()
+	var t := (mid - e0).dot(d)
+	return t > -0.5 and (mid - e0 - d * t).length() < 0.12 + 0.03 * t
+
+
+# The game's beam is a chain of short pieces leaving the gun (4 a picture, 0.13 to 0.9 unit from the eye in the
+# first): the piece nearest the eye tells a new shot, and the chain's line is from its near end through its far end
+func _beam_held_shot(b: Array) -> void:
+	var eye := camera.global_position
+	var g: Vector3 = b[0]
+	var f: Vector3 = b[1]
+	if f.distance_to(eye) < g.distance_to(eye):
+		g = b[1]
+		f = b[0]
+	if g.distance_to(eye) > HELD_GUN or g.distance_to(f) < BEAM_FLASH_LONG:
+		return
+	var now := _ticks()
+	var gap := now - held_t
+	if gap < 40:
+		return                                          # (the same shot, sent again)
+	held_t = now
+	var inv := camera.global_transform.affine_inverse()
+	var e0: Vector3 = inv * g
+	var reach := held_reach if now - held_reach_t < HELD_STRING else HELD_FAR
+	var e1: Vector3 = e0 + (inv * f - e0).normalized() * maxf(reach - 0.1, 1.0)
+	if gap >= HELD_STRING:
+		held_ends = []                                  # a string's first shot: the game's own flash
+		return
+	held_ends = [e0, e1]
+	held_for = clampi(int(gap * 1.6), 150, HELD_STRING)
+	if held_mi == null or not is_instance_valid(held_mi):
+		held_mi = MeshInstance3D.new()
+		held_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		held_mi.mesh = ImmediateMesh.new()
+		held_mi.layers = FX_LAYER
+		held_mi.extra_cull_margin = 4.0
+		camera.add_child(held_mi)
+	var cam := camera.global_transform
+	_beam_ribbon(held_mi, [cam * e0, cam * e1, b[2]], inv)
+	held_mi.transform = Transform3D.IDENTITY
+	held_mi.visible = true
+
+
+func _beam_held_tick() -> void:
+	if held_mi != null and held_mi.visible and _ticks() - held_t > held_for:
+		held_mi.visible = false
+		held_ends = []
 
 
 # The pulsar (5/5): five bolts in a quincunx, each trailed by a few 6/28 particles flying with it (0.03-0.12 unit
@@ -10182,6 +10263,7 @@ func _half_len(cls: int, sub: int) -> float:
 
 func _process(delta: float) -> void:
 	ease_frame = _ticks_usec() / 1000.0               # (TN_SMOOTH=2: this frame's time, _now_ease)
+	_beam_held_tick()
 	if not live:
 		_oldschool_palette()
 	if guest_win and look_off != Vector2.ZERO:

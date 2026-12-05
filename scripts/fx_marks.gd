@@ -120,6 +120,9 @@ func _on_impact(typ: int, pos: Vector3, on_ground: bool, _dir: Vector3) -> void:
 	var kind: int = KIND.get(typ, 0)
 	if kind < 0 or v.current.is_empty():
 		return
+	if kind == 1:                                       # (how far the held beam goes: viewer.gd _beam_held_shot)
+		v.held_reach = pos.distance_to(v.camera.global_position)
+		v.held_reach_t = v._ticks()
 	if not on_ground:
 		_on_thing(kind, pos, _dir)
 		return
@@ -153,7 +156,8 @@ func _on_impact(typ: int, pos: Vector3, on_ground: bool, _dir: Vector3) -> void:
 	if kind == 1:
 		_laser(m, pos, now)
 		half *= 1.6                                     # (where the beam ends: a little wider than its line)
-	var slot := _put(m, pos, Vector3.ZERO, half, half, SIZE[kind][1], 4 if kind == 1 else kind, float(SIZE[kind][2]), now)
+	var slot := _put(m, pos, Vector3.ZERO, half, half, SIZE[kind][1], 4 if kind == 1 else kind, float(SIZE[kind][2]),
+			float(lasers[-1][4]) if kind == 1 else now)
 	recent.append([kind, pos, slot, now])
 	if shots.debug:
 		print("fx mark: kind ", kind, " slot ", slot, " at ", pos)
@@ -173,7 +177,7 @@ func _laser(m: Dictionary, pos: Vector3, now: float) -> void:
 		if not l[2] and now - float(l[1]) < LINE_GAP and d < best:
 			best = d
 			from = l
-	var tail := [pos, now, false, null]
+	var tail := [pos, now, false, null, now]            # (.. , when the line reaches it)
 	lasers.append(tail)
 	if lasers.size() > 24:
 		lasers.pop_front()
@@ -192,11 +196,15 @@ func _laser(m: Dictionary, pos: Vector3, now: float) -> void:
 			t0 = t1
 	var n := maxi(1, ceili(best / LINE_PIECE))
 	var p0 := a
+	# the line is drawn on from a to pos in the time the beam took (the shots' pace): it runs on, no jumps
+	var took := clampf(now - float(from[1]), 0.0, LINE_GAP) if v.beam_held_on else 0.0
+	tail[4] = now + took
 	for k in range(1, n + 1):
 		var u := float(k) / n
 		var p1 := a.lerp(pos, u) + (t0 - t1) * (u * (1.0 - u) * (1.0 - u))    # (a's own direction, straight into pos)
 		p1.y = TNData.height_at(m, p1.x, p1.z)
-		_put(m, (p0 + p1) * 0.5, p1 - p0, (p1 - p0).length() * 0.5, SIZE[1][0], SIZE[1][1], 1, float(SIZE[1][2]), now)
+		_put(m, (p0 + p1) * 0.5, p1 - p0, (p1 - p0).length() * 0.5, SIZE[1][0], SIZE[1][1], 1, float(SIZE[1][2]),
+				float(from[4]) + (float(tail[4]) - float(from[4])) * (u - 0.5 / n))
 		p0 = p1
 
 
@@ -281,7 +289,5 @@ func _put(m: Dictionary, pos: Vector3, along: Vector3, half_x: float, half_z: fl
 	mm.set_instance_custom_data(slot, Color(float(kind), now, float((slot * 37) % 101) / 10.0, strength))
 	mm.visible_instance_count = used
 	node.visible = true
-	newest = now
-	mat.set_shader_parameter("now", now)
-	glow.set_shader_parameter("now", now)
+	newest = maxf(newest, now)                          # (a line's pieces are dated a moment ahead: _laser)
 	return slot

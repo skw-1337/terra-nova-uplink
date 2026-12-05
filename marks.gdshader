@@ -57,7 +57,7 @@ void fragment() {
 	vec3 b = (to_box * vec4(wp, 1.0)).xyz;             // in the box: -0.5 .. 0.5
 	vec2 q = b.xz * 2.0;                               // -1 .. 1 across the mark
 	float fw = fwidth(q.y);                            // (before any discard: a pixel's width across the mark)
-	if (left <= 0.003 || tn_ir > 0.5 || abs(b.x) > 0.5 || abs(b.y) > 0.5 || abs(b.z) > 0.5 * widen) {
+	if (age < 0.0 || left <= 0.003 || tn_ir > 0.5 || abs(b.x) > 0.5 || abs(b.y) > 0.5 || abs(b.z) > 0.5 * widen) {
 		discard;
 	}
 	int kind = int(mark.x + 0.5);

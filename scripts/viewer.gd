@@ -9529,6 +9529,9 @@ var held_mi: MeshInstance3D
 var held_t := -100000                           # the last shot of the player's gun (msec)
 var held_for := 0                               # how long its beam is held (ms)
 var held_ends := []                             # its two ends in the camera's space
+var held_gun := Vector3.ZERO                    # the gun's end of the beam in the camera's space (learnt)
+var held_cam := Vector3.ZERO
+var held_cam_t := 0
 var held_reach := HELD_FAR                      # how far the last shot went (fx_marks: its impact) ...
 var held_reach_t := -100000                     # ... and when
 
@@ -9562,8 +9565,22 @@ func _beam_held_shot(b: Array) -> void:
 	held_t = now
 	var inv := camera.global_transform.affine_inverse()
 	var e0: Vector3 = inv * g
+	var way: Vector3 = (inv.basis * (f - g)).normalized()
+	# where the gun is in the view: learnt while he stands or walks. In a jump the game's shot is a picture behind
+	# where the eye already is (a tenth of a unit, as much as the gun is from the eye): its line came out anywhere
+	var cam_at := camera.global_position
+	var speed := cam_at.distance_to(held_cam) / maxf((now - held_cam_t) / 1000.0, 0.001)
+	held_cam = cam_at
+	held_cam_t = now
+	if held_gun.x * e0.x < 0.0:
+		held_gun = Vector3.ZERO                         # (the other hand's gun)
+	if held_gun == Vector3.ZERO or (speed < 1.2 and e0.distance_to(held_gun) < 0.08):
+		held_gun = e0 if held_gun == Vector3.ZERO else held_gun.lerp(e0, 0.3)
+	if e0.distance_to(held_gun) > 0.03:
+		e0 = held_gun
 	var reach := held_reach if now - held_reach_t < HELD_STRING else HELD_FAR
-	var e1: Vector3 = e0 + (inv * f - e0).normalized() * maxf(reach - 0.1, 1.0)
+	var e1: Vector3 = e0 + way * maxf(reach - 0.1, 1.0)
+	e0 -= way * 0.4                                     # (from behind the eye: no gap at the view's edge)
 	if gap >= HELD_STRING:
 		held_ends = []                                  # a string's first shot: the game's own flash
 		return

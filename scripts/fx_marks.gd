@@ -123,10 +123,17 @@ func _on_impact(typ: int, pos: Vector3, on_ground: bool, _dir: Vector3) -> void:
 	if kind == 1:                                       # (how far the held beam goes: viewer.gd _beam_held_shot)
 		v.held_reach = pos.distance_to(v.camera.global_position)
 		v.held_reach_t = v._ticks()
-	if not on_ground:
-		_on_thing(kind, pos, _dir)
-		return
 	var m: Dictionary = v.current["map"]
+	if not on_ground:
+		if _on_thing(kind, pos, _dir):
+			return
+		# nothing of the game's there: the ground after all (on a slope the game's effect is often a little over it:
+		# "sometimes the laser leaves no trace"), or a tree
+		var gh: float = TNData.height_at(m, pos.x, pos.z)
+		if pos.y - gh > 0.45 or pos.y - gh < -0.3:
+			_on_plant(kind, pos, _dir)
+			return
+		pos.y = gh
 	if pos.x < 1.0 or pos.z < 1.0 or pos.x > 511.0 or pos.z > 511.0 or _on_water(m, pos):
 		if shots.debug:
 			print("fx mark: none at ", pos, " (off the detailed map, or water)")
@@ -214,9 +221,9 @@ func _laser(m: Dictionary, pos: Vector3, now: float) -> void:
 # A shot that stopped off the ground: on a unit or a wall. Its mark is a small box across the shot's way, there where
 # the game showed the hit, held by what it hit (the nearest unit or building: it goes where that goes); a laser's
 # glows first like its marks on the ground. The same shaders: whatever the view shows inside the box is burnt.
-func _on_thing(kind: int, pos: Vector3, dir: Vector3) -> void:
+func _on_thing(kind: int, pos: Vector3, dir: Vector3) -> bool:
 	if kind == 3 or dir.length() < 0.01:
-		return                                          # (a blast: the game's own burn and wreck)
+		return true                                     # (a blast: the game's own burn and wreck)
 	var now: float = v._ticks() / 1000.0
 	var holder: Node3D = null
 	var best := 2.5
@@ -228,7 +235,33 @@ func _on_thing(kind: int, pos: Vector3, dir: Vector3) -> void:
 			best = d
 			holder = nd
 	if holder == null:
+		return false
+	_box(kind, pos, dir, holder, 0.3, now)
+	return true
+
+
+# A shot that stopped in the air on nothing of the game's units: a tree or a bush (pictures facing the view, no model:
+# the shot stops on the plant's own shape, the picture stands through its middle). The same mark, alone in the world
+# and deep along the shot's way, so that the picture is in it; a laser's smokes a little too.
+func _on_plant(kind: int, pos: Vector3, dir: Vector3) -> void:
+	if kind == 3 or dir.length() < 0.01:
 		return
+	var now: float = v._ticks() / 1000.0
+	_box(kind, pos, dir, self, 1.6, now)
+	if kind == 1 and v.fx_smoke != null and now - smoked >= SMOKE_EVERY:
+		smoked = now
+		v.fx_smoke.wisp(pos - dir.normalized() * 0.15, 0.0)
+
+
+func _box(kind: int, pos: Vector3, dir: Vector3, holder: Node3D, deep: float, now: float) -> void:
+	for t in on_things.slice(-8):                       # the same place again (a still aim): made new, no pile
+		if is_instance_valid(t[0]) and (t[0] as Node3D).global_position.distance_to(pos) < 0.03:
+			var c: Color = (t[0] as MultiMeshInstance3D).multimesh.get_instance_custom_data(0)
+			c.g = now
+			(t[0] as MultiMeshInstance3D).multimesh.set_instance_custom_data(0, c)
+			t[1] = now
+			newest = now
+			return
 	var up := -dir.normalized()
 	var x := up.cross(Vector3.UP)
 	if x.length() < 0.05:
@@ -249,7 +282,7 @@ func _on_thing(kind: int, pos: Vector3, dir: Vector3) -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 1.0
 	holder.add_child(mi)
-	mi.global_transform = Transform3D(Basis(x * half * 2.0, up * 0.3, z * half * 2.0), pos)
+	mi.global_transform = Transform3D(Basis(x * half * 2.0, up * deep, z * half * 2.0), pos)
 	on_things.append([mi, now])
 	newest = now
 	node.visible = true
@@ -260,7 +293,7 @@ func _on_thing(kind: int, pos: Vector3, dir: Vector3) -> void:
 		if is_instance_valid(old[0]):
 			old[0].queue_free()
 	if shots.debug:
-		print("fx mark: on a thing, kind ", kind, " at ", pos, " held by ", holder.name, " ", best, " away")
+		print("fx mark: on a thing, kind ", kind, " at ", pos, " held by ", holder.name)
 
 
 func _date(slot: int, now: float) -> void:

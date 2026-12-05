@@ -1724,6 +1724,7 @@ hud_last = None
 HUD_REGIONS, HUD_REGION_N, HUD_REGION_COUNT = 0x389F38, 0x62, 69
 R_VIEW, R_ENERGY, R_ARMOUR = (0x269038, 0x26542C, 0x2637F4) if FR else (0x269028, 0x26541C, 0x2637DC)   # (the French exe's: its code is a few bytes further)
 hud_places_last = (0.0, None, (0,) * 8)
+hud_gauges = []                               # the shown view's gauges: their rectangles on the game's screen
 
 
 def hud_places(win):
@@ -1744,7 +1745,14 @@ def hud_places(win):
             if fn in (R_ENERGY, R_ARMOUR) and 0 <= x0 < x1 <= 320 and 0 <= y0 < y1 <= 400:
                 o = 0 if fn == R_ENERGY else 4
                 out[o:o + 4] = x0, y0, x1, y1
+    # every region of this view but the 3D window itself: its gauges and pictures (send_hud: never a lock's mark)
     hud_places_last = (time.time(), win, tuple(out))
+    global hud_gauges
+    hud_gauges = []
+    if mine and win[2] > 0:
+        for x0, y0, x1, y1, fn in recs[mine[0] + 1:([k for k in views if k > mine[0]] + [HUD_REGION_COUNT])[0]]:
+            if 0 <= x0 < x1 <= 320 and 0 <= y0 < y1 <= 400 and (x1 - x0) * (y1 - y0) < 0.25 * win[2] * win[3]:
+                hud_gauges.append((x0, y0, x1, y1))
     return hud_places_last[2]
 
 
@@ -2012,6 +2020,12 @@ def send_hud():
         # window came is thin lines over the picture: taken whole for the cockpit's, it came out double in the turn)
         sv = np.zeros((fh + 7, fw + 7), np.int32); sv[4:-3, 4:-3] = st['vu']; sv = sv.cumsum(0).cumsum(1)
         cockpit |= (sv[7:, 7:] - sv[:-7, 7:] - sv[7:, :-7] + sv[:-7, :-7]) == 0
+        # and the game's own gauges and pictures in this view (its list of screen regions, hud_places: the weapon's
+        # picture over the radar, which flashes with each shot, the armour bar): theirs whatever they do, with a
+        # pixel around ("the icon moves when I hold fire", "my life bar moved again", 06/12/2026)
+        hud_places((fx0, fy0, fw, fh))
+        for gx0, gy0, gx1, gy1 in hud_gauges:
+            cockpit[max(0, gy0 - 1 - fy0):max(0, gy1 + 1 - fy0), max(0, gx0 - 1 - fx0):max(0, gx1 + 1 - fx0)] = True
         mk = hud_cadres[win_s] & (wa == 255) & ~cockpit
         # (and the white dot at each end of the lock's armour bar, 0x1D: next to a mark on its row)
         nb = np.zeros_like(mk); nb[:, 1:] |= mk[:, :-1]; nb[:, :-1] |= mk[:, 1:]
@@ -2024,8 +2038,8 @@ def send_hud():
         s.sendto(b'HCM' + struct.pack('<IHh', hud_n, camh[0], camh[1]), ('127.0.0.1', 47823))
         if os.environ.get('TN_HUD_SLIP_DEBUG') and hud_n % 60 == 0:
             cc = hud_cadres[win_s] & (wa >= 253)
-            print('slip debug: picture %d, bracket-coloured opaque %d, marks %d, cockpit %d' % (
-                hud_n, int(cc.sum()), int((wa == 253).sum()), int((cc & cockpit).sum())), flush=True)
+            print('slip debug: picture %d, bracket-coloured opaque %d, marks %d, cockpit %d, window %s, gauges %s' % (
+                hud_n, int(cc.sum()), int((wa == 253).sum()), int((cc & cockpit).sum()), (fx0, fy0, fw, fh), hud_gauges), flush=True)
     s.sendto(b'PAL' + struct.pack('<I4h', hud_n, fx0, fy0, fw, fh) + pal + struct.pack('<8h', *hud_places((fx0, fy0, fw, fh)))
              + lock, ('127.0.0.1', 47823))
     # what is clear goes without its colour (the viewer never shows it): in the full view (G) the screen is all 3D, and

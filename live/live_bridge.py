@@ -999,6 +999,7 @@ def articulations(tab):
 #   'X' + 1 / 0 -> the viewer's photo mode: the mission paused / resumed with the game's own Pause (see photo_step)
 PLAY = '--play' in sys.argv
 SENS_X, SENS_Y, PITCH_MIN, PITCH_MAX = 12, 8, -0x2000, 0x2000
+OWN_LOOK = os.environ.get('TN_OWN_LOOK') != '0'
 LOOK_DOWN = PLAY and os.environ.get('TN_FX_LOOK_DOWN') != '0'   # (an extra of Uplink's: on unless turned off)
 if PLAY:
     import ctypes
@@ -1541,7 +1542,7 @@ def quitter():
 
 
 # The look mode's cursor: when the mouse last turned the head ('M'), the middle last written, when it was last looked at
-regard = {'t': 0.0, 'centre': None, 'vu': 0.0}
+regard = {'t': 0.0, 'centre': None, 'vu': 0.0, 'tot': None}
 
 
 def handle_input():
@@ -1567,6 +1568,12 @@ def handle_input():
                 vol_presse[0] = True
         elif pk[:1] == b'M' and len(pk) >= 5:
             dx, dy = struct.unpack('<hh', pk[1:5])
+            if len(pk) >= 13:                           # his moves' totals so far (own_look.gd): a move lost on the way
+                tot = struct.unpack('<ii', pk[5:13])    # is taken with the next, and each view says which it holds
+                if regard['tot'] is not None:
+                    d = [((t - t0 + 0x80000000) & 0xffffffff) - 0x80000000 for t, t0 in zip(tot, regard['tot'])]
+                    if abs(d[0]) <= 8000 and abs(d[1]) <= 8000: dx, dy = d
+                regard['tot'] = tot
             e = A_MASTER + (guest.host_id() if guest else u16(A_PID + 2)) * 0x25
             if dx:
                 g.write(e + 0x1B, struct.pack('<H', (u16(e + 0x1B) + dx * SENS_X) & 0xffff))
@@ -3056,8 +3063,26 @@ while True:
         if abs(((savh - u16(e + 0x1B) - u16(A_HEADYAW) + 0x8000) & 0xffff) - 0x8000) <= 0x800:
             cam_h, cam_p = savh / 65536 * 2 * math.pi, -s16(A_SAVP) / 65536 * 2 * math.pi
     cam = (x + eye[0], y + eye[1], z + eye[2], cam_h, cam_p)
+    # His look at once (own_look.gd, TN_OWN_LOOK=0: not). The game draws his mouse's turn a picture of its own later
+    # (65 to 72 a second: the view turned by steps of 14 to 24 ms on a screen of 240 pictures a second, 05/12/2026).
+    # The bridge writes his turn into the game itself ('M'): while his mouse moves (and 80 ms on), the view sent is
+    # the game's heading and pitch as they are now, not as its last picture drew them, with his moves' totals taken so
+    # far and what a mouse count turns; his window adds the moves it has sent since. With the mouse still: the game's
+    # picture as ever (a hit's shake with it). His own view only (not the drone's, the death camera, a test camera).
+    regard_cam = None
+    if OWN_LOOK and PLAY and regard['tot'] is not None and vue == pid and not mort and not sonde and not CAM             and A_PENTE is not None:
+        hp = s16(A_PITCH)
+        u = 2 * math.pi / 65536
+        if time.time() - regard['t'] < 0.08:
+            # (the pitch: his head's as it is now with the ground's slope the game adds, see tangage; the camera's
+            # own is the last picture's, a turn up or down would step back and forth)
+            pv = hp if g.read(A_DRAPEAU, 1)[0] & 2 else ((hp + s16(A_PENTE) + 0x8000) & 0xffff) - 0x8000
+            cam = (x + eye[0], y + eye[1], z + eye[2], head, -pv * u)
+        regard_cam = b'HLK1' + struct.pack('<ii4f', regard['tot'][0], regard['tot'][1], SENS_X * u, SENS_Y * u,
+                                           cam[4] - (PITCH_MAX - hp) * u, cam[4] + (hp - PITCH_MIN) * u)
+    cam_jeu = (x + eye[0], y + eye[1], z + eye[2], cam_h, cam_p)
     if mort:
-        cam = mort
+        cam = cam_jeu = mort
     if sonde:
         # the drone's view as the game sets it (0x26952f): its entity's x, y, z, heading +0x1B and pitch +0x1D (positive
         # = down), nothing added (no eye, no ground slope: tangage()'s slope is the player's, frozen in this view)
@@ -3071,8 +3096,8 @@ while True:
         s.sendto(b'GTIM' + struct.pack('<IdI', stamp[0] & 0xffffffff, stamp[1], stamp[2] & 0xffffffff), ('127.0.0.1', 47821))
     s.sendto(struct.pack('<6f2i', *cam, fov_now(), len(body), pid) + b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
              struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<i', vue if sonde else pid) +
-             struct.pack('<i', alarm) + struct.pack('<i', len(refs)) + b''.join(refs), ('127.0.0.1', 47821))
-    if guest: guest.step(body, joints, arts, cam, vue if sonde else pid, alarm, clk_tab)   # (cam: what he sees with no
+             struct.pack('<i', alarm) + struct.pack('<i', len(refs)) + b''.join(refs) + (regard_cam or b''), ('127.0.0.1', 47821))
+    if guest: guest.step(body, joints, arts, cam if sonde or CAM else cam_jeu, vue if sonde else pid, alarm, clk_tab)   # (cam: what he sees with no
                                               # suit; clk_tab: the game's clock of tab, his view's stamp)
     if guest and PLAY:                        # his suit in an AI group of its own: coop_squad.py
         import coop_squad

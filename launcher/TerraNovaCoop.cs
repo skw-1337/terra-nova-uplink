@@ -218,7 +218,7 @@ static partial class Uplink
     static Surface[] pages;
     static Surface side;
     static Nav[] navs;
-    static Switch fpsBox, oldBox, runTick, introBox, wheelTick, strictTick, subsTick, invertBox, padBox, hudTick, editTick, cheatTick;
+    static Switch fpsBox, oldBox, runTick, introBox, lookTick, wheelTick, strictTick, subsTick, invertBox, padBox, hudTick, editTick, cheatTick;
     static Btn wheelKeyBtn, photoKeyBtn, shotKeyBtn, oldKeyBtn, sharpKeyBtn, gameBtn, gameBtn2, toolsBtn, keysBtn, checkBtn;
     static Big playBtn, mapBtn;
     static CoopTile hostBtn, joinBtn;
@@ -1080,7 +1080,7 @@ static partial class Uplink
     static void BuildSettings(Surface pg)
     {
         const int CW = 281, RH = 29, X = 13, IW = CW - 26;
-        Surface c = Card(pg, "WINDOW", COrange, null, 18, 16, CW, 108);
+        Surface c = Card(pg, "WINDOW", COrange, null, 18, 16, CW, 137);
         c.Controls.Add(new Txt { Text = "Mode", Location = new Point(X, 32), Size = new Size(100, RH) });
         sizeBox = new Drop { Text = "Mode", Items = new List<string> { "1280 x 720", "1696 x 960", "1920 x 1080", "Fullscreen" }, Location = new Point(X + IW - 130, 35), Size = new Size(130, 23) };
         sizeBox.Changed += delegate { SaveOptions(); };
@@ -1090,8 +1090,11 @@ static partial class Uplink
         sensBar = new Slide { Text = "Mouse speed", Minimum = 2, Maximum = 30, Value = 10, Location = new Point(X + IW - 130 - 6, 61 + 4), Size = new Size(142, 21) };
         sensBar.Changed += delegate { SensLabel(); SaveOptions(); };
         c.Controls.Add(sensBar);
+        // his own look drawn at once, at the window's rate, not at the game's 65 to 72 pictures a second (own_look.gd,
+        // TN_OWN_LOOK; solo and host; on unless turned off)
+        lookTick = Row(c, "Instant mouse look", X, 90, IW, COrange, delegate { SaveOptions(); });
 
-        c = Card(pg, "KEYS AND TOOLS", COrange, null, 18 + CW + 12, 16, CW, 108);
+        c = Card(pg, "KEYS AND TOOLS", COrange, null, 18 + CW + 12, 16, CW, 137);
         c.Controls.Add(new Txt { Text = "Every key, saves folder, repair.", F = F115, Ink = CDim, Location = new Point(X, 32), Size = new Size(IW, RH) });
         keysBtn = Key(c, X, 64, 123, 28, "Controls");
         keysBtn.Click += delegate { ShowPage(P_CONTROLS); };
@@ -1099,7 +1102,7 @@ static partial class Uplink
         toolsBtn.Click += delegate { ToolsMenu().Show(toolsBtn, new Point(0, toolsBtn.Height + 2)); };
 
         // what is installed: green lights
-        c = Card(pg, "INSTALLED", CBlue, null, 18, 136, MW - 36, 98);
+        c = Card(pg, "INSTALLED", CBlue, null, 18, 165, MW - 36, 98);
         string[] names = { "Uplink", "Godot " + GODOT_VER, "Terra Nova Plus", "TN+ co-op build", "Python", "Steam (co-op only)" };
         int[] cell = { 0, 1, 2, 4, 3, 5 };
         leds = new LedLine[names.Length];
@@ -1111,7 +1114,7 @@ static partial class Uplink
 
         // the game: its folder; its music device (TN+'s "music": see Music) and whether the AWE32 ROM that AWE32
         // needs is where TN+ looks for it
-        c = Card(pg, "GAME", COrange, null, 18, 246, MW - 36, 102);
+        c = Card(pg, "GAME", COrange, null, 18, 275, MW - 36, 102);
         gameLine2 = new GameLine { Location = new Point(X, 32), Size = new Size(MW - 36 - 26 - 78, RH) };
         gameLine2.Click += delegate { GamesMenu(gameLine2); };
         c.Controls.Add(gameLine2);
@@ -1131,7 +1134,7 @@ static partial class Uplink
         ToolTip tip = new ToolTip { AutoPopDelay = 12000 };
         foreach (Control t in new Control[] { aweLed, aweBtn, aweUse }) tip.SetToolTip(t, AWE_TIP);
 
-        int ay = BuildAccessibility(pg, 360) + 12;
+        int ay = BuildAccessibility(pg, 389) + 12;
 
         c = Card(pg, "UPDATES", COrange, null, 18, ay, CW, 124);
         verLabel = new LedLine { Text = "Uplink " + VERSION, Location = new Point(X, 30), Size = new Size(IW, 27) };
@@ -2994,6 +2997,7 @@ static partial class Uplink
         hudTick.Checked = Cfg("hud_colours") != "0";             // (on unless turned off)
         editTick.Checked = Cfg("mission_editor") == "1";         // (off unless asked for)
         introBox.Checked = Cfg("skip_intro") == "1";
+        lookTick.Checked = Cfg("instant_look") != "0";           // (on unless turned off)
         cheatTick.Checked = Cheats();                            // (off unless asked for)
         FillMissions();                                          // (the list depends on it)
         oldBox.Checked = Cfg("old_school") == "1";          // off unless the player turned it on (2.8: new installs start modern)
@@ -3051,6 +3055,7 @@ static partial class Uplink
         Set("hud_colours", hudTick.Checked ? "1" : "0");
         Set("mission_editor", editTick.Checked ? "1" : "0");
         Set("skip_intro", introBox.Checked ? "1" : "0");
+        Set("instant_look", lookTick.Checked ? "1" : "0");
         Set("cheats", cheatTick.Checked ? "1" : "0");
         Set("old_school", oldBox.Checked ? "1" : "0");
         Set("order_wheel", wheelTick.Checked ? "1" : "0");
@@ -4144,6 +4149,7 @@ static partial class Uplink
             try { Directory.CreateDirectory(sandbox); env["TN_SANDBOX_DIR"] = sandbox; }
             catch (Exception e) { Log("the mission editor's copy: " + e.Message); }
         env["TN_SKIP_INTRO"] = Cfg("skip_intro") == "1" ? "1" : "0";
+        env["TN_OWN_LOOK"] = Cfg("instant_look") == "0" ? "0" : "1";
         env["TN_BINDS"] = Binds();
         env["TN_CROSSHAIR"] = Cfg("crosshair");
         env["TN_RUN"] = Cfg("shift_run") == "1" ? "1" : "0";
@@ -5855,7 +5861,7 @@ static partial class Uplink
         string[] allowed = { "mouse", "old_school", "fx_marks", "fx_lights", "fx_cloud_shadows", "fx_look_down", "fx_cliffs", "fx_stars", "fx_tracks", "gfx_preset", "water_ripples",
             "key_menu", "key_order", "key_photo", "key_oldschool", "key_sharp", "key_shot", "key_fps",
             "hud_colours", "crosshair", "fps_cap", "fps_counter", "window",          // (its Graphics page)
-            "subtitles", "invert_y", "gamepad", "shift_run", "order_wheel", "strict_orders", "skip_intro" };   // (its Options page)
+            "subtitles", "invert_y", "gamepad", "shift_run", "order_wheel", "strict_orders", "skip_intro", "instant_look" };   // (its Options page)
         foreach (string k in allowed)
         {
             string v;

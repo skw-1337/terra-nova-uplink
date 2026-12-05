@@ -6821,6 +6821,8 @@ func _live_update() -> void:
 		b.encode_s16(3, dy)
 		if guest_win and _coop_feel() != null:
 			b = coop_feel.look_sent(b, dx, dy)         # (co-op guest: numbered, his view turns at once, coop_feel.gd)
+		elif not guest_win and _own_look() != null:
+			b = own_look.look_sent(b, dx, dy)          # (the host, solo: with his totals, own_look.gd)
 		_play_send(b)
 		if look_dn != null:
 			look_dn.sent(dy)
@@ -6962,6 +6964,8 @@ func _live_update() -> void:
 	var h := pk.decode_float(12)
 	if guest_win and _coop_feel() != null:
 		coop_feel.view_in(pk)                         # (co-op guest: the view's stamp, coop_feel.gd)
+	if not guest_win and _own_look() != null:
+		own_look.view_in(pk, atan2(-cos(h), -sin(h)), pk.decode_float(16))   # (the host, solo: his look at once, own_look.gd)
 	_state_clock(_ticks())                            # (TN_SMOOTH=2: this state's own time)
 	# game heading 0 = +x, then towards +y (Godot +z)
 	_cam_target(Vector3(pk.decode_float(0), pk.decode_float(8), pk.decode_float(4)), atan2(-cos(h), -sin(h)), pk.decode_float(16))
@@ -8107,12 +8111,24 @@ func _live_smooth() -> void:
 			_unit_smooth(node, now)
 	if coop_feel != null:
 		coop_feel.apply()                            # (co-op guest: his look, coop_feel.gd)
+	if own_look != null:
+		own_look.apply()                             # (the host, solo: his look, own_look.gd)
 
 
 # The co-op guest's own view and shots between two views of the host (coop_feel.gd, coop_motion.gd), his window only
 # (TN_COOP_LOOK=0, TN_COOP_CLOCK=0, TN_COOP_SHOT_EASE=0: each off)
 var coop_feel: RefCounted
 var coop_motion: RefCounted
+
+
+var own_look: RefCounted
+
+
+func _own_look() -> RefCounted:
+	if own_look == null and play and not guest_win:
+		own_look = load("res://scripts/own_look.gd").new()
+		own_look.v = self
+	return own_look
 
 
 func _coop_feel() -> RefCounted:

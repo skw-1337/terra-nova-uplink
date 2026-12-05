@@ -50,6 +50,11 @@ uniform float cloud_cov = 0.42;
 uniform float cloud_edge = 0.06;
 uniform float cloud_dark = 4.5;
 uniform float cloud_floor = 0.48;
+// 2.8: real cloud shadows. Broad soft masses (the wide-blurred cover, cloud_big_scale texels per unit) with the
+// clouds' own shapes as their detail (cloud_patch), each drifting on its own offset (cloud_off2 / cloud_off3, world
+// units, viewer.gd _cloud_shadows_drift): the masses change shape as they go. A wide soft border, thinner at the rim
+uniform vec2 cloud_off3 = vec2(0.0);
+uniform float cloud_big_scale = 0.64;
 // burnt ground (live: a tree destroyed, a blast): the game stamps one of its 4 burn pictures over the whole square of a
 // burnt point, as part of the ground (lit and hazed with it). burn_map: one texel per point, 0 or 1 + its picture;
 // burn_idx: the pictures' palette indices (0 = the ground shows through); burn_pal: the planet's palette (viewer.gd
@@ -478,9 +483,14 @@ void fragment() {
 		// gradual edges; whole rows there drew large dark zones with hard straight edges over the hills, owner 18/11).
 		// The shadows now creep as slowly as the clouds seem to (viewer.gd _cloud_shadows_drift): no waves.
 		if (modern) {
-			float pc = texture(cloud_patch, (up.zx + cloud_off2) * cloud_patch_scale / 256.0).r;
+			// (a low sun over a hill: the ray to the ceiling slid the shadow 5 units for each unit of height, long streaks
+			// down every slope. The clouds are far above the relief: no lower than ~37 degrees for this)
+			vec2 cp = wpos.zx;   // (flat: following the slope along a low sun drew streaks down the hills)
+			float big = texture(cloud_cover, (cp + cloud_off2) * cloud_big_scale / 256.0).r;
+			float det = texture(cloud_patch, (cp + cloud_off3) * cloud_patch_scale / 256.0).r;
 			float th = 1.0 - cloud_cov;
-			cloud_cs = cloud_dark * smoothstep(th - cloud_edge, th + cloud_edge, pc);
+			float m = smoothstep(th - cloud_edge, th + cloud_edge, mix(big, det, 0.4));
+			cloud_cs = cloud_dark * m * mix(0.7, 1.0, smoothstep(0.2, 0.8, det));
 		} else {
 			float cover = texture(cloud_cover, (up.zx + cloud_off) / 256.0).r;
 			vl -= min(cloud_rows, step(0.55, cover) + step(0.8, cover));

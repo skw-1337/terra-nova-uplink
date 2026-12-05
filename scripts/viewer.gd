@@ -1525,6 +1525,8 @@ var mis_params := {}
 var cloud_sh := Vector2.ZERO           # the cloud shadows' offset (texels): see _cloud_shadows_drift
 var cloud_sh_base := Vector2.INF       # the clouds' offset it last followed
 var cloud_sh2 := Vector2.ZERO          # the modern look's patches' offset (world units): CLOUD_PATCH_SPEED of the sky's
+var cloud_sh3 := Vector2.ZERO          # their detail's
+var cloud_wind := Vector2(0.8, 0.6)    # the way the shadows go: the sky's drift when it has one
 var cloud_base := Vector2.ZERO         # texels (column, row)
 var cloud_set := Vector2(-1.0, -1.0)   # (cloud_px, cloud_t) last set; -1: a new map
 var cloud_t := 0.0                     # the viewer's wind clock (s): the frames' own time, as the free flight's
@@ -1598,7 +1600,7 @@ func _clouds_update(delta: float) -> void:
 # while the sky stood nearly still, "it moves by itself"). Each drift of the clouds is carried onto their shadows
 # scaled by eye height / ceiling height: a shadow at some angle below the horizon then moves on the screen exactly as
 # a cloud at the same angle above it (the same direction, the same speed); still sky, still shadows.
-func _cloud_shadows_drift(_delta: float) -> void:
+func _cloud_shadows_drift(delta: float) -> void:
 	if cloud_cover == null:
 		return
 	if cloud_sh_base == Vector2.INF:
@@ -1610,11 +1612,18 @@ func _cloud_shadows_drift(_delta: float) -> void:
 		var ceiling := 1.12 * (cloud_set.x if cloud_set.x > 1.0 else 44.0)   # (the sky's texels per unit of slope, sky.gdshader)
 		cloud_sh += ds * SKY_EYE / ceiling
 		cloud_sh = Vector2(fposmod(cloud_sh.x, 256.0), fposmod(cloud_sh.y, 256.0))
-		cloud_sh2 += ds * CLOUD_PATCH_SPEED
-		cloud_sh2 = Vector2(fposmod(cloud_sh2.x, 256.0), fposmod(cloud_sh2.y, 256.0))
+		if ds.length() > 0.0005:
+			cloud_wind = cloud_wind.lerp(ds.normalized(), 0.02).normalized()
+		# the masses and their detail each on their own way (800 units: both textures' periods, 400 and 160, no jump)
+		var go := ds * CLOUD_PATCH_SPEED + cloud_wind * CLOUD_WIND * minf(delta, 0.1)
+		cloud_sh2 += go
+		cloud_sh2 = Vector2(fposmod(cloud_sh2.x, 800.0), fposmod(cloud_sh2.y, 800.0))
+		cloud_sh3 += go.rotated(0.4) * 1.45
+		cloud_sh3 = Vector2(fposmod(cloud_sh3.x, 800.0), fposmod(cloud_sh3.y, 800.0))
 	for sm in ground_mats:
 		sm.set_shader_parameter("cloud_off", cloud_sh)
 		sm.set_shader_parameter("cloud_off2", cloud_sh2)
+		sm.set_shader_parameter("cloud_off3", cloud_sh3)
 
 
 # The two 256-entry tables of the desert clouds (0x2A6F38): two waves each (1 and 3 periods over the table, 6144 and
@@ -8327,6 +8336,7 @@ func _shadow_twin(mi: MeshInstance3D) -> void:
 		return
 	var tw := MeshInstance3D.new()
 	tw.set_meta("shadow_twin", true)
+	tw.set_meta("own_twin", true)
 	tw.mesh = mi.mesh
 	tw.material_override = mi.material_override
 	tw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
@@ -8339,6 +8349,47 @@ func _shadow_twin(mi: MeshInstance3D) -> void:
 		if val != null:
 			tw.set_instance_shader_parameter(k, val)
 	mi.add_child(tw)
+
+
+# The player's own shadow only where it holds to his feet. The hills cast no shadow: from a crest, under a low sun,
+# his shadow flew over the valley behind and stood alone on the next hill, a figure far away ("I look like I
+# levitate", 2026-12-05). Cast when the ray from his head meets the ground within OWN_SHADOW_NEAR times what it would
+# take on level ground from his height above it (a jump keeps its shadow), a little less to come back (no flicker).
+const OWN_SHADOW_NEAR := Vector2(1.5, 1.3)
+const OWN_SHADOW_TALL := 0.4                 # (a suit's height)
+
+
+func _own_shadow_fit() -> void:
+	var pn: Node3D = live_player_node
+	if pn == null or not is_instance_valid(pn) or current.is_empty():
+		return
+	var was: bool = pn.get_meta("own_shadow", true)
+	var on := true
+	var flat := Vector2(sun_to.x, sun_to.z).length()
+	if not photo_on and sun_to.y > 0.02 and flat > 0.001:
+		var m: Dictionary = current["map"]
+		var head := pn.global_position + Vector3(0.0, OWN_SHADOW_TALL, 0.0)
+		var up := maxf(head.y - TNData.height_at(m, head.x, head.z), OWN_SHADOW_TALL)
+		var lim := up * flat / sun_to.y * (OWN_SHADOW_NEAR.x if was else OWN_SHADOW_NEAR.y) + 0.2
+		on = false
+		var t := 0.0
+		while t <= lim:                                # (along the ground, away from the sun)
+			var p := head - sun_to * (t / flat)
+			if p.y <= TNData.height_at(m, p.x, p.z):
+				on = true
+				break
+			t += 0.1
+	if on == was:
+		return
+	pn.set_meta("own_shadow", on)
+	if OS.has_environment("TN_DEBUG_OWN_SHADOW"):
+		print("own shadow: ", "on" if on else "off", " at ", pn.global_position, " sun ", sun_to)
+	var stack: Array = [pn]
+	while not stack.is_empty():
+		var nd = stack.pop_back()
+		if nd.has_meta("own_twin"):
+			(nd as Node3D).visible = on
+		stack.append_array(nd.get_children())
 
 
 # The same environment without its fog, for the cameras high above the map (the coop's maps): the live view's depth
@@ -10067,6 +10118,7 @@ func _process(delta: float) -> void:
 		_gait_update(0.0 if still else delta)
 		_own_body_rigid(0.0 if still else delta)      # (co-op guest: his body under his eye)
 		_own_body_follow()
+		_own_shadow_fit()
 		_waypoint_update(0.0 if still else delta)
 		if hud and not _photo_hides():
 			_compass_update()
@@ -10158,7 +10210,10 @@ var cloud_cover: ImageTexture
 # Three looks (TN_CLOUD_SHADOW_LOOK = A, B or C): [share of the ground covered, border (rank), light rows taken, the
 # least light left]; the cover follows the sky's cloudiness (cloud_amount). The old school look keeps its whole rows.
 const CLOUD_PATCH_SPEED := 0.4
-const CLOUD_LOOKS := {"A": [0.35, 0.08, 3.5, 0.58], "B": [0.42, 0.06, 4.5, 0.48], "C": [0.50, 0.045, 6.0, 0.38]}
+# 2.8: broad soft masses that change shape as they drift, never still (CLOUD_WIND units a second with no wind at all:
+# the slow patches with sharp borders read as holes in the ground, owner 05/12). Wide borders, lighter shade.
+const CLOUD_WIND := 2.5
+const CLOUD_LOOKS := {"A": [0.36, 0.16, 2.8, 0.64], "B": [0.42, 0.17, 3.6, 0.56], "C": [0.50, 0.12, 4.6, 0.46]}
 var cloud_patch: ImageTexture
 var cloud_amount := 0.45                 # the sky's share of cloud (texels over the middle of its range)
 

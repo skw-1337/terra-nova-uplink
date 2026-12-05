@@ -8453,7 +8453,9 @@ func _shadow_twin(mi: MeshInstance3D) -> void:
 # his shadow flew over the valley behind and stood alone on the next hill, a figure far away ("I look like I
 # levitate", 2026-12-05). Cast when the ray from his head meets the ground within OWN_SHADOW_NEAR times what it would
 # take on level ground from his height above it (a jump keeps its shadow), a little less to come back (no flicker).
-const OWN_SHADOW_NEAR := Vector2(1.5, 1.3)
+# (1.5 and 1.3 at first: walking down a gentle slope with the sun behind, the shadow, still at his feet, went out
+# at once: "I see my shadow, I barely move and it is gone". 4 times: only the shadow that flies off.)
+const OWN_SHADOW_NEAR := Vector2(4.0, 3.5)
 const OWN_SHADOW_TALL := 0.4                 # (a suit's height)
 
 

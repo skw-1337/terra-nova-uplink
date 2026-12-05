@@ -9148,6 +9148,8 @@ func _live_parts(q: PackedByteArray) -> void:
 	for k in n:
 		var o := 6 + 14 * k
 		var kind := q[o + 13]
+		if kind == 8 and fx_smoke != null and fx_smoke.covers(Vector3(q.decode_float(o), q.decode_float(o + 8), q.decode_float(o + 4))):
+			continue                                    # a smoke screen's disc: real smoke stands for it (fx_smoke.gd)
 		var haze := kind == 11
 		var b := (nh if haze else np) * 16
 		var w: float = HAZE_WIDTH if haze else maxf(PART_WIDTH.get(kind, 0.0), 0.00001)
@@ -9847,6 +9849,9 @@ func _live_smoke(q: PackedByteArray) -> void:
 		var at := 5
 		for _c in q[4]:
 			smoke_clouds[q.decode_s32(at)] = true
+			if fx_smoke != null:                        # (real smoke in its place: fx_smoke.gd)
+				fx_smoke.cloud(q.decode_s32(at), Vector3(q.decode_float(at + 4), q.decode_float(at + 12),
+						q.decode_float(at + 8)), q.decode_u16(at + 16))
 			at += 18 + 14 * q.decode_u16(at + 16)
 		return
 	var o := 5
@@ -10340,6 +10345,8 @@ func _process(delta: float) -> void:
 # TN_FX_CLIFFS    steep faces textured along the slope instead of stretched tiles (terrain.gdshader cliffs)
 # TN_FX_STARS     the space skies' stars as sharp points at the window's resolution (sky.gdshader star_scale)
 var fx_shots: Node               # the game's shots followed (fx_shots.gd), for the extras that need them
+var fx_smoke: Node               # real smoke (fx_smoke.gd), null: off (the game's discs, the old wisps)
+var smoke_test := 0.0            # (tests: a cloud that far ahead of the view, fx_smoke.gd)
 var look_dn: Node                # looking down past the game's limit (look_down.gd), null: off
 const FX_NOT_FOLLOWED := [28, 29, 31, 32, 33]   # class 6: beams, particles, lightning, debris, burst suits
 
@@ -10350,6 +10357,10 @@ func _extras() -> void:
 		mk.v = self
 		mk.shots = _fx_shots()
 		add_child(mk)
+	if live and OS.get_environment("TN_FX_SMOKE") != "0":         # (the co-op guest too: the clouds are sent to him)
+		fx_smoke = load("res://scripts/fx_smoke.gd").new()
+		fx_smoke.v = self
+		add_child(fx_smoke)
 	if live and OS.get_environment("TN_FX_LIGHTS") != "0":
 		var lt: Node = load("res://scripts/fx_lights.gd").new()
 		lt.v = self

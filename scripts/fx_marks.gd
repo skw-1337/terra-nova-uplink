@@ -137,6 +137,9 @@ func _on_impact(typ: int, pos: Vector3, on_ground: bool, _dir: Vector3) -> void:
 		# the cut ground smokes a little: a wisp now and one off the hot line a moment later
 		smoked = now
 		for k in 2:
+			if v.fx_smoke != null:
+				v.fx_smoke.wisp(pos + Vector3(0.0, 0.04, 0.0), 0.5 * k * (0.6 + randf()))
+				continue
 			v._spawn_puff(pos + Vector3(0.0, 0.03, 0.0), 0.15 + 0.08 * randf(), 0.5 * k * (0.6 + randf()),
 					Vector3(randf_range(-0.03, 0.03), 0.1 + 0.06 * randf(), randf_range(-0.03, 0.03)), 0.85, 0.4, true)
 	# the same place again (a still aim): the mark there is made new, no pile of them

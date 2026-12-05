@@ -1987,7 +1987,7 @@ def send_hud():
         st = hud_slip
         if st.get('rect') != (fx0, fy0, fw, fh):
             st.update(rect=(fx0, fy0, fw, fh), val=win_s.copy(), age=np.zeros((fh, fw), np.int32),
-                      turn=np.zeros((fh, fw), np.int32), n=0, cam=camh, nt=0, fixe=np.zeros((fh, fw), bool), vu=np.zeros((fh, fw), bool))
+                      turn=np.zeros((fh, fw), np.int32), n=0, cam=camh, nt=0, vu=np.zeros((fh, fw), bool))
         ch = win_s != st['val']
         st['val'] = win_s.copy()
         st['n'] += 1
@@ -2001,12 +2001,10 @@ def send_hud():
         cockpit = (st['turn'] >= 20) | ((st['age'] >= st['n'] - 1) & (st['n'] >= 30))
         wa = alpha[fy0:fy0 + fh, fx0:fx0 + fw]
         # a gauge of the cockpit that changes (the armour bar under fire: its red is a bracket's) was taken for a mark
-        # and slid with the view until 20 more turning pictures. What kept its colour through 90 turning pictures is
-        # the cockpit's for good (until the window changes): no mark stays on the same pixels that long in a turn
-        if 'fixe' not in st or st['fixe'].shape != wa.shape: st['fixe'] = np.zeros(wa.shape, bool)
-        st['fixe'] |= st['turn'] >= 90
-        cockpit |= st['fixe']
-        # and a mark is drawn over the 3D picture: where the picture has never shown through since the window came is
+        # and slid with the view until 20 more turning pictures. (Not "what kept its colour through 90 turning pictures
+        # is the cockpit's for good": with a target locked and kept in the middle, the lock's box and the first letter
+        # of its name sat on the same pixels that long, were the cockpit's from then on and came out in pieces.)
+        # A mark is drawn over the 3D picture: where the picture has never shown through since the window came is
         # the cockpit's whatever it does (the weapon's logo when the weapon changes: its pixels trailed in a turn)
         if 'vu' not in st or st['vu'].shape != wa.shape: st['vu'] = np.zeros(wa.shape, bool)
         st['vu'] |= wa != 255

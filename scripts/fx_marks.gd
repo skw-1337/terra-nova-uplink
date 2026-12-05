@@ -8,13 +8,15 @@ extends Node3D
 
 const TNData = preload("res://scripts/tn_data.gd")
 const MARKS = preload("res://marks.gdshader")
+const GLOW = preload("res://marks_glow.gdshader")
+const SMOKE_EVERY := 0.14      # s between two wisps of smoke off a laser's line (small, thin, gone in a second)
 const MAX := 768
 const HOLD := 45.0             # s a mark stays whole, then FADE s to go
 const FADE := 20.0
 # weapon (class 5 type) -> kind: 0 pock, 1 laser line, 2 scorched spot, 3 blast burn, -1 none (smoke grenade, EM)
 const KIND := {2: -1, 3: 3, 4: 1, 5: 2, 6: 2, 7: 0, 8: -1, 9: 2, 10: 3, 11: 2, 12: -1, 13: 3, 14: 0, 22: 2, 25: 2, 23: 0}
 # kind -> half width, half thickness of its box (world units: a suit is 0.4 tall), strength
-const SIZE := {0: [0.022, 0.03, 0.85], 1: [0.016, 0.03, 0.95], 2: [0.07, 0.05, 0.9], 3: [0.45, 0.16, 0.8]}
+const SIZE := {0: [0.022, 0.03, 0.85], 1: [0.03, 0.03, 0.95], 2: [0.07, 0.05, 0.9], 3: [0.45, 0.16, 0.8]}
 const LINE_GAP := 0.4          # s: two laser impacts closer in time than this ...
 const LINE_REACH := 1.3        # ... and nearer than this are joined by a line
 const LINE_PIECE := 0.11       # a line follows the ground, and bends, in stretches of this length
@@ -23,6 +25,8 @@ var v: Node                    # the viewer
 var shots: Node                # fx_shots.gd
 var node: MultiMeshInstance3D
 var mat: ShaderMaterial
+var glow: ShaderMaterial        # a laser's line while it is hot (marks_glow.gdshader)
+var smoked := -1000.0
 var next := 0                  # the ring's next slot
 var used := 0
 var newest := -1000.0
@@ -48,6 +52,9 @@ func _ready() -> void:
 	mat.shader = MARKS
 	mat.set_shader_parameter("hold", HOLD)
 	mat.set_shader_parameter("fade", FADE)
+	glow = ShaderMaterial.new()
+	glow.shader = GLOW
+	mat.next_pass = glow
 	node.material_override = mat
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.custom_aabb = AABB(Vector3(-1e5, -1e5, -1e5), Vector3(2e5, 2e5, 2e5))
@@ -67,6 +74,7 @@ func _process(_dt: float) -> void:
 		clear()
 		return
 	mat.set_shader_parameter("now", now)
+	glow.set_shader_parameter("now", now)
 	if not burns.is_empty() and v.scorch_prev != scorch_ref:   # the game burnt squares: its own picture there
 		scorch_ref = v.scorch_prev
 		for slot in burns.keys():
@@ -113,6 +121,12 @@ func _on_impact(typ: int, pos: Vector3, on_ground: bool, _dir: Vector3) -> void:
 		return                                          # (the detailed map only; nothing stays on water)
 	var now: float = v._ticks() / 1000.0
 	var half: float = SIZE[kind][0]
+	if kind == 1 and now - smoked >= SMOKE_EVERY:
+		# the cut ground smokes a little: a wisp now and one off the hot line a moment later
+		smoked = now
+		for k in 2:
+			v._spawn_puff(pos + Vector3(0.0, 0.03, 0.0), 0.15 + 0.08 * randf(), 0.5 * k * (0.6 + randf()),
+					Vector3(randf_range(-0.03, 0.03), 0.1 + 0.06 * randf(), randf_range(-0.03, 0.03)), 0.85, 0.4, true)
 	# the same place again (a still aim): the mark there is made new, no pile of them
 	for r in recent:
 		if r[0] == kind and now - float(r[3]) < HOLD and (r[1] as Vector3).distance_to(pos) < half * 0.5:
@@ -130,7 +144,7 @@ func _on_impact(typ: int, pos: Vector3, on_ground: bool, _dir: Vector3) -> void:
 	if kind == 1:
 		_laser(m, pos, now)
 		half *= 1.6                                     # (where the beam ends: a little wider than its line)
-	var slot := _put(m, pos, Vector3.ZERO, half, half, SIZE[kind][1], 2 if kind == 1 else kind, float(SIZE[kind][2]), now)
+	var slot := _put(m, pos, Vector3.ZERO, half, half, SIZE[kind][1], 4 if kind == 1 else kind, float(SIZE[kind][2]), now)
 	recent.append([kind, pos, slot, now])
 	if shots.debug:
 		print("fx mark: kind ", kind, " slot ", slot, " at ", pos)
@@ -208,4 +222,5 @@ func _put(m: Dictionary, pos: Vector3, along: Vector3, half_x: float, half_z: fl
 	node.visible = true
 	newest = now
 	mat.set_shader_parameter("now", now)
+	glow.set_shader_parameter("now", now)
 	return slot

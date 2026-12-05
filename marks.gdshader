@@ -66,21 +66,23 @@ void fragment() {
 	float a = 0.0;
 	vec3 tint = vec3(0.1, 0.085, 0.07);                // charred
 	if (kind == 1) {
-		// a laser's line: a thin black core, a browner edge, uneven along its length (the same on the next stretch:
-		// from the place on the map); thinner than a pixel: its share of the pixel
+		// a laser's line: a scorch, not a stroke. A narrow charred core that comes and goes along its length (the
+		// same on the next stretch: from the place on the map), inside a wide soft brown singe; never quite black, no
+		// hard edge. Thinner than a pixel: its share of the pixel
 		float n = mk_noise(wp.xz * 26.0 + seed);
-		float core = 0.45 + 0.4 * n;
+		float patchy = smoothstep(0.25, 0.7, mk_noise(wp.xz * 5.0 + 3.7));   // charred here, only singed there
+		float core = 0.16 + 0.26 * n;
 		fw = clamp(fw, 1e-4, 4.0 * widen);
-		float cov = clamp((core - abs(q.y)) / fw + 0.5, 0.0, 1.0) * min(1.0, 2.0 * core / fw);
-		float halo = (1.0 - smoothstep(0.3, 1.0, abs(q.y))) * 0.45 * (1.0 - smoothstep(0.3, 0.8, fw));
-		a = max(cov * (0.8 + 0.2 * mk_noise(wp.xz * 9.0)), halo);
-		tint = mix(vec3(0.24, 0.17, 0.12), vec3(0.05, 0.04, 0.04), cov);
+		float cov = (1.0 - smoothstep(core * 0.4, core + max(fw, 0.12), abs(q.y))) * min(1.0, 2.0 * core / fw);
+		float halo = (1.0 - smoothstep(0.15, 1.0, abs(q.y))) * (0.09 + 0.08 * mk_noise(wp.xz * 9.0)) * (1.0 - smoothstep(0.3, 0.8, fw));
+		a = max(cov * (0.28 + 0.34 * patchy), halo);   // (lines cross and pile up: each one light)
+		tint = mix(vec3(0.3, 0.22, 0.15), vec3(0.09, 0.07, 0.06), cov * patchy);
 	} else if (kind == 0) {
 		// a bullet's pock: a small dark hole, its edge chipped
 		float n = mk_noise(q * 3.0 + seed * 7.0);
 		a = 1.0 - smoothstep(0.45, 0.95, r + (n - 0.5) * 0.5);
 		tint = vec3(0.16, 0.14, 0.13);
-	} else if (kind == 2) {
+	} else if (kind == 2 || kind == 4) {
 		// an energy bolt's spot: scorched black in the middle, fading out unevenly
 		float n = mk_noise(q * 2.5 + seed * 5.0);
 		a = 1.0 - smoothstep(0.15, 0.95, r + (n - 0.5) * 0.45);

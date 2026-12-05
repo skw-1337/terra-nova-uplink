@@ -95,6 +95,7 @@ RUN = os.environ.get('TN_RUN', '') not in ('', '0')
 SKIP_INTRO = os.environ.get('TN_SKIP_INTRO') == '1'      # the launcher's "Skip the intro videos" (see menu_step)
 T_START = time.time()
 RUN_F = 1.45
+RUN_DIAG = float(os.environ.get('TN_RUN_DIAG') or 0.84)
 def _run_adr(pat):
     """the addresses a code pattern holds, from the match where they are the game's data (its memory also has a copy
     of the code not relocated yet)"""
@@ -146,7 +147,12 @@ def courir(avoid=None):
         st = g.read(kb + 0x410 + 0x2A, 0x0D)                              # the two Shift keys' states (0x2A, 0x36)
         tenu = bool((st[0] | st[0x0C]) & 1) and not curseur['menu']
         if cur != course['ecrit']: course['base'] = cur                   # the game's own value (the first time, or changed by it)
-        want = int(course['base'] * RUN_F) if tenu else course['base']
+        # (forward or back with a sidestep: the game adds the two, and with the factor raised the run went 1.4 times
+        # faster sideways-forward than straight, 3.2 to 3.7 units a second against 2.3 to 2.7, measured 05/12/2026;
+        # walking does not. The run's pace whichever way: the factor over the square root of 2 then)
+        mv = g.read(kb + 0x410 + 0x11, 0x1E)                              # W 0x11 ... X 0x2D, Z 0x2C, C 0x2E: the game's own keys
+        diag = bool((mv[0] | mv[0x2D - 0x11]) & 1) and bool((mv[0x2C - 0x11] | mv[0x2E - 0x11]) & 1)
+        want = int(course['base'] * RUN_F * (RUN_DIAG if diag else 1.0)) if tenu else course['base']
         if cur != want: g.write(adr, struct.pack('<i', want))
         course['ecrit'] = want if tenu else None
     except BaseException:

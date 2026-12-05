@@ -81,6 +81,8 @@ const SUB_FOV_AROUND := 84.55     # the 360 view's cameras (5 to 7): the player'
                                   # across each panel while the player turns on the spot: 83 to 85 degrees)
 const SUB_EASE := 0.2             # side view cameras: share of the way to the new reading (~120 a second)
 const SUB_HIDE_LAYER := 1 << 19   # the unit carrying a side view's camera: hidden from that view only
+const SUB_HIDE_MATE := 1 << 15    # ... the squadmate's view's and the drone's have a layer each: the target camera on a
+const SUB_HIDE_DRONE := 1 << 14   # drone whose view was in its own panel showed nothing (it was hidden from every side view)
 const PLAYER_LAYER := 1 << 18     # the player's own body: seen only in the side views (the main view is its eyes)
 const FX_LAYER := 1 << 1          # shots and effects: seen by every view, left alone by the ground's burn marks (decals)
 const DEEP_LAYER := 1 << 17       # models on the map's darkest light level: lit by sun_half, not by the sun (_apply_deep)
@@ -7749,11 +7751,11 @@ func _sub_views(q: PackedByteArray) -> void:
 		var node: Node3D = _live_node(idx)
 		if node != sv["node"]:
 			_sub_hide(sv["node"], false)
-			_sub_hide(node, true)
+			_sub_hide(node, true, _sub_layer(panel))
 			sv["node"] = node
 		# from the player's own suit (the target camera): without its body, which the other side views show (walking,
 		# its head and arms came in front of the lens: the picture went black)
-		cam.cull_mask = 0xFFFFF & ~SUB_HIDE_LAYER & (~PLAYER_LAYER if node != null and node.has_meta("player_body") else 0xFFFFF)
+		cam.cull_mask = 0xFFFFF & ~SUB_HIDE_LAYER & ~_sub_layer(panel) & (~PLAYER_LAYER if node != null and node.has_meta("player_body") else 0xFFFFF)
 		sv["seen"] = now
 	for panel in sub_views:
 		var sv: Dictionary = sub_views[panel]
@@ -8401,6 +8403,10 @@ func _live_node(idx: int) -> Node3D:
 	if live_off >= 0 and idx - live_off >= 0 and idx - live_off < live_nodes.size():
 		return live_nodes[idx - live_off]
 	return null
+
+
+func _sub_layer(panel: int) -> int:
+	return SUB_HIDE_MATE if panel == 1 else (SUB_HIDE_DRONE if panel == 3 else SUB_HIDE_LAYER)
 
 
 func _sub_hide(node: Node3D, hide: bool, layer: int = SUB_HIDE_LAYER) -> void:

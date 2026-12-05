@@ -1113,13 +1113,58 @@ def cap_seul(ent):
         on, pm = struct.unpack('<II', g.read(KB_TNP_ON, 4) + g.read(KB_TNP_PM, 4)) if tnp_touches() else (-1, 0)
         ws = [struct.unpack('<H', g.read(KB_TNP_ACT + 2 * sc, 2))[0] for sc in (0x1E, 0x20)] if on >= 0 else []
         kb = d32(KB_PTR)
-        st = [g.read(kb + 0x410 + sc, 1)[0] & 1 for sc in (0x1E, 0x20)] if 0x100000 < kb < 0x2000000 else []
+        st = [g.read(kb + 0x410 + sc, 1)[0] & 1 for sc in (0x1E, 0x20)] if 0 < kb < 0x400000 else []   # (as maj_tenir: it said [] on 05/12)
     except BaseException as ex:
         on, pm, ws, st = '?', 0, [], [repr(ex)]
     print('keys: %s the view turned %.1f deg in 0.3 s with no mouse move (TN+ translation %s, Shift/Ctrl/Alt %X, '
           'Q D words %s, Q D down in the game %s, held %s)' % (time.strftime('%H:%M:%S'), turn, on, pm,
                                                                ' '.join('%04X' % w for w in ws), st,
                                                                ' '.join('%02X' % k for k in tenues) or 'none'), flush=True)
+
+
+# ... and on 05/12/2026 it turned again (three times in a minute, 6 to 18 degrees in 0.3 s, no mouse move, W alone or
+# no key held through Uplink, TN+'s words of Q and D clear): whatever leaves one of the game's own turn keys down
+# (Q, D, the left and right arrows: its own key bytes, KB_PTR) when no key held through Uplink is that key, or is
+# translated to it by TN+, it is let go: in DOSBox (a key up) and in the game's byte, after 0.12 s of it, said in the
+# log (TN_TURN_GUARD=0: not). The player turns with the mouse ('M': the heading itself), never with those keys
+# unless he holds them.
+TURN_KEYS = (0x1E, 0x20, 0x4B, 0x4D)
+tour = {'t': 0.0, 'vu': {}, 'on': os.environ.get('TN_TURN_GUARD') != '0'}
+
+
+def tour_garde():
+    now = time.time()
+    if not tour['on'] or now - tour['t'] < 0.05: return
+    tour['t'] = now
+    try:
+        if ordres is not None and ordres.typing: return
+        kb = struct.unpack('<I', g.read(KB_PTR, 4))[0]
+        if not 0 < kb < 0x400000: return
+        down = [sc for sc in TURN_KEYS if g.read(kb + 0x410 + sc, 1)[0] & 1]
+        if not down:
+            tour['vu'].clear(); return
+        tnp = tnp_touches() and struct.unpack('<I', g.read(KB_TNP_ON, 4))[0] == 1
+        mine = set()
+        for h in list(tenues) + list(joueur):
+            k = h & 0x7F
+            w = struct.unpack('<H', g.read(KB_TNP_ACT + 2 * k, 2))[0] if tnp and not h & 0xE000 else 0
+            mine.add(w & 0x7F if w & 0x8000 and not w & 0x4000 else k)
+        for sc in list(tour['vu']):
+            if sc not in down or sc in mine: tour['vu'].pop(sc)
+        for sc in down:
+            if sc in mine: continue
+            t0 = tour['vu'].setdefault(sc, now)
+            if now - t0 < 0.12: continue
+            tour['vu'].pop(sc)
+            with touches:
+                post_key(sc, False)
+                if sc in (0x4B, 0x4D): post_key(0xE000 | sc, False)
+            v = g.read(kb + 0x410 + sc, 1)[0]
+            g.write(kb + 0x410 + sc, bytes([v & 0xFE]))
+            print('keys: %s the game had its turn key %02X down with no key held for it (held %s): let go'
+                  % (time.strftime('%H:%M:%S'), sc, ' '.join('%02X' % k for k in tenues) or 'none'), flush=True)
+    except BaseException:
+        pass
 
 
 # Shift held (ticket #10). A Shift posted to DOSBox does not stay down: its SDL lets go of a Shift it does not find
@@ -3102,6 +3147,7 @@ while True:
         repeter_touches()
         if x + y > 0 and not curseur['menu']:   # (in a mission: TN+'s keys, the view that turns by itself)
             touches_crues()
+            tour_garde()
             cap_seul(pid)
         glisser(time.time())
         maj_garder(time.time())

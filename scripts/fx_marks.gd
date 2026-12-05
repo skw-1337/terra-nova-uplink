@@ -17,7 +17,7 @@ const KIND := {2: -1, 3: 3, 4: 1, 5: 2, 6: 2, 7: 0, 8: -1, 9: 2, 10: 3, 11: 2, 1
 const SIZE := {0: [0.022, 0.03, 0.85], 1: [0.016, 0.03, 0.95], 2: [0.07, 0.05, 0.9], 3: [0.45, 0.16, 0.8]}
 const LINE_GAP := 0.4          # s: two laser impacts closer in time than this ...
 const LINE_REACH := 1.3        # ... and nearer than this are joined by a line
-const LINE_PIECE := 0.22       # a line follows the ground in stretches of this length
+const LINE_PIECE := 0.11       # a line follows the ground, and bends, in stretches of this length
 
 var v: Node                    # the viewer
 var shots: Node                # fx_shots.gd
@@ -138,7 +138,10 @@ func _on_impact(typ: int, pos: Vector3, on_ground: bool, _dir: Vector3) -> void:
 		recent.pop_front()
 
 
-# a laser's impact: joined to the one just before it nearby by a burnt line following the ground
+# a laser's impact: joined to the one just before it nearby by a burnt line following the ground. The line bends
+# through the impacts (a curve leaving each along the way the beam was already going), in short pieces: straight
+# chords from impact to impact drew ruler lines and sharp corners where the aim had swept round ("too straight",
+# 2026-12-05)
 func _laser(m: Dictionary, pos: Vector3, now: float) -> void:
 	var from = null
 	var best := LINE_REACH
@@ -147,17 +150,28 @@ func _laser(m: Dictionary, pos: Vector3, now: float) -> void:
 		if not l[2] and now - float(l[1]) < LINE_GAP and d < best:
 			best = d
 			from = l
-	lasers.append([pos, now, false])
+	var tail := [pos, now, false, null]
+	lasers.append(tail)
 	if lasers.size() > 24:
 		lasers.pop_front()
 	if from == null or best < 0.02:
 		return
 	from[2] = true
 	var a: Vector3 = from[0]
+	tail[3] = a
+	var t1 := pos - a
+	var t0 := t1
+	if from[3] != null:                                 # the way it came to a: half the turn taken before a, half after
+		t0 = (pos - (from[3] as Vector3)) * 0.5
+		if t0.length() > best:
+			t0 = t0.normalized() * best
+		if t0.dot(t1) <= 0.0:                           # (a turn back on itself: no loop)
+			t0 = t1
 	var n := maxi(1, ceili(best / LINE_PIECE))
 	var p0 := a
 	for k in range(1, n + 1):
-		var p1 := a.lerp(pos, float(k) / n)
+		var u := float(k) / n
+		var p1 := a.lerp(pos, u) + (t0 - t1) * (u * (1.0 - u) * (1.0 - u))    # (a's own direction, straight into pos)
 		p1.y = TNData.height_at(m, p1.x, p1.z)
 		_put(m, (p0 + p1) * 0.5, p1 - p0, (p1 - p0).length() * 0.5, SIZE[1][0], SIZE[1][1], 1, float(SIZE[1][2]), now)
 		p0 = p1

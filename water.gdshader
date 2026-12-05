@@ -110,6 +110,22 @@ void fragment() {
 		float km = clamp(0.2 + 0.55 * fm, 0.0, 0.75);
 		ALBEDO = water_far * 0.5 * (1.0 - km) + skym * mix(vec3(1.0), water_far * 1.6, 0.35) * km +
 				vec3(1.0, 0.95, 0.85) * pow(max(dot(rm, sun_dir), 0.0), 900.0) * 1.2;
+		// 2.8: the hills on the far shore mirrored too, as the old school water has them (the game's mirror about the
+		// horizon's row, moved by the waves), strongest at the horizon and gone some 50 rows of the game's window below
+		// it; where that row shows the sky, it is the sky the waves already mirror
+		vec3 fwd = -INV_VIEW_MATRIX[2].xyz;
+		vec3 hd = normalize(vec3(fwd.x, 0.0, fwd.z) + vec3(1e-6, 0.0, 0.0));
+		vec4 hp = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(hd, 0.0));
+		float px = VIEWPORT_SIZE.y / 200.0;
+		float h = (0.5 + 0.5 * hp.y / hp.w) * VIEWPORT_SIZE.y;
+		float below = (FRAGCOORD.y - h) / px;
+		vec2 src = vec2(FRAGCOORD.x, 2.0 * h - FRAGCOORD.y) + sm * vec2(30.0, 60.0) * px * clamp(below / 12.0, 0.15, 1.0);
+		ALBEDO = tn_haze(ALBEDO, wpos, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);   // (here: the mirrored hills have theirs)
+		if (below > 0.0 && src.y >= view_top * VIEWPORT_SIZE.y) {
+			vec3 hills = texture(screen, clamp(src, vec2(0.5), VIEWPORT_SIZE - 0.5) / VIEWPORT_SIZE).rgb;
+			float mk = (1.0 - smoothstep(10.0, 55.0, below)) * clamp(0.55 + 0.45 * fm, 0.0, 0.9);
+			ALBEDO = mix(ALBEDO, hills * 0.92, mk);
+		}
 	} else {
 		// the mirror row H: the horizon's row (the camera has no roll) less one row of the game's window
 		vec3 fwd = -INV_VIEW_MATRIX[2].xyz;
@@ -196,7 +212,7 @@ void fragment() {
 		// (2.7's water as 2.7 drew it, through the view's adjustments; the old school pass puts it in the palette)
 		ALBEDO = mix(tn_game_colour(o), c27, rk);
 	}
-	if (modern || !has_pal || tn_view_bcs.w < 0.5) {
+	if (!modern && (!has_pal || tn_view_bcs.w < 0.5)) {
 		ALBEDO = tn_haze(ALBEDO, wpos, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);
 	}
 }

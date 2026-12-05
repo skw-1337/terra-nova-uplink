@@ -1987,7 +1987,7 @@ def send_hud():
         st = hud_slip
         if st.get('rect') != (fx0, fy0, fw, fh):
             st.update(rect=(fx0, fy0, fw, fh), val=win_s.copy(), age=np.zeros((fh, fw), np.int32),
-                      turn=np.zeros((fh, fw), np.int32), n=0, cam=camh)
+                      turn=np.zeros((fh, fw), np.int32), n=0, cam=camh, nt=0, fixe=np.zeros((fh, fw), bool), vu=np.zeros((fh, fw), bool))
         ch = win_s != st['val']
         st['val'] = win_s.copy()
         st['n'] += 1
@@ -1996,13 +1996,32 @@ def send_hud():
         st['cam'] = camh
         if dh >= 0x40 or dpp >= 0x40:
             st['turn'] += 1
+            st['nt'] = st.get('nt', 0) + 1
         st['turn'][ch] = 0
         cockpit = (st['turn'] >= 20) | ((st['age'] >= st['n'] - 1) & (st['n'] >= 30))
         wa = alpha[fy0:fy0 + fh, fx0:fx0 + fw]
+        # a gauge of the cockpit that changes (the armour bar under fire: its red is a bracket's) was taken for a mark
+        # and slid with the view until 20 more turning pictures. What kept its colour through 90 turning pictures is
+        # the cockpit's for good (until the window changes): no mark stays on the same pixels that long in a turn
+        if 'fixe' not in st or st['fixe'].shape != wa.shape: st['fixe'] = np.zeros(wa.shape, bool)
+        st['fixe'] |= st['turn'] >= 90
+        cockpit |= st['fixe']
+        # and a mark is drawn over the 3D picture: where the picture has never shown through since the window came is
+        # the cockpit's whatever it does (the weapon's logo when the weapon changes: its pixels trailed in a turn)
+        if 'vu' not in st or st['vu'].shape != wa.shape: st['vu'] = np.zeros(wa.shape, bool)
+        st['vu'] |= wa != 255
+        # (deep in it only: nothing of the picture ever seen within 3 pixels. A lock box that has stood still since the
+        # window came is thin lines over the picture: taken whole for the cockpit's, it came out double in the turn)
+        sv = np.zeros((fh + 7, fw + 7), np.int32); sv[4:-3, 4:-3] = st['vu']; sv = sv.cumsum(0).cumsum(1)
+        cockpit |= (sv[7:, 7:] - sv[:-7, 7:] - sv[7:, :-7] + sv[:-7, :-7]) == 0
         mk = hud_cadres[win_s] & (wa == 255) & ~cockpit
         # (and the white dot at each end of the lock's armour bar, 0x1D: next to a mark on its row)
         nb = np.zeros_like(mk); nb[:, 1:] |= mk[:, :-1]; nb[:, :-1] |= mk[:, 1:]
         mk |= (win_s == 0x1D) & (wa == 255) & ~cockpit & nb
+        # a new window (G, the map closed): what is the cockpit's in it (the aiming ring, drawn over the picture) is
+        # not known before the view has turned through 20 pictures; no mark until then (they lag a moment, as before
+        # this), instead of the ring drawn twice
+        if st.get('nt', 0) < 20: mk[:] = False
         wa[mk] = 253
         s.sendto(b'HCM' + struct.pack('<IHh', hud_n, camh[0], camh[1]), ('127.0.0.1', 47823))
         if os.environ.get('TN_HUD_SLIP_DEBUG') and hud_n % 60 == 0:

@@ -3929,6 +3929,8 @@ func _hud_update() -> void:
 						else:
 							menu_tex.update(menu_img)
 						menu_fresh = true                               # (shown by _menu_fade)
+						var px := menu_img.get_data()
+						menu_remnant = px.size() - px.count(0) < px.size() / 50
 				menu_parts.clear()
 			continue
 		if tag == "PAL" and pk.size() >= 15 + 768:
@@ -6396,6 +6398,12 @@ const MENU_FADE_S := 0.3
 var menu_fade := 0.0
 var menu_veil := 0.0                             # the black between the two (menu_bg, which is also the screen's black sides)
 var menu_fresh := false
+# The game's screen as a mission ends, between its fade and its end movie: black but for the cockpit map's labels and
+# a few dots, at one place then another, which showed for a moment out of the black ("a pop before the end movie",
+# 2026-12-05; seen picture by picture on the rig). A screen all but black (fewer than 2 % of its bytes lit) in the
+# first MENU_REMNANT_MS of the game's screens is not shown: the black stays until a real screen comes.
+const MENU_REMNANT_MS := 5000
+var menu_remnant := false
 var menu_mode_t := 0
 # The game's own fade to black (a mission that ends, the death screen: its palette, bridge 'FAD', 1 = as in play): the
 # black follows it over the whole window, and the 3D stays as it was (no removal, no unloading) until the game's
@@ -6479,7 +6487,8 @@ func _menu_fade() -> void:
 	if menu_rect == null:
 		return
 	var want := 0.0
-	if menu_mode and menu_tex != null and (menu_fresh or _ticks() - menu_mode_t > 600):
+	if menu_mode and menu_tex != null and (menu_fresh or _ticks() - menu_mode_t > 600) \
+			and not (menu_remnant and _ticks() - menu_mode_t < MENU_REMNANT_MS):
 		want = 1.0
 	var step := get_process_delta_time() / MENU_FADE_S
 	var now := _ticks()

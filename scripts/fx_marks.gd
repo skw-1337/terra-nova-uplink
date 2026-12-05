@@ -27,6 +27,8 @@ var node: MultiMeshInstance3D
 var mat: ShaderMaterial
 var glow: ShaderMaterial        # a laser's line while it is hot (marks_glow.gdshader)
 var smoked := -1000.0
+var on_things := []           # marks on units and walls: [their MultiMeshInstance3D, when made]
+const THINGS_MAX := 40
 var next := 0                  # the ring's next slot
 var used := 0
 var newest := -1000.0
@@ -84,6 +86,10 @@ func _process(_dt: float) -> void:
 
 
 func clear() -> void:
+	for t in on_things:
+		if is_instance_valid(t[0]):
+			t[0].queue_free()
+	on_things.clear()
 	next = 0
 	used = 0
 	lasers.clear()
@@ -112,7 +118,10 @@ func _on_water(m: Dictionary, p: Vector3) -> bool:
 
 func _on_impact(typ: int, pos: Vector3, on_ground: bool, _dir: Vector3) -> void:
 	var kind: int = KIND.get(typ, 0)
-	if not on_ground or kind < 0 or v.current.is_empty():
+	if kind < 0 or v.current.is_empty():
+		return
+	if not on_ground:
+		_on_thing(kind, pos, _dir)
 		return
 	var m: Dictionary = v.current["map"]
 	if pos.x < 1.0 or pos.z < 1.0 or pos.x > 511.0 or pos.z > 511.0 or _on_water(m, pos):
@@ -189,6 +198,58 @@ func _laser(m: Dictionary, pos: Vector3, now: float) -> void:
 		p1.y = TNData.height_at(m, p1.x, p1.z)
 		_put(m, (p0 + p1) * 0.5, p1 - p0, (p1 - p0).length() * 0.5, SIZE[1][0], SIZE[1][1], 1, float(SIZE[1][2]), now)
 		p0 = p1
+
+
+# A shot that stopped off the ground: on a unit or a wall. Its mark is a small box across the shot's way, there where
+# the game showed the hit, held by what it hit (the nearest unit or building: it goes where that goes); a laser's
+# glows first like its marks on the ground. The same shaders: whatever the view shows inside the box is burnt.
+func _on_thing(kind: int, pos: Vector3, dir: Vector3) -> void:
+	if kind == 3 or dir.length() < 0.01:
+		return                                          # (a blast: the game's own burn and wreck)
+	var now: float = v._ticks() / 1000.0
+	var holder: Node3D = null
+	var best := 2.5
+	for nd in v.live_nodes + v.live_extra.values():
+		if nd == null or not is_instance_valid(nd) or not (nd as Node3D).visible or (nd as Node3D).has_meta("player_body"):
+			continue
+		var d: float = (nd as Node3D).global_position.distance_to(pos)
+		if d < best:
+			best = d
+			holder = nd
+	if holder == null:
+		return
+	var up := -dir.normalized()
+	var x := up.cross(Vector3.UP)
+	if x.length() < 0.05:
+		x = up.cross(Vector3.RIGHT)
+	x = x.normalized()
+	var z := x.cross(up).normalized()
+	var half: float = [0.03, 0.05, 0.07][kind] * randf_range(0.85, 1.2)
+	var mi := MultiMeshInstance3D.new()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = node.multimesh.mesh
+	mm.instance_count = 1
+	mm.set_instance_transform(0, Transform3D.IDENTITY)
+	mm.set_instance_custom_data(0, Color(4.0 if kind == 1 else float(kind), now, 51.0 + randf() * 40.0, 0.9))
+	mi.multimesh = mm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 1.0
+	holder.add_child(mi)
+	mi.global_transform = Transform3D(Basis(x * half * 2.0, up * 0.3, z * half * 2.0), pos)
+	on_things.append([mi, now])
+	newest = now
+	node.visible = true
+	mat.set_shader_parameter("now", now)
+	glow.set_shader_parameter("now", now)
+	while on_things.size() > THINGS_MAX or (not on_things.is_empty() and now - float(on_things[0][1]) > HOLD + FADE):
+		var old = on_things.pop_front()
+		if is_instance_valid(old[0]):
+			old[0].queue_free()
+	if shots.debug:
+		print("fx mark: on a thing, kind ", kind, " at ", pos, " held by ", holder.name, " ", best, " away")
 
 
 func _date(slot: int, now: float) -> void:

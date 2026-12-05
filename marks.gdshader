@@ -43,7 +43,7 @@ void vertex() {
 		float d = length(tc);
 		float graze = max(abs(dot(up, tc / max(d, 1e-4))), 0.05);
 		float px = d * 2.0 / (PROJECTION_MATRIX[1][1] * VIEWPORT_SIZE.y);       // a pixel's width there
-		widen = max(1.0, 2.0 * px / (graze * length(MODEL_MATRIX[2].xyz)));
+		widen = max(1.0, 1.0 * px / (graze * length(MODEL_MATRIX[2].xyz)));
 		VERTEX.z *= widen;
 	}
 }
@@ -65,7 +65,12 @@ void fragment() {
 	float r = length(q);
 	float a = 0.0;
 	vec3 tint = vec3(0.1, 0.085, 0.07);                // charred
-	if (kind == 1) {
+	if (kind == 4 && seed > 50.0) {
+		// on a unit or a wall (fx_marks.gd _on_thing): a small burn in the armour, black in its middle
+		float n = mk_noise(q * 3.0 + seed);
+		a = (1.0 - smoothstep(0.2, 0.9, r + (n - 0.5) * 0.4)) * 0.75;
+		tint = vec3(0.07, 0.06, 0.06);
+	} else if (kind == 1) {
 		// a laser's line: a scorch, not a stroke. A narrow charred core that comes and goes along its length (the
 		// same on the next stretch: from the place on the map), inside a wide soft brown singe; never quite black, no
 		// hard edge. Thinner than a pixel: its share of the pixel
@@ -75,7 +80,8 @@ void fragment() {
 		fw = clamp(fw, 1e-4, 4.0 * widen);
 		float cov = (1.0 - smoothstep(core * 0.4, core + max(fw, 0.12), abs(q.y))) * min(1.0, 2.0 * core / fw);
 		float halo = (1.0 - smoothstep(0.15, 1.0, abs(q.y))) * (0.09 + 0.08 * mk_noise(wp.xz * 9.0)) * (1.0 - smoothstep(0.3, 0.8, fw));
-		a = max(cov * (0.28 + 0.34 * patchy), halo);   // (lines cross and pile up: each one light)
+		a = max(cov * (0.28 + 0.34 * patchy), halo) / max(1.0, widen * 0.8);   // (far away: a hairline that fades)
+		// (lines cross and pile up: each one light)   // (lines cross and pile up: each one light)
 		tint = mix(vec3(0.3, 0.22, 0.15), vec3(0.09, 0.07, 0.06), cov * patchy);
 	} else if (kind == 0) {
 		// a bullet's pock: a small dark hole, its edge chipped

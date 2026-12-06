@@ -159,65 +159,6 @@ def courir(avoid=None):
         pass
 
 
-# The squad's pace (TN_SQUAD_PACE = 0: off). Squadmates walk at their suit's own pace whatever the player does (measured
-# 06/12/2026, mission 30: 1.3 to 1.5 units a second, the player's walk 1.5, his run 2.4): behind a player who runs
-# they lose a unit every second, and catch up only when he stops. A squadmate more than PACE_FAR units from the
-# player has his suit's speed factor (the same dword as the run's) multiplied by PACE_F until he is back within
-# PACE_NEAR (measured on one stretch: 19 units caught up in 12 s against 15). Only how fast his suit goes: where he
-# goes and what he does stay the game's. Never with a co-op guest (his suit is one of the squad's), never while one
-# of the game's screens is up (a mission saved there would keep the raised value).
-PACE = os.environ.get('TN_SQUAD_PACE', '') != '0'
-PACE_F, PACE_FAR, PACE_NEAR = 1.75, 5.0, 3.0
-allure = {'t': 0.0, 'm': {}}              # address of a factor: [the game's own value, the one written]
-
-
-def suivre(now, on):
-    """each turn of the main loop: the squadmates far behind the player go faster; on False: every factor back"""
-    if not on:
-        if allure['m']: suivre_fin()
-        return
-    if now - allure['t'] < 0.2: return
-    allure['t'] = now
-    try:
-        me = struct.unpack('<H', g.read(A_PID + 2, 2))[0]
-        n, mates = ordres.squad()
-        tab = g.read(A_MASTER, 0x25 * 300)
-        mx, my = struct.unpack_from('<2i', tab, 0x25 * me + 0xF)
-        seen = set()
-        for k, e, nom in mates:
-            o = 0x25 * e
-            if not 0 < e < 300 or e == me or not tab[o] or tab[o + 1] != 1: continue
-            adr = A_RUN_F + struct.unpack_from('<H', tab, o + 3)[0] * 0x582
-            if adr == course['adr']: continue                             # (the suit the player drives)
-            cur = struct.unpack('<i', g.read(adr, 4))[0]
-            if not 0x10000 <= cur <= 0x2000000: continue                  # (not a suit's factor: nothing is touched)
-            seen.add(adr)
-            st = allure['m'].get(adr)
-            if st is None or cur != st[1]: st = allure['m'][adr] = [cur, cur]      # (the game's own value)
-            x, y = struct.unpack_from('<2i', tab, o + 0xF)
-            d = math.hypot(x - mx, y - my) / 65536.0
-            fast = st[1] != st[0]
-            if d > PACE_FAR or (fast and d > PACE_NEAR): want = int(st[0] * PACE_F)
-            else: want = st[0]
-            if cur != want: g.write(adr, struct.pack('<i', want)); st[1] = want
-        for adr in [a for a in allure['m'] if a not in seen]: _allure_rend(adr)   # (dead, gone, another mission)
-    except BaseException:
-        pass
-
-
-def _allure_rend(adr):
-    st = allure['m'].pop(adr)
-    try:
-        if st[1] != st[0] and struct.unpack('<i', g.read(adr, 4))[0] == st[1]: g.write(adr, struct.pack('<i', st[0]))
-    except BaseException:
-        pass
-
-
-def suivre_fin():
-    """every squadmate's own pace back, where the raised value is still this bridge's"""
-    for adr in list(allure['m']): _allure_rend(adr)
-
-
 def courir_fin():
     """the suit's own speed factor back if it is still this bridge's, the Bound free again"""
     if tnp_court(): course['ecrit'] = None; return
@@ -2734,7 +2675,6 @@ if '--guest' in sys.argv or '--guest-remote' in sys.argv:   # coop (TN+ Coop bui
     guest.game_key = cle_invite               # (his "Call dropship": the host's own key, coop_keys.py)
 atexit.register(cursor_restore)
 atexit.register(maj_lacher)               # (a Shift still down when the bridge stops: the player would bound on)
-atexit.register(suivre_fin)
 atexit.register(courir_fin)               # (the run: the suit's own pace and the Bound back)
 atexit.register(photo_fin)                # (a mission paused for the photo mode: resumed)
 if not RUN: courir_fin()                  # (a bridge with the run on, stopped dead, left the Bound off: free again)
@@ -3323,7 +3263,6 @@ while True:
                 else: courir_fin()
             if run7:                              # the guest's own run: his launcher's choice, his Shift (coop_run.py)
                 guest.run.tick(guest.gid, guest.shift, curseur['menu'], tnp_court(), A_RUN_F, RUN_F)
-        if PACE and ordres is not None: suivre(time.time(), x + y > 0 and guest is None and not curseur['menu'])
         try:
             curseur_mission(time.time())
         except Exception as ex:                # (a read of the game gone wrong: the cursor stays the game's this turn)

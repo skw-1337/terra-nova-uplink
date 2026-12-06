@@ -1,5 +1,13 @@
 TERRA NOVA UPLINK - WHAT'S NEW
 
+2.7.2
+- The game no longer closes by itself in the middle of a mission. It came
+  from Terra Nova Plus (every version since 1.2.0): Uplink now installs
+  Terra Nova Plus 1.2.10, which fixes it, for PLAY and for HOST A GAME.
+- With it, the game starts directly, without the edition's DOS menu
+  ("Press a number key"), and the turrets fire again: most of them turned
+  toward you but never fired.
+
 2.7.1
 - Updates are checked before they replace anything, and nothing is replaced
   while the game runs. Offline, Uplink simply plays the version you have.

@@ -27,7 +27,7 @@ using Microsoft.Win32;
 static partial class Uplink
 {
     const string TITLE = "Terra Nova Uplink";
-    const string VERSION = "2.7.1";
+    const string VERSION = "2.7.2";
     const string UPLINK_REPO = "skw-1337/terra-nova-uplink", TNPLUS_REPO = "skw-1337/terra-nova-plus";
     // the branches checked by each repo's .github/workflows/stable.yml (main once its checks have passed, never a broken
     // push): Uplink's, TN+'s (PLAY) and TN+'s co-op build (HOST)

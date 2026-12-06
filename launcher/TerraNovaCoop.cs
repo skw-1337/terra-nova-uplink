@@ -654,12 +654,12 @@ static partial class Uplink
     static readonly string[] PRESET_NAMES = { "Original", "Classic+", "Modern", "Light", "Custom" };
     static readonly string[] PRESET_LINES = { "As in 1996", "Old look, small extras", "Everything on", "For older PCs", "Your own mix" };
     // each preset's switches, in GFX_KEYS' order (ini keys: old_school, hud_colours, fx_<the rest>)
-    static readonly string[] GFX_KEYS = { "old_school", "hud_colours", "marks", "lights", "cloud_shadows", "look_down", "cliffs", "stars", "tracks" };
+    static readonly string[] GFX_KEYS = { "old_school", "hud_colours", "marks", "lights", "cloud_shadows", "look_down", "cliffs", "stars", "tracks", "smoke", "mirror" };
     static readonly int[][] PRESET_VALUES = {
-        new[] { 1, 0, 0, 0, 0, 1, 0, 0, 0 },      // Original: the game's look; the deeper look down stays (seen only past 45 degrees)
-        new[] { 1, 0, 1, 1, 0, 1, 0, 0, 1 },      // Classic+: old school with marks, light from shots, footprints
-        new[] { 0, 1, 1, 1, 1, 1, 1, 1, 1 },      // Modern: everything
-        new[] { 0, 1, 1, 1, 0, 1, 0, 1, 0 } };    // Light: the costliest off (measured: see the commit)
+        new[] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0 },      // Original: the game's look; the deeper look down stays (seen only past 45 degrees)
+        new[] { 1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 0 },      // Classic+: old school with marks, light from shots, footprints
+        new[] { 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 },      // Modern: everything
+        new[] { 0, 1, 1, 1, 0, 1, 0, 1, 0, 0, 0 } };    // Light: the costliest off (measured: see the commit)
     // what each switch shows in the preview: its name and one line
     static readonly Dictionary<string, string[]> PV_TEXT = new Dictionary<string, string[]> {
         { "old_school", new[] { "Old school look", "The game's own pixels and palette over Uplink's view." } },
@@ -672,7 +672,7 @@ static partial class Uplink
         { "stars", new[] { "Sharp stars", "Airless skies' stars as clean round points, not smeared pixels." } },
         { "tracks", new[] { "Footprints, tracks", "Suits and mechs leave footprints, vehicles leave tracks." } } };
     static PresetTile[] presetTiles = new PresetTile[5];
-    static Switch[] gfxSw = new Switch[9];                // GFX_KEYS' switches (oldBox, hudTick, fxTicks)
+    static Switch[] gfxSw = new Switch[11];                // GFX_KEYS' switches (oldBox, hudTick, fxTicks)
     static bool presetting;                                   // the switches set by a preset: not the player's change
     static Surface pvCard, igGfxCard;
     static string pvKey;                                      // what the preview shows (null: the preset in use)
@@ -709,11 +709,10 @@ static partial class Uplink
             else if (order[i] == "hud_colours") hudTick = s;
             else fxTicks[Array.IndexOf(FX, order[i])] = s;
         }
-        // two more of Uplink's extras, of no preset (fx_smoke, fx_mirror; on unless turned off; also in Uplink's Esc menu)
-        smokeTick = Row(c, "Thick smoke", X, 32 + 29 * 3, SW, COrange, delegate { SaveOptions(); });
-        mirrorTick = Row(c, "Water mirror", X + SW + 16, 32 + 29 * 3, SW, COrange, delegate { SaveOptions(); });
-        c.Controls.Add(new Txt { Text = "These two: in no preset.", F = F11, Ink = CDim,
-            Location = new Point(X + 2 * (SW + 16), 32 + 29 * 3), Size = new Size(SW, 29) });
+        // two more of Uplink's extras, set by the presets too (fx_smoke, fx_mirror; no preview picture yet; also in
+        // Uplink's Esc menu)
+        gfxSw[9] = smokeTick = Row(c, "Thick smoke", X, 32 + 29 * 3, SW, COrange, changed);
+        gfxSw[10] = mirrorTick = Row(c, "Water mirror", X + SW + 16, 32 + 29 * 3, SW, COrange, changed);
 
         // the preview: a picture of the switch off and on, or of the preset
         pvCard = new Surface { Location = new Point(18, 300), Size = new Size(MW - 36, 184) };
@@ -1502,12 +1501,12 @@ static partial class Uplink
         c = Card(pg, "QUICK TAP", CBlue, null, CX, 280, CW, 204);
         List<string> orders = new List<string>(ORDERS);
         orders.Add("Nothing");
-        c.Controls.Add(new Txt { Text = "On the ground", Location = new Point(X, 32), Size = new Size(100, 29) });
-        tapGround = new Drop { Text = "On the ground", Items = orders, Location = new Point(X + IW - 118, 35), Size = new Size(118, 23) };
+        c.Controls.Add(new Txt { Text = "On the ground", Location = new Point(X, 32), Size = new Size(92, 29) });
+        tapGround = new Drop { Text = "On the ground", Items = orders, Location = new Point(X + IW - 128, 35), Size = new Size(128, 23) };
         tapGround.Changed += delegate { if (loading) return; Set("tap_ground", (tapGround.Selected < ORDERS.Length ? tapGround.Selected : -1).ToString()); SaveWheel(); };
         c.Controls.Add(tapGround);
-        c.Controls.Add(new Txt { Text = "On an enemy", Location = new Point(X, 61), Size = new Size(100, 29) });
-        tapEnemy = new Drop { Text = "On an enemy", Items = orders, Location = new Point(X + IW - 118, 64), Size = new Size(118, 23) };
+        c.Controls.Add(new Txt { Text = "On an enemy", Location = new Point(X, 61), Size = new Size(92, 29) });
+        tapEnemy = new Drop { Text = "On an enemy", Items = orders, Location = new Point(X + IW - 128, 64), Size = new Size(128, 23) };
         tapEnemy.Changed += delegate { if (loading) return; Set("tap_enemy", (tapEnemy.Selected < ORDERS.Length ? tapEnemy.Selected : -1).ToString()); SaveWheel(); };
         c.Controls.Add(tapEnemy);
         tapLabel = new Txt { Text = "Tap time", Location = new Point(X, 90), Size = new Size(110, 29) };
@@ -5453,41 +5452,41 @@ static partial class Uplink
     {
         pg.Look = delegate(Graphics g) {
             g.Clear(CBack);
-            Spaced(g, "KEYS", F14s, COrange, 18, 126, 1.2f);
-            Str(g, "KEY", F10b, CDim, 18 + 262, 156); Str(g, "MOUSE", F10b, CDim, 18 + 370, 156); Str(g, "GAMEPAD", F10b, CDim, 18 + 466, 156);
+            Spaced(g, "KEYS", F14s, COrange, 18, 155, 1.2f);
+            Str(g, "KEY", F10b, CDim, 18 + 262, 184); Str(g, "MOUSE", F10b, CDim, 18 + 370, 184); Str(g, "GAMEPAD", F10b, CDim, 18 + 466, 184);
         };
-        const int X = 13, RH = 29, SW = (MW - 36 - 2 * X - 2 * 16) / 3;
+        const int X = 13, RH = 29, HW = (MW - 36 - 2 * X - 20) / 2;
         EventHandler save = delegate { SaveOptions(); };
-        Surface mc = Card(pg, "MOUSE AND MOVEMENT", COrange, null, 18, 16, MW - 36, 98);
-        sensLabel = new Txt { Text = "Mouse speed", Location = new Point(X, 32), Size = new Size(104, RH) };
+        Surface mc = Card(pg, "MOUSE AND MOVEMENT", COrange, null, 18, 16, MW - 36, 127);
+        sensLabel = new Txt { Text = "Mouse speed", Location = new Point(X, 32), Size = new Size(122, RH) };
         mc.Controls.Add(sensLabel);
-        sensBar = new Slide { Text = "Mouse speed", Minimum = 2, Maximum = 30, Value = 10, Location = new Point(X + 104, 32 + 4), Size = new Size(SW - 104, 21) };
+        sensBar = new Slide { Text = "Mouse speed", Minimum = 2, Maximum = 30, Value = 10, Location = new Point(X + 122, 32 + 4), Size = new Size(HW - 122, 21) };
         sensBar.Changed += delegate { SensLabel(); SaveOptions(); };
         mc.Controls.Add(sensBar);
-        invertBox = Row(mc, "Invert mouse", X + SW + 16, 32, SW, COrange, save);
+        invertBox = Row(mc, "Invert mouse", X + HW + 20, 32, HW, COrange, save);
         // his own look drawn at once, at the window's rate, not at the game's 65 to 72 pictures a second (own_look.gd,
         // TN_OWN_LOOK; solo and host; on unless turned off)
-        lookTick = Row(mc, "Instant mouse look", X + 2 * (SW + 16), 32, SW, COrange, save);
+        lookTick = Row(mc, "Instant mouse look", X, 32 + RH, HW, COrange, save);
         // Shift with a move key: the game's Bound (a leap every four strides, its only fast pace), or a run without the
         // leap at the same pace (Uplink's bridge: TN_RUN)
-        runTick = Row(mc, "Run instead of Bound", X, 32 + RH, SW, COrange, save);
+        runTick = Row(mc, "Run instead of Bound", X + HW + 20, 32 + RH, HW, COrange, save);
         // the photo mode's key (TN_KEY_PHOTO): the game paused, a free camera, pictures; the screenshot's (to Pictures)
-        mc.Controls.Add(new Txt { Text = "Photo mode", Location = new Point(X + SW + 16, 32 + RH), Size = new Size(84, RH) });
-        photoKeyBtn = Key(mc, X + SW + 16 + SW - 84, 32 + RH, 84); photoKeyBtn.Click += delegate { AskPhotoKey(); };
-        mc.Controls.Add(new Txt { Text = "Screenshot", Location = new Point(X + 2 * (SW + 16), 32 + RH), Size = new Size(84, RH) });
-        shotKeyBtn = Key(mc, X + 2 * (SW + 16) + SW - 84, 32 + RH, 84); shotKeyBtn.Click += delegate { AskShotKey(); };
+        mc.Controls.Add(new Txt { Text = "Photo mode", Location = new Point(X, 32 + 2 * RH), Size = new Size(120, RH) });
+        photoKeyBtn = Key(mc, X + HW - 110, 32 + 2 * RH, 110); photoKeyBtn.Click += delegate { AskPhotoKey(); };
+        mc.Controls.Add(new Txt { Text = "Screenshot", Em = "to Pictures", Location = new Point(X + HW + 20, 32 + 2 * RH), Size = new Size(150, RH) });
+        shotKeyBtn = Key(mc, X + HW + 20 + HW - 110, 32 + 2 * RH, 110); shotKeyBtn.Click += delegate { AskShotKey(); };
 
         // the gamepad (TN_NO_PAD: Uplink reads none; solo, host and guest): off unless asked for, a trigger that does not
         // come back to zero keeps firing
-        padBox = new Switch { Text = "Gamepad", F = F12, Location = new Point(150, 119), Size = new Size(130, 28) };
+        padBox = new Switch { Text = "Gamepad", F = F12, Location = new Point(150, 148), Size = new Size(130, 28) };
         padBox.CheckedChanged += save;
         pg.Controls.Add(padBox);
-        keySearch = new TextBox { Location = new Point(MW - 18 - 220, 120), Size = new Size(220, 24), BackColor = CButton, ForeColor = CText,
+        keySearch = new TextBox { Location = new Point(MW - 18 - 220, 149), Size = new Size(220, 24), BackColor = CButton, ForeColor = CText,
             BorderStyle = BorderStyle.FixedSingle, Font = F12 };
         keySearch.TextChanged += delegate { keyList.Filter = keySearch.Text; keyList.Top0 = 0; keyList.Invalidate(); };
         pg.Controls.Add(keySearch);
-        pg.Controls.Add(new Txt { Text = "Search", F = F11, Ink = CDim, Location = new Point(MW - 18 - 220 - 50, 122), Size = new Size(48, 20) });
-        keyList = new KeyList { Text = "Keys", Location = new Point(18, 170), Size = new Size(MW - 36, 250) };
+        pg.Controls.Add(new Txt { Text = "Search", F = F11, Ink = CDim, Location = new Point(MW - 18 - 220 - 50, 151), Size = new Size(48, 20) });
+        keyList = new KeyList { Text = "Keys", Location = new Point(18, 198), Size = new Size(MW - 36, 225) };
         pg.Controls.Add(keyList);
         pg.Controls.Add(new Txt { Text = "Keys are places on the keyboard (shown with your keyboard's letters). The game's keys change at the next",
             F = F11, Ink = CDim, Location = new Point(18, 424), Size = new Size(MW - 36, 16) });

@@ -38,12 +38,12 @@ const PRESET_IDS := ["original", "classic", "modern", "light", "custom"]
 const PRESET_NAMES := ["Original", "Classic+", "Modern", "Light", "Custom"]
 # (look_down: the deeper look and his own legs and feet in it, one switch since the launcher's own body was merged
 # into it; TN_FX_OWN_BODY follows it)
-const PRESET_KEYS := ["old_school", "hud_colours", "marks", "lights", "cloud_shadows", "look_down", "cliffs", "stars", "tracks"]
+const PRESET_KEYS := ["old_school", "hud_colours", "marks", "lights", "cloud_shadows", "look_down", "cliffs", "stars", "tracks", "smoke", "mirror"]
 const PRESETS := {
-	"original": [1, 0, 0, 0, 0, 1, 0, 0, 0],
-	"classic": [1, 0, 1, 1, 0, 1, 0, 0, 1],
-	"modern": [0, 1, 1, 1, 1, 1, 1, 1, 1],
-	"light": [0, 1, 1, 1, 0, 1, 0, 1, 0],
+	"original": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+	"classic": [1, 0, 1, 1, 0, 1, 0, 0, 1, 0, 0],
+	"modern": [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+	"light": [0, 1, 1, 1, 0, 1, 0, 1, 0, 0, 0],
 }
 const FX_NODES := {"marks": "fx_marks.gd", "lights": "fx_lights.gd", "tracks": "fx_tracks.gd"}
 # the launcher's lists (TerraNovaUplink.cs SIZES, CROSSHAIRS, FillCap), kept with the same values
@@ -644,12 +644,13 @@ func _graphics(col: VBoxContainer) -> void:
 			_set_fx(id, x)
 			_keep("launcher", "fx_" + id, "1" if x else "0")
 			_gfx_touched())
-	# (the thick smoke and the water's mirror: not in the presets nor on the launcher's page yet; from the next start)
+	# (the thick smoke and the water's mirror: set by the presets too; from the next start)
 	for more in [["smoke", "Thick smoke"], ["mirror", "Water mirror"]]:
 		var mid: String = more[0]
 		_switch(right, str(more[1]) + "  (next start)", v._fx_more(mid), func(x: bool):
 			OS.set_environment("TN_FX_" + mid.to_upper(), "1" if x else "0")
-			_keep("launcher", "fx_" + mid, "1" if x else "0"))
+			_keep("launcher", "fx_" + mid, "1" if x else "0")
+			_gfx_touched())
 	_note(right, "Each setting is kept for the next games, and the launcher shows it the same.")
 	var back := _button(col, "Back", func(): _show("main"))
 	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -791,6 +792,9 @@ func apply_preset(id: String) -> void:
 		elif key == "hud_colours":
 			_set_hud_colours(on)                         # (a co-op guest's too: coop_hud.gd _ucol)
 			cfg.set_value("launcher", "hud_colours", "1" if on else "0")
+		elif key == "smoke" or key == "mirror":
+			OS.set_environment("TN_FX_" + key.to_upper(), "1" if on else "0")   # (read at the next start: viewer.gd _fx_more)
+			cfg.set_value("launcher", "fx_" + key, "1" if on else "0")
 		else:
 			_set_fx(key, on)
 			cfg.set_value("launcher", "fx_" + key, "1" if on else "0")

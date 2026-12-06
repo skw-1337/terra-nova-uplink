@@ -2428,6 +2428,7 @@ def cursor_hide(ech, tx, now):
         idx = np.frombuffer(bm, np.uint8).reshape(h, row)[:, :w] if brute else rle_decode(g.read(ptr, 4096), w, h)
         if not idx.any(): return                         # (no pixel yet: the game is still loading it; read again next time)
         st['orig'][ptr] = (orig, vide); st['idx_' + str(ptr)] = idx; st['dim_' + str(ptr)] = (typ, w, h, row)
+        cursor_note(ptr)
         with open(CUR_FILE, 'ab') as f:
             f.write(struct.pack('<IH', ptr, len(vide)) + orig + vide)
     orig, vide = st['orig'][ptr]
@@ -2502,11 +2503,31 @@ def cursor_hide(ech, tx, now):
         tx.sendto(b'CUR' + struct.pack('<I4h', 0, r.shape[1], r.shape[0], *hot) + r.tobytes(), ('127.0.0.1', 47823))
 
 
+# A cursor's picture is put back at the address it was emptied at, seconds or minutes later: only if that place is
+# still the same picture. What the game keeps right before its pixels (the picture's own header in its resource: kind,
+# width, height, tip) is noted when the copy is taken and must not have changed, and the pixels must still be the
+# emptied ones. A block the game has freed and given to something else meanwhile is left alone, whatever it holds
+# (it could be all zeros too: the pixels' test alone then let the picture be written in it).
+cur_tete = {}                             # address -> the 0x18 bytes before the pixels, as they were
+
+
+def cursor_note(ptr):
+    cur_tete[ptr] = g.read(ptr - 0x18, 0x18)
+
+
+def cursor_meme(ptr):
+    t = cur_tete.get(ptr)
+    return t is None or g.read(ptr - 0x18, 0x18) == t
+
+
 def cursor_restore():
     for ptr in list(curseur['vide']):
         orig, vide = curseur['orig'][ptr]
         if g.read(ptr, len(vide)) == vide:
-            g.write(ptr, orig)
+            if cursor_meme(ptr):
+                g.write(ptr, orig)
+            else:
+                print('menus: the picture at %#x is no longer the cursor emptied there: left alone' % ptr, flush=True)
     curseur['vide'].clear(); curseur['non'].clear(); curseur['own'] = False
     curseur['mission'] = False; curseur['remis'].clear()
 
@@ -2546,7 +2567,7 @@ def curseur_mission(now):
             if g.read(m_cur - 0x18, 0x14) != rec:
                 return                                   # (the same: the record and its picture must go together)
             if not any(bm):
-                if known is not None and len(st['orig'][ptr][1]) == row * h:
+                if known is not None and len(st['orig'][ptr][1]) == row * h and cursor_meme(ptr):
                     st['vide'].add(ptr)                  # ours, emptied before: taken back, to be put back later
                 else:
                     ok = False                           # (empty, and not by this bridge: left alone)
@@ -2557,6 +2578,7 @@ def curseur_mission(now):
                     with open(CUR_FILE, 'ab') as f:
                         f.write(struct.pack('<IH', ptr, row * h) + bm + bytes(row * h))
                 st['orig'][ptr] = (bm, bytes(row * h))
+                cursor_note(ptr)
                 st['c3d'][ptr] = (w, h, row)
                 st['idx_' + str(ptr)] = np.frombuffer(bm, np.uint8).reshape(h, row)[:, :w].copy()
                 g.write(ptr, bytes(row * h)); st['vide'].add(ptr)

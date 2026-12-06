@@ -21,7 +21,7 @@ TERRA NOVA UPLINK - WHAT'S NEW
 
 [ GAMEPLAY ]
 - Added Instant mouse look for solo and host: the view turns at Uplink's
-  frame rate instead of the game's. On by default (Controls page, Esc menu).
+  frame rate instead of the game's. On by default (Controls page).
 - Fixed running diagonally being faster than running straight.
 - Squadmates no longer walk around a hill to come back to you. Switch on the
   Squad page (Shorter squad routes, on by default).

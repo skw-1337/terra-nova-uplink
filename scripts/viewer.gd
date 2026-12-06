@@ -8225,7 +8225,10 @@ func _own_look() -> RefCounted:
 		# left to the game's 70 states a second against units eased every frame, a squadmate falling beside him
 		# trembled (measured 06/12/2026: 0.031 units a frame apart, 0.013 eased). The easing was off because the
 		# eased look felt late; the look is no longer part of it. TN_SMOOTH=0: as before
-		if OS.get_environment("TN_SMOOTH") == "":
+		# Taken back out by default the same day: he felt his own moves rubber-banding and lagging in play (the
+		# place eased from each state's arrival goes a third faster or slower from one frame to the next, as said
+		# at smooth above). TN_SMOOTH_OWN=1: this easing again (tests)
+		if OS.get_environment("TN_SMOOTH") == "" and OS.get_environment("TN_SMOOTH_OWN") == "1":
 			smooth = true
 	return own_look
 

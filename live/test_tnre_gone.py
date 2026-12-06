@@ -1,7 +1,9 @@
 # Test of tnre.Guest's reads when the game goes away, on a real process (a child Python, no game): a wrong address in
 # a game still running gives None; a game whose memory no longer reads at all (DOSBox closing by itself: the game's
 # Exit, its window closed) or whose process has ended stops the bridge with one line and exit code 0, no traceback;
-# during the bridge's own exit handlers (quiet) a failed read is None again.   python live/test_tnre_gone.py
+# during the bridge's own exit handlers (quiet) a failed read is None again. And its writes: never outside the game's
+# memory (refused, said once a place), the last one said when the game closes, with DOSBox's exit code and what the
+# bridge was doing.   python live/test_tnre_gone.py
 import contextlib, ctypes, io, os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -51,11 +53,35 @@ try:
     r, code, said = read(g, 0x449)
     check('again (another thread): exit 0, not said twice', code == 0 and said == '', (code, said))
 
+    # writes: a block of the child's own that can be written (its "game memory": 2 MB), nothing outside it
+    k = tnre.k32
+    k.VirtualAllocEx.restype = ctypes.c_void_p
+    k.VirtualAllocEx.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+    mem = k.VirtualAllocEx(g.h, None, 0x200000, 0x3000, 0x04)
+    g.base = mem
+    g.size = g._size()
+    check("the game's memory: its size is its block's", g.size == 0x200000, hex(g.size))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        g.write(0x20, b'abcd'); inside = g._raw_read(mem + 0x20, 4)
+        g.write(0x1FFFFC, b'wxyz'); edge = g._raw_read(mem + 0x1FFFFC, 4)
+        g.write(0x1FFFFD, b'1234'); g.write(-4, b'1234'); g.write(0x7FFFFFFF, b'1'); g.write(0x1FFFFD, b'1234')
+    said = out.getvalue()
+    check('a write inside: done', inside == b'abcd' and edge == b'wxyz', (inside, edge))
+    check('a write outside (past the end, before the start, far away): refused, said once a place, nothing written',
+          said.count('write refused') == 3 and g._raw_read(mem + 0x1FFFFC, 4) == b'wxyz' and g.last_write[0] == 0x1FFFFC, said)
+    check('the refusal names the line that asked', 'test_tnre_gone.py line' in said, said)
+
     g.base = image - tnre.BIOS_DATE_OFF
     child.kill(); child.wait()
     tnre._gone_said.clear()
+    tnre.last_words[0] = lambda: "an order's keys were going"
     r, code, said = read(g, tnre.BIOS_DATE_OFF)
-    check('the process ended: one line, exit 0', code == 0 and 'the game was closed (DOSBox pid %d ended): the bridge stops' % child.pid in said, (r, code, said))
+    check('the process ended: said with its exit code, exit 0', code == 0 and
+          'the game was closed (DOSBox pid %d ended, exit code 0x1): the bridge stops' % child.pid in said, (r, code, said))
+    check('and the last write and what the bridge was doing', 'last write to the game: 0x1ffffc (4 bytes), ' in said and
+          "at that moment: an order's keys were going" in said, said)
+    tnre.last_words[0] = None
 
     tnre.quiet()
     r, code, said = read(g, tnre.BIOS_DATE_OFF)

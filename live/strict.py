@@ -112,6 +112,9 @@ class Strict:
         self.told = {}             # group -> (when a write in it was last put in the log, those since)
         self.stand = {}            # squadmate's entity -> (since when he stands, where)
         self.kick = {}             # group -> until when it is told "follow me" to set it going again
+        # the game's groups: their table ends where its AI records begin (32 of them, 0x170 bytes each)
+        n = (o.ai - o.groups) // 0x170 if getattr(o, 'ai', None) and getattr(o, 'groups', None) else 0
+        self.ngroups = n if 0 < n <= 64 else 32
 
     def ready(self):
         o = self.o
@@ -158,8 +161,9 @@ class Strict:
             if who in (0, k) and e != hm and o.u8(o.master + 0x25 * e):
                 b = o.u8(o.master + 0x25 * e + 0x21)
                 if b:
-                    a = o.groups + 0x170 * o.u8(o.ai + 0x14E * b + 6)
-                    if o.u8(a + 7) == 1:
+                    gi = o.u8(o.ai + 0x14E * b + 6)
+                    a = o.groups + 0x170 * gi
+                    if gi < self.ngroups and o.u8(a + 7) == 1:
                         out.add(a)
         return out
 
@@ -288,7 +292,10 @@ class Strict:
             groups.setdefault(o.u8(o.ai + 0x14E * b + 6), []).append(e)
         for gi, ents in groups.items():
             a = o.groups + 0x170 * gi
-            if o.u8(a + 7) != 1:                        # (not on the player's side: never touched)
+            # (not one of the game's groups: the byte read is no group's number while the game moves a squadmate
+            # from one to another, and "its record" would then be in the AI records that follow the groups; not on
+            # the player's side: never touched)
+            if gi >= self.ngroups or o.u8(a + 7) != 1:
                 continue
             w = self.want[ents[0]]
             ents = [e for e in ents if self.want[e][0] == w[0]]      # (a group has one state: the first one's order)
@@ -328,8 +335,8 @@ class Strict:
                 self.kick.pop(gi, None)
                 if st != STAY or struct.unpack('<2H', g.read(a + 0xDA, 4)) != tuple(pt):
                     g.write(a + 0xDA, struct.pack('<2H', *pt))
-                    g.write(a + 0xA9, bytes(2))
-                    g.write(a + 0xCB, bytes([STAY]))
+                    g.write(a + 0xCB, bytes([STAY]))    # (the state first: never "formation, following nobody",
+                    g.write(a + 0xA9, bytes(2))         # even for the instant between two writes)
                     self._trace(now, gi, '"stay" at (%d, %d)' % tuple(pt), st, fol)
             elif w[0] == HOLD:
                 pt = w[1]
@@ -364,8 +371,8 @@ class Strict:
                     continue
                 if st != STAY or struct.unpack('<2H', g.read(a + 0xDA, 4)) != tuple(pt):
                     g.write(a + 0xDA, struct.pack('<2H', *pt))
-                    g.write(a + 0xA9, bytes(2))
-                    g.write(a + 0xCB, bytes([STAY]))
+                    g.write(a + 0xCB, bytes([STAY]))    # (the state first: never "formation, following nobody",
+                    g.write(a + 0xA9, bytes(2))         # even for the instant between two writes)
                     self._trace(now, gi, '"stay" at (%d, %d)' % tuple(pt), st, fol)
                 left = rest = 0                         # standing far from the point: STAND_S seconds, 3 seconds
                 for e, p in zip(ents, at):

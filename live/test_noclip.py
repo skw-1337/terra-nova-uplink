@@ -200,6 +200,20 @@ for i in range(1, 201):                                          # 2 s of Space 
     n.tick(ENTRY, True, True, {nc.SPACE}, 70.0 + i * 0.01)
     if i % 6 == 0: game_frame(1000.0)
 check('climbing with the entity table a frame late: the whole way up', abs(place(m)[2] - 34.0) < 0.01, place(m))
+# a block the game gave to something else while the flight is on: never written again, the flight goes on
+m = world()
+said = []
+n = nc.Noclip(m, KEYS, log=said.append)
+n.press(ENTRY, True, True, 50.0)
+n.tick(ENTRY, True, True, set(), 50.01)
+other = struct.pack('<5i', 0x11111111, 0x22222222, 0x33333333, 0x44444444, 0x55555555)
+m.write(0x150101, other)
+for i in range(1, 6):
+    n.tick(ENTRY, True, True, {0x11}, 50.01 + i * 0.01)
+check('a block that no longer holds the suit: left alone, said once, the flight goes on',
+      m.read(0x150101, 20) == other and n.on and n.blocks == [0x150000] and place(m)[0] > 200.5 and
+      sum('no longer holds' in l for l in said) == 1, (m.read(0x150101, 8).hex(), n.blocks, said[-2:]))
+
 check('every news has its text', all(c in nc.NEWS for c in news) and all(s.startswith('noclip: ') for s in said))
 print('OK' if ok_all else 'FAILED')
 sys.exit(0 if ok_all else 1)

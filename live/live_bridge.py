@@ -1047,6 +1047,7 @@ def mouse_evt(ev, bt, pos=None):
     g.write(m_cur, struct.pack('<hh', x, y)); g.write(m_warp, b'\x01')
     w = struct.unpack('<H', g.read(m_lect - 4, 2))[0]
     n = struct.unpack('<H', g.read(m_taille, 2))[0]
+    if not 0 <= w < n <= 1024: return                  # (not the queue's own numbers: nothing written by them)
     t = g.dword(g.dword(m_horloge))
     g.write(m_fil + 16 * w, struct.pack('<hhBIB', x, y, ev, t & 0xffffffff, bt).ljust(16, bytes(1)))
     g.write(m_lect - 4, struct.pack('<H', (w + 1) % n))
@@ -1226,6 +1227,17 @@ def maj_lacher():
         maj_tenir(sc, False)
 
 
+# DOSBox's own shortcuts never go to the hidden game: Alt + F4 closes its window (SDL: the game gone in the middle of a
+# mission, measured 06/12/2026 with an Alt pressed 20 ms after an order of the wheel, whose keys are F1 - F7), Ctrl +
+# F9 shuts it down, Ctrl + F1 opens its key mapper (the game frozen under Uplink), Alt + Enter puts it full screen
+# over Uplink, Ctrl + F5 - F8 start its captures, Ctrl + F11 / F12 and Alt + F12 change its speed, Ctrl + Alt + Home
+# restarts it. Nothing is taken from the game: with the editions' key map DOSBox keeps these for itself.
+HOT_CTRL = {0x3B, 0x3C, 0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x44, 0x57, 0x58}     # F1 F2 F4 - F12
+HOT_ALT = {0x3E, 0x3F, 0x58, 0x1C, 0xE01C}                                       # F4 F5 F12 Enter
+mods_jeu = set()                              # the Ctrl and Alt keys down in the game
+hot_dit = [0.0]
+
+
 def post_key(sc, down, rep=False):
     global alt
     if sc in (0x2A, 0x36):                    # Shift: held in the game itself, not through DOSBox
@@ -1233,10 +1245,20 @@ def post_key(sc, down, rep=False):
         else: maj.pop(sc, None)
         maj_tenir(sc, bool(down))
         return
+    if down and sc not in (0x1D, 0xE01D, 0x38, 0xE038):
+        ctrl_, alt_ = bool(mods_jeu & {0x1D, 0xE01D}), bool(mods_jeu & {0x38, 0xE038})
+        if (alt_ and sc in HOT_ALT) or (ctrl_ and sc in HOT_CTRL) or (ctrl_ and alt_ and sc == 0xE047):
+            if time.time() - hot_dit[0] > 5.0:
+                hot_dit[0] = time.time()
+                print('keys: %s + key %#x is a shortcut of DOSBox itself: not sent to the game'
+                      % ('Ctrl + Alt' if ctrl_ and alt_ and sc == 0xE047 else 'Alt' if alt_ and sc in HOT_ALT else 'Ctrl', sc), flush=True)
+            return
     if not rep:
         if down: tenues.setdefault(sc, [time.time(), 0.0])
         else: tenues.pop(sc, None)
-    if sc in (0x38, 0xE038): alt = down
+    if sc in (0x1D, 0xE01D, 0x38, 0xE038):
+        (mods_jeu.add if down else mods_jeu.discard)(sc)
+        alt = bool(mods_jeu & {0x38, 0xE038})
     vk = u32w.MapVirtualKeyW(sc & 0xFF, 1) or 0
     if sc & 0xE000:
         vk = {0x48: 0x26, 0x50: 0x28, 0x4B: 0x25, 0x4D: 0x27, 0x49: 0x21, 0x51: 0x22, 0x47: 0x24, 0x4F: 0x23,
@@ -1253,18 +1275,24 @@ def post_key(sc, down, rep=False):
 # player holds are known apart (joueur: the viewer's 'K' packets): his Shift, Ctrl and Alt are let go in the game for
 # the time of an order's keys, and pressed again after only if he still holds them (touches: his own key and that
 # second press never cross, a modifier let go meanwhile is not left down)
+# A Ctrl or an Alt he presses WHILE the keys go is not sent on either (it made them Alt + F4: the game closed; or the
+# order was not taken): it waits for their end (mods_pris, between the two calls of ordre_mods)
 joueur = set()
 touches = threading.Lock()
+MODS = (0x1D, 0xE01D, 0x38, 0xE038)
+mods_pris = [False]
 
 
 def ordre_mods(rendre=None):
     with touches:
         if rendre is None:
-            pris = [k for k in joueur if k in (0x1D, 0xE01D, 0x38, 0xE038, 0x2A, 0x36)]
+            pris = [k for k in joueur if k in MODS + (0x2A, 0x36)]
             for k in pris: post_key(k, False)
+            mods_pris[0] = True
             return pris
-        for k in rendre:
-            if k in joueur: post_key(k, True)
+        mods_pris[0] = False
+        for k in set(rendre) | {k for k in joueur if k in MODS}:
+            if k in joueur and not (k in MODS and k in mods_jeu): post_key(k, True)
 
 
 ordres = None
@@ -1275,6 +1303,18 @@ if PLAY and os.environ.get('TN_ORDER_WHEEL') == '1':   # (the launcher's "Order 
     except Exception as ex:
         print('orders: %r' % (ex,), flush=True)
 ordres_t = 0.0
+
+
+def derniers_mots():
+    """what the bridge was doing when the game closed by itself (tnre.py says it after its own line): the log has no
+    other word of a game that ends with no shutdown"""
+    mots = ['an order\'s keys were going' if ordres is not None and ordres.typing else 'no order\'s keys going']
+    if mods_jeu: mots.append('Ctrl / Alt down in the game: %s' % ' '.join('%#x' % k for k in sorted(mods_jeu)))
+    if vol is not None and getattr(vol, 'on', False): mots.append('noclip on')
+    return ', '.join(mots)
+
+
+tnre.last_words[0] = derniers_mots
 # Strict orders (strict.py): the squad's last order kept in force against the game's own changes of mind, on unless
 # TN_STRICT_ORDERS=0 (with the order wheel only: it needs the wheel's reading of the game)
 strict = None
@@ -1552,6 +1592,12 @@ def quitter():
 regard = {'t': 0.0, 'centre': None, 'vu': 0.0, 'tot': None}
 
 
+def suit_en_jeu(e):
+    """the entity table entry at e is a suit in use (its first byte: in use; its second: the class, 1 a suit)"""
+    r = g.read(e, 2)
+    return bool(r) and r[0] != 0 and r[1] == 1
+
+
 def handle_input():
     global guest
     look = False
@@ -1570,7 +1616,10 @@ def handle_input():
             sc, down = struct.unpack('<HB', pk[1:4])
             with touches:
                 (joueur.add if down else joueur.discard)(sc)
-                post_key(sc, bool(down))
+                # (an order's keys are going: a Ctrl or an Alt waits for their end, see ordre_mods; an F1 - F7 of his
+                # own would be a choice in the COMM menu they have open: not sent)
+                if not (down and mods_pris[0] and (sc in MODS or 0x3B <= sc <= 0x41)):
+                    post_key(sc, bool(down))
             if vol is not None and sc == VOL_KEY and down:
                 vol_presse[0] = True
         elif pk[:1] == b'M' and len(pk) >= 5:
@@ -1581,8 +1630,11 @@ def handle_input():
                     d = [((t - t0 + 0x80000000) & 0xffffffff) - 0x80000000 for t, t0 in zip(tot, regard['tot'])]
                     if abs(d[0]) <= 8000 and abs(d[1]) <= 8000: dx, dy = d
                 regard['tot'] = tot
-            e = A_MASTER + (guest.host_id() if guest else u16(A_PID + 2)) * 0x25
-            if dx:
+            moi = guest.host_id() if guest else u16(A_PID + 2)
+            e = A_MASTER + moi * 0x25
+            # (only a suit in use: the player's entity word is no suit's while a mission ends or begins, and the
+            # heading written "in its entry" then lands in whatever is there, up to 2 MB past the table)
+            if dx and 0 < moi < 0x400 and suit_en_jeu(e):
                 g.write(e + 0x1B, struct.pack('<H', (u16(e + 0x1B) + dx * SENS_X) & 0xffff))
             if dy:
                 g.write(A_PITCH, struct.pack('<h', max(PITCH_MIN, min(PITCH_MAX, s16(A_PITCH) + dy * SENS_Y))))
@@ -2479,7 +2531,7 @@ def curseur_mission(now):
         rec = g.read(m_cur - 0x18, 0x14)
         ptr, typ, _, w, h, row = struct.unpack_from('<IHHHHH', rec)
         hot = struct.unpack_from('<hh', rec, 0x10)
-        ok = (0x400000 <= ptr < 0x4000000 and typ == 2 and 4 <= w <= 64 and 4 <= h <= 64 and row >= w
+        ok = (0x400000 <= ptr < 0x4000000 and typ == 2 and 4 <= w <= 64 and 4 <= h <= 64 and w <= row <= 128
               and 0 <= hot[0] < w and 0 <= hot[1] < h and ptr not in st['non'])
         known = st['c3d'].get(ptr) if ok else None       # (width, height, row) it was emptied with
         if known is not None and known != (w, h, row):

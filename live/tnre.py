@@ -49,6 +49,8 @@ k32.GetExitCodeProcess.argtypes = [wt.HANDLE, ctypes.POINTER(wt.DWORD)]
 STILL_ACTIVE = 259
 _gone_lock, _gone_said = threading.Lock(), []      # (Guest._gone: the game closed, said once)
 _quiet = [False]
+last_words = [None]                                # (a function: what the program was doing, said when the game closes)
+_refused = set()                                   # (Guest.write: the places refused, said once each)
 
 
 def quiet():
@@ -98,6 +100,16 @@ class Guest:
         if not self.h:
             raise SystemExit('OpenProcess a echoue (%d)' % ctypes.get_last_error())
         self.base = self._cached_base() or self._find_base()
+        self.size = self._size()
+        self.last_write = None                          # (address, bytes, when: said if the game then closes)
+
+    def _size(self):
+        """the bytes of the game's memory from its start to the end of DOSBox's block that holds it (write's limit)"""
+        m = MBI()
+        if k32.VirtualQueryEx(self.h, self.base, ctypes.byref(m), ctypes.sizeof(m)) and m.State == 0x1000:
+            n = m.BaseAddress + m.RegionSize - self.base
+            if n >= 0x100000: return n
+        return 0x2000000                                # (not told: 32 MB, the most the game is given)
 
     def _raw_read(self, addr, n):
         buf = ctypes.create_string_buffer(n)
@@ -159,12 +171,35 @@ class Guest:
         with _gone_lock:
             if not _gone_said:
                 _gone_said.append(1)
-                print('the game was closed (DOSBox pid %d %s): the bridge stops' % (self.pid, 'ended' if ended else 'is closing'), flush=True)
+                # (ended: DOSBox was gone at once, with no shutdown of its own; its exit code tells how. 0: its own
+                # exit; 3 or 0xc0000409: it stopped itself on an error of the game; 0xc0000005: it crashed; 1: killed)
+                how = 'ended, exit code %#x' % code.value if ended else 'is closing'
+                print('the game was closed (DOSBox pid %d %s): the bridge stops' % (self.pid, how), flush=True)
+                w = getattr(self, 'last_write', None)
+                if w:
+                    print('last write to the game: %#x (%d bytes), %.3f s before' % (w[0], w[1], time.time() - w[2]), flush=True)
+                if last_words[0]:                           # (what the bridge was doing: live_bridge.py)
+                    try:
+                        print('at that moment: %s' % last_words[0](), flush=True)
+                    except BaseException:
+                        pass
         raise SystemExit(0)
 
     def write(self, lin, data):
+        # Never outside the game's own memory: an address worked out from a pointer of the game that is not one (a
+        # block freed, a table not loaded yet) would land in DOSBox itself, which then goes wrong or ends with no
+        # word. Refused and said (once a place), and the caller goes on.
+        if not 0 <= lin <= getattr(self, 'size', 0x2000000) - len(data):
+            if lin not in _refused and len(_refused) < 50:
+                import traceback
+                _refused.add(lin)
+                w = traceback.extract_stack(limit=2)[0]
+                print('write refused: %#x (%d bytes) is outside the game\'s memory (%s line %d)'
+                      % (lin & 0xFFFFFFFFFFFFFFFF, len(data), os.path.basename(w.filename), w.lineno), flush=True)
+            return
         got = ctypes.c_size_t()
         buf = ctypes.create_string_buffer(bytes(data), len(data))
+        self.last_write = (lin, len(data), time.time())
         ok = k32.WriteProcessMemory(self.h, self.base + lin, buf, len(data), ctypes.byref(got))
         if not ok:
             raise SystemExit('WriteProcessMemory a echoue (%d)' % ctypes.get_last_error())

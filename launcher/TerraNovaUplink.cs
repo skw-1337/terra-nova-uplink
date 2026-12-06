@@ -3620,7 +3620,12 @@ static partial class Uplink
             }
             PruneMstat(Game(), host);
             CoverShow();                                        // (the game's window and first screens: never seen)
-            tnp = Run(exe, "--launch --conf \"" + conf + "\"", dir, null, false);
+            // (the game's window is never closed by an Alt + F4 that reaches it: the bridge sends it the player's keys
+            // and the order wheel's F1 - F7, and an Alt pressed with them closed the game in the middle of a mission.
+            // SDL reads this from the environment, which TN+ hands down to DOSBox)
+            Dictionary<string, string> genv = new Dictionary<string, string>();
+            genv["SDL_WINDOWS_NO_CLOSE_ON_ALT_F4"] = "1";
+            tnp = Run(exe, "--launch --conf \"" + conf + "\"", dir, genv, false);
         }
         else Log("the game is already running: Uplink attaches to it (it needs TN+ Display HD 848x480)");
         // the bridge needs the game's code loaded: tried every few seconds until it stays up

@@ -164,6 +164,7 @@ class Noclip:
         ahead = (self.fwd in held) - (self.back in held)
         side = (self.right in held) - (self.left in held)
         hd = struct.unpack('<H', g.read(entry + 0x1B, 2))[0] / 65536 * 2 * math.pi
+        was = (self.x, self.y)
         self.x += (ahead * math.cos(hd) - side * math.sin(hd)) * v      # (the engine's y points south)
         self.y += (ahead * math.sin(hd) + side * math.cos(hd)) * v
         self.z += up * v
@@ -171,5 +172,13 @@ class Noclip:
         self.y = max(MAP_MIN, min(MAP_MAX, self.y))
         self.zs.append((now, self.z))
         px, py, pz = (struct.pack('<ii', int(c * PHYS), 0) for c in (self.x, self.y, self.z))
-        for b in self.blocks:                          # the place and a speed of zero; the rest is left alone
+        # the place and a speed of zero; the rest is left alone. Each block is looked at first, like the first one
+        # above: one that no longer holds the flight's place is no longer the suit's (the game gave its memory to
+        # something else) and is never written again
+        for b in self.blocks[1:]:
+            s2 = g.read(b, 20)
+            if abs(struct.unpack_from('<i', s2, 0)[0] / PHYS - was[0]) > GAP or abs(struct.unpack_from('<i', s2, 16)[0] / PHYS - was[1]) > GAP:
+                self.blocks = [k for k in self.blocks if k != b]
+                self.log("noclip: the block at %#x no longer holds the suit's place: left alone (%d left)" % (b, len(self.blocks)))
+        for b in self.blocks:
             g.write(b, px); g.write(b + 16, py); g.write(b + 32, pz)

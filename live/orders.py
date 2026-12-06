@@ -212,8 +212,9 @@ class Orders:
                         except BaseException:
                             self.sent_block = None
                         self.sent_n += 1
-                self.log('order %s to %s: %s (code %#x)' % (NAMES[order] if 0 <= order < len(NAMES) else order,
-                                                            'squadmate %d' % who if who else 'the squad', WHY[res], code))
+                self.log('order %s to %s: %s (code %#x)%s' % (NAMES[order] if 0 <= order < len(NAMES) else order,
+                                                              'squadmate %d' % who if who else 'the squad', WHY[res], code,
+                                                              ', point (%d, %d)' % (x, y) if kind == 2 else ''))
                 if done: done(res, code)
             finally:
                 if mine: self.busy.release()
@@ -263,8 +264,11 @@ class Orders:
                     # 23 units) or among its known contacts. For the time of the keys the range is as wide as the map
                     # (nothing else reads it but the list of who shoots at the player), and the lock is written again
                     # should the game still drop it.
-                    if self.range is not None:
-                        a = self.range + 0x582 * self.u16(self.suit)
+                    # (only in the record of the suit the player's entity has: in co-op the game's two words are
+                    # the guest's for the time of his own control pass, and neither is a suit's while a mission ends)
+                    me, rec = self.u16(self.pid + 2), self.u16(self.suit)
+                    if self.range is not None and 0 < me < 0x400 and rec == self.u16(self.master + 0x25 * me + 3):
+                        a = self.range + 0x582 * rec
                         put_back.append((a, g.read(a, 4)))
                         g.write(a, struct.pack('<i', 0x7FFF0000))
                     put_back.insert(0, (self.lock, g.read(self.lock, 2)))    # (put back first, the range after it)

@@ -296,7 +296,7 @@ func _steam_online() -> void:
 	if steam.has_signal("p2p_session_connect_fail"):
 		steam.connect("p2p_session_connect_fail", _on_p2p_fail)
 	if host_mode:
-		udp_in.bind(view_in, "127.0.0.1")
+		udp_in.bind(view_in, "127.0.0.1", 1 << 22)        # (his whole view passes here: 64 KB filled between two frames)
 		udp_out.set_dest_address("127.0.0.1", input_out)
 		_show("ONLINE", "%s - opening a friends-only lobby..." % steam.getPersonaName(), warn_col)
 		steam.createLobby(LOBBY_FRIENDS_ONLY, 2)

@@ -1712,6 +1712,7 @@ class Guest:
         if gid:
             g.write(G_TIM, bytes(16)); g.write(G_CTRL, bytes(0x28)); g.write(G_ID, struct.pack('<H', gid))
             g.write(G_JUMP, b'\x00')                           # (a kick the last suit never took: not for this one)
+            g.write(G_FIRE, b'\x00')                           # (nor a shot asked for the suit he had)
             g.write(G_ON, b'\x01')
             self.amax, self.state, self.taken_t = self.armour_max(gid), OK, time.time()
             self.pal_ok, self.pal_lvl, self.gck_lvl = None, None, None
@@ -1726,12 +1727,15 @@ class Guest:
     def lobby_step(self, in_mission):
         """his requests, the redraw the outfitting screen waits for, and the lobby state for his window (twice a
         second in the menus, every 3 s in a mission: there it only tells his window to hide the lobby)"""
-        for m in self.lobby_msgs:
-            r = self.lobby.request(m, in_mission)
+        msgs, self.lobby_msgs = self.lobby_msgs, []          # (taken first: a request that fails was tried again
+        for m in msgs:                                       # every turn, for ever, and held the others back)
+            try:
+                r = self.lobby.request(m, in_mission) if isinstance(m, dict) else 'request dropped: not a table'
+            except Exception as ex:
+                r = 'request dropped (%s: %s)' % (type(ex).__name__, str(ex)[:80])
             if r:
                 print('lobby:', r, flush=True)
                 self.lobby_t = 0.0
-        self.lobby_msgs = []
         self.lobby.guest_name = self.name
         self.lobby.tick(in_mission)
         # the mission begins (or ends): his window told at once. It heard it with the next state, every 3 s in a mission:

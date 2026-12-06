@@ -4042,7 +4042,9 @@ func _hud_slip() -> void:
 		var h: float = hud_cam.x / 65536.0 * TAU
 		dy = wrapf(yaw - atan2(-cos(h), -sin(h)), -PI, PI)
 		dp = pitch + hud_cam.y / 65536.0 * TAU
-		on = absf(dy) < 0.5 and absf(dp) < 0.5 and (absf(dy) > 0.00002 or absf(dp) > 0.00002)
+		# (the view turned down past the game's limit, look_down.gd: up to 0.75 rad more than the game's. Left at 0.5,
+		# the marks went back to the game's places beyond 29 degrees: far from their units, seen by him in the air)
+		on = absf(dy) < 0.5 and absf(dp) < 0.9 and (absf(dy) > 0.00002 or absf(dp) > 0.00002)
 	if not on:
 		if hud_slip_set:
 			hud_slip_set = false

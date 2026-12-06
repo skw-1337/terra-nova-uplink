@@ -121,9 +121,12 @@ void fragment() {
 		float below = (FRAGCOORD.y - h) / px;
 		vec2 src = vec2(FRAGCOORD.x, 2.0 * h - FRAGCOORD.y) + sm * vec2(30.0, 60.0) * px * clamp(below / 12.0, 0.15, 1.0);
 		ALBEDO = tn_haze(ALBEDO, wpos, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);   // (here: the mirrored hills have theirs)
-		if (below > 0.0 && src.y >= view_top * VIEWPORT_SIZE.y) {
-			vec3 hills = texture(screen, clamp(src, vec2(0.5), VIEWPORT_SIZE - 0.5) / VIEWPORT_SIZE).rgb;
-			float mk = (1.0 - smoothstep(10.0, 55.0, below)) * clamp(0.55 + 0.45 * fm, 0.0, 0.9);
+		// (the mirror has only what the view shows: as the horizon nears the top of the view in a nod down, it goes
+		// out little by little, all of it together; before, it was cut row by row and gone at once: "inconsistent")
+		float room = (h - view_top * VIEWPORT_SIZE.y) / px;
+		if (below > 0.0 && room > 4.0) {
+			vec3 hills = texture(screen, clamp(src, vec2(0.5, view_top * VIEWPORT_SIZE.y + 0.5), VIEWPORT_SIZE - 0.5) / VIEWPORT_SIZE).rgb;
+			float mk = (1.0 - smoothstep(10.0, 55.0, below)) * clamp(0.55 + 0.45 * fm, 0.0, 0.9) * smoothstep(4.0, 45.0, room);
 			ALBEDO = mix(ALBEDO, hills * 0.92, mk);
 		}
 	} else {

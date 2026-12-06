@@ -1,5 +1,82 @@
 TERRA NOVA UPLINK - WHAT'S NEW
 
+2.8 beta 4
+
+[ STABILITY ]
+- Fixed the game closing by itself in the middle of a mission.
+- Fixed the game closing when Alt was pressed right after an order from the
+  order wheel.
+- Fixed the game freezing when Ctrl was pressed right after an order from
+  the order wheel.
+- DOSBox's own shortcuts (Alt+F4, Alt+Enter, Ctrl+F1 to F12) no longer reach
+  the game.
+- Fixed the view turning by itself after a turn key stayed down in the game.
+- Fixed a rare case where cursor mode could write over memory the game had
+  reused.
+- Uplink now checks every write into the game's memory (look, strict orders,
+  noclip).
+- Fixed errors left in the log when the game is left by its Exit.
+- When the game closes by itself, the log keeps DOSBox's last lines and its
+  exit code.
+
+[ GAMEPLAY ]
+- Added Instant mouse look for solo and host: the view turns at Uplink's
+  frame rate instead of the game's. On by default (Controls page, Esc menu).
+- Fixed running diagonally being faster than running straight.
+- Squadmates no longer walk around a hill to come back to you. Switch on the
+  Squad page (Shorter squad routes, on by default).
+- Added a Cheats switch (Settings page): noclip in solo missions, and START
+  AT lists every mission. Off, START AT lists the missions you have reached.
+- Fixed the target camera not showing a drone or a squadmate whose view was
+  in a panel.
+
+[ HUD ]
+- Fixed the target brackets and the lock box lagging behind their units when
+  the view turns.
+- Fixed the box and the name of a locked target being cut when it is kept in
+  the middle of the view.
+- Fixed the cockpit gauges, the weapon's logo and the aiming ring sliding
+  with the view.
+- Fixed a leftover of the game's screen before the end-of-mission film.
+
+[ GRAPHICS ]
+- Added Thick smoke: smoke grenades make a billowing cloud.
+- Added Water mirror: water reflects the hills around it.
+- Both have a switch on the Graphics page and in the Esc menu, and follow
+  the presets.
+- Lasers leave a trace that glows, cools and smokes.
+- Added laser marks on units, walls, slopes and trees, also seen in
+  infrared.
+- Laser burn lines follow a curve through the impacts.
+- Redrew the cloud shadows: broad masses that drift with the wind and change
+  shape.
+- Fixed your own shadow leaving gentle slopes, and being cast alone on a far
+  hill.
+
+[ CO-OP ]
+- Fixed a failed lobby request holding back the others.
+- Fixed a stray shot when taking a new suit.
+- Raised the host's send buffer for the guest's view.
+- The co-op build check now also covers the guest's own pace and run.
+
+[ LAUNCHER ]
+- Sorted the settings into pages: Display, Squad, Sound, Controls, Graphics,
+  Settings.
+- Added previews for Thick smoke, Water mirror and Footprints. Light from
+  shots is now a short film.
+- The black start screen now covers everything from the click on PLAY, and
+  says so when the game has not come after 60 seconds.
+- Removed the beep at the start.
+- A launcher built by an old launcher's update now rebuilds itself as the
+  released one.
+- A beta launcher downloaded on its own now installs its beta directly.
+- Added Credits.
+
+[ TERRA NOVA PLUS ]
+- Updated to Terra Nova Plus 1.2.10, and to a co-op build with the same fix.
+- The game starts without the Steam / GOG edition's DOS menu.
+- Skip the intro videos is now done by Terra Nova Plus itself.
+
 2.8 beta 3
 - Turrets fire again. Because of a Terra Nova Plus bug, most of them
   turned toward you but never fired. Now every turret in range shoots, as

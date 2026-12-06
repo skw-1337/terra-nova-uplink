@@ -57,6 +57,29 @@ def quiet():
     """the program's exit handlers are running (live_bridge.py registers this last: it runs first): a read of a game
     that has closed gives None again, as their own care expects, and no SystemExit of theirs is written out"""
     _quiet[0] = True
+
+
+def dosbox_said(folder=None, lines=6, age=120.0):
+    """DOSBox's own last lines, for the log when the game closes by itself. Terra Nova Plus starts DOSBox Staging with
+    -noconsole from the game's _DOSBOX folder: its messages go to stderr.txt there, a file written anew at each start
+    (so read at once, and only if it was written to in the last two minutes: this session's). 'Illegal read from...'
+    then 'ABORT: ...' are a game that failed (06/12/2026: its processor sent to address 0); a game the player closed
+    ends with DOSBox's ordinary lines. folder: the game's (default TN_GAME_DIR, which the launcher gives)"""
+    try:
+        d = folder or os.environ.get('TN_GAME_DIR')
+        if not d:
+            return []
+        f = os.path.join(d, '_DOSBOX', 'stderr.txt')
+        if time.time() - os.path.getmtime(f) > age:
+            return []
+        with open(f, 'rb') as fh:
+            fh.seek(max(0, os.path.getsize(f) - 4096))
+            t = fh.read().decode('utf-8', 'replace')
+        import re
+        t = re.sub(r'\x1b\[[0-9;]*m', '', t)            # (its colours)
+        return [l.strip()[:200] for l in t.splitlines() if l.strip()][-lines:]
+    except BaseException:
+        return []
 u32.GetForegroundWindow.restype = ctypes.c_void_p
 u32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
 u32.BringWindowToTop.argtypes = [ctypes.c_void_p]
@@ -183,6 +206,11 @@ class Guest:
                         print('at that moment: %s' % last_words[0](), flush=True)
                     except BaseException:
                         pass
+                # (DOSBox's own last lines when it did not end by its own exit, or when they tell of a failure)
+                said = dosbox_said()
+                if (ended and code.value != 0) or any('ABORT' in l or 'Illegal' in l for l in said):
+                    for l in said:
+                        print('DOSBox said: %s' % l, flush=True)
         raise SystemExit(0)
 
     def write(self, lin, data):

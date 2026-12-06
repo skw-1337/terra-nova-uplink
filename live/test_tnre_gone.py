@@ -3,8 +3,9 @@
 # Exit, its window closed) or whose process has ended stops the bridge with one line and exit code 0, no traceback;
 # during the bridge's own exit handlers (quiet) a failed read is None again. And its writes: never outside the game's
 # memory (refused, said once a place), the last one said when the game closes, with DOSBox's exit code and what the
-# bridge was doing.   python live/test_tnre_gone.py
-import contextlib, ctypes, io, os, subprocess, sys, time
+# bridge was doing; and DOSBox's own last lines (its stderr.txt in the game's _DOSBOX folder) when it did not end by
+# its own exit or when they tell of a failure.   python live/test_tnre_gone.py
+import contextlib, ctypes, io, os, shutil, subprocess, sys, tempfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import tnre
@@ -29,6 +30,21 @@ def read(g, lin):
 
 
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stdin=subprocess.DEVNULL)
+tmp = tempfile.mkdtemp()                                         # ("the game's folder": DOSBox's stderr.txt in _DOSBOX)
+os.makedirs(os.path.join(tmp, '_DOSBOX'))
+ERR = os.path.join(tmp, '_DOSBOX', 'stderr.txt')
+PLAIN = ['2026-12-06 16:54:4%d.111 | DISPLAY: VESA 848x480 256-colour graphics mode 222h at 69.944 Hz VFR' % k for k in range(9)]
+FAILED = ['2026-12-06 16:56:35.026 | Illegal read from 95b0617, CS:IP      180:      11',
+          '2026-12-06 16:56:35.027 | ABORT: CALL:Descriptor type 0x13 unsupported']
+
+
+def put(lines):
+    with open(ERR, 'w') as fh:
+        fh.write(os.linesep.join(lines) + os.linesep)
+
+
+put(PLAIN)
+os.environ['TN_GAME_DIR'] = tmp
 try:
     time.sleep(0.5)
     g = tnre.Guest.__new__(tnre.Guest)
@@ -72,6 +88,18 @@ try:
           said.count('write refused') == 3 and g._raw_read(mem + 0x1FFFFC, 4) == b'wxyz' and g.last_write[0] == 0x1FFFFC, said)
     check('the refusal names the line that asked', 'test_tnre_gone.py line' in said, said)
 
+    check("DOSBox's last lines: the last six of its stderr.txt", tnre.dosbox_said() == PLAIN[-6:], tnre.dosbox_said())
+    old = time.time() - 600; os.utime(ERR, (old, old))
+    check("... not an earlier session's (a file ten minutes old), nor with no such folder",
+          tnre.dosbox_said() == [] and tnre.dosbox_said(os.path.join(tmp, 'none')) == [])
+    put(PLAIN + FAILED)
+    g.base = NOWHERE - tnre.BIOS_DATE_OFF
+    tnre._gone_said.clear()
+    r, code, said = read(g, 0x449)
+    check('DOSBox closing after a failure of the game: its last lines are said',
+          code == 0 and said.count('DOSBox said: ') == 6 and said.rstrip().endswith('DOSBox said: ' + FAILED[1]), said)
+    put(PLAIN)
+
     g.base = image - tnre.BIOS_DATE_OFF
     child.kill(); child.wait()
     tnre._gone_said.clear()
@@ -81,6 +109,7 @@ try:
           'the game was closed (DOSBox pid %d ended, exit code 0x1): the bridge stops' % child.pid in said, (r, code, said))
     check('and the last write and what the bridge was doing', 'last write to the game: 0x1ffffc (4 bytes), ' in said and
           "at that moment: an order's keys were going" in said, said)
+    check("and DOSBox's last lines (it did not end by its own exit)", said.count('DOSBox said: ') == 6, said)
     tnre.last_words[0] = None
 
     tnre.quiet()
@@ -89,5 +118,6 @@ try:
 finally:
     tnre._quiet[0] = False
     if child.poll() is None: child.kill()
+    shutil.rmtree(tmp, ignore_errors=True)
 print('OK' if ok_all else 'FAILED')
 sys.exit(0 if ok_all else 1)

@@ -219,7 +219,7 @@ static partial class Uplink
     static Surface side;
     static Nav[] navs;
     static Switch fpsBox, oldBox, runTick, introBox, lookTick, wheelTick, strictTick, subsTick, invertBox, padBox, hudTick, editTick, cheatTick;
-    static Btn wheelKeyBtn, photoKeyBtn, shotKeyBtn, oldKeyBtn, sharpKeyBtn, gameBtn, gameBtn2, toolsBtn, keysBtn, checkBtn;
+    static Btn wheelKeyBtn, photoKeyBtn, shotKeyBtn, oldKeyBtn, sharpKeyBtn, gameBtn, gameBtn2, toolsBtn, checkBtn;
     static Big playBtn, mapBtn;
     static CoopTile hostBtn, joinBtn;
     static GameLine gameLine, gameLine2;
@@ -244,10 +244,11 @@ static partial class Uplink
     static readonly string[] FX = { "marks", "lights", "cloud_shadows", "look_down", "cliffs", "stars", "tracks" };
     static readonly string[] FX_NAMES = { "Impact marks", "Light from shots", "Cloud shadows", "Look further down", "Unstretched cliffs", "Sharp stars", "Footprints, tracks" };
     static Switch[] fxTicks = new Switch[7];
-    static readonly string[] PAGES = { "Play", "Co-op", "Maps", "In game", "Graphics", "Controls", "Settings" };
+    static Switch smokeTick, mirrorTick;                     // the thick smoke, the water mirror (fx_smoke, fx_mirror)
+    static readonly string[] PAGES = { "Play", "Co-op", "Maps", "Display", "Graphics", "Controls", "Squad", "Sound", "Settings" };
     const int SB = 150, MW = 610, MH = 500;                   // the side bar's width, a page's size
-    const int P_WHEEL = 7;                                    // the order wheel's page (opened from In game)
-    const int P_GRAPHICS = 4, P_CONTROLS = 5, P_SETTINGS = 6;
+    const int P_WHEEL = 9;                                    // the order wheel's page (opened from Squad)
+    const int P_DISPLAY = 3, P_GRAPHICS = 4, P_CONTROLS = 5, P_SQUAD = 6, P_SOUND = 7, P_SETTINGS = 8;
     // the squad's orders, by their number (as Uplink and its bridge count them: scripts\order_wheel.gd, live\orders.py)
     static readonly string[] ORDERS = { "Attack target", "Move there", "Take cover", "Retreat", "Follow me", "Hold position", "Assume formation" };
     static readonly Color CSoft = Color.FromArgb(157, 176, 169), CTape = Color.FromArgb(242, 194, 26), CTapeInk = Color.FromArgb(21, 20, 15);
@@ -285,7 +286,8 @@ static partial class Uplink
     {
         int n = Array.IndexOf(PAGES, Cfg("page"));
         if (n >= 0) return n;
-        string[] old = { "Play", "Co-op", "Maps", "In game", "Controls", "Settings" };
+        if (Cfg("page") == "In game") return P_DISPLAY;           // (a page of 2.8's betas)
+        string[] old = { "Play", "Co-op", "Maps", "Display", "Controls", "Settings" };
         return int.TryParse(Cfg("page"), out n) && n >= 0 && n < old.Length ? Array.IndexOf(PAGES, old[n]) : 0;
     }
 
@@ -293,12 +295,12 @@ static partial class Uplink
     {
         pageNow = k;
         for (int i = 0; i < pages.Length; i++) pages[i].Visible = i == k;
-        int nav = k == P_WHEEL ? 3 : k;
+        int nav = k == P_WHEEL ? P_SQUAD : k;
         for (int i = 0; i < navs.Length; i++) { navs[i].On = i == nav; navs[i].Invalidate(); }
         Set("page", PAGES[nav]);                              // (by its name: up to 2.7 its number, see PageAtStart)
-        if (k == 3) ReadSharp();
+        if (k == P_DISPLAY) ReadSharp();
         if (k == P_GRAPHICS) PreviewShow(null);
-        if (k == P_SETTINGS) MusicUi();
+        if (k == P_SOUND) MusicUi();
         if (k == P_WHEEL) WheelUi();
         if (k == P_CONTROLS) { ControlsLoad(); keyList.Top0 = 0; keyList.Invalidate(); }
         if (toast != null) toast.Place();
@@ -393,23 +395,28 @@ static partial class Uplink
         for (int i = 0; i < PAGES.Length; i++)
         {
             int k = i;
-            navs[i] = new Nav { Text = PAGES[i], Location = new Point(10, 86 + i * 39), Size = new Size(SB - 20, 35) };
+            navs[i] = new Nav { Text = PAGES[i], Location = new Point(10, 82 + i * 30), Size = new Size(SB - 20, 28) };
             navs[i].Click += delegate { ShowPage(k); };
             side.Controls.Add(navs[i]);
         }
         Link news = new Link { Text = "What's new", Ink = CBlue, Location = new Point(20, 442), Size = new Size(90, 18) };
         news.Click += delegate { WhatsNew(); };
         side.Controls.Add(news);
-        Link help = new Link { Text = "Help", Ink = CDim, Location = new Point(20, 461), Size = new Size(60, 18) };
+        Link help = new Link { Text = "Help", Ink = CDim, Location = new Point(20, 461), Size = new Size(40, 18) };
         help.Click += delegate { HelpMenu().Show(help, new Point(0, 0), ToolStripDropDownDirection.AboveRight); };
         side.Controls.Add(help);
+        Link credits = new Link { Text = "Credits", Ink = CDim, Location = new Point(20 + 44, 461), Size = new Size(60, 18) };   // (seen from every page)
+        credits.Click += delegate { Credits(); };
+        side.Controls.Add(credits);
         UpdNowAt(side, 10, 361);                             // Update now, when an update is ready (RELEASE CHANNELS)
         UpdBadgeAt(side, 18, 404);                           // the beta's badge (RELEASE CHANNELS)
 
         BuildPlay(pages[0]);
         BuildCoop(pages[1]);
         BuildMaps(pages[2]);
-        BuildInGame(pages[3]);
+        BuildDisplay(pages[P_DISPLAY]);
+        BuildSquad(pages[P_SQUAD]);
+        BuildSound(pages[P_SOUND]);
         BuildGraphics(pages[P_GRAPHICS]);
         BuildControls(pages[P_CONTROLS]);
         BuildSettings(pages[P_SETTINGS]);
@@ -464,22 +471,6 @@ static partial class Uplink
         missionBox.Changed += delegate { SaveOptions(); };
         pg.Controls.Add(missionBox);
         FillMissions();
-        Btn saves = Ghost("Saves", MW - 18 - 60, MH - 16 - 30, 60);
-        saves.Click += delegate { Saves(); };
-        pg.Controls.Add(saves);
-        // Cheats (off unless asked for; see Cheats): over the Saves button
-        Surface ch = GhostBox(MW - 18 - 104, MH - 16 - 30 - 8 - 28, 104, 28, Color.FromArgb(96, CDim), delegate(Graphics g) { Str(g, "Cheats", F12, CText, 11, 5); });
-        pg.Controls.Add(ch);
-        cheatTick = new Switch { Text = "Cheats", PillOnly = true, Location = new Point(104 - 9 - 34, 4), Size = new Size(34, 20) };
-        cheatTick.CheckedChanged += delegate {
-            if (loading) return;
-            SaveOptions(); FillMissions(); SaveOptions();     // (the list changes with it, and the mission picked with the list)
-            ControlsLoad();
-            Cmd nk = FindCmd("noclip");
-            Status(cheatTick.Checked ? "Cheats on: START AT lists every mission. In a solo mission, " + (nk != null && nk.Sc > 0 ? ScanName(nk.Sc) : "the noclip key") +
-                " turns noclip on and off." : "Cheats off: START AT lists the missions you have reached.", cheatTick.Checked ? CAmber : CGreen);
-        };
-        ch.Controls.Add(cheatTick);
         pg.Look = delegate(Graphics g) { Hero(g, heroes[0]); if (!playBtn.Stop) Glow(g, Rectangle.Round(Logical(playBtn)), COrange); };
     }
 
@@ -500,13 +491,6 @@ static partial class Uplink
             Str(g, "Mode", F12, CSoft, 14, 7); Str(g, "Campaign", F12s, Color.White, 14 + StrW(g, "Mode", F12) + 8, 7); });
         pg.Controls.Add(mode);
         Rectangle slot = new Rectangle(18 + 122 + 12, ry, 128, 30);
-        Surface pad = GhostBox(slot.Right + 12, ry, 188, 30, Color.FromArgb(48, 255, 255, 255), null);
-        pg.Controls.Add(pad);
-        // the gamepad (TN_NO_PAD: Uplink reads none; solo, host and guest; also on the Controls page): off unless asked
-        // for, a trigger that does not come back to zero keeps firing
-        padBox = new Switch { Text = "Gamepad", F = F12, Location = new Point(14, 1), Size = new Size(188 - 26, 28) };
-        padBox.CheckedChanged += delegate { SaveOptions(); };
-        pad.Controls.Add(padBox);
         hostBtn = new CoopTile { Text = "HOST A GAME", Desc = "Your campaign, your saves. Invite a friend.", Accent = COrange, Location = new Point(18, ty), Size = new Size(tw, 77) };
         hostBtn.Click += delegate { if (busy) StopNow(); else if (CoopWarned()) Start(Mode.Host); };
         pg.Controls.Add(hostBtn);
@@ -560,67 +544,45 @@ static partial class Uplink
         pg.Look = delegate(Graphics g) { Hero(g, heroes[2]); if (!mapBtn.Stop) Glow(g, Rectangle.Round(Logical(mapBtn)), CBlue); };
     }
 
-    // ---- In game: what shows and how it plays in a mission, in four cards
-    static void BuildInGame(Surface pg)
+    // ---- Display: the window and what shows over the view; the old school look's key and pixel size; the preset in
+    // use and the way to the Graphics page
+    static void BuildDisplay(Surface pg)
     {
         const int CW = 281, RH = 29, X = 13, IW = CW - 26;
         EventHandler save = delegate { SaveOptions(); };
-        Surface c = Card(pg, "DISPLAY", COrange, null, 18, 16, CW, 192);
+        Surface c = Card(pg, "WINDOW", COrange, null, 18, 16, CW, 160);
         int y = 32;
-        // the old school look's key (the look itself: a switch of the Graphics page, TN_OLDSCHOOL); its pixel size,
-        // kept by Uplink itself (see ReadSharp)
-        c.Controls.Add(new Txt { Text = "Old school look", Em = "key", Location = new Point(X, y), Size = new Size(150, RH) });
-        oldKeyBtn = Key(c, X + IW - 137, y, 137); oldKeyBtn.Click += delegate { AskKey(false); };
-        y += RH;
-        c.Controls.Add(new Txt { Text = "Pixels", Ink = Color.FromArgb(185, 199, 193), Location = new Point(X + 8, y), Size = new Size(46, RH) });
-        sharpSeg = new Seg { Items = new[] { "1×", "2×", "3×", "Max" }, Text = "Pixels", Location = new Point(X + IW - 137, y + 3), Size = new Size(137, 23) };
-        sharpSeg.Changed += delegate { WriteSharp(); };
-        c.Controls.Add(sharpSeg);
-        sharpKeyBtn = Key(c, X + IW - 137 - 8 - 62, y, 62); sharpKeyBtn.Click += delegate { AskKey(true); };
-        y += RH;
-        c.Controls.Add(new Txt { Text = "Crosshair", Location = new Point(X, y), Size = new Size(120, RH) });      // (the look mode's)
-        crossBox = new Drop { Text = "Crosshair", Items = new List<string> { "The game's", "A dot", "None" }, Location = new Point(X + IW - 104, y + 3), Size = new Size(104, 23) };
-        crossBox.Changed += save;
-        c.Controls.Add(crossBox); y += RH;
+        c.Controls.Add(new Txt { Text = "Mode", Location = new Point(X, y), Size = new Size(100, RH) });
+        sizeBox = new Drop { Text = "Mode", Items = new List<string> { "1280 x 720", "1696 x 960", "1920 x 1080", "Fullscreen" }, Location = new Point(X + IW - 130, y + 3), Size = new Size(130, 23) };
+        sizeBox.Changed += save;
+        c.Controls.Add(sizeBox); y += RH;
         c.Controls.Add(new Txt { Text = "Frame limit", Location = new Point(X, y), Size = new Size(120, RH) });
         capBox = new Drop { Text = "Frame limit", Location = new Point(X + IW - 104, y + 3), Size = new Size(104, 23) };
         capBox.Changed += delegate { PickCap(); };
         c.Controls.Add(capBox); y += RH;
-        fpsBox = Row(c, "Frame counter", X, y, IW, COrange, save);
+        fpsBox = Row(c, "Frame counter", X, y, IW, COrange, save); y += RH;
+        c.Controls.Add(new Txt { Text = "Crosshair", Location = new Point(X, y), Size = new Size(120, RH) });      // (the look mode's)
+        crossBox = new Drop { Text = "Crosshair", Items = new List<string> { "The game's", "A dot", "None" }, Location = new Point(X + IW - 104, y + 3), Size = new Size(104, 23) };
+        crossBox.Changed += save;
+        c.Controls.Add(crossBox);
 
-        c = Card(pg, "CONTROLS", COrange, null, 18 + CW + 12, 16, CW, 192);
+        // the old school look's key (the look itself: a switch of the Graphics page, TN_OLDSCHOOL); its pixel size,
+        // kept by Uplink itself (see ReadSharp)
+        c = Card(pg, "OLD SCHOOL LOOK", COrange, null, 18 + CW + 12, 16, CW, 160);
         y = 32;
-        // Shift with a move key: the game's Bound (a leap every four strides, its only fast pace), or a run without the
-        // leap at the same pace (Uplink's bridge: TN_RUN)
-        runTick = Row(c, "Run instead of Bound", X, y, IW, COrange, save); y += RH;
-        invertBox = Row(c, "Invert mouse", X, y, IW, COrange, save); y += RH;
-        // the Looking Glass logo and the opening film skipped at the game's start (the bridge presses Esc on them, once each)
-        introBox = Row(c, "Skip the intro videos", X, y, IW, COrange, save); y += RH;
-        // the photo mode's key (TN_KEY_PHOTO): the game paused, a free camera, pictures
-        c.Controls.Add(new Txt { Text = "Photo mode", Location = new Point(X, y), Size = new Size(120, RH) });
-        photoKeyBtn = Key(c, X + IW - 104, y, 104); photoKeyBtn.Click += delegate { AskPhotoKey(); };
+        c.Controls.Add(new Txt { Text = "Its key", Location = new Point(X, y), Size = new Size(110, RH) });
+        oldKeyBtn = Key(c, X + IW - 137, y, 137); oldKeyBtn.Click += delegate { AskKey(false); };
         y += RH;
-        c.Controls.Add(new Txt { Text = "Screenshot", Em = "to Pictures", Location = new Point(X, y), Size = new Size(140, RH) });
-        shotKeyBtn = Key(c, X + IW - 104, y, 104); shotKeyBtn.Click += delegate { AskShotKey(); };
-
-        // squad orders on one button, held: Uplink's order wheel (off unless asked; TN_ORDER_WHEEL, TN_ORDER_KEY). The
-        // squadmates' subtitles are on the Settings page (Accessibility)
-        c = Card(pg, "SQUAD", CBlue, null, 18, 220, MW - 36, 74);
-        wheelTick = Row(c, "Order wheel", X, 32, 296, CBlue, save);
-        wheelTick.CheckedChanged += delegate { StrictUi(); };
-        wheelKeyBtn = Key(c, X + 296 - 38 - 92, 32, 92); wheelKeyBtn.Click += delegate { AskOrderKey(); };
-        Btn custom = Key(c, X + 296 - 38 - 92 - 8 - 74, 32, 74);
-        custom.Text = "Customise"; custom.Line = CBlue; custom.Ink = Color.FromArgb(156, 196, 255);
-        custom.Click += delegate { ShowPage(P_WHEEL); };
-        // the squad keeps the last order until the next one (live\strict.py; with the wheel only: TN_STRICT_ORDERS,
-        // on unless turned off; greyed while the wheel is off, see StrictUi)
-        strictTick = Row(c, "Strict orders", X + 296 + 26, 32, MW - 36 - 13 - (X + 296 + 26), CBlue, save);
-        Link subsLink = new Link { Text = "Subtitles: Settings > Accessibility", Ink = CBlue, Location = new Point(MW - 36 - 13 - 212, 9), Size = new Size(212, 18) };
-        subsLink.Click += delegate { ShowPage(P_SETTINGS); ScrollTo(accCard); };
-        c.Controls.Add(subsLink);
+        c.Controls.Add(new Txt { Text = "Pixels", Location = new Point(X, y), Size = new Size(46, RH) });
+        sharpSeg = new Seg { Items = new[] { "1×", "2×", "3×", "Max" }, Text = "Pixels", Location = new Point(X + IW - 137, y + 3), Size = new Size(137, 23) };
+        sharpSeg.Changed += delegate { WriteSharp(); };
+        c.Controls.Add(sharpSeg);
+        sharpKeyBtn = Key(c, X + IW - 137 - 8 - 54, y, 54); sharpKeyBtn.Click += delegate { AskKey(true); };
+        y += RH;
+        c.Controls.Add(new Txt { Text = "The look itself is a switch of the Graphics page.", F = F11, Ink = CDim, Location = new Point(X, y + 6), Size = new Size(IW, 20) });
 
         // the look (old school, HUD colours, Uplink's extras): on the Graphics page; here the preset in use and the way there
-        igGfxCard = Card(pg, "GRAPHICS", COrange, null, 18, 306, MW - 36, 178);
+        igGfxCard = Card(pg, "GRAPHICS", COrange, null, 18, 188, MW - 36, 178);
         Action<Graphics> card = igGfxCard.Look;
         igGfxCard.Look = delegate(Graphics g) {
             card(g);
@@ -634,6 +596,53 @@ static partial class Uplink
         };
         Btn go = Key(igGfxCard, 13, 137, 140, 28, "Graphics page");
         go.Click += delegate { ShowPage(P_GRAPHICS); };
+    }
+
+    // ---- Squad: the orders and the squadmates' subtitles
+    static void BuildSquad(Surface pg)
+    {
+        const int X = 13, RH = 29;
+        EventHandler save = delegate { SaveOptions(); };
+        // squad orders on one button, held: Uplink's order wheel (off unless asked; TN_ORDER_WHEEL, TN_ORDER_KEY)
+        Surface c = Card(pg, "ORDERS", CBlue, null, 18, 16, MW - 36, 74);
+        wheelTick = Row(c, "Order wheel", X, 32, 296, CBlue, save);
+        wheelTick.CheckedChanged += delegate { StrictUi(); };
+        wheelKeyBtn = Key(c, X + 296 - 38 - 92, 32, 92); wheelKeyBtn.Click += delegate { AskOrderKey(); };
+        Btn custom = Key(c, X + 296 - 38 - 92 - 8 - 74, 32, 74);
+        custom.Text = "Customise"; custom.Line = CBlue; custom.Ink = Color.FromArgb(156, 196, 255);
+        custom.Click += delegate { ShowPage(P_WHEEL); };
+        // the squad keeps the last order until the next one (live\strict.py; with the wheel only: TN_STRICT_ORDERS,
+        // on unless turned off; greyed while the wheel is off, see StrictUi)
+        strictTick = Row(c, "Strict orders", X + 296 + 26, 32, MW - 36 - 13 - (X + 296 + 26), CBlue, save);
+
+        // the squadmates' radio lines, under the crosshair (TN_SUBTITLES), and their size (see BuildAccessibility)
+        c = Card(pg, "SUBTITLES", CBlue, null, 18, 102, MW - 36, 74);
+        subsTick = Row(c, "Squadmates' subtitles", X, 32, 262, CBlue, save);
+        c.Controls.Add(new Txt { Text = "Subtitle size", Location = new Point(X + 262 + 22, 32), Size = new Size(88, RH) });
+        subSizeSeg = new Seg { Items = new[] { "Normal", "Large", "Larger" }, Text = "Subtitle size", Location = new Point(MW - 36 - 13 - 168, 35), Size = new Size(168, 23) };
+        subSizeSeg.Changed += save;
+        c.Controls.Add(subSizeSeg);
+    }
+
+    // ---- Sound: the game's music device (TN+'s "music": see Music) and whether the AWE32 ROM that AWE32 needs is
+    // where TN+ looks for it
+    static void BuildSound(Surface pg)
+    {
+        const int X = 13, RH = 29;
+        Surface c = Card(pg, "MUSIC", COrange, null, 18, 16, MW - 36, 102);
+        c.Controls.Add(new Txt { Text = "Music device", Location = new Point(X, 32), Size = new Size(110, RH) });
+        musicBox = new Drop { Text = "Music", Items = new List<string>(MUSIC_NAMES), Location = new Point(X + 116, 35), Size = new Size(130, 23) };
+        musicBox.Changed += delegate { PickMusic(); };
+        c.Controls.Add(musicBox);
+        aweLed = new LedLine { Text = "AWE32 ROM not found", F = F12, Location = new Point(X, 61), Size = new Size(MW - 36 - 13 - 78 - 62 - X, RH) };
+        c.Controls.Add(aweLed);
+        aweUse = Key(c, MW - 36 - 13 - 70 - 8 - 54, 64, 54, 23, "Use it");
+        aweUse.Click += delegate { if (aweSeen != null) AweTake(aweSeen); };
+        aweUse.Visible = false;
+        aweBtn = Key(c, MW - 36 - 13 - 70, 64, 70, 23, "Browse…");
+        aweBtn.Click += delegate { AweBrowse(); };
+        ToolTip tip = new ToolTip { AutoPopDelay = 12000 };
+        foreach (Control t in new Control[] { aweLed, aweBtn, aweUse }) tip.SetToolTip(t, AWE_TIP);
     }
 
     // ---- Graphics: a preset (five tiles), the switches it sets, and a picture of what the pointer or the keyboard is
@@ -700,8 +709,11 @@ static partial class Uplink
             else if (order[i] == "hud_colours") hudTick = s;
             else fxTicks[Array.IndexOf(FX, order[i])] = s;
         }
-        c.Controls.Add(new Txt { Text = "Uplink's own extras: none of them is in the game.", F = F11, Ink = CDim,
-            Location = new Point(X, 32 + 29 * 3), Size = new Size(3 * SW + 32, 29) });
+        // two more of Uplink's extras, of no preset (fx_smoke, fx_mirror; on unless turned off; also in Uplink's Esc menu)
+        smokeTick = Row(c, "Thick smoke", X, 32 + 29 * 3, SW, COrange, delegate { SaveOptions(); });
+        mirrorTick = Row(c, "Water mirror", X + SW + 16, 32 + 29 * 3, SW, COrange, delegate { SaveOptions(); });
+        c.Controls.Add(new Txt { Text = "These two: in no preset.", F = F11, Ink = CDim,
+            Location = new Point(X + 2 * (SW + 16), 32 + 29 * 3), Size = new Size(SW, 29) });
 
         // the preview: a picture of the switch off and on, or of the preset
         pvCard = new Surface { Location = new Point(18, 300), Size = new Size(MW - 36, 184) };
@@ -1080,61 +1092,27 @@ static partial class Uplink
     static void BuildSettings(Surface pg)
     {
         const int CW = 281, RH = 29, X = 13, IW = CW - 26;
-        Surface c = Card(pg, "WINDOW", COrange, null, 18, 16, CW, 137);
-        c.Controls.Add(new Txt { Text = "Mode", Location = new Point(X, 32), Size = new Size(100, RH) });
-        sizeBox = new Drop { Text = "Mode", Items = new List<string> { "1280 x 720", "1696 x 960", "1920 x 1080", "Fullscreen" }, Location = new Point(X + IW - 130, 35), Size = new Size(130, 23) };
-        sizeBox.Changed += delegate { SaveOptions(); };
-        c.Controls.Add(sizeBox);
-        sensLabel = new Txt { Text = "Mouse speed", Location = new Point(X, 61), Size = new Size(118, RH) };
-        c.Controls.Add(sensLabel);
-        sensBar = new Slide { Text = "Mouse speed", Minimum = 2, Maximum = 30, Value = 10, Location = new Point(X + IW - 130 - 6, 61 + 4), Size = new Size(142, 21) };
-        sensBar.Changed += delegate { SensLabel(); SaveOptions(); };
-        c.Controls.Add(sensBar);
-        // his own look drawn at once, at the window's rate, not at the game's 65 to 72 pictures a second (own_look.gd,
-        // TN_OWN_LOOK; solo and host; on unless turned off)
-        lookTick = Row(c, "Instant mouse look", X, 90, IW, COrange, delegate { SaveOptions(); });
-
-        c = Card(pg, "KEYS AND TOOLS", COrange, null, 18 + CW + 12, 16, CW, 137);
-        c.Controls.Add(new Txt { Text = "Every key, saves folder, repair.", F = F115, Ink = CDim, Location = new Point(X, 32), Size = new Size(IW, RH) });
-        keysBtn = Key(c, X, 64, 123, 28, "Controls");
-        keysBtn.Click += delegate { ShowPage(P_CONTROLS); };
-        toolsBtn = Key(c, X + 123 + 9, 64, 123, 28, "Tools");
-        toolsBtn.Click += delegate { ToolsMenu().Show(toolsBtn, new Point(0, toolsBtn.Height + 2)); };
-
-        // what is installed: green lights
-        c = Card(pg, "INSTALLED", CBlue, null, 18, 165, MW - 36, 98);
-        string[] names = { "Uplink", "Godot " + GODOT_VER, "Terra Nova Plus", "TN+ co-op build", "Python", "Steam (co-op only)" };
-        int[] cell = { 0, 1, 2, 4, 3, 5 };
-        leds = new LedLine[names.Length];
-        for (int i = 0; i < names.Length; i++)
-        {
-            leds[i] = new LedLine { Text = names[i], Tag = names[i], Location = new Point(X + 190 * (cell[i] % 3), 32 + 27 * (cell[i] / 3)), Size = new Size(176, 27) };
-            c.Controls.Add(leds[i]);
-        }
-
-        // the game: its folder; its music device (TN+'s "music": see Music) and whether the AWE32 ROM that AWE32
-        // needs is where TN+ looks for it
-        c = Card(pg, "GAME", COrange, null, 18, 275, MW - 36, 102);
+        EventHandler save = delegate { SaveOptions(); };
+        // the game: its folder; the intro skipped; the cheats (off unless asked for; see Cheats); the saves
+        Surface c = Card(pg, "GAME", COrange, null, 18, 16, MW - 36, 102);
         gameLine2 = new GameLine { Location = new Point(X, 32), Size = new Size(MW - 36 - 26 - 78, RH) };
         gameLine2.Click += delegate { GamesMenu(gameLine2); };
         c.Controls.Add(gameLine2);
         gameBtn2 = Key(c, MW - 36 - 13 - 70, 32, 70, 23, "Change");
         gameBtn2.Click += delegate { GamesMenu(gameLine2); };
-        c.Controls.Add(new Txt { Text = "Music", Location = new Point(X, 61), Size = new Size(46, RH) });
-        musicBox = new Drop { Text = "Music", Items = new List<string>(MUSIC_NAMES), Location = new Point(X + 50, 64), Size = new Size(104, 23) };
-        musicBox.Changed += delegate { PickMusic(); };
-        c.Controls.Add(musicBox);
-        aweLed = new LedLine { Text = "AWE32 ROM not found", F = F12, Location = new Point(X + 50 + 104 + 14, 61), Size = new Size(MW - 36 - 13 - 78 - (X + 50 + 104 + 14), RH) };
-        c.Controls.Add(aweLed);
-        aweUse = Key(c, MW - 36 - 13 - 70 - 8 - 54, 64, 54, 23, "Use it");
-        aweUse.Click += delegate { if (aweSeen != null) AweTake(aweSeen); };
-        aweUse.Visible = false;
-        aweBtn = Key(c, MW - 36 - 13 - 70, 64, 70, 23, "Browse…");
-        aweBtn.Click += delegate { AweBrowse(); };
-        ToolTip tip = new ToolTip { AutoPopDelay = 12000 };
-        foreach (Control t in new Control[] { aweLed, aweBtn, aweUse }) tip.SetToolTip(t, AWE_TIP);
+        // the Looking Glass logo and the opening film skipped at the game's start
+        introBox = Row(c, "Skip the intro videos", X, 64, 240, COrange, save);
+        cheatTick = Row(c, "Cheats", X + 240 + 26, 64, 150, COrange, delegate {
+            if (loading) return;
+            SaveOptions(); FillMissions(); SaveOptions();     // (the list changes with it, and the mission picked with the list)
+            ControlsLoad();
+            Cmd nk = FindCmd("noclip");
+            Status(cheatTick.Checked ? "Cheats on: START AT lists every mission. In a solo mission, " + (nk != null && nk.Sc > 0 ? ScanName(nk.Sc) : "the noclip key") +
+                " turns noclip on and off." : "Cheats off: START AT lists the missions you have reached.", cheatTick.Checked ? CAmber : CGreen);
+        });
+        Key(c, MW - 36 - 13 - 70, 67, 70, 23, "Saves").Click += delegate { Saves(); };
 
-        int ay = BuildAccessibility(pg, 389) + 12;
+        int ay = BuildAccessibility(pg, 130) + 12;
 
         c = Card(pg, "UPDATES", COrange, null, 18, ay, CW, 124);
         verLabel = new LedLine { Text = "Uplink " + VERSION, Location = new Point(X, 30), Size = new Size(IW, 27) };
@@ -1144,12 +1122,32 @@ static partial class Uplink
         checkBtn.Click += delegate { UpdCheckNow(); };
         Key(c, X + 123 + 9, 84, 123, 28, "What's new").Click += delegate { WhatsNew(); };
 
-        c = Card(pg, "COMMUNITY", CBlue, null, 18 + CW + 12, ay, CW, 124);
-        c.Controls.Add(new Txt { Text = "Questions, co-op partners, bug reports.", F = F115, Ink = CDim, Location = new Point(X, 32), Size = new Size(IW, RH) });
-        Key(c, X, 84, 79, 28, "Discord").Click += delegate { Open(DISCORD); };
-        Key(c, X + 88, 84, 79, 28, "GitHub").Click += delegate { Open("https://github.com/" + UPLINK_REPO); };
-        Key(c, X + 176, 84, 79, 28, "Report a bug").Click += delegate { Report(); };
-        Key(c, X + 176, 54, 79, 24, "Credits").Click += delegate { Credits(); };
+        // the tools, each on its key (the rest: More)
+        c = Card(pg, "TOOLS", COrange, null, 18 + CW + 12, ay, CW, 124);
+        Key(c, X, 34, 123, 28, "Open the folder").Click += delegate { Process.Start("explorer.exe", "\"" + Root + "\""); };
+        Key(c, X + 123 + 9, 34, 123, 28, "Repair").Click += delegate { Repair(); };
+        Key(c, X, 34 + 36, 123, 28, "Import TN+ keys").Click += delegate { ImportKeys(); };
+        toolsBtn = Key(c, X + 123 + 9, 34 + 36, 123, 28, "More…");
+        toolsBtn.Click += delegate { ToolsMenu().Show(toolsBtn, new Point(0, toolsBtn.Height + 2)); };
+        ay += 124 + 12;
+
+        // what is installed: green lights
+        c = Card(pg, "INSTALLED", CBlue, null, 18, ay, MW - 36, 98);
+        string[] names = { "Uplink", "Godot " + GODOT_VER, "Terra Nova Plus", "TN+ co-op build", "Python", "Steam (co-op only)" };
+        int[] cell = { 0, 1, 2, 4, 3, 5 };
+        leds = new LedLine[names.Length];
+        for (int i = 0; i < names.Length; i++)
+        {
+            leds[i] = new LedLine { Text = names[i], Tag = names[i], Location = new Point(X + 190 * (cell[i] % 3), 32 + 27 * (cell[i] / 3)), Size = new Size(176, 27) };
+            c.Controls.Add(leds[i]);
+        }
+        ay += 98 + 12;
+
+        c = Card(pg, "COMMUNITY", CBlue, null, 18, ay, MW - 36, 74);
+        c.Controls.Add(new Txt { Text = "Questions, co-op partners, bug reports.", F = F115, Ink = CDim, Location = new Point(X, 32), Size = new Size(260, RH) });
+        Key(c, MW - 36 - 13 - 3 * 88 + 9, 33, 79, 28, "Discord").Click += delegate { Open(DISCORD); };
+        Key(c, MW - 36 - 13 - 2 * 88 + 9, 33, 79, 28, "GitHub").Click += delegate { Open("https://github.com/" + UPLINK_REPO); };
+        Key(c, MW - 36 - 13 - 88 + 9, 33, 79, 28, "Report a bug").Click += delegate { Report(); };
         ScrollPage(pg);
     }
 
@@ -1173,21 +1171,16 @@ static partial class Uplink
     // the card at y on the Settings page; returns its bottom
     static int BuildAccessibility(Surface pg, int y)
     {
-        const int X = 13, RH = 29, H = 151;
+        const int X = 13, RH = 29, H = 122;
         EventHandler save = delegate { SaveOptions(); };
         Surface c = accCard = Card(pg, "ACCESSIBILITY", CBlue, null, 18, y, MW - 36, H);
-        subsTick = Row(c, "Squadmates' subtitles", X, 32, 262, CBlue, save);
-        c.Controls.Add(new Txt { Text = "Subtitle size", Location = new Point(X + 262 + 22, 32), Size = new Size(88, RH) });
-        subSizeSeg = new Seg { Items = new[] { "Normal", "Large", "Larger" }, Text = "Subtitle size", Location = new Point(MW - 36 - 13 - 168, 35), Size = new Size(168, 23) };
-        subSizeSeg.Changed += save;
-        c.Controls.Add(subSizeSeg);
-        c.Controls.Add(new Txt { Text = "Colour-blind mode", Location = new Point(X, 32 + RH), Size = new Size(160, RH) });
-        cvBox = new Drop { Text = "Colour-blind mode", Items = new List<string>(CV_NAMES), Location = new Point(MW - 36 - 13 - 168, 35 + RH), Size = new Size(168, 23) };
+        c.Controls.Add(new Txt { Text = "Colour-blind mode", Location = new Point(X, 32), Size = new Size(160, RH) });
+        cvBox = new Drop { Text = "Colour-blind mode", Items = new List<string>(CV_NAMES), Location = new Point(MW - 36 - 13 - 168, 35), Size = new Size(168, 23) };
         cvBox.Changed += delegate { CvNote(); SaveOptions(); };
         c.Controls.Add(cvBox);
-        cvNote = new Txt { Text = CV_NOTES[0], F = F11, Ink = CDim, Location = new Point(X, 32 + 2 * RH + 2), Size = new Size(MW - 36 - 26, 20) };
+        cvNote = new Txt { Text = CV_NOTES[0], F = F11, Ink = CDim, Location = new Point(X, 32 + RH + 2), Size = new Size(MW - 36 - 26, 20) };
         c.Controls.Add(cvNote);
-        cvTick = Row(c, "Enemy triangles (a shape over hostile units)", X, 32 + 2 * RH + 26, 400, CBlue, save);
+        cvTick = Row(c, "Enemy triangles (a shape over hostile units)", X, 32 + RH + 26, 400, CBlue, save);
         return y + H;
     }
 
@@ -1479,8 +1472,8 @@ static partial class Uplink
 
     static void BuildWheel(Surface pg)
     {
-        Link back = new Link { Text = "‹ In game", Ink = CDim, F = F12, Location = new Point(18, 16), Size = new Size(64, 20) };
-        back.Click += delegate { ShowPage(3); };
+        Link back = new Link { Text = "‹ Squad", Ink = CDim, F = F12, Location = new Point(18, 16), Size = new Size(64, 20) };
+        back.Click += delegate { ShowPage(P_SQUAD); };
         pg.Controls.Add(back);
         pg.Controls.Add(new Txt { Text = "Order wheel", F = F14s, Location = new Point(86, 15), Size = new Size(140, 22) });
         wheel = new WheelPad { Text = "Order wheel", Location = new Point(26, 44), Size = new Size(300, 300), Panes = Panes() };
@@ -2971,7 +2964,7 @@ static partial class Uplink
         joinBtn.Stop = b && running == Mode.Join;
         hostBtn.Enabled = !b || hostBtn.Stop;
         joinBtn.Enabled = !b || joinBtn.Stop;
-        gameBtn.Enabled = gameBtn2.Enabled = gameLine.Enabled = gameLine2.Enabled = toolsBtn.Enabled = keysBtn.Enabled = checkBtn.Enabled = !b;
+        gameBtn.Enabled = gameBtn2.Enabled = gameLine.Enabled = gameLine2.Enabled = toolsBtn.Enabled = checkBtn.Enabled = !b;
         if (glow) { pages[0].Dirty(); pages[2].Dirty(); }
         foreach (Control c in new Control[] { playBtn, mapBtn, hostBtn, joinBtn }) c.Invalidate();
         UpdNowUi();                                           // (Update now: greyed while something runs)
@@ -3023,6 +3016,7 @@ static partial class Uplink
         strictTick.Checked = Cfg("strict_orders") != "0";        // (on unless turned off; it needs the wheel)
         AccessLoad();
         for (int i = 0; i < FX.Length; i++) fxTicks[i].Checked = Cfg("fx_" + FX[i]) != "0";   // (the extras: on unless turned off)
+        smokeTick.Checked = Cfg("fx_smoke") != "0"; mirrorTick.Checked = Cfg("fx_mirror") != "0";
         // the graphics preset: none saved yet, Custom over an earlier launcher's switches (kept as they are), a new
         // installation Modern (its values set)
         if (Array.IndexOf(PRESET_IDS, Cfg("gfx_preset")) < 0)
@@ -3039,8 +3033,7 @@ static partial class Uplink
         int cap;
         capValue = int.TryParse(Cfg("fps_cap"), out cap) && cap > 0 ? cap : 0;
         FillCap();
-        padBox.Checked = Cfg("gamepad") == "1";
-        if (padBox2 != null) padBox2.Checked = padBox.Checked;                  // (off unless asked for; up to 2.7 it was on unless turned off)
+        padBox.Checked = Cfg("gamepad") == "1";                               // (off unless asked for; up to 2.7 it was on unless turned off)
         int mi;
         string start = Cfg("start_at") != "" ? Cfg("start_at") : Cfg("lab_mission");   // (1.x: the lab's selector)
         missionBox.Selected = int.TryParse(start, out mi) && mi >= 0 && mi < missionBox.Items.Count ? mi : 0;
@@ -3080,9 +3073,9 @@ static partial class Uplink
         Set("strict_orders", strictTick.Checked ? "1" : "0");
         AccessSave();
         for (int i = 0; i < FX.Length; i++) Set("fx_" + FX[i], fxTicks[i].Checked ? "1" : "0");
+        Set("fx_smoke", smokeTick.Checked ? "1" : "0"); Set("fx_mirror", mirrorTick.Checked ? "1" : "0");
         Set("fps_cap", capValue > 0 ? Math.Max(20, Math.Min(1000, capValue)).ToString() : "0");
         Set("gamepad", padBox.Checked ? "1" : "0");
-        if (padBox2 != null && padBox2.Checked != padBox.Checked) padBox2.Checked = padBox.Checked;
         Set("start_at", missionBox.Selected.ToString());
         SaveCfg();
     }
@@ -3587,7 +3580,7 @@ static partial class Uplink
         if (playMission <= 0 && int.TryParse(Cfg("start_at"), out pick) && pick > 0)
         {
             if (!Cheats() && pick > Reached(Game()))
-            { Status("START AT: you have not reached that mission yet (Cheats, on the Play page, lists them all).", CRed); return; }
+            { Status("START AT: you have not reached that mission yet (Cheats, in Settings, lists them all).", CRed); return; }
             load = MakeSave(Game(), pick - 1, host ? COOP_SAVE : PLAY_SAVE);
             if (load == null) return;
         }
@@ -5454,25 +5447,47 @@ static partial class Uplink
     }
 
     static KeyList keyList;
-    static Switch padBox2;                               // the Co-op page's Gamepad switch, here too
     static TextBox keySearch;
 
     static void BuildControls(Surface pg)
     {
         pg.Look = delegate(Graphics g) {
             g.Clear(CBack);
-            Spaced(g, "CONTROLS", F14s, COrange, 18, 18, 1.2f);
-            Str(g, "KEY", F10b, CDim, 18 + 262, 52); Str(g, "MOUSE", F10b, CDim, 18 + 370, 52); Str(g, "GAMEPAD", F10b, CDim, 18 + 466, 52);
+            Spaced(g, "KEYS", F14s, COrange, 18, 126, 1.2f);
+            Str(g, "KEY", F10b, CDim, 18 + 262, 156); Str(g, "MOUSE", F10b, CDim, 18 + 370, 156); Str(g, "GAMEPAD", F10b, CDim, 18 + 466, 156);
         };
-        padBox2 = new Switch { Text = "Gamepad", F = F12, Location = new Point(150, 13), Size = new Size(130, 28) };
-        padBox2.CheckedChanged += delegate { if (padBox != null && padBox.Checked != padBox2.Checked) padBox.Checked = padBox2.Checked; };
-        pg.Controls.Add(padBox2);
-        keySearch = new TextBox { Location = new Point(MW - 18 - 220, 14), Size = new Size(220, 24), BackColor = CButton, ForeColor = CText,
+        const int X = 13, RH = 29, SW = (MW - 36 - 2 * X - 2 * 16) / 3;
+        EventHandler save = delegate { SaveOptions(); };
+        Surface mc = Card(pg, "MOUSE AND MOVEMENT", COrange, null, 18, 16, MW - 36, 98);
+        sensLabel = new Txt { Text = "Mouse speed", Location = new Point(X, 32), Size = new Size(104, RH) };
+        mc.Controls.Add(sensLabel);
+        sensBar = new Slide { Text = "Mouse speed", Minimum = 2, Maximum = 30, Value = 10, Location = new Point(X + 104, 32 + 4), Size = new Size(SW - 104, 21) };
+        sensBar.Changed += delegate { SensLabel(); SaveOptions(); };
+        mc.Controls.Add(sensBar);
+        invertBox = Row(mc, "Invert mouse", X + SW + 16, 32, SW, COrange, save);
+        // his own look drawn at once, at the window's rate, not at the game's 65 to 72 pictures a second (own_look.gd,
+        // TN_OWN_LOOK; solo and host; on unless turned off)
+        lookTick = Row(mc, "Instant mouse look", X + 2 * (SW + 16), 32, SW, COrange, save);
+        // Shift with a move key: the game's Bound (a leap every four strides, its only fast pace), or a run without the
+        // leap at the same pace (Uplink's bridge: TN_RUN)
+        runTick = Row(mc, "Run instead of Bound", X, 32 + RH, SW, COrange, save);
+        // the photo mode's key (TN_KEY_PHOTO): the game paused, a free camera, pictures; the screenshot's (to Pictures)
+        mc.Controls.Add(new Txt { Text = "Photo mode", Location = new Point(X + SW + 16, 32 + RH), Size = new Size(84, RH) });
+        photoKeyBtn = Key(mc, X + SW + 16 + SW - 84, 32 + RH, 84); photoKeyBtn.Click += delegate { AskPhotoKey(); };
+        mc.Controls.Add(new Txt { Text = "Screenshot", Location = new Point(X + 2 * (SW + 16), 32 + RH), Size = new Size(84, RH) });
+        shotKeyBtn = Key(mc, X + 2 * (SW + 16) + SW - 84, 32 + RH, 84); shotKeyBtn.Click += delegate { AskShotKey(); };
+
+        // the gamepad (TN_NO_PAD: Uplink reads none; solo, host and guest): off unless asked for, a trigger that does not
+        // come back to zero keeps firing
+        padBox = new Switch { Text = "Gamepad", F = F12, Location = new Point(150, 119), Size = new Size(130, 28) };
+        padBox.CheckedChanged += save;
+        pg.Controls.Add(padBox);
+        keySearch = new TextBox { Location = new Point(MW - 18 - 220, 120), Size = new Size(220, 24), BackColor = CButton, ForeColor = CText,
             BorderStyle = BorderStyle.FixedSingle, Font = F12 };
         keySearch.TextChanged += delegate { keyList.Filter = keySearch.Text; keyList.Top0 = 0; keyList.Invalidate(); };
         pg.Controls.Add(keySearch);
-        pg.Controls.Add(new Txt { Text = "Search", F = F11, Ink = CDim, Location = new Point(MW - 18 - 220 - 50, 16), Size = new Size(48, 20) });
-        keyList = new KeyList { Text = "Keys", Location = new Point(18, 68), Size = new Size(MW - 36, 350) };
+        pg.Controls.Add(new Txt { Text = "Search", F = F11, Ink = CDim, Location = new Point(MW - 18 - 220 - 50, 122), Size = new Size(48, 20) });
+        keyList = new KeyList { Text = "Keys", Location = new Point(18, 170), Size = new Size(MW - 36, 250) };
         pg.Controls.Add(keyList);
         pg.Controls.Add(new Txt { Text = "Keys are places on the keyboard (shown with your keyboard's letters). The game's keys change at the next",
             F = F11, Ink = CDim, Location = new Point(18, 424), Size = new Size(MW - 36, 16) });

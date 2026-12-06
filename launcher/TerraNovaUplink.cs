@@ -224,7 +224,7 @@ static partial class Uplink
     static Surface[] pages;
     static Surface side;
     static Nav[] navs;
-    static Switch fpsBox, oldBox, runTick, introBox, lookTick, wheelTick, strictTick, subsTick, invertBox, padBox, hudTick, editTick, cheatTick;
+    static Switch fpsBox, oldBox, runTick, introBox, lookTick, wheelTick, strictTick, routesTick, subsTick, invertBox, padBox, hudTick, editTick, cheatTick;
     static Btn wheelKeyBtn, photoKeyBtn, shotKeyBtn, oldKeyBtn, sharpKeyBtn, gameBtn, gameBtn2, toolsBtn, checkBtn;
     static Big playBtn, mapBtn;
     static CoopTile hostBtn, joinBtn;
@@ -610,7 +610,7 @@ static partial class Uplink
         const int X = 13, RH = 29;
         EventHandler save = delegate { SaveOptions(); };
         // squad orders on one button, held: Uplink's order wheel (off unless asked; TN_ORDER_WHEEL, TN_ORDER_KEY)
-        Surface c = Card(pg, "ORDERS", CBlue, null, 18, 16, MW - 36, 74);
+        Surface c = Card(pg, "ORDERS", CBlue, null, 18, 16, MW - 36, 74 + RH);
         wheelTick = Row(c, "Order wheel", X, 32, 296, CBlue, save);
         wheelTick.CheckedChanged += delegate { StrictUi(); };
         wheelKeyBtn = Key(c, X + 296 - 38 - 92, 32, 92); wheelKeyBtn.Click += delegate { AskOrderKey(); };
@@ -620,9 +620,12 @@ static partial class Uplink
         // the squad keeps the last order until the next one (live\strict.py; with the wheel only: TN_STRICT_ORDERS,
         // on unless turned off; greyed while the wheel is off, see StrictUi)
         strictTick = Row(c, "Strict orders", X + 296 + 26, 32, MW - 36 - 13 - (X + 296 + 26), CBlue, save);
+        // units called back walk over a gentle slope instead of going round the hill (the bridge's slope prices for the
+        // game's route finder, the enemy's routes too: TN_ROUTES, on unless turned off)
+        routesTick = Row(c, "Shorter squad routes", X, 32 + RH, 296, CBlue, save);
 
         // the squadmates' radio lines, under the crosshair (TN_SUBTITLES), and their size (see BuildAccessibility)
-        c = Card(pg, "SUBTITLES", CBlue, null, 18, 102, MW - 36, 74);
+        c = Card(pg, "SUBTITLES", CBlue, null, 18, 102 + RH, MW - 36, 74);
         subsTick = Row(c, "Squadmates' subtitles", X, 32, 262, CBlue, save);
         c.Controls.Add(new Txt { Text = "Subtitle size", Location = new Point(X + 262 + 22, 32), Size = new Size(88, RH) });
         subSizeSeg = new Seg { Items = new[] { "Normal", "Large", "Larger" }, Text = "Subtitle size", Location = new Point(MW - 36 - 13 - 168, 35), Size = new Size(168, 23) };
@@ -3031,6 +3034,7 @@ static partial class Uplink
         FillMissions();                                          // (the list depends on it)
         oldBox.Checked = Cfg("old_school") == "1";          // off unless the player turned it on (2.8: new installs start modern)
         wheelTick.Checked = Cfg("order_wheel") == "1";           // (off unless asked for)
+        routesTick.Checked = Cfg("squad_routes") != "0";
         strictTick.Checked = Cfg("strict_orders") != "0";        // (on unless turned off; it needs the wheel)
         AccessLoad();
         for (int i = 0; i < FX.Length; i++) fxTicks[i].Checked = Cfg("fx_" + FX[i]) != "0";   // (the extras: on unless turned off)
@@ -3089,6 +3093,7 @@ static partial class Uplink
         Set("old_school", oldBox.Checked ? "1" : "0");
         Set("order_wheel", wheelTick.Checked ? "1" : "0");
         Set("strict_orders", strictTick.Checked ? "1" : "0");
+        Set("squad_routes", routesTick.Checked ? "1" : "0");
         AccessSave();
         for (int i = 0; i < FX.Length; i++) Set("fx_" + FX[i], fxTicks[i].Checked ? "1" : "0");
         Set("fx_smoke", smokeTick.Checked ? "1" : "0"); Set("fx_mirror", mirrorTick.Checked ? "1" : "0");
@@ -4195,6 +4200,7 @@ static partial class Uplink
         env["TN_NO_PAD"] = Cfg("gamepad") == "1" ? "0" : "1";
         env["TN_ORDER_WHEEL"] = Cfg("order_wheel") == "1" ? "1" : "0";
         env["TN_STRICT_ORDERS"] = Cfg("strict_orders") == "0" ? "0" : "1";
+        env["TN_ROUTES"] = Cfg("squad_routes") == "0" ? "0" : "1";
         // Cheats: the bridge's noclip (live\noclip.py; a solo mission only), on TN+'s noclip key, flown with the player's
         // own keys for Forward, Back and the two Sidesteps
         env["TN_CHEATS"] = Cheats() ? "1" : "0";

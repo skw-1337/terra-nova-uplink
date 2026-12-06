@@ -2357,8 +2357,20 @@ func _gait_update(dt: float) -> void:
 		if far > GAIT_NEAR and not node.has_meta("player_body") and \
 				acc < 1.0 / (GAIT_FAR_HZ.x if far < GAIT_FAR else GAIT_FAR_HZ.y):
 			node.set_meta("gait_dt", acc)            # (a pose each time: the far ones less often)
+			# ... but its height every frame: falling beside the player (the drop, a jump: 20 units a second) a
+			# squadmate 12 units away came down by steps 60 times a second against a view moved every frame, and
+			# juddered in the air (seen by him, measured 06/12/2026: no move one frame in two)
+			var gs: Dictionary = node.get_meta("gait", {})
+			if gs.has("ez") and node.has_meta("gait_ez"):
+				var dz: float = float(gs["ez"]) - float(node.get_meta("gait_ez"))
+				if absf(dz) < SMOOTH_JUMP:
+					node.position.y += dz
+				node.set_meta("gait_ez", float(gs["ez"]))
 			continue
 		node.set_meta("gait_dt", 0.0)
+		var gs0: Dictionary = node.get_meta("gait", {})
+		if gs0.has("ez"):
+			node.set_meta("gait_ez", float(gs0["ez"]))
 		if game_gait and node.has_meta("gk"):
 			_gait_game(node, m, minf(acc, 0.25))
 		else:

@@ -8211,6 +8211,12 @@ func _own_look() -> RefCounted:
 	if own_look == null and play and not guest_win:
 		own_look = load("res://scripts/own_look.gd").new()
 		own_look.v = self
+		# With his look his own, the view's place is eased like the units' (one game frame late, his look not at all):
+		# left to the game's 70 states a second against units eased every frame, a squadmate falling beside him
+		# trembled (measured 06/12/2026: 0.031 units a frame apart, 0.013 eased). The easing was off because the
+		# eased look felt late; the look is no longer part of it. TN_SMOOTH=0: as before
+		if OS.get_environment("TN_SMOOTH") == "":
+			smooth = true
 	return own_look
 
 

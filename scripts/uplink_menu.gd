@@ -644,6 +644,12 @@ func _graphics(col: VBoxContainer) -> void:
 			_set_fx(id, x)
 			_keep("launcher", "fx_" + id, "1" if x else "0")
 			_gfx_touched())
+	# (the thick smoke and the water's mirror: not in the presets nor on the launcher's page yet; from the next start)
+	for more in [["smoke", "Thick smoke"], ["mirror", "Water mirror"]]:
+		var mid: String = more[0]
+		_switch(right, str(more[1]) + "  (next start)", v._fx_more(mid), func(x: bool):
+			OS.set_environment("TN_FX_" + mid.to_upper(), "1" if x else "0")
+			_keep("launcher", "fx_" + mid, "1" if x else "0"))
 	_note(right, "Each setting is kept for the next games, and the launcher shows it the same.")
 	var back := _button(col, "Back", func(): _show("main"))
 	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN

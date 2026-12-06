@@ -8207,6 +8207,16 @@ var coop_motion: RefCounted
 var own_look: RefCounted
 
 
+# an extra set in the Esc menu only (the thick smoke, the water's mirror): the launcher's word (TN_FX_<NAME>), or with
+# a launcher that does not know it yet, the menu's own in viewer.cfg; on unless turned off
+func _fx_more(id: String) -> bool:
+	var e := OS.get_environment("TN_FX_" + id.to_upper())
+	if e != "":
+		return e != "0"
+	var cfg := ConfigFile.new()
+	return cfg.load(CFG) != OK or str(cfg.get_value("launcher", "fx_" + id, "1")) != "0"
+
+
 func _own_look() -> RefCounted:
 	if own_look == null and play and not guest_win:
 		own_look = load("res://scripts/own_look.gd").new()
@@ -10394,11 +10404,11 @@ func _extras() -> void:
 		mk.v = self
 		mk.shots = _fx_shots()
 		add_child(mk)
-	if live and OS.get_environment("TN_FX_SMOKE") != "0":         # (the co-op guest too: the clouds are sent to him)
+	if live and _fx_more("smoke"):         # (the co-op guest too: the clouds are sent to him)
 		fx_smoke = load("res://scripts/fx_smoke.gd").new()
 		fx_smoke.v = self
 		add_child(fx_smoke)
-	if live and OS.get_environment("TN_FX_MIRROR") != "0":        # (a trial: the water's real mirror, fx_mirror.gd)
+	if live and _fx_more("mirror"):        # (a trial: the water's real mirror, fx_mirror.gd)
 		var mr: Node = load("res://scripts/fx_mirror.gd").new()
 		mr.v = self
 		add_child(mr)

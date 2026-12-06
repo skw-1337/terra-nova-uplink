@@ -4201,6 +4201,8 @@ static partial class Uplink
         env["TN_ORDER_TAP_MS"] = Num("tap_ms", TAP_MS0, 100, 350).ToString();
         env["TN_ORDER_DEAD"] = Num("wheel_dead", DEAD0, 24, 104).ToString();
         foreach (string fx in FX) env["TN_FX_" + fx.ToUpperInvariant()] = Cfg("fx_" + fx) == "0" ? "0" : "1";
+        // (the thick smoke and the water's mirror: set in Uplink's Esc menu only for now, on unless turned off there)
+        foreach (string fx in new[] { "smoke", "mirror" }) env["TN_FX_" + fx.ToUpperInvariant()] = Cfg("fx_" + fx) == "0" ? "0" : "1";
         env["TN_FX_OWN_BODY"] = env["TN_FX_LOOK_DOWN"];        // (his legs and feet come with the deeper look: one switch)
         return env;
     }
@@ -5876,7 +5878,7 @@ static partial class Uplink
         long stamp, had;
         string st;
         if (!s.TryGetValue("stamp", out st) || !long.TryParse(st, out stamp) || (long.TryParse(Cfg("game_stamp"), out had) && had >= stamp)) return false;
-        string[] allowed = { "mouse", "old_school", "fx_marks", "fx_lights", "fx_cloud_shadows", "fx_look_down", "fx_cliffs", "fx_stars", "fx_tracks", "gfx_preset", "water_ripples",
+        string[] allowed = { "mouse", "old_school", "fx_marks", "fx_lights", "fx_cloud_shadows", "fx_look_down", "fx_cliffs", "fx_stars", "fx_tracks", "fx_smoke", "fx_mirror", "gfx_preset", "water_ripples",
             "key_menu", "key_order", "key_photo", "key_oldschool", "key_sharp", "key_shot", "key_fps",
             "hud_colours", "crosshair", "fps_cap", "fps_counter", "window",          // (its Graphics page)
             "subtitles", "invert_y", "gamepad", "shift_run", "order_wheel", "strict_orders", "skip_intro", "instant_look" };   // (its Options page)

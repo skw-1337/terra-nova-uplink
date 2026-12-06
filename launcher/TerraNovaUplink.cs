@@ -1149,6 +1149,7 @@ static partial class Uplink
         Key(c, X, 84, 79, 28, "Discord").Click += delegate { Open(DISCORD); };
         Key(c, X + 88, 84, 79, 28, "GitHub").Click += delegate { Open("https://github.com/" + UPLINK_REPO); };
         Key(c, X + 176, 84, 79, 28, "Report a bug").Click += delegate { Report(); };
+        Key(c, X + 176, 54, 79, 24, "Credits").Click += delegate { Credits(); };
         ScrollPage(pg);
     }
 
@@ -2747,6 +2748,7 @@ static partial class Uplink
         m.Items.Add(logBox.Visible ? "Hide the log" : "Show the log", null, delegate { ToggleLog(); });
         m.Items.Add("Report a bug (a zip of the logs, without your name or folders)", null, delegate { Report(); });
         m.Items.Add("Discord", null, delegate { Open(DISCORD); });
+        m.Items.Add("Credits", null, delegate { Credits(); });
         return m;
     }
 
@@ -2767,6 +2769,22 @@ static partial class Uplink
 
     // what changed, version by version (WHATSNEW.txt of the installed Uplink: a version number alone on its line, then
     // its "- " lines, continued on lines that start with spaces): can be read again at any time
+    // Settings > COMMUNITY > Credits (and the Help menu): the people whose tests, reports and work went into Uplink
+    static readonly string[] CREDITS = { "Murphplug (Callemann)", "GrummelFritz", "Breeley", "MinnieTheMoocher", "joerg", "latro", "zjorz" };
+    static void Credits()
+    {
+        Form f = new Form { Text = "Credits", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(420, 366), BackColor = CBack,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false };
+        try { f.Icon = form.Icon; } catch { }
+        f.Controls.Add(new Label { Text = "CREDITS", Font = Px(24f, 600), ForeColor = CAmber, AutoSize = true, Location = new Point(22, 16) });
+        f.Controls.Add(new Panel { BackColor = CAmber, Location = new Point(24, 54), Size = new Size(90, 2) });
+        f.Controls.Add(new Label { Text = "Terra Nova Uplink and Terra Nova Plus by skw-1337.", Font = Px(13f, 400), ForeColor = CText, AutoSize = true, Location = new Point(22, 72) });
+        f.Controls.Add(new Label { Text = "Thanks for the tests, reports and ideas:", Font = Px(13f, 400), ForeColor = CDim, AutoSize = true, Location = new Point(22, 104) });
+        f.Controls.Add(new Label { Text = string.Join("\n", CREDITS), Font = Px(15f, 600), ForeColor = CText, AutoSize = true, Location = new Point(34, 132) });
+        f.Controls.Add(new Label { Text = "Terra Nova: Strike Force Centauri by Looking Glass Technologies.", Font = Px(11.5f, 400), ForeColor = CDim, AutoSize = true, Location = new Point(22, 330) });
+        f.ShowDialog(form);
+    }
+
     static void WhatsNew()
     {
         string text = "";

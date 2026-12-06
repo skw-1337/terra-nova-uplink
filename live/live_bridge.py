@@ -2677,6 +2677,33 @@ atexit.register(cursor_restore)
 atexit.register(maj_lacher)               # (a Shift still down when the bridge stops: the player would bound on)
 atexit.register(courir_fin)               # (the run: the suit's own pace and the Bound back)
 atexit.register(photo_fin)                # (a mission paused for the photo mode: resumed)
+# The squad's routes: the game's route finder prices each step by its slope from a table of 40 words, and that table
+# jumps from 20 to 60 at 22.6 degrees: a slope the suits walk down without trouble costs fifteen times flat ground, and
+# the teammates called back went round the hill (75 units for 22, measured). The table here rises evenly instead (the
+# first ten prices and the slopes the game refuses are its own). It prices every unit's routes, the enemy's too.
+# TN_ROUTES=0: the game's table.
+ROUTE_OLD = struct.pack('<40H', *([4] * 6 + [8, 12, 16, 20] + list(range(60, 102, 2)) + list(range(101, 110))))
+ROUTE_NEW = ROUTE_OLD[:20] + struct.pack('<30H', *[24 + 3 * i for i in range(30)])
+route = {'adr': 0}
+def routes_set(on):
+    """the slope prices of the route finder: softened (on) or the game's own; found by their content, any edition"""
+    try:
+        if not route['adr']:
+            mem = g.read(0x340000, 0x40000)
+            i = mem.find(ROUTE_OLD)
+            if i < 0: i = mem.find(ROUTE_NEW)       # (a bridge stopped dead left its table)
+            if i < 0: return False
+            route['adr'] = 0x340000 + i
+        if g.read(route['adr'], 80) in (ROUTE_OLD, ROUTE_NEW):
+            g.write(route['adr'], ROUTE_NEW if on else ROUTE_OLD)
+            return True
+    except BaseException:
+        pass
+    return False
+
+
+routes_set(os.environ.get('TN_ROUTES', '1') != '0')
+atexit.register(lambda: routes_set(False))
 if not RUN: courir_fin()                  # (a bridge with the run on, stopped dead, left the Bound off: free again)
 atexit.register(lambda: guest and guest.tag.restore())   # coop: the pilot's own name back in the game
 atexit.register(lambda: guest and guest.run.back())       # coop: the guest's suit at its own pace again (coop_run.py)

@@ -9520,11 +9520,11 @@ func _beam_ribbon(mi: MeshInstance3D, b: Array, into: Transform3D) -> void:
 # beam for one picture: at Uplink's pace a flicker ("stutter", "a-coups"). From the second shot of a string the beam
 # stays on screen until the next one is due: the last shot's own line, kept where it was in the view (a child of the
 # camera: it turns with the look), gone a moment after the last shot. What the shots do is the game's, unchanged.
-# Off with the shots' marks (their switch in the launcher), or TN_BEAM_HELD=0: as the game.
+# Off unless TN_BEAM_HELD=1: the game's own beam.
 const HELD_STRING := 450                        # ms: two shots closer than this are one string
 const HELD_GUN := 0.3                           # a shot's first piece: its end this near the eye (units)
 const HELD_FAR := 40.0                          # the held beam's length when nothing tells where the shots end
-var beam_held_on := OS.get_environment("TN_BEAM_HELD") != "0" and OS.get_environment("TN_FX_MARKS") != "0"   # (the marks' switch)
+var beam_held_on := OS.get_environment("TN_BEAM_HELD") == "1"   # (off: he tried it and wanted the game's own beam back, 06/12/2026)
 var held_mi: MeshInstance3D
 var held_t := -100000                           # the last shot of the player's gun (msec)
 var held_for := 0                               # how long its beam is held (ms)

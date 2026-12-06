@@ -2681,7 +2681,9 @@ atexit.register(photo_fin)                # (a mission paused for the photo mode
 # jumps from 20 to 60 at 22.6 degrees: a slope the suits walk down without trouble costs fifteen times flat ground, and
 # the teammates called back went round the hill (75 units for 22, measured). The table here rises evenly instead (the
 # first ten prices and the slopes the game refuses are its own). It prices every unit's routes, the enemy's too.
-# TN_ROUTES=0: the game's table.
+# Off unless TN_ROUTES=1 since 06/12/2026: the game closed by itself in his play 11 s after a "move there" order, the
+# first long session with this table (cause not proven; the table prices the slopes the game refused too).
+# TN_ROUTES=1: this table.
 ROUTE_OLD = struct.pack('<40H', *([4] * 6 + [8, 12, 16, 20] + list(range(60, 102, 2)) + list(range(101, 110))))
 ROUTE_NEW = ROUTE_OLD[:20] + struct.pack('<30H', *[24 + 3 * i for i in range(30)])
 route = {'adr': 0}
@@ -2702,7 +2704,7 @@ def routes_set(on):
     return False
 
 
-routes_set(os.environ.get('TN_ROUTES', '1') != '0')
+routes_set(os.environ.get('TN_ROUTES', '0') == '1')
 atexit.register(lambda: routes_set(False))
 if not RUN: courir_fin()                  # (a bridge with the run on, stopped dead, left the Bound off: free again)
 atexit.register(lambda: guest and guest.tag.restore())   # coop: the pilot's own name back in the game

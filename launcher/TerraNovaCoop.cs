@@ -102,6 +102,12 @@ static partial class Uplink
         Migrate();
         bool had = File.Exists(Ini);
         LoadCfg();
+        // A beta's own launcher where the Beta updates switch was never touched: it was downloaded as the beta (into an
+        // empty folder, or put over a stable version's launcher), not reached by an update (those have the switch on
+        // already): Beta updates on, so that it installs the beta it is and gets the next ones. Where the switch was
+        // ever set, on or off, the folder keeps what it follows.
+        SemVer mine = SemVer.Parse(VERSION);
+        if (mine != null && mine.IsPre && Cfg("beta_updates") == "") Set("beta_updates", "1");
         UpdStartup();                                          // (release channels: the launcher this one replaced; --rollback)
         AdoptGameSettings();                                   // (what Uplink's own menu changed since: its viewer.cfg)
         // The keys a new installation comes with (2: freelook on F), as against one that was already there (1: on
@@ -670,7 +676,9 @@ static partial class Uplink
         { "look_down", new[] { "Look further down", "Look down past the game's 45 degrees and see your own legs and feet." } },
         { "cliffs", new[] { "Unstretched cliffs", "Steep faces textured along the slope, not stretched tiles." } },
         { "stars", new[] { "Sharp stars", "Airless skies' stars as clean round points, not smeared pixels." } },
-        { "tracks", new[] { "Footprints, tracks", "Suits and mechs leave footprints, vehicles leave tracks." } } };
+        { "tracks", new[] { "Footprints, tracks", "Suits and mechs leave footprints, vehicles leave tracks." } },
+        { "smoke", new[] { "Thick smoke", "Smoke grenades make a billowing cloud, not a few dark puffs." } },
+        { "mirror", new[] { "Water mirror", "Water reflects the hills and trees around it." } } };
     static PresetTile[] presetTiles = new PresetTile[5];
     static Switch[] gfxSw = new Switch[11];                // GFX_KEYS' switches (oldBox, hudTick, fxTicks)
     static bool presetting;                                   // the switches set by a preset: not the player's change
@@ -709,10 +717,11 @@ static partial class Uplink
             else if (order[i] == "hud_colours") hudTick = s;
             else fxTicks[Array.IndexOf(FX, order[i])] = s;
         }
-        // two more of Uplink's extras, set by the presets too (fx_smoke, fx_mirror; no preview picture yet; also in
-        // Uplink's Esc menu)
-        gfxSw[9] = smokeTick = Row(c, "Thick smoke", X, 32 + 29 * 3, SW, COrange, changed);
-        gfxSw[10] = mirrorTick = Row(c, "Water mirror", X + SW + 16, 32 + 29 * 3, SW, COrange, changed);
+        // two more of Uplink's extras, set by the presets too (fx_smoke, fx_mirror; also in Uplink's Esc menu)
+        gfxSw[9] = smokeTick = Row(c, PV_TEXT["smoke"][0], X, 32 + 29 * 3, SW, COrange, changed);
+        gfxSw[10] = mirrorTick = Row(c, PV_TEXT["mirror"][0], X + SW + 16, 32 + 29 * 3, SW, COrange, changed);
+        Hover(smokeTick, "smoke");
+        Hover(mirrorTick, "mirror");
 
         // the preview: a picture of the switch off and on, or of the preset
         pvCard = new Surface { Location = new Point(18, 300), Size = new Size(MW - 36, 184) };
@@ -815,7 +824,17 @@ static partial class Uplink
     const int LOOKDOWN_N = 144, LOOKDOWN_FROM = 36, LOOKDOWN_TO = 103;
     static readonly Dictionary<string, PvAnim> PV_ANIM = new Dictionary<string, PvAnim> {
         { "cloud_shadows", PvCloud(48, 12) },
-        { "look_down", PvWalk(LOOKDOWN_N, LOOKDOWN_FROM, LOOKDOWN_TO, 20) } };
+        { "look_down", PvWalk(LOOKDOWN_N, LOOKDOWN_FROM, LOOKDOWN_TO, 20) },
+        { "lights", PvPair(LIGHTS_N, 20) } };
+    const int LIGHTS_N = 100;
+
+    // the same shots filmed twice: n frames without the effect (OFF), then n frames with it (ON)
+    static PvAnim PvPair(int n, int fps)
+    {
+        PvAnim a = new PvAnim { Frames = 2 * n, Fps = fps, Off = new int[n], On = new int[n] };
+        for (int i = 0; i < n; i++) { a.Off[i] = i; a.On[i] = n + i; }
+        return a;
+    }
 
     // the cloud shadows: frame 0 the view without them, then a loop of them drifting over it (one whole turn of the sky)
     static PvAnim PvCloud(int n, int fps)
@@ -7878,7 +7897,7 @@ static partial class Uplink
         }
         if (SemVer.Parse(Installed) != null && SemVer.Parse(Installed).IsPre && relStable != null)
         {
-            if (Ask("Go back to Uplink " + relStable.V.Full + " (stable) now?\n\nYour " + relStable.V.Short + " settings come back as you left them.\n(No: at the next PLAY.)"))
+            if (Ask("Go back to Uplink " + relStable.V.Full + " (stable) now?\n\n" + (Directory.Exists(Path.Combine(SetDir, USafe(relStable.Version))) ? "Your " + relStable.V.Short + " settings come back as you left them." : "Your settings are kept.") + "\n(No: at the next PLAY.)"))
                 UpdSwitchNow("Going back to Uplink " + relStable.V.Full + "...");
             else Status("Beta updates off: back to Uplink " + relStable.V.Short + " the next time you press PLAY.", CGreen);
         }

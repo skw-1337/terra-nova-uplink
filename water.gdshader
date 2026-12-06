@@ -27,6 +27,10 @@ uniform float view_top = 0.0;
 uniform float view_bottom = 1.0;
 // modern look
 uniform bool modern = false;
+// a real mirror (fx_mirror.gd): the world drawn from under the water's plane at mirror_y, upside down, no sky (a 0)
+uniform sampler2D mirror_tex : filter_linear, repeat_disable;
+uniform bool has_mirror = false;
+uniform float mirror_y = 0.0;
 uniform sampler2D clouds : source_color, filter_linear_mipmap, repeat_enable;
 uniform sampler2D clouds_soft : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform bool has_clouds = true;
@@ -124,7 +128,11 @@ void fragment() {
 		// (the mirror has only what the view shows: as the horizon nears the top of the view in a nod down, it goes
 		// out little by little, all of it together; before, it was cut row by row and gone at once: "inconsistent")
 		float room = (h - view_top * VIEWPORT_SIZE.y) / px;
-		if (below > 0.0 && room > 4.0) {
+		if (has_mirror && abs(wpos.y - mirror_y) < 0.3) {
+			vec2 muv = vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + sm * vec2(0.05, 0.16) * clamp(below / 12.0, 0.15, 1.0);
+			vec4 mm = texture(mirror_tex, clamp(muv, vec2(0.002), vec2(0.998)));
+			ALBEDO = mix(ALBEDO, tn_game_colour(mm.rgb) * 0.92, mm.a * clamp(0.55 + 0.45 * fm, 0.0, 0.9));
+		} else if (below > 0.0 && room > 4.0) {
 			vec3 hills = texture(screen, clamp(src, vec2(0.5, view_top * VIEWPORT_SIZE.y + 0.5), VIEWPORT_SIZE - 0.5) / VIEWPORT_SIZE).rgb;
 			float mk = (1.0 - smoothstep(10.0, 55.0, below)) * clamp(0.55 + 0.45 * fm, 0.0, 0.9) * smoothstep(4.0, 45.0, room);
 			ALBEDO = mix(ALBEDO, hills * 0.92, mk);

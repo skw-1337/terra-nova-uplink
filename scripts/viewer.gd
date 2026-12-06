@@ -10378,6 +10378,10 @@ func _extras() -> void:
 		fx_smoke = load("res://scripts/fx_smoke.gd").new()
 		fx_smoke.v = self
 		add_child(fx_smoke)
+	if live and OS.get_environment("TN_FX_MIRROR") != "0":        # (a trial: the water's real mirror, fx_mirror.gd)
+		var mr: Node = load("res://scripts/fx_mirror.gd").new()
+		mr.v = self
+		add_child(mr)
 	if live and OS.get_environment("TN_FX_LIGHTS") != "0":
 		var lt: Node = load("res://scripts/fx_lights.gd").new()
 		lt.v = self

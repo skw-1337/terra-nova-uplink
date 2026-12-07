@@ -2782,6 +2782,7 @@ atexit.register(lambda: routes_set(False))
 if not RUN: courir_fin()                  # (a bridge with the run on, stopped dead, left the Bound off: free again)
 atexit.register(lambda: guest and guest.tag.restore())   # coop: the pilot's own name back in the game
 atexit.register(lambda: guest and guest.run.back())       # coop: the guest's suit at its own pace again (coop_run.py)
+atexit.register(lambda: guest and guest.crouch.drop())    # ... and standing again (coop_crouch.py)
 import coop_guard                         # coop: TN+ coop's switch off as the bridge starts and ends (a bridge gone with
 coop_guard.release(g, 'bridge start')     # a guest on left his teammate in the cave's hands, its AI off; only where
 atexit.register(lambda: coop_guard.release(g, 'bridge exit'))   # the cave is)

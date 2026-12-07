@@ -25,6 +25,7 @@ from coop_zones import ZonePlace
 from coop_target import GuestTarget, ON as TARGET_ON
 import coop_build                    # the game's TN+ coop build against this Uplink's, said to both windows
 from coop_run import GuestRun, TAG as RUN_TAG
+from coop_crouch import GuestCrouch
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -476,6 +477,7 @@ class Guest:
         self.zones = ZonePlace(self, log=lambda *a: print(*a, flush=True))   # his group's place on his suit (coop_zones.py)
         self.tgt = GuestTarget(self.g, print)                 # his lock as his shot's target, his "depleted" (coop_target.py)
         self.run = GuestRun(self.g, master, print)            # his own run, his suit's own pace (coop_run.py, TN+ coop7)
+        self.crouch = GuestCrouch(self, print)                # his Crouch key (coop_crouch.py)
         self.gpick = None                                     # (time, 15 bytes): what it is on in his window (coop_fire_pick.gd)
         self.aim_on, self.pick_on = AIM_ON, os.environ.get('TN_COOP_PICK') != '0'
         self.view_delay, self.held_views, self.ctl_t = 0.0, [], 0.0   # (tests: test_ctl)
@@ -1701,6 +1703,8 @@ class Guest:
     def take(self, gid):
         g = self.g
         self.run.back()                                        # (the suit he had: its own pace, coop_run.py)
+        if gid != self.gid:
+            self.crouch.drop()                                 # (... and standing again, coop_crouch.py)
         g.write(G_ON, b'\x00')
         if self.gid and self.gid != gid:
             try:
@@ -2112,6 +2116,7 @@ class Guest:
             self.pitch = max(-0.9, min(0.9, self.pitch + ry * 0.03))
             fire = fire or pf
             pad_jets = pj
+        self.crouch.tick(bool(fwd or side))                    # (he walks: up, coop_crouch.py)
         if turn:
             g.write(eg + 0x1B, struct.pack('<H', (self.u16(eg + 0x1B) + int(turn)) & 0xffff))
         c = bytearray(0x28)
@@ -2270,6 +2275,7 @@ class Guest:
                 if sc == DROPSHIP and down and active:
                     self.call_dropship()
                 self.equip.key(sc, down, active)               # 5 his A.S.F., Ctrl+Home his drone back
+                self.crouch.key(sc, down, active)              # his Crouch key (coop_crouch.py)
                 if sc in SHIFT:
                     self.shift = bool(down)
                 elif sc in JUMP_DIR and not down:
@@ -2372,6 +2378,7 @@ class Guest:
         self.shift, self.held, self.pad_jump, self.pad_lock, self.rpad = False, {}, False, False, None
         self.lock_req, self.lock_step, self.next, self.want = False, 0, False, 0
         self.run.forget()                                      # (his run choice: his window says it again)
+        self.crouch.drop()                                     # (his suit standing again, coop_crouch.py)
 
     def pad_angle(self):
         return math.atan2(self.rpad[0], self.rpad[1]) if abs(self.rpad[0]) + abs(self.rpad[1]) > 0.3 else 0.0

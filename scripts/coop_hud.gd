@@ -187,6 +187,7 @@ var info: Node                       # his objectives (F8), map options (F9-F12)
 var pal_sum := -1                    # the brightness of the palette hud_pal was made from (its bytes' sum)
 var music: Node                      # the game's music ('MUS' packets, coop_music.gd)
 var watch: RefCounted = preload("res://scripts/coop_spec.gd").new()   # the line while he watches the host: its words
+var specv: RefCounted = preload("res://scripts/coop_spec_view.gd").new()   # ... and what the host's screen has over its 3D
 
 var ok_col := Color(0.35, 1.0, 0.45)
 var warn_col := Color(1.0, 0.75, 0.25)
@@ -355,6 +356,8 @@ func _process(delta: float) -> void:
 			_cockpit(pk)
 		elif tag == "GPN" and pk.size() > 4:
 			_panels_live(pk)
+		elif tag == "GPW":                                    # the host's screen over its 3D (coop_spec_view.gd)
+			specv.feed(self, pk)
 		elif tag == "GLB":
 			lobby.feed(pk)
 			watch.lobby(lobby.st)                                 # (out of a mission: the next one starts afresh)
@@ -377,6 +380,8 @@ func _process(delta: float) -> void:
 			armour = pk.decode_s16(4)
 			armour_max = maxi(1, pk.decode_s16(6))
 			entity = pk.decode_u16(8)
+			if state == 0:
+				specv.leave(self)                                 # (a suit of his again: nothing of the host's screen)
 			watch.ghd(entity)                                     # (a suit of his in this mission: coop_spec.gd)
 			if pk.size() >= 14:
 				weapon_slot = pk.decode_u8(10)
@@ -451,6 +456,8 @@ func _process(delta: float) -> void:
 			_map_paint()
 		if rear_on:
 			_rear_follow()
+		if state != 0:
+			specv.apply(self)                                     # (no suit: the host's 3D window, coop_spec_view.gd)
 		panels.update()
 		panels.update_mid()
 		panel.visible = true
@@ -530,7 +537,7 @@ func _cockpit(pk: PackedByteArray) -> void:
 		rgba[4 * i + 1] = pal[c + 1]
 		rgba[4 * i + 2] = pal[c + 2]
 		rgba[4 * i + 3] = raw[2 * i + 1]
-	if _ucol() and state != 2:                               # the energy's "E": its greens in the leds' orange (his
+	if _ucol() and state == 0:                               # the energy's "E": its greens in the leds' orange (his
 		for y in range(ENERGY_E.position.y, ENERGY_E.end.y):     # own HUD colours: _ucol)
 			for x in range(ENERGY_E.position.x, ENERGY_E.end.x):
 				var i := 4 * (320 * y + x)
@@ -549,10 +556,11 @@ func _cockpit(pk: PackedByteArray) -> void:
 	_update()
 
 
-# Watching the host (state 2): his panels and bars as his screen has them, live ('GPN', coop_guest.py spec_panels):
+# No suit of his (state not 0: he watches the host, or the seconds of SUIT DESTROYED and EVAC MODE, when the host's
+# bridge sends them too): the host's panels and bars as his screen has them, live ('GPN', coop_guest.py spec_panels):
 # each region's pixels (the cockpit's palette indices) put into the cockpit's picture
 func _panels_live(pk: PackedByteArray) -> void:
-	if state != 2 or cockpit_img == null or cockpit_pal.size() < 768 or not (cockpit.texture is ImageTexture):
+	if state == 0 or cockpit_img == null or cockpit_pal.size() < 768 or not (cockpit.texture is ImageTexture):
 		return
 	var n: int = pk[3]
 	var at := 4 + 8 * n
@@ -1096,6 +1104,8 @@ func _input_notice() -> String:
 
 
 func _draw_panel() -> void:
+	if state != 0:
+		specv.draw(self)                                 # (the host's crosshair, target, full view: coop_spec_view.gd)
 	if state == 3 and cockpit.visible:
 		_draw_evac()
 	if state != 0:

@@ -366,7 +366,7 @@ func _process(delta: float) -> void:
 				if not peer_fx and tag in FX_TAGS:
 					continue                                   # (an older guest: he drops them)
 				var fast := (tag == "VDL" or tag == "VDP" or tag == "BMS" or tag == "PTS" or tag == "GHD" or tag == "GMK" or tag == "SND" or tag == "MUS"
-						or tag == "ANM" or tag == "BLT") and pk.size() <= UNRELIABLE_MAX
+						or tag == "ANM" or tag == "BLT" or tag == "GPW") and pk.size() <= UNRELIABLE_MAX
 				if tag == "GHD" and pk.size() >= 40:
 					guest_pos = Vector3(pk.decode_float(28), pk.decode_float(36) - 0.12, pk.decode_float(32))
 					if pk[3] != 0:                         # (no suit of his: destroyed, flown out in EVAC MODE, the
@@ -500,7 +500,7 @@ func _read(ch: int) -> void:
 				sent += pnr.size()
 			elif tag == "HLD":                               # the host took us back: what we hold, again
 				_held_again()
-			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GPN" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit (GPN: the host's panels, watching him), lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
+			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GPN" or tag == "GPW" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit (GPN: the host's panels, watching him), lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
 				hud_out.put_packet(data)                   # HUD packet: to coop_hud.gd as it is (not zlib)
 			elif tag == "HST" or tag == "TNB":            # where the host's game is, and his TN+ coop build (coop_build.py):
 				if tag == "HST" and data.size() >= 5:     # to host_state.gd (host_state.py)

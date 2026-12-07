@@ -27,6 +27,7 @@ import coop_build                    # the game's TN+ coop build against this Up
 from coop_run import GuestRun, TAG as RUN_TAG
 from coop_crouch import GuestCrouch
 import coop_space_push
+from coop_spec_view import SpecView     # what the host's screen shows over its 3D, for a guest who watches him
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -472,6 +473,8 @@ class Guest:
         self.game_key = None                                   # the bridge's coop_keys.GameKey (call_dropship)
         self.hud_src, self.tpl_t, self.taken_t = None, 0.0, 0.0   # the bridge's last game screen, for his cockpit
         self.gck_spec, self.gpn_last, self.gpn_said = False, {}, False   # (watching the host: spec_panels)
+        self.gpn_t = [0.0, 0.0]                                # (when the top's tiles and the others last went)
+        self.spec_view, self.ck_src = SpecView(), None         # (... coop_spec_view.py; the last cockpit view: cockpit)
         self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
         self.want = 0                                          # the squadmate he named ('T': his COMM panel)
         # the Mission Outfitting lobby (his column, pilot, loadout)
@@ -1831,10 +1834,18 @@ class Guest:
             gap = GCK_AGAIN if now - self.taken_t < GCK_AGAIN + 1.0 else again
         else:
             gap = 2.0 if now - self.taken_t < 20.0 else again
-        if now - self.tpl_t > gap or self.pal_moved() or (self.state == SPECTATE) != self.gck_spec:
+        # no suit of his (destroyed: the 3 s of DOWN, flown out: EVAC, none left: SPECTATE): his window draws no panel
+        # of its own and shows the host's view. The host's panels then (they were empty in DOWN and EVAC, 07/12/2026),
+        # and what the host's screen has over its 3D (coop_spec_view.py)
+        spec = self.state != OK
+        if now - self.tpl_t > gap or self.pal_moved() or spec != self.gck_spec:
             self.cockpit()                                     # (at once as he starts or stops watching the host)
-        if self.state == SPECTATE:
+        if spec:
             self.spec_panels()
+            self.spec_view.step(self, struct.unpack('<I', self.g.read(BIG_MAP, 4))[0], ('127.0.0.1', REMOTE_VIEW if
+                                self.remote else HUD_PORT), now - self.hz_low_t < GCK_SLOW)
+        elif self.spec_view.key:
+            self.spec_view.reset()
 
     def indicator(self):
         """the armour indicator's picture (palette indices, 42 x 21) from the game's files; None: not there"""
@@ -1869,6 +1880,14 @@ class Guest:
         if not src:
             return
         import numpy as np
+        spec = self.state != OK                                # (watching the host: his panels kept, PANEL_FAST)
+        # the host in his full view or on his map as the guest's suit goes or comes back: no cockpit on his screen
+        # to take, and the guest's window kept the picture of the other kind (the host's panels under his own, or
+        # his own panels' empty places) until the host came back to his cockpit. The last cockpit view then
+        reg, kept = None, False
+        away = src[2][3] > 300 or struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]
+        if src[2][2] >= 100 and away and spec != self.gck_spec and self.ck_src:
+            (src, reg), kept = self.ck_src, True
         scr, alpha, (fx0, fy0, fw, fh), pal = src[:4]
         still = src[4] if len(src) > 4 else None
         if self.pal_ok is not None:
@@ -1879,13 +1898,16 @@ class Guest:
             return
         if fh > 300:                                           # the host's full view (G): his, not the guest's, whose
             return                                             # window makes its own (coop_views.gd)
-        if struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
+        if not kept and struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
             return                                             # (his map in his HUD: BIG_MAP)
         # ... nor while the game writes a line for the host at the bottom of his cockpit (what a button does: a box
         # drawn in its green, 161 pixels across): it stayed on the guest's cockpit until the next picture
         line = np.cumsum(scr[360:400] == 0x84, axis=1)
         if (line[:, 120:] - line[:, :-120]).max() >= 120:
             return
+        if not kept:
+            reg = self.regions()
+            self.ck_src = (src, reg)
         self.tpl_t = time.time()
         scr, alpha = scr.copy(), alpha.copy()
         # the 3D window: only the cockpit's frame stays, pixel for pixel as on the host's screen (its rounded corners):
@@ -1927,8 +1949,6 @@ class Guest:
             at = np.argwhere(ok)
             if len(at) == 1:
                 self.ind_at = (fx0 + int(at[0][1]), fy0 + int(at[0][0]))
-        reg = self.regions()
-        spec = self.state == SPECTATE                          # (watching the host: his panels kept, PANEL_FAST)
         for (x0, y0, x1, y1), c, a in self.clear_boxes(reg):
             if not spec:
                 scr[y0:y1, x0:x1] = c
@@ -1979,20 +1999,24 @@ class Guest:
         now = time.time()
         full = now - self.hz_low_t < GCK_SLOW                  # (online, his link full)
         heads, data = [], []
+        # the top and the rest each as one picture: all their tiles that changed go together. Each tile on its own
+        # clock, the compass came out of two moments while the host turned ("WW ... EE", 07/12/2026)
+        due = [now - self.gpn_t[k] >= gap for k, gap in enumerate((PANEL_FAST, PANEL_FULL if full else PANEL_SLOW))]
         for b in self.spec_boxes(self.regions(), fx0, fy0, fw, fh):
             x0, y0, x1, y1 = b
             if x1 <= x0 or y1 <= y0:
                 continue
             px = scr[y0:y1, x0:x1].tobytes()
             last = self.gpn_last.get(b)
-            gap = PANEL_FAST if y1 <= PANEL_TOP else (PANEL_FULL if full else PANEL_SLOW)
-            if last is not None and (last[0] == px or now - last[1] < gap):
+            k = 0 if y1 <= PANEL_TOP else 1
+            if last is not None and (last == px or not due[k]):
                 continue
             if len(heads) == 255:
                 break                                          # (the rest with the next one)
-            self.gpn_last[b] = (px, now)
+            self.gpn_last[b] = px
             heads.append(struct.pack('<4h', x0, y0, x1 - x0, y1 - y0))
             data.append(px)
+            self.gpn_t[k] = now
         if heads:
             pk = b'GPN' + bytes([len(heads)]) + b''.join(heads) + zlib.compress(b''.join(data), 6)
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))

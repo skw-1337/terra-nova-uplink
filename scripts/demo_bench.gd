@@ -30,6 +30,7 @@ var clock0 := 0
 var clock1 := 0
 var game0 := 0
 var cap := 0
+var vsync := DisplayServer.VSYNC_ENABLED     # the screen's sync, off for the run (it holds the rate at the screen's)
 var game_times := PackedFloat32Array()  # the game's own pictures (DOSBox): the time each took, ms
 var game_last := 0
 var game_us := 0
@@ -79,6 +80,8 @@ func _begin(clock: int) -> void:
 	was_captured = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	cap = Engine.max_fps
 	Engine.max_fps = 0
+	vsync = DisplayServer.window_get_vsync_mode()
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	last_us = Time.get_ticks_usec()
 	t_start = last_us
 	clock0 = clock
@@ -117,6 +120,7 @@ func _end(clock: int) -> void:
 	running = false
 	done = true
 	Engine.max_fps = cap
+	DisplayServer.window_set_vsync_mode(vsync)
 	var n := times.size()
 	if n < 30:
 		print("benchmark: too short (%d frames)" % n)
@@ -148,19 +152,15 @@ func _end(clock: int) -> void:
 		"size": "%d x %d" % [win.size.x, win.size.y], "fullscreen": win.mode == Window.MODE_FULLSCREEN or win.mode == Window.MODE_EXCLUSIVE_FULLSCREEN,
 		"uplink": str(ProjectSettings.get_setting("application/config/version", "")), "preset": OS.get_environment("TN_GFX_PRESET"),
 		"old_school": bool(v.oldschool_rect != null and v.oldschool_rect.visible) if v != null and v.get("oldschool_rect") != null else false,
-		"dlss": dlss, "frame_limit_lifted": cap, "date": Time.get_datetime_string_from_system(false, true),
+		"dlss": dlss, "frame_limit_lifted": cap, "vsync_lifted": vsync != DisplayServer.VSYNC_DISABLED, "date": Time.get_datetime_string_from_system(false, true),
 	}
-	var graph := PackedFloat32Array()                       # the frame times, at most 600 points: each the slowest of its share
-	var graph_json: Array = []
-	var step := maxi(1, int(ceil(n / 600.0)))
-	for i in range(0, n, step):
-		var m := 0.0
-		for j in range(i, mini(n, i + step)):
-			m = maxf(m, times[j])
-		graph.append(m)
-		graph_json.append(snappedf(float(m), 0.01))
-	result["graph_ms"] = graph_json
-	var ggraph := PackedFloat32Array()
+	# the graph: both curves on one scale, in frames a second, by time (240 slices of the run): each slice's average
+	# (the line) and its slowest frame (the faint line under it)
+	var ser := _series(times, total)
+	result["graph_slice_s"] = snappedf(total / 1000.0 / SLICES, 0.001)
+	result["graph_fps"] = _round_list(ser[0])
+	result["graph_fps_low"] = _round_list(ser[1])
+	var gser := [PackedFloat32Array(), PackedFloat32Array()]
 	var gn := game_times.size()
 	if gn >= 30:
 		var gs := game_times.duplicate()
@@ -171,22 +171,56 @@ func _end(clock: int) -> void:
 			gsum += gs[gn - 1 - i]
 		result["game_fps_low1"] = snappedf(1000.0 / (gsum / gm), 0.1)
 		result["game_ms_worst"] = snappedf(float(gs[gn - 1]), 0.01)
-		var gj: Array = []
-		var gstep := maxi(1, int(ceil(gn / 600.0)))
-		for i in range(0, gn, gstep):
-			var m := 0.0
-			for j in range(i, mini(gn, i + gstep)):
-				m = maxf(m, game_times[j])
-			ggraph.append(m)
-			gj.append(snappedf(float(m), 0.01))
-		result["game_graph_ms"] = gj
+		var gtotal := 0.0
+		for x in game_times:
+			gtotal += x
+		gser = _series(game_times, gtotal)
+		result["game_graph_fps"] = _round_list(gser[0])
+		result["game_graph_fps_low"] = _round_list(gser[1])
 	if out_file != "":
 		var f := FileAccess.open(out_file, FileAccess.WRITE)
 		if f != null:
 			f.store_string(JSON.stringify(result, " "))
 			f.close()
 	print("benchmark: %s fps average, %s 1%% low, %d frames in %s s" % [result["fps_avg"], result["fps_low1"], n, result["seconds"]])
-	_show(graph, ggraph)
+	_show(ser, gser)
+
+
+const SLICES := 240
+
+
+# [average frames a second of each slice of time, the slowest frame of each as frames a second]; a slice with no frame
+# (one frame longer than a slice) takes that frame's rate
+func _series(ms: PackedFloat32Array, total: float) -> Array:
+	var sum := PackedFloat32Array()
+	var cnt := PackedInt32Array()
+	var worst := PackedFloat32Array()
+	sum.resize(SLICES)
+	cnt.resize(SLICES)
+	worst.resize(SLICES)
+	var at := 0.0
+	for x in ms:
+		var s := clampi(int(at / total * SLICES), 0, SLICES - 1)
+		var e := clampi(int((at + x) / total * SLICES), 0, SLICES - 1)
+		for q in range(s, e + 1):
+			worst[q] = maxf(worst[q], x)
+		sum[s] += x
+		cnt[s] += 1
+		at += x
+	var avg := PackedFloat32Array()
+	var low := PackedFloat32Array()
+	for q in SLICES:
+		var w := maxf(worst[q], 0.01)
+		low.append(1000.0 / w)
+		avg.append(maxf(cnt[q] * 1000.0 / sum[q], 1000.0 / w) if cnt[q] > 0 and sum[q] > 0.0 else 1000.0 / w)
+	return [avg, low]
+
+
+func _round_list(a: PackedFloat32Array) -> Array:
+	var out: Array = []
+	for x in a:
+		out.append(snappedf(float(x), 0.1))
+	return out
 
 
 func _lab(parent: Control, text: String, size: float, col: Color) -> Label:
@@ -198,27 +232,66 @@ func _lab(parent: Control, text: String, size: float, col: Color) -> Label:
 	return l
 
 
-func _graph(parent: Control, data: PackedFloat32Array, colour: Color, avg_ms: float, cap_ms: float) -> void:
+# one chart, one scale: frames a second (up is better) against the run's seconds; a curve = [average, slowest] by slice
+func _chart(parent: Control, curves: Array, secs: float) -> void:
 	var g := Control.new()
-	g.custom_minimum_size = Vector2(836, 118) * k
+	g.custom_minimum_size = Vector2(836, 250) * k
+	var font := ThemeDB.fallback_font
+	var fs := roundi(12 * k)
 	g.draw.connect(func():
-		var w := g.size.x
-		var h := g.size.y
-		g.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.35))
-		var top_ms := 4.0
-		for t in data:
-			top_ms = maxf(top_ms, t)
-		top_ms = minf(top_ms * 1.1, cap_ms)
-		for mark in [0.25, 0.5, 0.75]:
-			g.draw_line(Vector2(0, h * mark), Vector2(w, h * mark), Color(1, 1, 1, 0.07))
-		var pts := PackedVector2Array()
-		for i in data.size():
-			pts.append(Vector2(w * i / maxf(1.0, data.size() - 1.0), h - h * minf(data[i], top_ms) / top_ms))
-		if pts.size() > 1:
-			g.draw_polyline(pts, colour, maxf(1.0, 1.5 * k), true)
-		var avg_y := h - h * avg_ms / top_ms
-		g.draw_line(Vector2(0, avg_y), Vector2(w, avg_y), Color(ORANGE, 0.8)))
+		var left := 44.0 * k
+		var bottom := 20.0 * k
+		var w := g.size.x - left
+		var h := g.size.y - bottom
+		var top := 30.0
+		for c in curves:
+			for x in c["avg"]:
+				top = maxf(top, x)
+		var step := 10.0
+		for s in [10.0, 20.0, 30.0, 60.0, 120.0, 240.0, 480.0]:
+			step = s
+			if top / s <= 5.0:
+				break
+		top = ceilf(top * 1.04 / step) * step
+		g.draw_rect(Rect2(left, 0, w, h), Color(0, 0, 0, 0.35))
+		var y := 0.0
+		while y <= top + 0.1:                                   # the scale: a line and its number
+			var py := h - h * y / top
+			g.draw_line(Vector2(left, py), Vector2(left + w, py), Color(1, 1, 1, 0.10 if y > 0.0 else 0.25))
+			g.draw_string(font, Vector2(0, py + fs * 0.35), str(int(y)), HORIZONTAL_ALIGNMENT_RIGHT, left - 6.0 * k, fs, DIM)
+			y += step
+		var tstep := 10.0 if secs <= 70.0 else 20.0 if secs <= 150.0 else 60.0
+		var ts := 0.0
+		while ts <= secs:                                       # the seconds
+			var px := left + w * ts / secs
+			g.draw_line(Vector2(px, h), Vector2(px, h + 4.0 * k), Color(1, 1, 1, 0.25))
+			g.draw_string(font, Vector2(px - 20.0 * k, h + bottom - 3.0 * k), "%d s" % int(ts), HORIZONTAL_ALIGNMENT_CENTER, 40.0 * k, fs, DIM)
+			ts += tstep
+		for c in curves:
+			var n: int = c["avg"].size()
+			if n < 2:
+				continue
+			var lows := PackedVector2Array()
+			var avgs := PackedVector2Array()
+			for i in n:
+				var px := left + w * (i + 0.5) / n
+				lows.append(Vector2(px, h - h * minf(c["low"][i], top) / top))
+				avgs.append(Vector2(px, h - h * minf(c["avg"][i], top) / top))
+			g.draw_polyline(lows, Color(c["colour"], 0.30), maxf(1.0, k), true)
+			g.draw_polyline(avgs, c["colour"], maxf(2.0, 2.2 * k), true))
 	parent.add_child(g)
+
+
+func _legend(parent: Control, colour: Color, text: String) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", roundi(8 * k))
+	parent.add_child(row)
+	var chip := ColorRect.new()
+	chip.color = colour
+	chip.custom_minimum_size = Vector2(18, 4) * k
+	chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(chip)
+	_lab(row, text, 14, TEXT)
 
 
 func _close() -> void:
@@ -245,7 +318,7 @@ func _input(event: InputEvent) -> void:
 		_close()
 
 
-func _show(graph: PackedFloat32Array, ggraph: PackedFloat32Array) -> void:
+func _show(ser: Array, gser: Array) -> void:
 	badge.visible = false
 	panel = PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -279,12 +352,13 @@ func _show(graph: PackedFloat32Array, ggraph: PackedFloat32Array) -> void:
 		grid.add_child(c)
 		_lab(c, str(cell[1]), 28, TEXT)
 		_lab(c, str(cell[0]), 14, DIM)
-	_lab(col, "Uplink, frame times (ms): lower and flatter is better. The first 2 seconds are not counted.", 14, DIM)
-	_graph(col, graph, GREEN, float(result["ms_avg"]), maxf(float(result["ms_p99"]) * 3.0, 8.0))
-	if ggraph.size() > 1:
-		_lab(col, "The game itself (Terra Nova in DOSBox), picture times (ms): %s pictures a second on average, 1 %% low %s, slowest %s ms" % [
-			result["game_fps"], result["game_fps_low1"], result["game_ms_worst"]], 14, DIM)
-		_graph(col, ggraph, BLUE, 1000.0 / maxf(float(result["game_fps"]), 1.0), 60.0)
+	_lab(col, "Frames a second during the run: higher and flatter is better. Thick line: the average; faint line: the slowest frame.", 14, DIM)
+	var curves: Array = [{"avg": ser[0], "low": ser[1], "colour": GREEN}]
+	_legend(col, GREEN, "Uplink (what your screen shows):  %s on average, 1 %% low %s" % [result["fps_avg"], result["fps_low1"]])
+	if gser[0].size() > 1:
+		curves.append({"avg": gser[0], "low": gser[1], "colour": BLUE})
+		_legend(col, BLUE, "The game itself (Terra Nova in DOSBox, with Terra Nova Plus):  %s on average, 1 %% low %s" % [result["game_fps"], result["game_fps_low1"]])
+	_chart(col, curves, float(result["seconds"]))
 	_lab(col, "%s frames in %s s   ·   average %s ms, 99 %% under %s ms, slowest %s ms   ·   the game itself: %s pictures a second" % [
 		result["frames"], result["seconds"], result["ms_avg"], result["ms_p99"], result["ms_worst"], result["game_fps"]], 14, TEXT)
 	var sys := "%s   ·   %s (%d threads)\n%s%s   ·   Uplink %s%s%s%s" % [result["gpu"], result["cpu"], result["threads"], result["size"],
@@ -293,7 +367,7 @@ func _show(graph: PackedFloat32Array, ggraph: PackedFloat32Array) -> void:
 		"   ·   old school look" if result["old_school"] else "",
 		("   ·   DLSS " + str(result["dlss"])) if str(result["dlss"]) != "" else ""]
 	_lab(col, sys, 13, DIM)
-	_lab(col, "The frame limit was lifted for the run. You have the controls again. Saved for the launcher: Settings, More, Demos and benchmark.", 13, DIM)
+	_lab(col, "The frame limit and the screen's sync were lifted for the run. You have the controls again. Saved for the launcher: Settings, More, Demos and benchmark.", 13, DIM)
 	var b := Button.new()
 	b.text = "Close  (Enter)"
 	b.custom_minimum_size = Vector2(180, 38) * k

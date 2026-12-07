@@ -1006,6 +1006,79 @@ def articulations(tab):
 PLAY = '--play' in sys.argv
 SENS_X, SENS_Y, PITCH_MIN, PITCH_MAX = 12, 8, -0x2000, 0x2000
 OWN_LOOK = os.environ.get('TN_OWN_LOOK') != '0'
+# Demos (demo.py): the game records or plays back a mission by itself (TN.CFG rec / play). TN_DEMO = rec / play: the
+# launcher started the game for one. The game's two flags, recording and playing, are found by the code that tests
+# them where it takes the clock (EN 0x2DEA16: mov cl, [rec] / mov [..], eax / test cl, cl / je / mov edx, [..]); the
+# playing flag is the next byte. Uplink is told ('DEMO' + 0 none / 1 recording / 2 playing + the game's clock).
+# The player's turns: his mouse's are written by this bridge into the game ('M'), which the game's recorder never
+# sees. While it records they are kept with the game's clock (TN_DEMO_LOOK, a text file: clock heading pitch), and
+# while it plays they are written back at the same clock; his mouse is then left out, as the game leaves his keys.
+DEMO = os.environ.get('TN_DEMO', '') if PLAY else ''
+_d = [struct.unpack('<I', m.group(1))[0] for m in re.finditer(
+    re.escape(bytes.fromhex('8a0d')) + b'(....)' + re.escape(bytes.fromhex('a3')) + b'....' + re.escape(bytes.fromhex('84c974')) + b'.' +
+    re.escape(bytes.fromhex('8b15')), code, re.S)]
+_d = [a for a in _d if 0x300000 <= a < 0x500000]
+A_DEMO = _d[0] if len(_d) == 1 else None
+demo = {'t': 0.0, 'rows': [], 'at': 0, 'kept': 0, 'flush': 0.0, 'state': 0, 'file': os.environ.get('TN_DEMO_LOOK', '')}
+if DEMO:
+    print('demo: %s, flags %s, turns %s' % (DEMO, '%#x' % A_DEMO if A_DEMO else 'NOT FOUND', demo['file'] or 'not kept'), flush=True)
+    if DEMO == 'play' and demo['file'] and os.path.exists(demo['file']):
+        try:
+            demo['rows'] = [tuple(int(v) for v in l.split()) for l in open(demo['file']) if len(l.split()) == 3]
+            print('demo: %d turns of the player to play back' % len(demo['rows']), flush=True)
+        except (OSError, ValueError) as ex:
+            print('demo: turns not read: %r' % (ex,), flush=True)
+
+
+def demo_state():
+    """0 no demo, 1 the game is recording, 2 it is playing back"""
+    if not DEMO or A_DEMO is None: return 0
+    try:
+        f = g.read(A_DEMO, 2)
+        return 1 if f[0] else 2 if f[1] else 0
+    except BaseException:
+        return 0
+
+
+def demo_clock():
+    return struct.unpack('<I', g.read(A_CLOCK, 4))[0]
+
+
+def demo_turn(e):
+    """a turn of the player's this bridge has just written, while the game records: kept with the game's clock"""
+    if DEMO != 'rec' or demo['state'] != 1 or not demo['file']: return
+    try:
+        demo['rows'].append((demo_clock(), struct.unpack('<H', g.read(e + 0x1B, 2))[0], struct.unpack('<h', g.read(A_PITCH, 2))[0]))
+    except BaseException:
+        pass
+
+
+def demo_tick(e):
+    """each turn of the main loop: the state told to Uplink; recording: the kept turns written to their file now
+    and then; playing: the turns due at the game's clock written into the game"""
+    now = time.time()
+    st = demo['state'] = demo_state()
+    if now - demo['t'] > 0.1:
+        demo['t'] = now
+        try: s.sendto(b'DEMO' + bytes([st]) + struct.pack('<I', demo_clock()), ('127.0.0.1', 47821))
+        except BaseException: pass
+    if DEMO == 'rec' and demo['file'] and len(demo['rows']) > demo['kept'] and now - demo['flush'] > 2.0:
+        demo['flush'] = now
+        try:
+            with open(demo['file'], 'a') as f:
+                f.write(''.join('%d %d %d\n' % r for r in demo['rows'][demo['kept']:]))
+            demo['kept'] = len(demo['rows'])
+        except OSError:
+            pass
+    elif DEMO == 'play' and st == 2 and demo['at'] < len(demo['rows']):
+        try:
+            clk = demo_clock(); due = None
+            while demo['at'] < len(demo['rows']) and demo['rows'][demo['at']][0] <= clk:
+                due = demo['rows'][demo['at']]; demo['at'] += 1
+            if due is not None and suit_en_jeu(e):
+                g.write(e + 0x1B, struct.pack('<H', due[1])); g.write(A_PITCH, struct.pack('<h', due[2]))
+        except BaseException:
+            pass
 HUD_SLIP = os.environ.get('TN_HUD_SLIP') != '0'
 LOOK_DOWN = PLAY and os.environ.get('TN_FX_LOOK_DOWN') != '0'   # (an extra of Uplink's: on unless turned off)
 if PLAY:
@@ -1634,10 +1707,12 @@ def handle_input():
             e = A_MASTER + moi * 0x25
             # (only a suit in use: the player's entity word is no suit's while a mission ends or begins, and the
             # heading written "in its entry" then lands in whatever is there, up to 2 MB past the table)
+            if DEMO == 'play' and demo['state'] == 2: dx = dy = 0      # (a demo playing: his mouse is left out)
             if dx and 0 < moi < 0x400 and suit_en_jeu(e):
                 g.write(e + 0x1B, struct.pack('<H', (u16(e + 0x1B) + dx * SENS_X) & 0xffff))
             if dy:
                 g.write(A_PITCH, struct.pack('<h', max(PITCH_MIN, min(PITCH_MAX, s16(A_PITCH) + dy * SENS_Y))))
+            if dx or dy: demo_turn(e)
             look = True
             regard['t'] = time.time()
         elif pk[:1] == b'B' and len(pk) >= 3:
@@ -3348,7 +3423,8 @@ while True:
                 vol_presse[1] = True
                 vol.on = False
         repeter_touches()
-        if x + y > 0 and not curseur['menu']:   # (in a mission: TN+'s keys, the view that turns by itself)
+        if x + y > 0 and not curseur['menu'] and not (DEMO == 'play' and demo['state'] == 2):
+            # (in a mission: TN+'s keys, the view that turns by itself. Not while a demo plays: the keys are the file's)
             touches_crues()
             tour_garde()
             cap_seul(pid)
@@ -3356,7 +3432,9 @@ while True:
         maj_garder(time.time())
         if x + y > 0:                             # (in a mission: the player has a place)
             run7 = guest is not None and guest.run.cave7()
-            if RUN:
+            if DEMO:
+                demo_tick(A_MASTER + u16(A_PID + 2) * 0x25)
+            if RUN and not DEMO:              # (a demo: the run's speed factor is this bridge's write, not recorded)
                 # with a co-op guest and an older TN+ coop build, not: its second control pass took the host's speed
                 # factor for the guest's suit, which then ran whenever the host held Shift; the game's own Bound is
                 # left to both. TN+ coop7's pass drives his suit with its own (coop_run.py): the host runs as in solo

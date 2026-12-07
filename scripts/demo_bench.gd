@@ -1,0 +1,241 @@
+extends CanvasLayer
+# Demos and the benchmark (live/demo.py: the game's own recorder). The bridge says what the game is doing ('DEMO':
+# 0 nothing, 1 recording, 2 playing back, with the game's clock); a small badge shows it.
+# TN_BENCH = a file: the benchmark. While the demo plays, every frame Uplink draws is timed; when the demo ends the
+# figures are worked out, written to the file (JSON) and shown: frames a second (average, 1 % low, 0.1 % low, lowest,
+# highest), the frame times as a graph, what the game itself drew, and the PC and settings they were taken on.
+# The frame limit is lifted for the run (the figures are the PC's, not the limit's) and put back after.
+#   1 % low: the average of the slowest 1 % of the frames, as frames a second (what stutters feel like)
+const ORANGE := Color8(232, 134, 42)
+const PANEL := Color(0.05, 0.10, 0.094, 0.96)
+const LINE := Color8(29, 53, 49)
+const TEXT := Color8(214, 226, 220)
+const DIM := Color8(122, 150, 142)
+const GREEN := Color8(118, 230, 0)
+const RED := Color8(236, 72, 60)
+
+var v: Node = null
+var state := 0
+var out_file := ""
+var title := ""
+var k := 1.0
+var badge := Label.new()
+var running := false
+var done := false
+var times := PackedFloat32Array()       # each frame's time, ms
+var last_us := 0
+var t_start := 0
+var clock0 := 0
+var clock1 := 0
+var game0 := 0
+var cap := 0
+var warm := false                       # the first 2 s are not counted (the mission's loading hitch)
+var panel: PanelContainer = null
+var result := {}
+
+
+func _ready() -> void:
+	layer = 120
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	out_file = OS.get_environment("TN_BENCH")
+	title = OS.get_environment("TN_BENCH_TITLE")
+	k = clampf(get_viewport().get_visible_rect().size.y / 900.0, 0.75, 2.5)
+	badge.position = Vector2(14, 44) * k
+	badge.add_theme_font_size_override("font_size", roundi(17 * k))
+	badge.add_theme_color_override("font_outline_color", Color.BLACK)
+	badge.add_theme_constant_override("outline_size", 4)
+	badge.visible = false
+	add_child(badge)
+
+
+# the bridge's 'DEMO' packet
+func packet(st: int, clock: int) -> void:
+	if st != state:
+		if st == 2 and out_file != "" and not done:
+			_begin(clock)
+		elif state == 2 and running:
+			_end(clock)
+		state = st
+	clock1 = clock
+	badge.visible = st != 0 and panel == null
+	if st == 1:
+		badge.text = "●  RECORDING A DEMO"
+		badge.add_theme_color_override("font_color", RED)
+	elif st == 2:
+		badge.text = ("▶  BENCHMARK  %d s" % int((Time.get_ticks_usec() - t_start) / 1000000.0)) if running else "▶  DEMO PLAYING"
+		badge.add_theme_color_override("font_color", GREEN)
+
+
+func _begin(clock: int) -> void:
+	running = true
+	times.clear()
+	cap = Engine.max_fps
+	Engine.max_fps = 0
+	last_us = Time.get_ticks_usec()
+	t_start = last_us
+	clock0 = clock
+	warm = true
+	game0 = int(v.get("gt_c")) if v != null else 0
+	print("benchmark: started")
+
+
+func _process(_dt: float) -> void:
+	if not running:
+		return
+	var now := Time.get_ticks_usec()
+	if warm:
+		if now - t_start >= 2000000:
+			warm = false
+			game0 = int(v.get("gt_c")) if v != null else 0
+		last_us = now
+		return
+	times.append((now - last_us) / 1000.0)
+	last_us = now
+
+
+func _end(clock: int) -> void:
+	running = false
+	done = true
+	Engine.max_fps = cap
+	var n := times.size()
+	if n < 30:
+		print("benchmark: too short (%d frames)" % n)
+		return
+	var total := 0.0
+	for t in times:
+		total += t
+	var sorted := times.duplicate()
+	sorted.sort()                                          # (fastest first)
+	var low := func(share: float) -> float:
+		var m: int = maxi(1, int(n * share))
+		var s := 0.0
+		for i in m:
+			s += sorted[n - 1 - i]
+		return 1000.0 / (s / m)
+	var game_n := (int(v.get("gt_c")) - game0) if v != null else 0
+	var win := get_window()
+	var dlss := ""
+	if Engine.has_singleton("LatencyUpscaling"):
+		dlss = str(Engine.get_singleton("LatencyUpscaling").get_dlss_status())
+	result = {
+		"title": title, "seconds": snappedf(total / 1000.0, 0.1), "frames": n,
+		"fps_avg": snappedf(n * 1000.0 / total, 0.1), "fps_low1": snappedf(low.call(0.01), 0.1), "fps_low01": snappedf(low.call(0.001), 0.1),
+		"fps_min": snappedf(1000.0 / sorted[n - 1], 0.1), "fps_max": snappedf(1000.0 / maxf(sorted[0], 0.01), 0.1),
+		"ms_avg": snappedf(total / n, 0.01), "ms_p99": snappedf(sorted[mini(n - 1, int(n * 0.99))], 0.01), "ms_worst": snappedf(sorted[n - 1], 0.01),
+		"game_fps": snappedf(game_n * 1000.0 / total, 0.1) if game_n > 0 else 0.0,
+		"game_clock": [clock0, clock],
+		"gpu": RenderingServer.get_video_adapter_name(), "cpu": OS.get_processor_name(), "threads": OS.get_processor_count(),
+		"size": "%d x %d" % [win.size.x, win.size.y], "fullscreen": win.mode == Window.MODE_FULLSCREEN or win.mode == Window.MODE_EXCLUSIVE_FULLSCREEN,
+		"uplink": str(ProjectSettings.get_setting("application/config/version", "")), "preset": OS.get_environment("TN_GFX_PRESET"),
+		"old_school": bool(v.oldschool_rect != null and v.oldschool_rect.visible) if v != null and v.get("oldschool_rect") != null else false,
+		"dlss": dlss, "frame_limit_lifted": cap, "date": Time.get_datetime_string_from_system(false, true),
+	}
+	var graph := PackedFloat32Array()                       # the frame times, at most 600 points: each the slowest of its share
+	var graph_json: Array = []
+	var step := maxi(1, int(ceil(n / 600.0)))
+	for i in range(0, n, step):
+		var m := 0.0
+		for j in range(i, mini(n, i + step)):
+			m = maxf(m, times[j])
+		graph.append(m)
+		graph_json.append(snappedf(float(m), 0.01))
+	result["graph_ms"] = graph_json
+	if out_file != "":
+		var f := FileAccess.open(out_file, FileAccess.WRITE)
+		if f != null:
+			f.store_string(JSON.stringify(result, " "))
+			f.close()
+	print("benchmark: %s fps average, %s 1%% low, %d frames in %s s" % [result["fps_avg"], result["fps_low1"], n, result["seconds"]])
+	_show(graph)
+
+
+func _lab(parent: Control, text: String, size: float, col: Color) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", roundi(size * k))
+	l.add_theme_color_override("font_color", col)
+	parent.add_child(l)
+	return l
+
+
+func _show(graph: PackedFloat32Array) -> void:
+	badge.visible = false
+	panel = PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = PANEL
+	sb.border_color = LINE
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(roundi(6 * k))
+	sb.set_content_margin_all(22 * k)
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.custom_minimum_size = Vector2(880, 0) * k
+	add_child(panel)
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", roundi(8 * k))
+	panel.add_child(col)
+	_lab(col, "BENCHMARK" + ("  ·  " + title if title != "" else ""), 22, ORANGE)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", roundi(34 * k))
+	col.add_child(top)
+	var big := VBoxContainer.new()
+	top.add_child(big)
+	_lab(big, str(result["fps_avg"]), 64, TEXT)
+	_lab(big, "frames a second, average", 15, DIM)
+	var grid := GridContainer.new()
+	grid.columns = 4
+	grid.add_theme_constant_override("h_separation", roundi(26 * k))
+	grid.add_theme_constant_override("v_separation", roundi(4 * k))
+	grid.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	top.add_child(grid)
+	for cell in [["1 % low", result["fps_low1"]], ["0.1 % low", result["fps_low01"]], ["Lowest", result["fps_min"]], ["Highest", result["fps_max"]]]:
+		var c := VBoxContainer.new()
+		grid.add_child(c)
+		_lab(c, str(cell[1]), 28, TEXT)
+		_lab(c, str(cell[0]), 14, DIM)
+	_lab(col, "Frame times (ms): lower and flatter is better. The first 2 seconds are not counted.", 14, DIM)
+	var g := Control.new()
+	g.custom_minimum_size = Vector2(836, 150) * k
+	g.draw.connect(func():
+		var w := g.size.x
+		var h := g.size.y
+		g.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.35))
+		var top_ms := 4.0
+		for t in graph:
+			top_ms = maxf(top_ms, t)
+		top_ms = minf(top_ms * 1.1, maxf(float(result["ms_p99"]) * 3.0, 8.0))
+		for mark in [0.25, 0.5, 0.75]:
+			g.draw_line(Vector2(0, h * mark), Vector2(w, h * mark), Color(1, 1, 1, 0.07))
+		var pts := PackedVector2Array()
+		for i in graph.size():
+			pts.append(Vector2(w * i / maxf(1.0, graph.size() - 1.0), h - h * minf(graph[i], top_ms) / top_ms))
+		if pts.size() > 1:
+			g.draw_polyline(pts, GREEN, maxf(1.0, 1.5 * k), true)
+		var avg_y := h - h * float(result["ms_avg"]) / top_ms
+		g.draw_line(Vector2(0, avg_y), Vector2(w, avg_y), Color(ORANGE, 0.8)))
+	col.add_child(g)
+	_lab(col, "%s frames in %s s   ·   average %s ms, 99 %% under %s ms, slowest %s ms   ·   the game itself: %s pictures a second" % [
+		result["frames"], result["seconds"], result["ms_avg"], result["ms_p99"], result["ms_worst"], result["game_fps"]], 14, TEXT)
+	var sys := "%s   ·   %s (%d threads)\n%s%s   ·   Uplink %s%s%s%s" % [result["gpu"], result["cpu"], result["threads"], result["size"],
+		" fullscreen" if result["fullscreen"] else " window", result["uplink"],
+		("   ·   " + str(result["preset"]) + " preset") if str(result["preset"]) != "" else "",
+		"   ·   old school look" if result["old_school"] else "",
+		("   ·   DLSS " + str(result["dlss"])) if str(result["dlss"]) != "" else ""]
+	_lab(col, sys, 13, DIM)
+	_lab(col, "The frame limit was lifted for the run. You have the controls again. Saved for the launcher: Settings, More, Demos and benchmark.", 13, DIM)
+	var b := Button.new()
+	b.text = "Close"
+	b.custom_minimum_size = Vector2(180, 38) * k
+	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	b.add_theme_font_size_override("font_size", roundi(17 * k))
+	b.pressed.connect(func():
+		panel.queue_free()
+		panel = null)
+	col.add_child(b)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if panel != null:
+		panel.position = (get_viewport().get_visible_rect().size - panel.size) / 2.0
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		if OS.get_environment("TN_BENCH_SHOT") != "":           # (a test's picture of the result)
+			await get_tree().create_timer(0.5).timeout
+			get_viewport().get_texture().get_image().save_png(OS.get_environment("TN_BENCH_SHOT"))

@@ -21,7 +21,8 @@
 #   python mission_play.py --game ... --list
 #   (--out DIR and --data DIR: where the save is written and where the missions are looked for, when they are not
 #   the game's own TNOVA and TNOVA\DATA: a test's folder laid over the game's. With --overlay, DIR is a DOSBox
-#   overlay over the game (the launcher's sandbox play): the slot is picked from the game's own saves, see make_save)
+#   overlay over the game (the launcher's sandbox play): the slot is picked from the game's own saves, see make_save.
+#   --base FILE: the save to start from instead of the player's most advanced one: a demo's own, see live/demo.py)
 # From the launcher or the bridge:  import mission_play; label, path = mission_play.make_save(tnova_dir, 18)
 #                                   mission_play.start(18, row=mission_play.slot_of(path))
 # Every failure is a PlayError whose text can be shown as it is.
@@ -118,12 +119,14 @@ def slot_of(path):
     return int(os.path.basename(path)[4:6])
 
 
-def make_save(tnova_dir, mission, out_dir=None, prefix=PREFIX, data_dir=None, overlay=False):
+def make_save(tnova_dir, mission, out_dir=None, prefix=PREFIX, data_dir=None, overlay=False, base=None):
     """A save of ours that resumes at `mission`, made from the player's most advanced save. Returns (its name in
     the game's list, its path). out_dir: where it is written (the game's TNOVA folder by default; a test gives its
     own folder, where the slot's file name is still the one the game will look for).
     overlay: out_dir is a DOSBox overlay over the game's TNOVA, so its file hides the game's in that slot and nothing
-    of the game is written. The slot: a free one of the game, else one holding a save of ours, else slot 9."""
+    of the game is written. The slot: a free one of the game, else one holding a save of ours, else slot 9.
+    base: a save file to start from instead of the player's most advanced one (a demo's own save, live/demo.py: the
+    same pilots and equipment on every PC)."""
     mission = int(mission)
     data_dir = data_dir or os.path.join(tnova_dir, 'DATA')
     if mission not in CAMPAIGN and mission not in NEW_SLOTS and mission not in (46, 47):
@@ -133,9 +136,14 @@ def make_save(tnova_dir, mission, out_dir=None, prefix=PREFIX, data_dir=None, ov
                         if mission in NEW_SLOTS else 'the game is incomplete.'))
     found = saves(tnova_dir)
     mine = [s for s in found if not s['ours']]
-    if not mine:
+    if base:
+        if not os.path.exists(base):
+            raise PlayError("The demo's save is missing: %s" % base)
+        best = {'path': base}
+    elif not mine:
         raise PlayError('To start at a mission, the game needs at least one save of yours (play the first mission and save).')
-    best = max(mine, key=lambda s: s['position'])
+    else:
+        best = max(mine, key=lambda s: s['position'])
     used = {s['slot'] for s in found}
     if overlay:
         if not out_dir or os.path.normcase(os.path.abspath(out_dir)) == os.path.normcase(os.path.abspath(tnova_dir)):
@@ -345,7 +353,7 @@ def main(argv):
                                                                  '(ours)' if s['ours'] else ''))
             return 0
         mission = int(opt('--mission', '0'))
-        label, path = make_save(tnova, mission, out_dir=opt('--out'), data_dir=opt('--data'), overlay='--overlay' in argv)
+        label, path = make_save(tnova, mission, out_dir=opt('--out'), data_dir=opt('--data'), overlay='--overlay' in argv, base=opt('--base'))
         print('save "%s" written: %s' % (label, path), flush=True)
         if '--start' in argv:
             say = lambda s: print(s, flush=True)

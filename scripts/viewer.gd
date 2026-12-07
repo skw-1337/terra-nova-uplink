@@ -227,6 +227,7 @@ var play_dx := 0.0
 # coop guest's window (--coop-hud / --coop-guest): free look, the middle button or Alt held: the mouse turns only
 # his camera (up to 120 degrees aside, 60 up / down), his suit and aim stay; let go: the view comes back
 var guest_win := false
+var demo_bench: Node = null            # demos and the benchmark (demo_bench.gd), with TN_DEMO only
 var uplink_menu: Node = null           # Uplink's own menu over a live window (uplink_menu.gd)
 var pad_map: Node = null               # the gamepad's bindings and sticks (pad_map.gd)
 var lobby_was_open := false
@@ -7015,6 +7016,9 @@ func _live_update() -> void:
 				_beam_flash_note(q.decode_s32(o))
 		elif q.size() >= 5 and q.slice(0, 4).get_string_from_ascii() == "SMKC" and _smoke_packet_ok(q):
 			_live_smoke(q)                                  # smoke grenades' clouds (live_bridge.py, fumees)
+		elif q.size() == 9 and q.slice(0, 4).get_string_from_ascii() == "DEMO":
+			if demo_bench != null:
+				demo_bench.packet(q.decode_u8(4), q.decode_u32(5))   # the game records / plays a demo (demo_bench.gd)
 		elif q.size() == 16 and q.slice(0, 4).get_string_from_ascii() == "WTHR":
 			_live_weather(q)                                # snow / rain (live_bridge.py, meteo)
 		elif q.size() > 6 and q.slice(0, 4).get_string_from_ascii() == "TEXL":
@@ -10427,6 +10431,10 @@ func _extras() -> void:
 		var tr: Node = load("res://scripts/fx_tracks.gd").new()
 		tr.v = self
 		add_child(tr)
+	if live and not guest_win and OS.get_environment("TN_DEMO") != "":   # a demo recorded or played, the benchmark
+		demo_bench = load("res://scripts/demo_bench.gd").new()
+		demo_bench.v = self
+		add_child(demo_bench)
 	if live and OS.get_environment("TN_FX_LOOK_DOWN") != "0":     # (the co-op guest too: his own suit, his own look)
 		look_dn = load("res://scripts/look_down.gd").new()
 		look_dn.v = self

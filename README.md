@@ -1,5 +1,7 @@
 # Terra Nova Uplink
 
+[![CI](https://github.com/skw-1337/terra-nova-uplink/actions/workflows/stable.yml/badge.svg?branch=main)](https://github.com/skw-1337/terra-nova-uplink/actions/workflows/stable.yml)
+
 *Terra Nova: Strike Force Centauri* (Looking Glass, 1996) redrawn in modern 3D while the real game keeps running underneath. It uses your own copy of the game (GOG or Steam). No game files are included.
 
 ![The red planet](docs/red_planet.jpg)
@@ -9,7 +11,7 @@
 *Version française : [README.fr.md](README.fr.md)*
 
 > **2.8 is in beta.** Graphics presets, an order wheel for the squad, an in-game menu, accessibility options and a lot of co-op work. The launcher offers it ("Try the beta") and you can go back at any time.
-> [Full changelog](https://github.com/skw-1337/terra-nova-uplink/releases/tag/v2.8.0-beta.1) · [Pictures and roadmap](https://www.ttlg.com/forums/showthread.php?t=153557&p=2545417#post2545417)
+> [Full changelog](https://github.com/skw-1337/terra-nova-uplink/releases/tag/v2.8.0-beta.4) · [Pictures and roadmap](https://www.ttlg.com/forums/showthread.php?t=153557&p=2545417#post2545417)
 
 ## What it does
 

@@ -13,6 +13,7 @@ const TEXT := Color8(214, 226, 220)
 const DIM := Color8(122, 150, 142)
 const GREEN := Color8(118, 230, 0)
 const RED := Color8(236, 72, 60)
+const BLUE := Color8(96, 170, 255)
 
 var v: Node = null
 var state := 0
@@ -29,6 +30,11 @@ var clock0 := 0
 var clock1 := 0
 var game0 := 0
 var cap := 0
+var game_times := PackedFloat32Array()  # the game's own pictures (DOSBox): the time each took, ms
+var game_last := 0
+var game_us := 0
+var close_btn: Button = null
+var was_captured := false
 var warm := false                       # the first 2 s are not counted (the mission's loading hitch)
 var panel: PanelContainer = null
 var result := {}
@@ -69,6 +75,8 @@ func packet(st: int, clock: int) -> void:
 func _begin(clock: int) -> void:
 	running = true
 	times.clear()
+	game_times.clear()
+	was_captured = Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	cap = Engine.max_fps
 	Engine.max_fps = 0
 	last_us = Time.get_ticks_usec()
@@ -80,6 +88,8 @@ func _begin(clock: int) -> void:
 
 
 func _process(_dt: float) -> void:
+	if panel != null and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if not running:
 		return
 	var now := Time.get_ticks_usec()
@@ -87,8 +97,18 @@ func _process(_dt: float) -> void:
 		if now - t_start >= 2000000:
 			warm = false
 			game0 = int(v.get("gt_c")) if v != null else 0
+			game_last = game0
+			game_us = now
 		last_us = now
 		return
+	if v != null:                                           # the game's pictures since the last frame: their time, shared
+		var gc := int(v.get("gt_c"))
+		if gc != game_last:
+			var k_n := clampi(gc - game_last, 1, 20)
+			for i in k_n:
+				game_times.append((now - game_us) / 1000.0 / k_n)
+			game_last = gc
+			game_us = now
 	times.append((now - last_us) / 1000.0)
 	last_us = now
 
@@ -140,13 +160,33 @@ func _end(clock: int) -> void:
 		graph.append(m)
 		graph_json.append(snappedf(float(m), 0.01))
 	result["graph_ms"] = graph_json
+	var ggraph := PackedFloat32Array()
+	var gn := game_times.size()
+	if gn >= 30:
+		var gs := game_times.duplicate()
+		gs.sort()
+		var gm: int = maxi(1, int(gn * 0.01))
+		var gsum := 0.0
+		for i in gm:
+			gsum += gs[gn - 1 - i]
+		result["game_fps_low1"] = snappedf(1000.0 / (gsum / gm), 0.1)
+		result["game_ms_worst"] = snappedf(float(gs[gn - 1]), 0.01)
+		var gj: Array = []
+		var gstep := maxi(1, int(ceil(gn / 600.0)))
+		for i in range(0, gn, gstep):
+			var m := 0.0
+			for j in range(i, mini(gn, i + gstep)):
+				m = maxf(m, game_times[j])
+			ggraph.append(m)
+			gj.append(snappedf(float(m), 0.01))
+		result["game_graph_ms"] = gj
 	if out_file != "":
 		var f := FileAccess.open(out_file, FileAccess.WRITE)
 		if f != null:
 			f.store_string(JSON.stringify(result, " "))
 			f.close()
 	print("benchmark: %s fps average, %s 1%% low, %d frames in %s s" % [result["fps_avg"], result["fps_low1"], n, result["seconds"]])
-	_show(graph)
+	_show(graph, ggraph)
 
 
 func _lab(parent: Control, text: String, size: float, col: Color) -> Label:
@@ -158,7 +198,54 @@ func _lab(parent: Control, text: String, size: float, col: Color) -> Label:
 	return l
 
 
-func _show(graph: PackedFloat32Array) -> void:
+func _graph(parent: Control, data: PackedFloat32Array, colour: Color, avg_ms: float, cap_ms: float) -> void:
+	var g := Control.new()
+	g.custom_minimum_size = Vector2(836, 118) * k
+	g.draw.connect(func():
+		var w := g.size.x
+		var h := g.size.y
+		g.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.35))
+		var top_ms := 4.0
+		for t in data:
+			top_ms = maxf(top_ms, t)
+		top_ms = minf(top_ms * 1.1, cap_ms)
+		for mark in [0.25, 0.5, 0.75]:
+			g.draw_line(Vector2(0, h * mark), Vector2(w, h * mark), Color(1, 1, 1, 0.07))
+		var pts := PackedVector2Array()
+		for i in data.size():
+			pts.append(Vector2(w * i / maxf(1.0, data.size() - 1.0), h - h * minf(data[i], top_ms) / top_ms))
+		if pts.size() > 1:
+			g.draw_polyline(pts, colour, maxf(1.0, 1.5 * k), true)
+		var avg_y := h - h * avg_ms / top_ms
+		g.draw_line(Vector2(0, avg_y), Vector2(w, avg_y), Color(ORANGE, 0.8)))
+	parent.add_child(g)
+
+
+func _close() -> void:
+	if panel == null:
+		return
+	panel.queue_free()
+	panel = null
+	close_btn = null
+	if was_captured:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+# the panel is up: the mouse is the panel's, not the game's (a click would fire, or take the mouse back for the look).
+# Close: its button, or Enter, Space, Esc
+func _input(event: InputEvent) -> void:
+	if panel == null:
+		return
+	if event is InputEventMouseButton:
+		get_viewport().set_input_as_handled()
+		if event.pressed and event.button_index == MOUSE_BUTTON_LEFT and close_btn != null and close_btn.get_global_rect().has_point(event.position):
+			_close()
+	elif event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE, KEY_ESCAPE]:
+		get_viewport().set_input_as_handled()
+		_close()
+
+
+func _show(graph: PackedFloat32Array, ggraph: PackedFloat32Array) -> void:
 	badge.visible = false
 	panel = PanelContainer.new()
 	var sb := StyleBoxFlat.new()
@@ -192,27 +279,12 @@ func _show(graph: PackedFloat32Array) -> void:
 		grid.add_child(c)
 		_lab(c, str(cell[1]), 28, TEXT)
 		_lab(c, str(cell[0]), 14, DIM)
-	_lab(col, "Frame times (ms): lower and flatter is better. The first 2 seconds are not counted.", 14, DIM)
-	var g := Control.new()
-	g.custom_minimum_size = Vector2(836, 150) * k
-	g.draw.connect(func():
-		var w := g.size.x
-		var h := g.size.y
-		g.draw_rect(Rect2(0, 0, w, h), Color(0, 0, 0, 0.35))
-		var top_ms := 4.0
-		for t in graph:
-			top_ms = maxf(top_ms, t)
-		top_ms = minf(top_ms * 1.1, maxf(float(result["ms_p99"]) * 3.0, 8.0))
-		for mark in [0.25, 0.5, 0.75]:
-			g.draw_line(Vector2(0, h * mark), Vector2(w, h * mark), Color(1, 1, 1, 0.07))
-		var pts := PackedVector2Array()
-		for i in graph.size():
-			pts.append(Vector2(w * i / maxf(1.0, graph.size() - 1.0), h - h * minf(graph[i], top_ms) / top_ms))
-		if pts.size() > 1:
-			g.draw_polyline(pts, GREEN, maxf(1.0, 1.5 * k), true)
-		var avg_y := h - h * float(result["ms_avg"]) / top_ms
-		g.draw_line(Vector2(0, avg_y), Vector2(w, avg_y), Color(ORANGE, 0.8)))
-	col.add_child(g)
+	_lab(col, "Uplink, frame times (ms): lower and flatter is better. The first 2 seconds are not counted.", 14, DIM)
+	_graph(col, graph, GREEN, float(result["ms_avg"]), maxf(float(result["ms_p99"]) * 3.0, 8.0))
+	if ggraph.size() > 1:
+		_lab(col, "The game itself (Terra Nova in DOSBox), picture times (ms): %s pictures a second on average, 1 %% low %s, slowest %s ms" % [
+			result["game_fps"], result["game_fps_low1"], result["game_ms_worst"]], 14, DIM)
+		_graph(col, ggraph, BLUE, 1000.0 / maxf(float(result["game_fps"]), 1.0), 60.0)
 	_lab(col, "%s frames in %s s   ·   average %s ms, 99 %% under %s ms, slowest %s ms   ·   the game itself: %s pictures a second" % [
 		result["frames"], result["seconds"], result["ms_avg"], result["ms_p99"], result["ms_worst"], result["game_fps"]], 14, TEXT)
 	var sys := "%s   ·   %s (%d threads)\n%s%s   ·   Uplink %s%s%s%s" % [result["gpu"], result["cpu"], result["threads"], result["size"],
@@ -223,13 +295,12 @@ func _show(graph: PackedFloat32Array) -> void:
 	_lab(col, sys, 13, DIM)
 	_lab(col, "The frame limit was lifted for the run. You have the controls again. Saved for the launcher: Settings, More, Demos and benchmark.", 13, DIM)
 	var b := Button.new()
-	b.text = "Close"
+	b.text = "Close  (Enter)"
 	b.custom_minimum_size = Vector2(180, 38) * k
 	b.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	b.add_theme_font_size_override("font_size", roundi(17 * k))
-	b.pressed.connect(func():
-		panel.queue_free()
-		panel = null)
+	b.pressed.connect(_close)
+	close_btn = b
 	col.add_child(b)
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -239,3 +310,15 @@ func _show(graph: PackedFloat32Array) -> void:
 		if OS.get_environment("TN_BENCH_SHOT") != "":           # (a test's picture of the result)
 			await get_tree().create_timer(0.5).timeout
 			get_viewport().get_texture().get_image().save_png(OS.get_environment("TN_BENCH_SHOT"))
+			if close_btn != null:                               # (and a click on Close, as the mouse would send it)
+				for down in [true, false]:
+					var ev := InputEventMouseButton.new()
+					ev.button_index = MOUSE_BUTTON_LEFT
+					ev.pressed = down
+					ev.position = close_btn.get_global_rect().get_center()
+					ev.global_position = ev.position
+					Input.parse_input_event(ev)
+					await get_tree().process_frame
+				await get_tree().create_timer(0.5).timeout
+				print("benchmark: after the click on Close, panel ", "still there" if panel != null else "closed", ", mouse mode ", Input.mouse_mode)
+				get_viewport().get_texture().get_image().save_png(OS.get_environment("TN_BENCH_SHOT").replace(".png", "_closed.png"))

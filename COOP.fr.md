@@ -35,9 +35,15 @@ Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal 
 
 | Touche | Action |
 |---|---|
-| W / A / S / D | se déplacer |
+| W / X | avancer / reculer |
+| S | avancer à mi-vitesse (le Stop du jeu) |
+| A / D | pas de côté, gauche / droite |
+| ` (sous Échap) | s'accroupir / se relever (marcher relève) |
 | Espace (tenu) | jets |
 | Souris | regarder |
+| R / V | regarder en haut / en bas |
+| Q / E (tenu) | regarder à gauche / à droite sans tourner l'armure |
+| Pavé numérique 5 | recentrer la vue |
 | Alt ou bouton du milieu (tenu) | regarder autour sans tourner l'armure |
 | Bouton gauche / droit | tirer / verrouiller une cible |
 | T / Y | cible suivante / précédente |
@@ -57,7 +63,7 @@ Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal 
 
 Souris libérée, tu peux cliquer sur les boutons du cockpit, faire un clic droit sur un nom du panneau COMM pour prendre cet équipier, ou cliquer sur ta carte pour y poser un repère que l'hôte voit aussi (un clic droit l'enlève).
 
-Les touches comptent par leur place sur le clavier, et sont nommées ici comme sur un QWERTY : sur un AZERTY, tu te déplaces avec Z / Q / S / D, et M est la touche de la virgule. La page **Controls** du lanceur montre chaque touche avec les lettres de ton clavier. Les touches que tu y changes valent aussi pour l'invité, sauf Tab, F6 et F8.
+Les touches comptent par leur place sur le clavier, et sont nommées ici comme sur un QWERTY : sur un AZERTY, W est Z, A est Q, Q est A, et M est la touche de la virgule. La page **Controls** du lanceur montre chaque touche avec les lettres de ton clavier. Les touches que tu y changes valent aussi pour l'invité, sauf Tab, F6 et F8.
 
 Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses boutons se règlent sur la page **Controls**.
 
@@ -76,7 +82,6 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 
 - le drone et les A.S.F. ;
 - le bond (Maj + une touche de déplacement) : son armure décolle à peine du sol ;
-- s'accroupir, Stop et les touches pour regarder ;
 - les alertes vocales de sa propre armure (carburant, chaleur, dégâts) ;
 - un débriefing chez lui (il n'a qu'une ligne de texte).
 

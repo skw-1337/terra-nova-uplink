@@ -35,9 +35,15 @@ Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test a
 
 | Key | Action |
 |---|---|
-| W / A / S / D | move |
+| W / X | forward / back |
+| S | forward at half speed (the game's Stop) |
+| A / D | step left / right |
+| ` (under Esc) | crouch / stand up (walking stands you up) |
 | Space (hold) | jump jets |
 | Mouse | look |
+| R / V | look up / down |
+| Q / E (hold) | look left / right without turning the suit |
+| Numpad 5 | centre the view |
 | Alt or middle button (hold) | look around without turning the suit |
 | Left / right button | fire / lock a target |
 | T / Y | next / previous target |
@@ -57,7 +63,7 @@ Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test a
 
 With the mouse free, click the cockpit's buttons, right-click a name in the COMM panel to take that squadmate, or click your map to put a marker the host sees too (right-click takes it away).
 
-Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY keyboard you move with Z / Q / S / D, and M is the comma key. The launcher's **Controls** page shows every key with your keyboard's letters. The keys you change there work for the guest too, except Tab, F6 and F8.
+Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY keyboard W is Z, A is Q, Q is A, and M is the comma key. The launcher's **Controls** page shows every key with your keyboard's letters. The keys you change there work for the guest too, except Tab, F6 and F8.
 
 A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its buttons are on the **Controls** page.
 
@@ -76,7 +82,6 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 
 - the drone and the A.S.F.;
 - the Bound (Shift + a move key): his suit barely leaves the ground;
-- crouch, Stop and the look keys;
 - the voice warnings of his own suit (fuel, heat, damage);
 - a debriefing on his screen (he gets one line of text).
 

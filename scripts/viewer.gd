@@ -4660,8 +4660,10 @@ func _play_scancode(e: InputEventKey) -> int:
 			return 0xE038 if e.location == KEY_LOCATION_RIGHT else 0x38
 	var sc: int = SCANCODES.get(k, 0)
 	if not key_map.has(sc):
-		return sc
+		return _guest_keys().plain(sc) if guest_win else sc   # (co-op guest: his Stop and Back, guest_keys.gd)
 	var cmd: int = key_map[sc]
+	if cmd == 0x1F and guest_win:
+		return _guest_keys().stop()                       # (his Stop on a key he chose: guest_keys.gd)
 	if GUEST_TURN.has(cmd):                               # turn left / right by key: his suit turns with the look
 		if e.pressed:
 			guest_turn[sc] = GUEST_TURN[cmd]
@@ -6266,6 +6268,8 @@ func _play_key(sc: int, down: bool) -> void:
 
 func _play_release_all() -> void:
 	guest_turn.clear()
+	if guest_keys != null:
+		guest_keys.release()
 	for bt in play_buttons.keys():                       # a button held in the look, let go elsewhere (the window left,
 		_play_send(PackedByteArray([0x42, bt, 0]))       # the mouse freed): its release, else a guest's fire stayed held
 	play_buttons.clear()
@@ -6841,6 +6845,8 @@ func _input(event: InputEvent) -> void:
 						if n.has_method("view_key"):
 							n.view_key(sc)
 				sc = 0
+			if guest_win and sc != 0 and _guest_keys().key(sc, event.pressed):
+				sc = 0                                    # co-op guest: his look keys, his own view's (guest_keys.gd)
 			if sc != 0:
 				_key_hold(sc, "", event.pressed)
 				# both Shift keys down, one let go: Windows only tells of the last one let go. The other stayed down
@@ -6896,6 +6902,8 @@ func _live_update() -> void:
 	_smoke_linger()
 	for sc in guest_turn:                                 # coop guest: his turn keys held
 		play_dx += float(guest_turn[sc]) * GUEST_TURN_RATE * get_process_delta_time()
+	if guest_win and guest_keys != null:
+		guest_keys.tick(get_process_delta_time())         # coop guest: his look keys held (guest_keys.gd)
 	if play and (absf(play_dx) >= 1.0 or absf(play_dy) >= 1.0):
 		var dx := clampi(int(play_dx), -32000, 32000)
 		var dy := clampi(int(play_dy), -32000, 32000)
@@ -8208,6 +8216,14 @@ var coop_motion: RefCounted
 
 
 var own_look: RefCounted
+var guest_keys: RefCounted       # the co-op guest's look keys and Stop key (guest_keys.gd), his window only
+
+
+func _guest_keys() -> RefCounted:
+	if guest_keys == null:
+		guest_keys = load("res://scripts/guest_keys.gd").new()
+		guest_keys.v = self
+	return guest_keys
 
 
 # an extra set in the Esc menu only (the thick smoke, the water's mirror): the launcher's word (TN_FX_<NAME>), or with
@@ -10325,7 +10341,7 @@ func _process(delta: float) -> void:
 	if not live:
 		_oldschool_palette()
 	if guest_win and look_off != Vector2.ZERO:
-		if not (free_look or Input.is_physical_key_pressed(KEY_ALT)):
+		if not (free_look or Input.is_physical_key_pressed(KEY_ALT) or (guest_keys != null and guest_keys.head_busy())):
 			look_off = look_off.move_toward(Vector2.ZERO, delta * 6.0)   # back to the suit's view in ~0.3 s
 		if not photo_on:
 			camera.rotation = Vector3(pitch + look_off.y, yaw + look_off.x, 0)

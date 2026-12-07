@@ -48,6 +48,15 @@ SHIFT = {0x2A, 0x36}              # Shift + a direction key: the game's directio
 # W S A D: angle from the heading. The game's offsets: +0x4000 for C / Alt+Right (right), +0x8000 X / Down, +0xC000 Z /
 # Alt+Left (left); the guest's A / D walk left / right, his S is back
 JUMP_DIR = {0x11: 0.0, 0x1F: math.pi, 0x1E: -math.pi / 2, 0x20: math.pi / 2}
+# His Stop key (the game's 0x1F): the game's "stop" is forward at half speed, not taken while Forward is held, and
+# Back (-1) is added in every case (its 0x2D7F2C; measured on the host, 07/12/2026). On the wire his window's 0x1F
+# has always been his BACK command (scripts/viewer.gd GUEST_KEYS turns the game's 0x2D into it, and sent nothing for
+# Stop), so his Stop comes as a code of its own, STOP_KEY, which an older bridge drops. With Shift it bounds forward,
+# as the game's list has it (0x2765F4: W, S, the up arrow -> the heading). TN_COOP_STOP=0: dropped here too, as before
+STOP_ON = os.environ.get('TN_COOP_STOP') != '0'
+STOP_KEY = 0x5F
+if STOP_ON:
+    JUMP_DIR[STOP_KEY] = 0.0
 JUMP_V, JUMP_WAIT = (120, 80), 0xFA   # the game's one kick (flat, up) and its wait on the game clock (ms)
 BOUND_GATE = 0x3C8                # suit record: the game's Bound only while this (signed) is under 0x30000 (meaning unknown)
 # The game's Bound is tried on each press the game sees of a move key while Shift is down (0x276849), the key's
@@ -123,6 +132,8 @@ GCK_AGAIN, GCK_SLOW = 5.0, 60.0
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
 RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1}
 KEYS = {0x11, 0x1F, 0x1E, 0x20, 0x39}   # the only keys a guest can hold: W S A D, Space (network input is filtered)
+if STOP_ON:
+    KEYS.add(STOP_KEY)                  # ... and his Stop (half speed forward)
 # The jets (Space), as the game's 0x288EF0 / 0x288F78 for a suit: near the ground a kick of 150 up every 2nd game
 # update, unpaid; in the air free for 200 ms, then each update pays energy dt x 2^32 / ((f + 0x20000) / 3) (16.16, f =
 # 0x442439; 1.03 a ms) and fuel ((rating / 15 << 9) x dt >> 16) & 0xFF (halved if suit +0xD is 4, none in mission
@@ -2099,7 +2110,7 @@ class Guest:
             pass
         self.bound_tick()
         k = lambda sc: 1 if sc in self.keys else 0
-        fwd, side, fire = k(0x11) - k(0x1F), k(0x20) - k(0x1E), self.fire
+        fwd, side, fire = (k(0x11) or 0.5 * k(STOP_KEY)) - k(0x1F), k(0x20) - k(0x1E), self.fire   # (STOP_KEY: see STOP_ON)
         p = None if self.remote else pad()        # online: the guest's own window only
         if p:                                                  # gamepad
             fwd = max(-1.0, min(1.0, fwd + axis(p.ly)))

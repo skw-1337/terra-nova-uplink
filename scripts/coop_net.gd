@@ -162,7 +162,7 @@ var jets_cut := false                 # host: his jets let go for his silence (h
 var jets_drop_s := 1.2
 const JETS_PINGS := 4
 var pnh_unanswered := 0               # host: our pings sent since his last packet
-const HELD_KEYS := [0x11, 0x1F, 0x1E, 0x20, 0x39, 0x2A, 0x36]   # W S A D, Space (jets), both Shifts (Bound)
+const HELD_KEYS := [0x11, 0x1F, 0x1E, 0x20, 0x39, 0x2A, 0x36, 0x5F]   # W S A D, Space (jets), both Shifts (Bound), his Stop (guest_keys.gd)
 var held := {}                        # guest: the keys of HELD_KEYS he holds, as his window sent them
 var fire_held := false                # guest: his fire button, the same
 var host_game := -1                   # the state of the host's game ('HST', host_state.py): 9 in a mission, 10 paused
@@ -1209,7 +1209,7 @@ func _waiting() -> void:
 		wait_text.text = "The link with %s is lost: nothing from his PC for %d s.\nWaiting for it to come back%s  Retry, or Leave." % [
 			peer_name, int(clock - rx_t), dots]
 	else:
-		wait_text.text = "Connected to %s.\n%s%s\nYou will drive the teammate nearest to the host: W/S/A/D, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F6: next teammate, F8: objectives." % [
+		wait_text.text = "Connected to %s.\n%s%s\nYou will drive the teammate nearest to the host: W/X/A/D, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F6: next teammate, F8: objectives." % [
 			steam.getFriendPersonaName(peer), "The host is in a mission: his view is on its way" if host_game == 9 or host_game == 10
 			else "Waiting for the host to start a mission", dots]
 

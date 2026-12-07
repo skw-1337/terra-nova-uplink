@@ -3,12 +3,12 @@
  "repo": "skw-1337/terra-nova-uplink",
  "channels": {
   "stable": {
-   "version": "2.7.1",
-   "launcher": "2.7.1",
-   "min_launcher": "2.7.1",
+   "version": "2.7.2",
+   "launcher": "2.7.2",
+   "min_launcher": "2.7.2",
    "uplink": {
-    "ref": "b75b626f5169aea3d3ae343b15ba01fc81939ba6",
-    "tree_sha256": "80e160c868c82ceb15d64af36e854a9820c70958f3fd6fefa6189f7304984e2c",
+    "ref": "dcd7af718fb5147ae3b4dabd28dabcc8ae09669c",
+    "tree_sha256": "968bcaaa690e24954475b790561cf1b13608765908c5ab5fe50395f32b1a4aa6",
     "files": {
      ".github/workflows/stable.yml": "e3fe9d8dbb1b58b1b8bc5536aa093b77aadc32ddb830953136f2f340904f12d8",
      ".gitignore": "ac537c3963d945012d5aa0a95a6564d529ead2b638dc2c7d1d60447db5083bf0",
@@ -19,9 +19,9 @@
      "LICENSE": "3548a61450227c0b10ffb987aa95da79ca46f8f5349db7f5a3ac4fcb2eaa25eb",
      "Live (prototype).bat": "01d050a67cb58c5b3841356e1e763f5d503b76cb9fdf68d24e23bf54bf18cfed",
      "Map viewer.bat": "af4ea696de847ee631b2ff4e6f93986e7975d58e27ce5eef250b1603304d4c0e",
-     "README.fr.md": "652615f8c1996633f4e0ce3b7d52d6b106d3b46875b4c507c74f567f252b1e70",
-     "README.md": "c504c59aa129b00bf32bd0ae4c733dc46bbfa2d90398de5435054ef8192843c2",
-     "WHATSNEW.txt": "006579b4886ccb5d7c41f8f3a0220c075772f11b1735d76da70a094e294cde59",
+     "README.fr.md": "4dcca3d93872723b6b0581d5c3e327f9376d7efb8350d96b0b93e90bfc75f683",
+     "README.md": "07266848511a0b8ca211968f993ce86a4332579e5d898ac316d8deadb4de8f19",
+     "WHATSNEW.txt": "0af4fa998da592b5f339fd179b65413c497c1e4836a6300b6f5d9d8eba2a71ae",
      "addons/godotsteam/godotsteam.gdextension": "f02059cdf3199a97ab2abfb88ba226af500402f7f9053daa09c158d6b47eda77",
      "addons/godotsteam/license.md": "4b72012dba000de1e0b4c0183e5ed99f4fe8e949f50e570442f692ce3995bae2",
      "addons/godotsteam/win64/libgodotsteam.windows.template_debug.x86_64.dll": "2f94c4ef1142534f332d0cbb41ee597f67af6fb6498a110c3644984488ed28ce",
@@ -49,8 +49,8 @@
      "dust.gdshader": "21f03292309c53a13ad314366667451c853955d283325cc922f185fbb6b25e25",
      "haze.gdshader": "9a98b30a7fa3b23e34813584fe7fb8545ce5177c401965550d1f962dd8602e29",
      "infrared.gdshader": "2137e78171a7138ca8d1a80774c6faadbb7ff0d3cb474da74f4d3552918193d2",
-     "launcher/TerraNovaCoop.cs": "94bf65509e0c9800d41a7240d159ac751550f242210606fd8e947aaf020d1e05",
-     "launcher/TerraNovaUplink.cs": "94bf65509e0c9800d41a7240d159ac751550f242210606fd8e947aaf020d1e05",
+     "launcher/TerraNovaCoop.cs": "74b60f2748bb7c6d90332d06e9b4cef7e7491aa5a25718aaeea5fe32ff9949bf",
+     "launcher/TerraNovaUplink.cs": "74b60f2748bb7c6d90332d06e9b4cef7e7491aa5a25718aaeea5fe32ff9949bf",
      "launcher/app.manifest": "103093f95726b53359c9ced3b2393beb8a1fd4ca2db335e46cad12396d20882e",
      "launcher/build.bat": "4abe538640b9046f58db9b6de32c31f2ecd8b2328c5a56bdb11502dcb20795b1",
      "launcher/coop.manifest": "3e4d545b716ababf42e427bfb10da8fb07b89fa6fed24e763fd568c9b855b5bf",
@@ -100,22 +100,22 @@
     }
    },
    "tnplus": {
-    "ref": "d622d6d26e52afea9c420b423e59e19d0a00ccf5",
-    "tree_sha256": "061a30c6f4f862d0f017cf4908e921a611cb520985e0c9a7053c5d6c34c03f9f",
-    "version": "1.2.7"
+    "ref": "0ac913f0f8168f8162fd424ccb0caff6a0e58f2e",
+    "tree_sha256": "d4ce954fa77a9fa3b251961281ffd27f92cd682b0d17dbffff14359098aa52ea",
+    "version": "1.2.10"
    },
    "tnplus_coop": {
-    "ref": "ee8954f1898caa06d3041bd32ac551fd7bd7c5be",
-    "tree_sha256": "211e4a8669e605f6b64e01df96c34e782b49efa0b2af55045fbfc222aeff8c7e",
-    "version": "1.2.3-coop3"
+    "ref": "2ebde5be8243e666bf5833a83a346721bcd335a9",
+    "tree_sha256": "58a0778ec0738c3ea47e87a46b6a2dd407c4a89f7714fdaacd8453961b3d4f39",
+    "version": "1.2.3-coop3.2"
    },
    "changelog": [
     {
-     "section": "Launcher",
+     "section": "Fixes",
      "items": [
-      "Updates are checked before they replace anything, and nothing is replaced while the game runs.",
-      "Beta updates in Settings (off unless you switch it on).",
-      "Tools > Roll back to previous version."
+      "The game no longer closes by itself in the middle of a mission, for PLAY and for HOST A GAME",
+      "PLAY: the game starts directly, without the edition's DOS menu",
+      "PLAY: turrets fire again (most of them turned toward you but never fired)"
      ]
     }
    ]

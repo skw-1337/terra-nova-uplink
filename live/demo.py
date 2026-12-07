@@ -146,6 +146,13 @@ def collect(overlay, demos, mission, name=None, seconds=None, uplink=None, extra
     look = os.path.join(overlay, 'look.txt')                 # (the player's mouse turns, kept by the bridge)
     if os.path.isfile(look):
         shutil.copyfile(look, os.path.join(d, 'look.txt'))
+    tape = os.path.join(overlay, 'tape.bin')                 # (the film of the mission, kept by the bridge: demo_tape.py)
+    if os.path.isfile(tape) and os.path.getsize(tape) > 100000:
+        try:
+            import demo_tape
+            demo_tape.pack(tape, os.path.join(d, 'tape.gz'))
+        except (Exception, SystemExit) as e:
+            print('the film was not kept: %r' % (e,))
     info.update(extra or {})
     json.dump(info, open(os.path.join(d, 'demo.json'), 'w', encoding='utf-8'), indent=1)
     return d

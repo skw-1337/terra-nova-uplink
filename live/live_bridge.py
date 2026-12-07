@@ -243,6 +243,38 @@ if '--launch' in sys.argv:
         print('guest window pid %d' % gviewer.pid, flush=True)
 
 s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+# TN_TAPE = a file: everything this bridge tells Uplink (the state, port 47821; the game's screen for the HUD and the
+# mission's name, port 47823) is also kept there, each packet with its time (a double, the port, the length, the
+# packet). Played back to an Uplink with no game behind it, that is a demo one can pause, wind back and look around
+# in (demo_tape.py): a film of the world's state and not of the keys.
+_tape_file = open(os.environ['TN_TAPE'], 'wb', buffering=1 << 20) if os.environ.get('TN_TAPE') else None
+
+
+class _Tape:
+    # (the HUD's pictures, HCM + PAL + HUZ with one number for the three, are most of the weight: ten a second are
+    # kept; the menus' pictures, SCR, are not: the film is the mission's)
+    kept, last = b'', 0.0
+    def __init__(self, sock):
+        self.sock = sock
+    def sendto(self, pk, addr):
+        if addr[1] in (47821, 47823):
+            keep = True
+            if addr[1] == 47823:
+                tag = pk[:3]
+                if tag == b'SCR': keep = False
+                elif tag in (b'HCM', b'PAL', b'HUZ') and len(pk) >= 7 and pk[3:7] != _Tape.kept:
+                    now = time.time()
+                    if now - _Tape.last < 0.1: keep = False
+                    else: _Tape.kept, _Tape.last = pk[3:7], now
+            if keep:
+                _tape_file.write(struct.pack('<dHI', time.time(), addr[1], len(pk))); _tape_file.write(pk)
+        return self.sock.sendto(pk, addr)
+    def __getattr__(self, n):
+        return getattr(self.sock, n)
+
+
+if _tape_file:
+    s = _Tape(s)
 
 # HUD (--hud) : l'ecran du jeu 320 x 400 (tampon factice du mode HD) avec la 3D rendue transparente, comme le fait
 # le code HD pour poser sa 3D (un pixel de la fenetre 3D est de la 3D s'il est egal au pixel de l'image HD a la
@@ -2312,6 +2344,7 @@ def menu_loop():
         return np.frombuffer(buf, np.uint8).reshape(h, w, 4)[:, :, 2::-1]
 
     tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    if _tape_file: tx = _Tape(tx)
     last_c, last_t, mode, n, img_n, prev, sent_t, mod_t = d32(COPIES), time.time(), 0, 0, 0, None, 0.0, 0.0
     fw, fh = 640, 480
     global menu_beat

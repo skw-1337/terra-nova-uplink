@@ -227,6 +227,7 @@ var play_dx := 0.0
 # coop guest's window (--coop-hud / --coop-guest): free look, the middle button or Alt held: the mouse turns only
 # his camera (up to 120 degrees aside, 60 up / down), his suit and aim stay; let go: the view comes back
 var guest_win := false
+var demo_player: Node = null           # a demo watched as a film (demo_player.gd), with TN_TAPE_PLAY only
 var demo_bench: Node = null            # demos and the benchmark (demo_bench.gd), with TN_DEMO only
 var uplink_menu: Node = null           # Uplink's own menu over a live window (uplink_menu.gd)
 var pad_map: Node = null               # the gamepad's bindings and sticks (pad_map.gd)
@@ -7019,6 +7020,9 @@ func _live_update() -> void:
 		elif q.size() == 9 and q.slice(0, 4).get_string_from_ascii() == "DEMO":
 			if demo_bench != null:
 				demo_bench.packet(q.decode_u8(4), q.decode_u32(5))   # the game records / plays a demo (demo_bench.gd)
+		elif q.size() == 17 and q.slice(0, 4).get_string_from_ascii() == "TAPE":
+			if demo_player != null:                         # a demo's film: where it is (demo_player.gd)
+				demo_player.status(q.decode_float(4), q.decode_float(8), q.decode_u8(12) != 0, q.decode_float(13))
 		elif q.size() == 16 and q.slice(0, 4).get_string_from_ascii() == "WTHR":
 			_live_weather(q)                                # snow / rain (live_bridge.py, meteo)
 		elif q.size() > 6 and q.slice(0, 4).get_string_from_ascii() == "TEXL":
@@ -10431,6 +10435,10 @@ func _extras() -> void:
 		var tr: Node = load("res://scripts/fx_tracks.gd").new()
 		tr.v = self
 		add_child(tr)
+	if live and not guest_win and OS.get_environment("TN_TAPE_PLAY") != "":
+		demo_player = load("res://scripts/demo_player.gd").new()
+		demo_player.v = self
+		add_child(demo_player)
 	if live and not guest_win and OS.get_environment("TN_DEMO") != "":   # a demo recorded or played, the benchmark
 		demo_bench = load("res://scripts/demo_bench.gd").new()
 		demo_bench.v = self

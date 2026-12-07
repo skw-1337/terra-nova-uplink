@@ -197,7 +197,7 @@ static partial class Uplink
         if (auto != "")
             form.Shown += delegate {
                 System.Windows.Forms.Timer at = new System.Windows.Forms.Timer { Interval = 3000 };
-                at.Tick += delegate { at.Stop(); int c = auto.IndexOf(':'); DemoStart(c < 0 ? auto : auto.Substring(0, c), c < 0 ? null : auto.Substring(c + 1)); };
+                at.Tick += delegate { at.Stop(); int c = auto.IndexOf(':'); if (auto.StartsWith("watch:")) DemoWatch(auto.Substring(6)); else DemoStart(c < 0 ? auto : auto.Substring(0, c), c < 0 ? null : auto.Substring(c + 1)); };
                 at.Start();
             };
         form.FormClosing += delegate { AdoptNow(); loading = false; SaveOptions(); stopping = true; quitting = true; UpdPrepStop(); };
@@ -3797,6 +3797,13 @@ static partial class Uplink
             env["TN_RUN"] = "0"; env["TN_ORDER_WHEEL"] = "0"; env["TN_STRICT_ORDERS"] = "0"; env["TN_CHEATS"] = "0";
             env["TN_ROUTES"] = demoRun.Routes;
             if (demoRun.Mode == "bench") { env["TN_BENCH"] = BenchFile; env["TN_BENCH_TITLE"] = demoRun.Title ?? ""; }
+            else
+            {   // the film (demo_tape.py): all the bridge tells Uplink, kept while the mission is recorded, or played
+                // when the demo has none yet. Not during a benchmark: nothing more than a normal game there
+                string tape = Path.Combine(EditorPlayDir, "tape.bin");
+                try { File.Delete(tape); } catch { }
+                if (demoRun.Mode == "rec" || !File.Exists(Path.Combine(demoRun.Dir, "tape.gz"))) env["TN_TAPE"] = tape;
+            }
         }
         Proc game = TheGame(dir);
         if (game != null) env["TNRE_PID"] = game.Id.ToString();
@@ -4155,13 +4162,13 @@ static partial class Uplink
         return a;
     }
 
-    static void DemoPy(string script, string args, string what)
+    static void DemoPy(string script, string args, string what, int wait = 60000)
     {
         playError = "";
         Dictionary<string, string> penv = new Dictionary<string, string>();
         penv["PYTHONIOENCODING"] = "utf-8";
         Process mp = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", script) + "\" " + args, UplinkDir, penv, true);
-        if (!mp.WaitForExit(60000)) { try { mp.Kill(); } catch { } throw new Exception("live\\" + script + " did not answer"); }
+        if (!mp.WaitForExit(wait)) { try { mp.Kill(); } catch { } throw new Exception("live\\" + script + " did not answer"); }
         mp.WaitForExit();
         if (mp.ExitCode != 0) throw new Exception(playError != "" ? playError : what + " failed, see the log (Help, Show the log)");
     }
@@ -4263,10 +4270,24 @@ static partial class Uplink
             {
                 Directory.CreateDirectory(DemosDir);
                 DemoPy("demo.py", "collect --overlay \"" + play + "\" --demos \"" + DemosDir + "\" --mission " + d.Mission + " --uplink " + VERSION +
-                    " --routes " + d.Routes, "live\\demo.py");
+                    " --routes " + d.Routes, "live\\demo.py", 300000);
                 Status("Demo saved in the Demos folder (Settings, More, Demos and benchmark, to play it).", CGreen);
             }
             catch (Exception e) { Log("demo not kept: " + e); Status("The demo could not be kept: " + e.Message.TrimEnd('.') + ".", CRed); }
+        }
+        else if (d.Mode == "play")
+        {   // played for the first time: its film is kept with it, for "Watch a demo"
+            string raw = Path.Combine(EditorPlayDir, "tape.bin"), gz = Path.Combine(d.Dir, "tape.gz");
+            try
+            {
+                if (!File.Exists(gz) && File.Exists(raw) && new FileInfo(raw).Length > 100000)
+                {
+                    Status("Keeping the demo's film...", CAmber);
+                    DemoPy("demo_tape.py", "pack --raw \"" + raw + "\" --out \"" + gz + "\"", "live\\demo_tape.py", 300000);
+                    Status("The demo's film is kept: Settings, More, Demos and benchmark, Watch a demo.", CGreen);
+                }
+            }
+            catch (Exception e) { Log("film not kept: " + e); }
         }
         else if (d.Mode == "bench")
         {
@@ -4274,6 +4295,33 @@ static partial class Uplink
             if (s != null) Status("Benchmark: " + s + " (Settings, More, Demos and benchmark, Last result).", CGreen);
             else if (!statusRed) Status("Benchmark not finished: the game was closed before the demo ended.", CAmber);
         }
+    }
+
+    // Watch a demo: its film in Uplink alone, no game (live\demo_tape.py): pause, the time line, back and forth, the speed
+    static void DemoWatch(string dir)
+    {
+        if (busy) { Status("Close the game first (STOP), then choose it again.", CAmber); return; }
+        if (stopper != null && stopper.IsAlive) { Status("Still stopping: click again in a moment.", CAmber); return; }
+        DemoRun d = DemoRead(dir, "play");
+        string gz = Path.Combine(dir, "tape.gz");
+        if (d == null || !File.Exists(gz)) { Status("This demo has no film yet: play it once (Play a demo), its film is kept then.", CAmber); return; }
+        AdoptNow();
+        SaveOptions();
+        sessionName = sessionPing = "";
+        coopRun = false;
+        running = Mode.Play;
+        Background(delegate {
+            Dictionary<string, string> env = Env();
+            env["PYTHONIOENCODING"] = "utf-8";
+            env["PYTHONUNBUFFERED"] = "1";
+            Status("Opening the demo's film...", CAmber);
+            Process p = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "demo_tape.py") + "\" play --tape \"" + gz + "\" --res " + Cfg("window") +
+                " --mission MISS" + d.Mission + ".RES", UplinkDir, env, true);
+            Status("The demo's film is open in Uplink: Space pauses, the bar at the bottom moves in time. No sound: the game is not running.", CGreen);
+            while (!stopping && !p.HasExited) Thread.Sleep(300);
+            if (!stopping) Status("Closed.", CText);
+        });
+        RefreshUi();
     }
 
     static string BenchNum(string j, string key)
@@ -4325,6 +4373,17 @@ static partial class Uplink
             be.DropDownItems.Add(Path.GetFileName(dir), null, delegate { DemoStart("bench", dir); });
         }
         pl.Enabled = be.Enabled = pl.DropDownItems.Count > 0;
+        ToolStripMenuItem wa = new ToolStripMenuItem("Watch a demo (pause, rewind, speed)");
+        List<string> films = DemoDirs();
+        if (DemoRead(BenchDemoDir, "play") != null) films.Insert(0, BenchDemoDir);
+        foreach (string d in films)
+        {
+            string dir = d;
+            if (!File.Exists(Path.Combine(dir, "tape.gz"))) continue;
+            wa.DropDownItems.Add(dir == BenchDemoDir ? "The benchmark's fight" : Path.GetFileName(dir), null, delegate { DemoWatch(dir); });
+        }
+        wa.Enabled = wa.DropDownItems.Count > 0;
+        dm.DropDownItems.Add(wa);
         dm.DropDownItems.Add(pl);
         dm.DropDownItems.Add(be);
         dm.DropDownItems.Add("Open the Demos folder", null, delegate { Directory.CreateDirectory(DemosDir); Process.Start("explorer.exe", "\"" + DemosDir + "\""); });

@@ -26,6 +26,7 @@ from coop_target import GuestTarget, ON as TARGET_ON
 import coop_build                    # the game's TN+ coop build against this Uplink's, said to both windows
 from coop_run import GuestRun, TAG as RUN_TAG
 from coop_crouch import GuestCrouch
+import coop_space_push
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
 # shot's aim in the bridge's output (TN_COOP_AIMLOG=1)
 AIM_ON = os.environ.get('TN_COOP_AIM') != '0'
@@ -2295,6 +2296,9 @@ class Guest:
                     self.held[sc] = [time.time()] * 2
                     if active and self.shift and not self.run.on():   # (his run on: no Bound, coop_run.py)
                         self.jump(JUMP_DIR[sc])
+                if sc == 0x39 and down and active and sc not in self.keys:   # Space pressed while he walks: the
+                    k = lambda c: 1 if c in self.keys else 0                 # game's small push (coop_space_push.py)
+                    coop_space_push.press(self, (k(0x11) or k(STOP_KEY)) - k(0x1F), k(0x20) - k(0x1E))
                 if sc in KEYS:
                     (self.keys.add if down else self.keys.discard)(sc)
             elif pk[:1] == b'M' and len(pk) >= 5:

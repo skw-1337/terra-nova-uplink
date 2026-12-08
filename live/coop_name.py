@@ -1,8 +1,19 @@
 # Coop: the guest's name on the host's HUD (COMM / STAT panels) in place of his teammate's pilot name (English exe).
 # The game's pilots: 4 records of 0x32 bytes at 0x391e50 (+0 in use, +2 entity, +6 name index); the names are the
-# strings of resource 364 (RESGAME.RES): index k = last name (COMM panel), k + 33 = nickname, k + 65 = full name
-# (STAT), k + 98 = first and last name, k + 165 = last name again, k + 198 = first name (k < 32: Colin has no nickname). The guest's pilot gets the index of a pilot who is not in the mission, whose strings get the guest's name
-# (cut to their length: the strings stay in place). Everything is put back when the guest leaves that suit.
+# strings of resource 364 (RESGAME.RES: a count, the offsets of the strings from the resource's start, the strings):
+# index k = last name (COMM panel), k + 33 = nickname, k + 65 = full name (STAT), k + 98 = first and last name,
+# k + 165 = last name again, k + 198 = first name (k < 32: Colin has no nickname).
+# The guest's name is written in the coop data page (TN+ Coop exe) and the offsets of his pilot's six strings point
+# there: the game takes a string as resource + offset and reads it up to its 0 (0x2E3194, 0x2E3110), and the lobby
+# does the same on the outfitting screen (coop_lobby.py). His pilot's portrait gets the guest's face. Everything is
+# put back when the guest leaves that suit.
+# VOICE: the pilot keeps his own index. The game takes his radio voice from it too (0x2CE743 -> 0x2CDC34: index ->
+# voice set -> speech line 3050 + 275 * (set - 1) + n, file SPEECH/RESBRKnn.RES, open for the squad's pilots only).
+# Until 08/12/2026 his pilot got the index of a pilot who is not in the mission (the longest name, written over):
+# every radio line of the guest's suit then asked for a file that is not open, the game started a sound with no data
+# and never gave its slot back (16 slots: the host's sounds went one by one), and with many sounds at once the game's
+# stereo code wrote outside its tables and the host's game closed. TN_COOP_NAME_BORROW=1 = a spare pilot's index
+# again, for tests only.
 import json, os, struct, time
 
 # what put() changed, kept on disk until restore(): a bridge closed hard (console closed, killed) leaves the game with
@@ -15,8 +26,11 @@ PAL = 0x44AE90                                        # the game screen's palett
 
 PILOTS, PILOT_N, PILOT_END = 0x391e50, 0x32, 0x391f18
 FIRST = b'N. ap Io\x00B. ap Io\x00'          # the first strings of resource 364
+STR0 = 0x3a2                                 # where they start: a count word and 232 offsets before them
 NAMES = 32                                   # pilots with every form of their name
 FORMS = (0, 33, 65, 98, 165, 198)            # last, "nick", full, first last, last, first
+NAME_AT, NAME_STEP = 0x46C500, 0x28          # the coop data page: his name, one string a form (the lobby's: 0x46C400)
+BORROW = os.environ.get('TN_COOP_NAME_BORROW') == '1'   # (tests) a spare pilot's index, as before 08/12/2026: see VOICE
 
 
 class NameTag:
@@ -26,10 +40,11 @@ class NameTag:
         self._undo_old_run()
 
     def _table(self):
-        """(base, offsets) of resource 364 in memory, found again when it moved (a new mission loads it again)"""
+        """(address, number of strings) of resource 364 in memory, found again when it moved (a new mission loads it
+        again). Its strings are never written, so they tell it whatever its offsets say"""
         if self.strings:
-            base, offs = self.strings
-            if self.g.read(base + offs[0], len(FIRST)) == FIRST:
+            base, n = self.strings
+            if self.g.read(base + STR0, len(FIRST)) == FIRST and self.g.read(base, 2) == struct.pack('<H', n):
                 return self.strings
         self.strings = None
         for chunk in range(0x400000, 0x1000000, 0x100000):
@@ -37,11 +52,10 @@ class NameTag:
             i = m.find(FIRST) if m else -1
             if i < 0:
                 continue
-            base = chunk + i - 0x3a2                         # u16 count, count + 1 offsets, then the strings
+            base = chunk + i - STR0                          # u16 count, count + 1 offsets, then the strings
             n = struct.unpack('<H', self.g.read(base, 2))[0]
-            offs = struct.unpack('<%dI' % (n + 1), self.g.read(base + 2, 4 * (n + 1)))
-            if n > 198 + NAMES and offs[0] == 0x3a2:
-                self.strings = (base, offs)
+            if n > 198 + NAMES and 2 + 4 * (n + 1) == STR0:
+                self.strings = (base, n)
                 return self.strings
         return None
 
@@ -107,6 +121,37 @@ class NameTag:
                 return a
         return 0
 
+    def _forms(self, base, n, k, name):
+        """the six strings of pilot k pointed at the guest's name: [(address, the game's bytes, ours)] and the
+        strings for NAME_AT, or None when the table is not as expected (nothing is written then)"""
+        offs = struct.unpack('<%dI' % (n + 1), self.g.read(base + 2, 4 * (n + 1)))
+        end = offs[n]
+        if not STR0 < end < 0x4000:
+            return None
+        sane = lambda o: STR0 <= o < end
+        keep, texts = [], b''
+        for j, f in enumerate(FORMS):
+            i = k + f
+            was = STR0                                       # the game's own offset: right after the string before
+            if i:                                            # (not what the entry says now: the lobby's tag may still
+                if not sane(offs[i - 1]):                    # be on it when a mission starts, coop_lobby.py)
+                    return None
+                s = self.g.read(base + offs[i - 1], 64)
+                if b'\0' not in s:
+                    return None
+                was = offs[i - 1] + s.index(b'\0') + 1
+            if sane(offs[i]) and offs[i] != was:
+                return None
+            own = [offs[p + f + 1] - offs[p + f] - 1 for p in range(NAMES)]
+            fit = max([s for s in own if 0 < s < NAME_STEP] or [0])   # as long as the game's longest name of that
+            text = (name if f != 33 else '"%s"' % name)[:fit].encode()   # form, no more: its buffers hold that
+            if not text:
+                return None
+            texts += text + bytes(NAME_STEP - len(text))
+            keep.append((base + 2 + 4 * i, struct.pack('<I', was),
+                         struct.pack('<I', (NAME_AT + NAME_STEP * j - base) & 0xFFFFFFFF)))
+        return keep, texts
+
     def put(self, gid, name, face=None):
         """the guest's name (and face: 21 x 27 RGB, his Steam avatar) on suit gid (restores the previous one first)"""
         self.restore()
@@ -115,27 +160,29 @@ class NameTag:
         rec = self._pilot(gid) if gid else 0
         if not (name and t and rec):
             return False
-        base, offs = t
-        size = lambda k: offs[k + 1] - offs[k] - 1
-        used = {self.g.read(a + 6, 1)[0] for a in range(PILOTS, PILOT_END, PILOT_N) if self.g.read(a, 2) != b'\0\0'}
-        free = [k for k in range(NAMES) if k not in used]
-        if not free:
+        base, n = t
+        own = self.g.read(rec + 6, 1)[0]
+        k = own                                              # his pilot keeps his index: see VOICE
+        if BORROW:
+            used = {self.g.read(a + 6, 1)[0] for a in range(PILOTS, PILOT_END, PILOT_N) if self.g.read(a, 2) != b'\0\0'}
+            k = min([i for i in range(NAMES) if i not in used] or [NAMES])
+        r = self._forms(base, n, k, name) if k < NAMES else None
+        if not r:
             return False
-        k = max(free, key=size)                              # the longest last name nobody uses here
-        keep = [(base + offs[k + f], self.g.read(base + offs[k + f], size(k + f))) for f in FORMS]
+        keep, texts = r
+        self.g.write(NAME_AT, texts)                         # (nothing points there yet)
         fa = self._faces() if face and len(face) == PW * PH * 3 else None
         self.want = (gid, name, face) if face and not fa else None
         if fa:                                               # his avatar in place of that pilot's portrait
             pa = fa + k * P_STEP + P_DATA
-            keep.append((pa, self.g.read(pa, PW * PH)))
-            self.g.write(pa, self._face(face))
-        self.saved = (rec, self.g.read(rec + 6, 1), keep, base)
-        for f, (a, old) in zip(FORMS, keep):
-            text = (name if f != 33 else '"%s"' % name)[:len(old)].encode()
-            self.g.write(a, text + b'\0' * (len(old) - len(text)))
-        self.g.write(rec + 6, bytes([k]))
-        self._undo_save({'bytes': [(a, old.hex(), self.g.read(a, len(old)).hex()) for a, old in keep],
-                         'pilot': (rec, self.saved[1][0], k)})
+            keep.append((pa, self.g.read(pa, PW * PH), self._face(face)))
+        for a, old, new in keep:
+            self.g.write(a, new)
+        if k != own:
+            self.g.write(rec + 6, bytes([k]))
+        self.saved = (rec, own, k, keep)
+        self._undo_save({'bytes': [(a, old.hex(), new.hex()) for a, old, new in keep],
+                         'pilot': (rec, own, k) if k != own else (0, 0, 0)})
         return True
 
     def retry(self):
@@ -148,12 +195,11 @@ class NameTag:
         self.want = None
         if not self.saved:
             return
-        rec, idx, keep, base = self.saved
+        rec, own, k, keep = self.saved
         self.saved = None
         self._undo_save(None)
-        t = self._table()
-        if t and t[0] == base:                               # same resource still loaded: put the strings back
-            for a, old in keep:
+        for a, old, new in keep:                             # only where memory still holds what put() wrote: the
+            if self.g.read(a, len(new)) == new:              # resource may be gone, or loaded again as the game's own
                 self.g.write(a, old)
-        if self.g.read(rec + 6, 1) != idx:
-            self.g.write(rec + 6, idx)
+        if k != own and self.g.read(rec + 6, 1) == bytes([k]):
+            self.g.write(rec + 6, bytes([own]))

@@ -396,9 +396,9 @@ func paint_map(img: Image, fr: Vector2i, step: float) -> void:
 func _name(r: Array) -> String:
 	if not hud.squad.is_empty() and hud.squad[0][0] == r[0]:
 		return hud.mate_name if hud.mate_name != "Host" else "Player 1"   # (the host: as his COMM row names him)
-	if r[0] == hud.entity:                         # his own suit: his name, as the host's game writes it there (its
-		var me: String = hud.lobby.self_name if hud.lobby and "self_name" in hud.lobby else ""   # pilot record holds a
-		return me if me != "" and me != "You" else "Player 2"   # spare pilot's name, coop_name.py, not in his files;
+	if r[0] == hud.entity:                         # his own suit: his name, as the host's game shows it there (its
+		var me: String = hud.lobby.self_name if hud.lobby and "self_name" in hud.lobby else ""   # pilot record names
+		return me if me != "" and me != "You" else "Player 2"   # the suit's own pilot, coop_name.py, not him;
 		# "You": his lobby's word for himself in local co-op, where the host's game writes "Player 2")
 	return hud._pilot_name(r[3], r[0])
 

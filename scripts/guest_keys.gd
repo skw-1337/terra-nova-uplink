@@ -17,6 +17,11 @@ extends RefCounted
 #
 # His Stop key (the game's 0x1F: forward at half speed) goes to the bridge as STOP, a code of its own: on the wire
 # 0x1F has always been his Back (viewer.gd GUEST_KEYS; live/coop_guest.py STOP_KEY). TN_COOP_STOP=0: as before.
+#
+# His turn and sidestep keys, left where the game has them (A / D turn, Z / C step aside): they do what his Controls
+# page says, as they already did once he had moved them (viewer.gd _play_scancode: the turns turn his view as his
+# mouse does, the steps go to the bridge as its own step keys). Before, A / D went as they were, the bridge's steps,
+# and Z / C did nothing. TN_COOP_STEP_KEYS=0: as before.
 
 const STOP := 0x5F
 const UP := 1
@@ -36,6 +41,7 @@ const HEAD_RATE := 10.0 / 65536.0 * TAU * 1000.0   # rad a second (55 degrees)
 var v: Node                                        # the viewer
 var on := OS.get_environment("TN_COOP_LOOK_KEYS") != "0"
 var stop_on := OS.get_environment("TN_COOP_STOP") != "0"
+var steps_on := OS.get_environment("TN_COOP_STEP_KEYS") != "0"
 var held := {}                                     # the game's key (his command) -> what it does
 var ramp := RAMP_FROM
 var head_mine := false                             # his head is aside by these keys: brought back here
@@ -46,6 +52,11 @@ func plain(sc: int) -> int:
 	if not stop_on:
 		return sc
 	return STOP if sc == 0x1F else 0x1F if sc == 0x2D else sc
+
+
+# a turn or sidestep key he did not change (the game's A / D, Z / C): true = taken as its command, as a moved key is
+func as_command(sc: int) -> bool:
+	return steps_on and sc in [0x1E, 0x20, 0x2C, 0x2E]
 
 
 # his command for the bridge when the game's is Stop (a key he moved there)

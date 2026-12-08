@@ -4660,8 +4660,11 @@ func _play_scancode(e: InputEventKey) -> int:
 			return 0xE038 if e.location == KEY_LOCATION_RIGHT else 0x38
 	var sc: int = SCANCODES.get(k, 0)
 	if not key_map.has(sc):
-		return _guest_keys().plain(sc) if guest_win else sc   # (co-op guest: his Stop and Back, guest_keys.gd)
-	var cmd: int = key_map[sc]
+		if not guest_win:
+			return sc
+		if not _guest_keys().as_command(sc):
+			return _guest_keys().plain(sc)             # (co-op guest: his Stop and Back, guest_keys.gd)
+	var cmd: int = key_map.get(sc, sc)                     # (a turn or sidestep key he left where the game has it: its command)
 	if cmd == 0x1F and guest_win:
 		return _guest_keys().stop()                       # (his Stop on a key he chose: guest_keys.gd)
 	if GUEST_TURN.has(cmd):                               # turn left / right by key: his suit turns with the look

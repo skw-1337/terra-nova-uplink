@@ -193,6 +193,13 @@ static partial class Uplink
         }
         Build();
         form.Shown += delegate { RefreshUi(); new Thread(delegate() { LauncherRebuild(); CheckUpdates(); }) { IsBackground = true }.Start(); };
+        string auto = Environment.GetEnvironmentVariable("TN_DEMO_AUTO") ?? "";
+        if (auto != "")
+            form.Shown += delegate {
+                System.Windows.Forms.Timer at = new System.Windows.Forms.Timer { Interval = 3000 };
+                at.Tick += delegate { at.Stop(); int c = auto.IndexOf(':'); if (auto.StartsWith("watch:")) DemoWatch(auto.Substring(6)); else DemoStart(c < 0 ? auto : auto.Substring(0, c), c < 0 ? null : auto.Substring(c + 1)); };
+                at.Start();
+            };
         form.FormClosing += delegate { AdoptNow(); loading = false; SaveOptions(); stopping = true; quitting = true; UpdPrepStop(); };
         Application.Run(form);
     }
@@ -2926,6 +2933,7 @@ static partial class Uplink
         m.Items.Add("Open the folder", null, delegate { Process.Start("explorer.exe", "\"" + Root + "\""); });
         m.Items.Add("Check for updates now", null, delegate { UpdCheckNow(); });
         m.Items.Add("Import keys from my Terra Nova Plus...", null, delegate { ImportKeys(); });
+        DemoMenu(m);
         m.Items.Add("Repair (download everything again)", null, delegate { Repair(); });
         UpdToolsItems(m);
         m.Items.Add(new ToolStripSeparator());
@@ -3580,7 +3588,7 @@ static partial class Uplink
             running = his.Count > 0;
             attachPid = running ? his[0].Id : 0;
         }
-        if (sandbox != null)
+        if (sandbox != null || demoRun != null)
         {   // the copy needs a game started from here, with it laid over the game: one of ours is closed first (asked).
             // Another DOSBox can't be: TN+ would only attach to it, and the mission would run on the game's own files
             List<Proc> dos = Procs("Name = 'dosbox-staging.exe'");
@@ -3588,7 +3596,7 @@ static partial class Uplink
             { Status("A game started outside Uplink is running (DOSBox): close it, then press Play this mission again.", CRed); return; }
             if (dos.Count > 0)
             {
-                if (!Ask("Close the game and start mission " + playMission + " on your sandbox copy?")) return;
+                if (!Ask(demoRun != null ? "Close the game and start it again for the demo?" : "Close the game and start mission " + playMission + " on your sandbox copy?")) return;
                 CloseOurGame();
                 if (Procs("Name = 'dosbox-staging.exe'").Count > 0)
                 { Status("The game could not be closed: close it, then press Play this mission again.", CRed); return; }
@@ -3614,6 +3622,7 @@ static partial class Uplink
             if (host) SyncKeys();
             string conf = null;
             if (sandbox != null && (conf = SandboxPlay(playMission, sandbox)) == null) return;    // (said why)
+            if (sandbox == null && demoRun != null && (conf = DemoPlay(demoRun)) == null) return;
             Status("Starting the game (Terra Nova Plus" + (host ? ", co-op build" : "") + (sandbox != null ? ", on your sandbox copy" : "") + ")...", CAmber);
             if (host) Session("Starting the game...", CAmber);
             if (conf == null)
@@ -3668,7 +3677,7 @@ static partial class Uplink
             Proc game = TheGame(dir);
             playError = "";
             starter = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "mission_play.py") + "\" --game \"" + Game() +
-                "\" --mission " + playMission + " --start" + (game != null ? " --pid " + game.Id : "") + (sandbox != null ? SandboxArgs(sandbox) : ""), UplinkDir, penv, true);
+                "\" --mission " + playMission + " --start" + (game != null ? " --pid " + game.Id : "") + (sandbox != null ? SandboxArgs(sandbox) : demoRun != null ? DemoArgs(demoRun) : ""), UplinkDir, penv, true);
         }
         else if (host)
             Status(load != null ? "Uplink is open. In the game: Load Game, then \"" + load + "\". Invite your friend from Uplink's list (top right)." :
@@ -3686,7 +3695,9 @@ static partial class Uplink
             if (starter != null && starter.HasExited)
             {
                 if (starter.ExitCode == 0)
-                    Status("Mission " + playMission + (sandbox != null ? " started on your sandbox copy (your game is not changed)." : " started.") + (playMission == 18 || playMission == 28 ?
+                    Status(demoRun != null ? (demoRun.Mode == "rec" ? "Recording: play the mission, then STOP (or the game's Exit). Your game's folder is not changed." :
+                        demoRun.Mode == "bench" ? "Benchmark running: hands off until the result shows." : "The demo is playing: you get the controls back when it ends.") :
+                        "Mission " + playMission + (sandbox != null ? " started on your sandbox copy (your game is not changed)." : " started.") + (playMission == 18 || playMission == 28 ?
                         " (In a mission of your own the game drops the player alone, in a standard suit.)" : ""), CGreen);
                 else Status(playError != "" ? playError : "The mission could not be started: see the log (Help, Show the log).", CRed);
                 starter = null;
@@ -3778,6 +3789,22 @@ static partial class Uplink
         }
         // the game this launcher started: with another DOSBox open too, the bridge would not know which one to read
         // (always named: the bridge's own fallback, "the only DOSBox open", would pick any DOSBox of the PC)
+        if (demoRun != null && !host)
+        {   // (the run's speed, the order wheel, the strict orders and noclip are this bridge's writes into the game,
+            // which the game's recorder never sees: off while a demo is recorded or played. The squad's routes: as recorded)
+            env["TN_DEMO"] = demoRun.Mode == "rec" ? "rec" : "play";
+            env["TN_DEMO_LOOK"] = demoRun.Mode == "rec" ? Path.Combine(EditorPlayDir, "look.txt") : Path.Combine(demoRun.Dir, "look.txt");
+            env["TN_RUN"] = "0"; env["TN_ORDER_WHEEL"] = "0"; env["TN_STRICT_ORDERS"] = "0"; env["TN_CHEATS"] = "0";
+            env["TN_ROUTES"] = demoRun.Routes;
+            if (demoRun.Mode == "bench") { env["TN_BENCH"] = BenchFile; env["TN_BENCH_TITLE"] = demoRun.Title ?? ""; }
+            else
+            {   // the film (demo_tape.py): all the bridge tells Uplink, kept while the mission is recorded, or played
+                // when the demo has none yet. Not during a benchmark: nothing more than a normal game there
+                string tape = Path.Combine(EditorPlayDir, "tape.bin");
+                try { File.Delete(tape); } catch { }
+                if (demoRun.Mode == "rec" || !File.Exists(Path.Combine(demoRun.Dir, "tape.gz"))) env["TN_TAPE"] = tape;
+            }
+        }
         Proc game = TheGame(dir);
         if (game != null) env["TNRE_PID"] = game.Id.ToString();
         return Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "live_bridge.py") + "\" --launch --hud --play" +
@@ -4074,6 +4101,20 @@ static partial class Uplink
             if (mp.ExitCode != 0) throw new Exception(playError != "" ? playError : "live\\mission_play.py failed, see the log (Help, Show the log)");
 
             step = "the game's conf";
+            return OverlayConf(game, play);
+        }
+        catch (Exception e)
+        {
+            Log("sandbox play, " + step + ": " + e);
+            Status("Mission " + mission + " not started (" + step + "): " + e.Message.TrimEnd('.') + ".", CRed);
+            return null;
+        }
+    }
+
+    // the DOSBox conf that lays the folder `play` over the game (a DOSBox overlay: the game's folder is not written)
+    static string OverlayConf(string game, string play)
+    {
+        {
             List<string> cd = new List<string>();               // the edition's CD (Steam _ISO, GOG CD), its path made whole
             foreach (string l in File.ReadAllLines(Path.Combine(game, "_DOSBOX", "dosbox_terranova_windows_launch.conf")))
                 if (Regex.IsMatch(l, @"^\s*imgmount\s", RegexOptions.IgnoreCase))
@@ -4101,12 +4142,252 @@ static partial class Uplink
             File.WriteAllLines(path, conf);
             return path;
         }
+    }
+
+    // ---- demos and the benchmark (live\demo.py: the game's own recorder, TN.CFG "rec 1" / "play NAME"). The game is
+    // started on a DOSBox overlay as for the mission editor's play (components\editor_play): its TN.CFG, the recording
+    // and the save the mission starts from are the overlay's, the game's folder is never written. A demo is a folder of
+    // Demos\ (demo.rec, start.res, demo.json, look.txt: the player's mouse turns, which the bridge writes into the game)
+    class DemoRun { public string Mode, Dir, Title, Routes; public int Mission; }   // Mode: rec, play, bench
+    static DemoRun demoRun;
+    static string DemosDir { get { return Path.Combine(Root, "Demos"); } }
+    static string BenchFile { get { return Path.Combine(DemosDir, "last_benchmark.json"); } }
+    static string BenchDemoDir { get { return Path.Combine(UplinkDir, "data", "benchmark"); } }
+
+    static string DemoArgs(DemoRun d)
+    {
+        string a = " --out \"" + Path.Combine(EditorPlayDir, "TNOVA") + "\" --overlay";
+        if (d.Mode != "rec") a += " --base \"" + Path.Combine(d.Dir, "start.res") + "\"";
+        if (d.Mode != "rec" && File.Exists(Path.Combine(d.Dir, "DATA", "MISS" + d.Mission + ".RES"))) a += " --data \"" + Path.Combine(d.Dir, "DATA") + "\"";
+        return a;
+    }
+
+    static void DemoPy(string script, string args, string what, int wait = 60000)
+    {
+        playError = "";
+        Dictionary<string, string> penv = new Dictionary<string, string>();
+        penv["PYTHONIOENCODING"] = "utf-8";
+        Process mp = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", script) + "\" " + args, UplinkDir, penv, true);
+        if (!mp.WaitForExit(wait)) { try { mp.Kill(); } catch { } throw new Exception("live\\" + script + " did not answer"); }
+        mp.WaitForExit();
+        if (mp.ExitCode != 0) throw new Exception(playError != "" ? playError : what + " failed, see the log (Help, Show the log)");
+    }
+
+    // before the game starts: the overlay emptied, the recorder asked for (or the demo laid in), our save made in it
+    static string DemoPlay(DemoRun d)
+    {
+        string game = Path.GetFullPath(Game()).TrimEnd('\\'), play = Path.GetFullPath(EditorPlayDir), step = "the overlay";
+        try
+        {
+            if (!DeleteOwnDir(play)) throw new Exception("components\\editor_play could not be emptied");
+            Directory.CreateDirectory(Path.Combine(play, "TNOVA"));
+            File.WriteAllText(Path.Combine(play, "UPLINKSB.TXT"), "Terra Nova Uplink: a demo's files, laid over the game by DOSBox.\r\n");
+            step = "the recorder";
+            DemoPy("demo.py", (d.Mode == "rec" ? "record" : "play") + " --game \"" + Game() + "\" --overlay \"" + play + "\"" +
+                (d.Mode != "rec" ? " --demo \"" + d.Dir + "\"" : ""), "live\\demo.py");
+            step = "the save";
+            Status("Making the save of mission " + d.Mission + "...", CAmber);
+            DemoPy("mission_play.py", "--game \"" + Game() + "\" --mission " + d.Mission + DemoArgs(d), "live\\mission_play.py");
+            step = "the game's conf";
+            return OverlayConf(game, play);
+        }
         catch (Exception e)
         {
-            Log("sandbox play, " + step + ": " + e);
-            Status("Mission " + mission + " not started (" + step + "): " + e.Message.TrimEnd('.') + ".", CRed);
+            Log("demo, " + step + ": " + e);
+            Status("Not started (" + step + "): " + e.Message.TrimEnd('.') + ".", CRed);
             return null;
         }
+    }
+
+    // a demo's mission, name and squad routes setting (demo.json), null when the folder is not a demo
+    static DemoRun DemoRead(string dir, string mode)
+    {
+        try
+        {
+            string j = File.ReadAllText(Path.Combine(dir, "demo.json"));
+            Match m = Regex.Match(j, "\"mission\"\\s*:\\s*(\\d+)"), n = Regex.Match(j, "\"name\"\\s*:\\s*\"([^\"]*)\""), r = Regex.Match(j, "\"routes\"\\s*:\\s*\"([01])\"");
+            if (!m.Success || !File.Exists(Path.Combine(dir, "demo.rec")) || !File.Exists(Path.Combine(dir, "start.res"))) return null;
+            return new DemoRun { Mode = mode, Dir = dir, Mission = int.Parse(m.Groups[1].Value), Title = n.Success ? n.Groups[1].Value : Path.GetFileName(dir),
+                Routes = r.Success ? r.Groups[1].Value : "1" };
+        }
+        catch { return null; }
+    }
+
+    static List<string> DemoDirs()
+    {
+        List<string> l = new List<string>();
+        try { if (Directory.Exists(DemosDir)) foreach (string d in Directory.GetDirectories(DemosDir)) if (DemoRead(d, "play") != null) l.Add(d); } catch { }
+        l.Sort(StringComparer.OrdinalIgnoreCase);
+        return l;
+    }
+
+    // Settings > More > Demos and benchmark: record the mission chosen in START AT, play a demo, benchmark one
+    static void DemoStart(string mode, string dir)
+    {
+        if (busy) { Status("Close the game first (STOP), then choose it again.", CAmber); return; }
+        if (stopper != null && stopper.IsAlive) { Status("Still stopping: click again in a moment.", CAmber); return; }
+        AdoptNow();
+        SaveOptions();
+        if (!EnsureGame()) return;
+        DemoRun d;
+        if (mode == "rec")
+        {
+            int pick;
+            if (!int.TryParse(Cfg("start_at"), out pick) || pick < 1 || pick > CAMPAIGN.Length)
+            { MessageBox.Show(form, "Choose the mission to record in START AT first (bottom of the launcher).\r\n\r\nA demo records one mission, from its first second.", TITLE); return; }
+            if (!Cheats() && pick > Reached(Game()))
+            { Status("START AT: you have not reached that mission yet (Cheats, in Settings, lists them all).", CRed); return; }
+            d = new DemoRun { Mode = "rec", Mission = CAMPAIGN[pick - 1], Routes = Cfg("squad_routes") == "0" ? "0" : "1" };
+        }
+        else
+        {
+            d = DemoRead(dir, mode);
+            if (d == null) { Status("That folder is not a demo (demo.rec, start.res, demo.json).", CRed); return; }
+        }
+        sessionName = sessionPing = "";
+        coopRun = false;
+        running = Mode.Play;
+        demoRun = d;
+        try { if (mode == "bench") { Directory.CreateDirectory(DemosDir); File.Delete(BenchFile); } } catch { }
+        Background(delegate {
+            try { Live(false, d.Mission); }
+            finally { try { DemoFinish(d); } catch (Exception e) { Log("demo, the end: " + e); } demoRun = null; }
+        });
+        RefreshUi();
+    }
+
+    // after the game: a recording becomes a demo of Demos\, a benchmark's figures are said
+    static void DemoFinish(DemoRun d)
+    {
+        for (int i = 0; i < 40 && Procs("Name = 'dosbox-staging.exe'").Exists(p => Mine(p)); i++) Thread.Sleep(250);   // (its files closed)
+        if (d.Mode == "rec")
+        {
+            string play = Path.GetFullPath(EditorPlayDir);
+            bool any = false;
+            try { any = Directory.GetFiles(Path.Combine(play, "TNOVA"), "TNOVA???.REC").Length > 0; } catch { }
+            if (!any) { if (!statusRed) Status("No demo: the recording starts with the mission, and no mission was played.", CAmber); return; }
+            try
+            {
+                Directory.CreateDirectory(DemosDir);
+                DemoPy("demo.py", "collect --overlay \"" + play + "\" --demos \"" + DemosDir + "\" --mission " + d.Mission + " --uplink " + VERSION +
+                    " --routes " + d.Routes, "live\\demo.py", 300000);
+                Status("Demo saved in the Demos folder (Settings, More, Demos and benchmark, to play it).", CGreen);
+            }
+            catch (Exception e) { Log("demo not kept: " + e); Status("The demo could not be kept: " + e.Message.TrimEnd('.') + ".", CRed); }
+        }
+        else if (d.Mode == "play")
+        {   // played for the first time: its film is kept with it, for "Watch a demo"
+            string raw = Path.Combine(EditorPlayDir, "tape.bin"), gz = Path.Combine(d.Dir, "tape.gz");
+            try
+            {
+                if (!File.Exists(gz) && File.Exists(raw) && new FileInfo(raw).Length > 100000)
+                {
+                    Status("Keeping the demo's film...", CAmber);
+                    DemoPy("demo_tape.py", "pack --raw \"" + raw + "\" --out \"" + gz + "\"", "live\\demo_tape.py", 300000);
+                    Status("The demo's film is kept: Settings, More, Demos and benchmark, Watch a demo.", CGreen);
+                }
+            }
+            catch (Exception e) { Log("film not kept: " + e); }
+        }
+        else if (d.Mode == "bench")
+        {
+            string s = BenchLine();
+            if (s != null) Status("Benchmark: " + s + " (Settings, More, Demos and benchmark, Last result).", CGreen);
+            else if (!statusRed) Status("Benchmark not finished: the game was closed before the demo ended.", CAmber);
+        }
+    }
+
+    // Watch a demo: its film in Uplink alone, no game (live\demo_tape.py): pause, the time line, back and forth, the speed
+    static void DemoWatch(string dir)
+    {
+        if (busy) { Status("Close the game first (STOP), then choose it again.", CAmber); return; }
+        if (stopper != null && stopper.IsAlive) { Status("Still stopping: click again in a moment.", CAmber); return; }
+        DemoRun d = DemoRead(dir, "play");
+        string gz = Path.Combine(dir, "tape.gz");
+        if (d == null || !File.Exists(gz)) { Status("This demo has no film yet: play it once (Play a demo), its film is kept then.", CAmber); return; }
+        AdoptNow();
+        SaveOptions();
+        sessionName = sessionPing = "";
+        coopRun = false;
+        running = Mode.Play;
+        Background(delegate {
+            Dictionary<string, string> env = Env();
+            env["PYTHONIOENCODING"] = "utf-8";
+            env["PYTHONUNBUFFERED"] = "1";
+            Status("Opening the demo's film...", CAmber);
+            Process p = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "demo_tape.py") + "\" play --tape \"" + gz + "\" --res " + Cfg("window") +
+                " --mission MISS" + d.Mission + ".RES", UplinkDir, env, true);
+            Status("The demo's film is open in Uplink: Space pauses, the bar at the bottom moves in time. No sound: the game is not running.", CGreen);
+            while (!stopping && !p.HasExited) Thread.Sleep(300);
+            if (!stopping) Status("Closed.", CText);
+        });
+        RefreshUi();
+    }
+
+    static string BenchNum(string j, string key)
+    {
+        Match m = Regex.Match(j, "\"" + key + "\"\\s*:\\s*\"?([^\",}\\r\\n]*)");
+        return m.Success ? m.Groups[1].Value.Trim() : "?";
+    }
+
+    // "182.4 frames a second on average, 1 % low 121.0", null when there is no result
+    static string BenchLine()
+    {
+        try
+        {
+            if (!File.Exists(BenchFile)) return null;
+            string j = File.ReadAllText(BenchFile);
+            return BenchNum(j, "fps_avg") + " frames a second on average, 1 % low " + BenchNum(j, "fps_low1");
+        }
+        catch { return null; }
+    }
+
+    static void BenchShow()
+    {
+        if (!File.Exists(BenchFile)) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nTools, Demos and benchmark, Run the benchmark.", TITLE); return; }
+        string j = File.ReadAllText(BenchFile);
+        string dl = BenchNum(j, "dlss");
+        MessageBox.Show(form, "Benchmark" + (BenchNum(j, "title") != "" && BenchNum(j, "title") != "?" ? ": " + BenchNum(j, "title") : "") + "\r\n" + BenchNum(j, "date") + "\r\n\r\n" +
+            "Average: " + BenchNum(j, "fps_avg") + " frames a second\r\n" +
+            "1 % low: " + BenchNum(j, "fps_low1") + "\r\n0.1 % low: " + BenchNum(j, "fps_low01") + "\r\n" +
+            "Lowest: " + BenchNum(j, "fps_min") + "     Highest: " + BenchNum(j, "fps_max") + "\r\n" +
+            BenchNum(j, "frames") + " frames in " + BenchNum(j, "seconds") + " s; slowest frame " + BenchNum(j, "ms_worst") + " ms\r\n" +
+            "The game itself: " + BenchNum(j, "game_fps") + " pictures a second\r\n\r\n" +
+            BenchNum(j, "gpu") + "\r\n" + BenchNum(j, "cpu") + "\r\n" + BenchNum(j, "size") + ", Uplink " + BenchNum(j, "uplink") +
+            (BenchNum(j, "preset") != "" && BenchNum(j, "preset") != "?" ? ", " + BenchNum(j, "preset") + " preset" : "") + (dl != "" && dl != "?" ? "\r\nDLSS " + dl : ""), TITLE);
+    }
+
+    static void DemoMenu(ContextMenuStrip m)
+    {
+        ToolStripMenuItem dm = new ToolStripMenuItem("Demos and benchmark");
+        ToolStripItem b = dm.DropDownItems.Add("Run the benchmark", null, delegate { DemoStart("bench", BenchDemoDir); });
+        b.Enabled = DemoRead(BenchDemoDir, "bench") != null;
+        dm.DropDownItems.Add("Last benchmark result", null, delegate { BenchShow(); });
+        dm.DropDownItems.Add(new ToolStripSeparator());
+        dm.DropDownItems.Add("Record a demo (the mission chosen in START AT)", null, delegate { DemoStart("rec", null); });
+        ToolStripMenuItem pl = new ToolStripMenuItem("Play a demo"), be = new ToolStripMenuItem("Benchmark a demo");
+        foreach (string d in DemoDirs())
+        {
+            string dir = d;
+            pl.DropDownItems.Add(Path.GetFileName(dir), null, delegate { DemoStart("play", dir); });
+            be.DropDownItems.Add(Path.GetFileName(dir), null, delegate { DemoStart("bench", dir); });
+        }
+        pl.Enabled = be.Enabled = pl.DropDownItems.Count > 0;
+        ToolStripMenuItem wa = new ToolStripMenuItem("Watch a demo (pause, rewind, speed)");
+        List<string> films = DemoDirs();
+        if (DemoRead(BenchDemoDir, "play") != null) films.Insert(0, BenchDemoDir);
+        foreach (string d in films)
+        {
+            string dir = d;
+            if (!File.Exists(Path.Combine(dir, "tape.gz"))) continue;
+            wa.DropDownItems.Add(dir == BenchDemoDir ? "The benchmark's fight" : Path.GetFileName(dir), null, delegate { DemoWatch(dir); });
+        }
+        wa.Enabled = wa.DropDownItems.Count > 0;
+        dm.DropDownItems.Add(wa);
+        dm.DropDownItems.Add(pl);
+        dm.DropDownItems.Add(be);
+        dm.DropDownItems.Add("Open the Demos folder", null, delegate { Directory.CreateDirectory(DemosDir); Process.Start("explorer.exe", "\"" + DemosDir + "\""); });
+        m.Items.Add(dm);
     }
 
     // the [sdl] lines of the game's conf in live mode: the game windowed, Uplink's size (the editions start DOSBox

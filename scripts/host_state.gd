@@ -17,6 +17,7 @@ extends Node
 
 const LGRes = preload("res://scripts/lgres.gd")
 const CoopMovie = preload("res://scripts/coop_movie.gd")
+const CoopDebrief = preload("res://scripts/coop_debrief.gd")
 const PORT := 47836
 const BLUE := Color8(61, 139, 240)
 const ORANGE := Color8(232, 134, 42)
@@ -46,6 +47,7 @@ var panel_text: Label
 var panel_of := -1
 var movie_frame := -1                               # (-1 not said: an older host; -2 no video plays; -3 not known yet)
 var movie_node: CoopMovie                           # coop_movie.gd
+var debrief: CoopDebrief                            # his debriefing after the mission ('DBF', coop_debrief.gd)
 const NOTE_S := 12.0
 const NOTE_AGAIN := 30.0
 var note := ""                                      # the host's TN+ coop build is older: the notice ("" none)
@@ -73,6 +75,9 @@ func _ready() -> void:
 	movie_node = CoopMovie.new()
 	movie_node.v = v
 	add_child(movie_node)
+	debrief = CoopDebrief.new()
+	debrief.hs = self
+	add_child(debrief)
 
 
 func _process(delta: float) -> void:
@@ -94,9 +99,12 @@ func _process(delta: float) -> void:
 			movie_node.host(state, movie, movie_frame, mission, custom)
 		elif pk.size() > 3 and pk.slice(0, 3).get_string_from_ascii() == "TNB":
 			_tnp_build(pk)
+		elif pk.size() > 3 and pk.slice(0, 3).get_string_from_ascii() == "DBF":
+			debrief.feed(pk, clock)                     # his debriefing (coop_debrief.gd)
 	if clock - last > 6.0 and movie_node.want != "":
 		movie_node.want = ""                            # (no news from the host: his video not played on)
 	_briefing_text()
+	debrief.show(state == AFTER and clock - last < 6.0 and not movie_node.is_playing())
 	_note()
 	var t := _text()
 	if movie_node.is_playing():
@@ -159,17 +167,24 @@ func _ended(otherwise: String) -> String:
 
 
 func _mission_name() -> String:
-	if mission <= 0 or custom:
-		return "a custom mission" if custom else ""
+	if custom:
+		return "a custom mission"
+	return mission_title(mission)
+
+
+# "Mission 12 (Name)" of the MISSn number m ("" not known)
+func mission_title(m: int) -> String:
+	if m <= 0:
+		return ""
 	if not names_read:
 		names_read = true
 		if v.get("data") and v.data.has_method("data_dir"):
 			var res = LGRes.open(v.data.data_dir().path_join("RESMISS.RES"))
 			if res and res.has(1706):
 				names = res.strings(1706)
-	var nm := names[mission - 1].strip_edges().capitalize() if mission - 1 < names.size() else ""
-	var pos := CAMPAIGN.find(mission)
-	var num := "Mission %d" % (pos + 1) if pos >= 0 else "MISS%d" % mission
+	var nm := names[m - 1].strip_edges().capitalize() if m - 1 < names.size() else ""
+	var pos := CAMPAIGN.find(m)
+	var num := "Mission %d" % (pos + 1) if pos >= 0 else "MISS%d" % m
 	return num + (" (" + nm + ")" if nm != "" else "")
 
 

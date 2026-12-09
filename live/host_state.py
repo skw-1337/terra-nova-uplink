@@ -232,4 +232,8 @@ def tick(guest):
         import coop_guest
         to = ('127.0.0.1', coop_guest.REMOTE_VIEW if guest.remote else PORT)
         hs = guest.host_state = HostState(guest.g, guest.master, guest.pid_addr, lambda pk: guest.s.sendto(pk, to))
+        import coop_debrief                               # (his debriefing: 'DBF', coop_debrief.py)
+        hs.debrief = coop_debrief.Debrief(guest.g) if coop_debrief.ON else None
     hs.step(*bridge_view())
+    if hs.debrief:
+        hs.debrief.step(hs, guest.gid, hs.send)

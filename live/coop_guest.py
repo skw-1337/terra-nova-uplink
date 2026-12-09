@@ -73,6 +73,15 @@ BOUND_GATE = 0x3C8                # suit record: the game's Bound only while thi
 # 0.29 s of walking (the stride, host and guest alike) counts as a footstep, with the stance after it as one game update
 REPEAT = (0.5, 1 / 10.9)
 FEET, STEPS, STRIDE, STILL, STANCE = (0x353, 0x397), 4, 290, 600, 16
+# Measured on the host (09/12/2026, Shift + W, 12 s): the game does NOT put 0x441361 back to 0 at a Bound; it keeps
+# counting (11 -> 27) and goes back to 0 only once the suit really leaves the ground. With 4 steps reached, the
+# host's Bounds come in runs, one every 0.25 to 0.4 s, and his "on the ground" state (0x441359 = 0) holds about a
+# third of each stride. The guest now does the same: his count is cleared only when he is off the ground (outside
+# the 0.25 band), and with his feet not drawn the stance after a footstep lasts a third of a stride.
+# TN_COOP_BOUND_OLD=1: as before (count cleared at each Bound, 16 ms of stance)
+BOUND_OLD = os.environ.get('TN_COOP_BOUND_OLD') == '1'
+if not BOUND_OLD:
+    STANCE = STRIDE // 3
 CONTACT = ((0xE2, (1, 2)), (0x353, (1,)), (0x397, (1,)))   # suit bytes: any of these values = off the ground (0x27EDA0)
 # Lock (right button, gamepad RB), as the game's for its player (a click in its 3D view, 0x269F28, or its next-target
 # key, then 0x262D4C): of the units in his view (the game's list of those on its screen; here within his field of
@@ -953,8 +962,8 @@ class Guest:
         if feet != self.feet or self.at is None or not 0 <= (c - self.feet_c) & 0xFFFFFFFF < 0x80000000:
             self.feet_c = c
         drawn = (c - self.feet_c) & 0xFFFFFFFF < STILL
-        if self.jet_air is not None:
-            self.steps, self.walk = 0, 0
+        if self.jet_air is not None or (not BOUND_OLD and not self.near_ground(self.gid)):
+            self.steps, self.walk = 0, 0                       # (off the ground: the game's count back to 0)
         elif drawn:
             if self.feet is not None and self.near_ground(self.gid):
                 self.steps += sum(1 for a, b in zip(self.feet, feet) if b == 2 and a != 2)
@@ -987,7 +996,8 @@ class Guest:
         if not self.jump_ok():
             return
         self.jump_clock = (self.clock() + JUMP_WAIT) & 0xFFFFFFFF
-        self.steps = 0                                         # (the game: its legs leave the ground)
+        if BOUND_OLD:
+            self.steps = 0
         h = self.u16(self.master + 0x25 * self.gid + 0x1B) / 65536 * 2 * math.pi + angle
         self.kick(int(math.cos(h) * JUMP_V[0] * 65536), int(math.sin(h) * JUMP_V[0] * 65536), JUMP_V[1] << 16)
 

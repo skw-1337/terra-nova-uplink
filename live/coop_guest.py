@@ -8,6 +8,8 @@
 # view goes as coop_view.py messages (keyframes, deltas, decor), view_hz a second; 'R' from the guest: decor again.
 import builtins, ctypes, json, math, os, random, socket, struct, time, zlib
 import host_state
+import coop_voice
+from coop_voice import SuitVoice
 import coop_music
 import coop_lobby, coop_view
 import coop_shot_log, coop_gun_flash
@@ -458,6 +460,7 @@ class Guest:
         self.steps_heard, self.step_due, self.step_n, self.step_at = 0, 0, 0, None   # (own_steps)
         self.ghd_max = 0                                       # the biggest 'GHD' sent (logged)
         self.own_snd = OwnSounds(self.g)                       # his own cockpit sounds (coop_own_sound.py)
+        self.voice = SuitVoice(self.g, self.own_snd.voice)     # his suit's computer voice (coop_voice.py)
         self.world_snd = None                                  # the world's sounds far from the host (coop_world_sound.py)
         self.raw_voices = {}                                   # (sounds) the game's voices as it plays them: slot -> key
         self.private_said = set()                              # the host's own cockpit sounds seen (sounds: logged once)
@@ -1076,6 +1079,7 @@ class Guest:
             self.g.write(s + EN_CUR, struct.pack('<i', pool - cost))
             if burn:
                 self.g.write(s + J_FUEL, struct.pack('<H', max(0, fuel - burn)))
+                self.voice.fuel(fuel, max(0, fuel - burn), struct.unpack('<H', self.g.read(s + J_FUEL + 2, 2))[0])
         self.kick(0, 0, int(JET_ACC * dt / 1000 * 65536))
 
     def select_weapon(self, k):
@@ -1673,7 +1677,11 @@ class Guest:
                 self.private_said.add(('w', type(ex)))
                 print('coop: world / hit sounds:', repr(ex), flush=True)
         for s in self.tgt.voices():                            # his "... depleted", kept from the host (TN+ coop6)
-            self.own_snd.voice(s)
+            if coop_voice.ON:
+                self.voice.add(s - VOICE0, 'depleted')         # (one message at a time: coop_voice.py)
+            else:
+                self.own_snd.voice(s)
+        self.voice.tick(self.suit(gid) if gid else 0)
         out += self.own_snd.packets()
         self.voices, self.voice_said = now, vs_now
         if time.time() - self.voices_t > 0.5:                 # twice a second, the voices playing: online the sounds

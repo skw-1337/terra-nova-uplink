@@ -47,6 +47,8 @@ class Debrief:
         for i in range(SQUAD_N):
             e = t[i * SQUAD_SZ:(i + 1) * SQUAD_SZ]
             if struct.unpack_from('<H', e, 0)[0] and struct.unpack_from('<H', e, 2)[0] == gid and e[7] < SQUAD_N:
+                if self.row != e[7]:
+                    print('coop debriefing: guest suit %d is line %d' % (gid, e[7]), flush=True)
                 self.row = e[7]
                 return
 
@@ -83,3 +85,7 @@ class Debrief:
                         send(pk)
         except (OSError, struct.error):
             pass
+        except Exception as ex:                                # (never the bridge: said once)
+            if not getattr(self, 'said_err', False):
+                self.said_err = True
+                print('coop debriefing: %r' % ex, flush=True)

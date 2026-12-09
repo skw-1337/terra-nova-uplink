@@ -33,11 +33,15 @@ Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test a
 3. Click **TAKE THIS COLUMN** on a squadmate, pick your pilot, suit and weapons, then **READY**.
 4. When the mission starts, click in the window to take the mouse.
 
+The keys below are the game's defaults on a QWERTY keyboard. They go by the key's place, so on AZERTY or QWERTZ they sit at the same spots. Change any of them in **Controls** (launcher).
+
 | Key | Action |
 |---|---|
 | W / X | forward / back |
 | S | forward at half speed (the game's Stop) |
-| A / D | step left / right |
+| A / D | turn left / right |
+| Z / C | step left / right |
+| Shift + a move key | bound (a leap that way, again while held) |
 | ` (under Esc) | crouch / stand up (walking stands you up) |
 | Space (hold) | jump jets |
 | Mouse | look |
@@ -76,14 +80,13 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 - In a mission where the host has no squadmate (the trainings and the campaign's first mission, for example), the guest watches through the host's eyes. To play together from the start, the host picks a later mission in **START AT** (Play page).
 - If the host dies, the mission is over for both of you, as in the game.
 - The host's pause and photo mode freeze the game for both.
+- After the mission the guest gets his own debriefing: status, time, objectives, and each squadmate's kills, assists and accuracy.
 - **Run instead of Bound** (launcher, **In game**) works for both of you, each with his own setting. The guest's suit moves at its own pace, as in the game.
 
 **Not there yet for the guest**:
 
 - the drone and the A.S.F.;
-- the Bound (Shift + a move key): his suit barely leaves the ground;
-- the voice warnings of his own suit (fuel, heat, damage);
-- a debriefing on his screen (he gets one line of text).
+- the voice warnings of his own suit (fuel, heat, damage).
 
 ## If something goes wrong
 

@@ -33,11 +33,15 @@ Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal 
 3. Cliquer sur **TAKE THIS COLUMN** sur un équipier, choisir ton pilote, ton armure et tes armes, puis **READY**.
 4. Quand la mission commence, cliquer dans la fenêtre pour prendre la souris.
 
+Les touches ci-dessous sont celles du jeu sur un clavier QWERTY. Elles vont par place sur le clavier : en AZERTY ou en QWERTZ, elles sont au même endroit. Chacune se change dans **Controls** (lanceur).
+
 | Touche | Action |
 |---|---|
 | W / X | avancer / reculer |
 | S | avancer à mi-vitesse (le Stop du jeu) |
-| A / D | pas de côté, gauche / droite |
+| A / D | tourner à gauche / à droite |
+| Z / C | pas de côté, gauche / droite |
+| Maj + une touche de déplacement | bond (un saut dans ce sens, encore tant qu'on tient) |
 | ` (sous Échap) | s'accroupir / se relever (marcher relève) |
 | Espace (tenu) | jets |
 | Souris | regarder |
@@ -76,14 +80,13 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 - Dans une mission où l'hôte n'a aucun équipier (les entraînements et la première mission de la campagne, par exemple), l'invité regarde par les yeux de l'hôte. Pour jouer à deux dès le début, l'hôte choisit une mission plus loin dans **START AT** (page Play).
 - Si l'hôte meurt, la mission est finie pour les deux, comme dans le jeu.
 - La pause et le mode photo de l'hôte figent le jeu pour les deux.
+- Après la mission, l'invité a son propre débriefing : statut, durée, objectifs, et pour chaque équipier ses ennemis abattus, ses soutiens et sa précision.
 - **Run instead of Bound** (lanceur, **In game**) marche pour les deux, chacun avec son propre réglage. L'armure de l'invité avance à son propre rythme, comme dans le jeu.
 
 **Pas encore là pour l'invité** :
 
 - le drone et les A.S.F. ;
-- le bond (Maj + une touche de déplacement) : son armure décolle à peine du sol ;
-- les alertes vocales de sa propre armure (carburant, chaleur, dégâts) ;
-- un débriefing chez lui (il n'a qu'une ligne de texte).
+- les alertes vocales de sa propre armure (carburant, chaleur, dégâts).
 
 ## En cas de problème
 

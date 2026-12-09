@@ -792,6 +792,7 @@ func _load(index: int) -> void:
 	anims.clear()
 	anim_seen.clear()
 	anim_mats.clear()                         # (their pictures are in the mission's palette)
+	anim_warm = null                          # (made again ahead, in this palette: _anims_warm)
 	smoke_pending.clear()
 	puffs.clear()                             # (their nodes went with the old world too: kept, every later frame
 	puff_units.clear()                        # threw errors on freed nodes until Uplink crashed)
@@ -9790,35 +9791,8 @@ func _spawn_anim(pos: Vector3, typ: int, idx := -1) -> MeshInstance3D:
 	var fd: Dictionary = objects.fx_def(typ) if objects_ok else {}
 	if fd.is_empty():
 		return null
-	var ad: Dictionary = objects.anim(fd["res"], pal, pal_key)
-	if ad.is_empty():
+	if not _anim_mat(typ, fd):
 		return null
-	if not anim_mats.has(typ):
-		var am := ShaderMaterial.new()
-		am.shader = ANIM_SOFT if ad.get("soft", false) else ANIM
-		var frames: int = mini(ad["frames"], fd["frames"])
-		var fps: float = 1000.0 / fd["ms"]
-		am.set_shader_parameter("frames", ad["tex"])
-		am.set_shader_parameter("frame_count", frames)
-		am.set_shader_parameter("fps", fps)
-		am.set_shader_parameter("loop", fd["loop"])
-		if live and fx_ir and cur_ir.has(60) and cur_ir.has(62):   # infrared: its frames through tables 60 and 62
-			var a60: Dictionary = objects.anim(fd["res"], cur_ir[60], pal_key + "/ir60", _ir_veils(60))
-			var a62: Dictionary = objects.anim(fd["res"], cur_ir[62], pal_key + "/ir62", _ir_veils(62))
-			if not a60.is_empty() and not a62.is_empty():
-				am.set_shader_parameter("frames_ir", a60["tex"])
-				am.set_shader_parameter("frames_hot", a62["tex"])
-				am.set_shader_parameter("has_ir", true)
-		var sc: float = fd["width"] * fx_scale / ad["size"].x     # world units per pixel of its bitmap
-		var w: float = ad["size"].x * sc
-		var h: float = ad["size"].y * sc
-		var a: Vector2 = ad["anchor"] * sc
-		var st := SurfaceTool.new()
-		st.begin(Mesh.PRIMITIVE_TRIANGLES)
-		for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
-			st.set_uv(c)
-			st.add_vertex(Vector3(c.x * w - a.x, a.y - c.y * h, 0.0))
-		anim_mats[typ] = [am, st.commit(), 0.0 if fd["loop"] else frames / fps]
 	var mi := MeshInstance3D.new()
 	mi.mesh = anim_mats[typ][1]
 	mi.material_override = anim_mats[typ][0]
@@ -9829,6 +9803,65 @@ func _spawn_anim(pos: Vector3, typ: int, idx := -1) -> MeshInstance3D:
 	world.add_child(mi)
 	anims.append([mi, _ticks(), anim_mats[typ][2], idx])
 	return mi
+
+
+# An effect's material and quad, made once per mission (its frames in the mission's palette, and in infrared): 12 to
+# 29 ms each, its pictures turned into a texture array pixel by pixel. Made on its first blast, several new kinds in
+# one picture stopped Uplink for 60 to 120 ms near the destructions (measured 09/12/2026): now made at the start of
+# the mission, one kind per picture (_anims_warm; TN_FX_WARM=0: on the first blast, as before).
+func _anim_mat(typ: int, fd: Dictionary) -> bool:
+	if anim_mats.has(typ):
+		return not anim_mats[typ].is_empty()
+	var ad: Dictionary = objects.anim(fd["res"], pal, pal_key)
+	if ad.is_empty():
+		anim_mats[typ] = []
+		return false
+	var am := ShaderMaterial.new()
+	am.shader = ANIM_SOFT if ad.get("soft", false) else ANIM
+	var frames: int = mini(ad["frames"], fd["frames"])
+	var fps: float = 1000.0 / fd["ms"]
+	am.set_shader_parameter("frames", ad["tex"])
+	am.set_shader_parameter("frame_count", frames)
+	am.set_shader_parameter("fps", fps)
+	am.set_shader_parameter("loop", fd["loop"])
+	if live and fx_ir and cur_ir.has(60) and cur_ir.has(62):   # infrared: its frames through tables 60 and 62
+		var a60: Dictionary = objects.anim(fd["res"], cur_ir[60], pal_key + "/ir60", _ir_veils(60))
+		var a62: Dictionary = objects.anim(fd["res"], cur_ir[62], pal_key + "/ir62", _ir_veils(62))
+		if not a60.is_empty() and not a62.is_empty():
+			am.set_shader_parameter("frames_ir", a60["tex"])
+			am.set_shader_parameter("frames_hot", a62["tex"])
+			am.set_shader_parameter("has_ir", true)
+	var sc: float = fd["width"] * fx_scale / ad["size"].x     # world units per pixel of its bitmap
+	var w: float = ad["size"].x * sc
+	var h: float = ad["size"].y * sc
+	var a: Vector2 = ad["anchor"] * sc
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
+		st.set_uv(c)
+		st.add_vertex(Vector3(c.x * w - a.x, a.y - c.y * h, 0.0))
+	anim_mats[typ] = [am, st.commit(), 0.0 if fd["loop"] else frames / fps]
+	return true
+
+
+# One effect kind made ahead per picture, from the start of a live mission (_anim_mat), until all are made.
+var anim_warm = null             # kinds still to make (null: not listed yet for this mission)
+var anim_warm_on := OS.get_environment("TN_FX_WARM") != "0"
+func _anims_warm() -> void:
+	if not anim_warm_on or not objects_ok or (anim_warm != null and (anim_warm as Array).is_empty()):
+		return
+	if anim_warm == null:
+		objects.fx_def(0)                           # (reads the game's table)
+		anim_warm = []
+		for t in objects.fx_defs:
+			if int(t) >= 0 and not objects.fx_defs[t].is_empty():
+				anim_warm.append(int(t))
+		return
+	var t: int = anim_warm.pop_back()
+	var t0 := Time.get_ticks_usec()
+	_anim_mat(t, objects.fx_def(t))
+	if anim_warm.is_empty():
+		print("effects made ahead (last: kind %d, %d us)" % [t, Time.get_ticks_usec() - t0])
 
 
 # The black smoke a blown-up tree sends up as its fireball dies (the game's own is a swarm of class 6 particles,
@@ -9844,6 +9877,7 @@ func _smoke_column(pos: Vector3) -> void:
 
 
 func _anims_update() -> void:
+	_anims_warm()
 	var now := _ticks()
 	# a blast where a suit burst (its pile, 6/33, appears with it) has no smoke column: only a tree's has
 	for k in range(smoke_pending.size() - 1, -1, -1):

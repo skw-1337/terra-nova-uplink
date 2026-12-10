@@ -119,6 +119,9 @@ def slot_of(path):
     return int(os.path.basename(path)[4:6])
 
 
+START_COPY = 'UPLINK_START.RES'
+
+
 def make_save(tnova_dir, mission, out_dir=None, prefix=PREFIX, data_dir=None, overlay=False, base=None):
     """A save of ours that resumes at `mission`, made from the player's most advanced save. Returns (its name in
     the game's list, its path). out_dir: where it is written (the game's TNOVA folder by default; a test gives its
@@ -183,6 +186,11 @@ def make_save(tnova_dir, mission, out_dir=None, prefix=PREFIX, data_dir=None, ov
         if not old.get(1775, (0, 0, b''))[2].startswith(keep):
             raise PlayError('Slot %d holds a save that is not ours: nothing written.' % target)
     _raw_write(path, entries)
+    if overlay:                                      # (a copy beside the overlay's TNOVA: a demo's starting save, even if
+        try:                                         # the player saves over this slot during the mission: demo.py collect)
+            open(os.path.join(os.path.dirname(os.path.abspath(out_dir)), START_COPY), 'wb').write(open(path, 'rb').read())
+        except OSError:
+            pass
     return label, path
 
 

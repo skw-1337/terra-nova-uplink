@@ -126,9 +126,14 @@ def collect(overlay, demos, mission, name=None, seconds=None, uplink=None, extra
     recs = sorted(f for f in (os.listdir(t) if os.path.isdir(t) else []) if REC_RE.match(f) and is_recording(os.path.join(t, f)))
     if not recs:
         raise DemoError('Nothing was recorded: the recording starts with the mission, and no mission was started.')
-    saves = [f for f in os.listdir(t) if re.match(r'(?i)^SAVE\d\d\.RES$', f)]
-    if len(saves) != 1:
-        raise DemoError('The save the mission was started from was not found in the overlay (%d).' % len(saves))
+    # the save the mission was started from: the copy mission_play.py kept beside TNOVA (the player may have saved over
+    # its slot), else the oldest save of the overlay (one made in the game during the recording is newer)
+    start = os.path.join(overlay, 'UPLINK_START.RES')
+    saves = sorted((f for f in os.listdir(t) if re.match(r'(?i)^SAVE\d\d\.RES$', f)), key=lambda f: os.path.getmtime(os.path.join(t, f)))
+    if not os.path.isfile(start):
+        if not saves:
+            raise DemoError('The save the mission was started from was not found in the overlay.')
+        start = os.path.join(t, saves[0])
     stamp = time.strftime('%Y-%m-%d %H.%M.%S')
     name = _safe(name) or 'Mission %02d  %s' % (mission, stamp)
     d = os.path.join(demos, name)
@@ -137,8 +142,10 @@ def collect(overlay, demos, mission, name=None, seconds=None, uplink=None, extra
         n += 1
         d = os.path.join(demos, '%s (%d)' % (name, n))
     os.makedirs(d)
-    shutil.copyfile(os.path.join(t, recs[-1]), os.path.join(d, 'demo.rec'))      # (the last: the mission played last)
-    shutil.copyfile(os.path.join(t, saves[0]), os.path.join(d, 'start.res'))
+    # (the first: the mission chosen in START AT. The overlay is emptied before each run; a player who goes on into the
+    # next mission before STOP made a second recording, of another mission than the save and demo.json)
+    shutil.copyfile(os.path.join(t, recs[0]), os.path.join(d, 'demo.rec'))
+    shutil.copyfile(start, os.path.join(d, 'start.res'))
     info = {'name': os.path.basename(d), 'mission': int(mission), 'made': stamp, 'uplink': uplink or '',
             'bytes': os.path.getsize(os.path.join(d, 'demo.rec'))}
     if seconds:

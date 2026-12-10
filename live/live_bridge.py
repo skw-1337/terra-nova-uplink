@@ -267,7 +267,9 @@ class _Tape:
                     if now - _Tape.last < 0.1: keep = False
                     else: _Tape.kept, _Tape.last = pk[3:7], now
             if keep:
-                _tape_file.write(struct.pack('<dHI', time.time(), addr[1], len(pk))); _tape_file.write(pk)
+                # one write for the header and the packet: three threads send (state, HUD, menus), and two writes
+                # let another's header in between (the film cut short at that packet)
+                _tape_file.write(struct.pack('<dHI', time.time(), addr[1], len(pk)) + bytes(pk))
         return self.sock.sendto(pk, addr)
     def __getattr__(self, n):
         return getattr(self.sock, n)
@@ -1094,7 +1096,8 @@ def demo_tick(e):
         demo['t'] = now
         try: s.sendto(b'DEMO' + bytes([st]) + struct.pack('<I', demo_clock()), ('127.0.0.1', 47821))
         except BaseException: pass
-    if DEMO == 'rec' and demo['file'] and len(demo['rows']) > demo['kept'] and now - demo['flush'] > 2.0:
+    if DEMO == 'rec' and demo['file'] and len(demo['rows']) > demo['kept'] and now - demo['flush'] > 0.25:   # (STOP ends the bridge
+        # without a last write: every 2 s lost up to 2 s of turns at the end of a demo)
         demo['flush'] = now
         try:
             with open(demo['file'], 'a') as f:

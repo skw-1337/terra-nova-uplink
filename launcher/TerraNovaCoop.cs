@@ -3593,13 +3593,13 @@ static partial class Uplink
             // Another DOSBox can't be: TN+ would only attach to it, and the mission would run on the game's own files
             List<Proc> dos = Procs("Name = 'dosbox-staging.exe'");
             if (dos.Exists(p => !Mine(p)))
-            { Status("A game started outside Uplink is running (DOSBox): close it, then press Play this mission again.", CRed); return; }
+            { Status("A game started outside Uplink is running (DOSBox): close it, then " + (demoRun != null ? "choose the demo again" : "press Play this mission again") + ".", CRed); return; }
             if (dos.Count > 0)
             {
                 if (!Ask(demoRun != null ? "Close the game and start it again for the demo?" : "Close the game and start mission " + playMission + " on your sandbox copy?")) return;
                 CloseOurGame();
                 if (Procs("Name = 'dosbox-staging.exe'").Count > 0)
-                { Status("The game could not be closed: close it, then press Play this mission again.", CRed); return; }
+                { Status("The game could not be closed: close it, then " + (demoRun != null ? "choose the demo again" : "press Play this mission again") + ".", CRed); return; }
             }
             running = false;
             attachPid = 0;
@@ -4249,6 +4249,9 @@ static partial class Uplink
         running = Mode.Play;
         demoRun = d;
         try { if (mode == "bench") { Directory.CreateDirectory(DemosDir); File.Delete(BenchFile); } } catch { }
+        // (the overlay of the last run emptied now: if this one stops before the game, DemoFinish must not take its
+        // recording, save or film for this one)
+        try { DeleteOwnDir(EditorPlayDir); } catch { }
         Background(delegate {
             try { Live(false, d.Mission); }
             finally { try { DemoFinish(d); } catch (Exception e) { Log("demo, the end: " + e); } demoRun = null; }
@@ -4344,7 +4347,7 @@ static partial class Uplink
 
     static void BenchShow()
     {
-        if (!File.Exists(BenchFile)) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nTools, Demos and benchmark, Run the benchmark.", TITLE); return; }
+        if (!File.Exists(BenchFile)) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nSettings, More, Demos and benchmark, Run the benchmark.", TITLE); return; }
         string j = File.ReadAllText(BenchFile);
         string dl = BenchNum(j, "dlss");
         MessageBox.Show(form, "Benchmark" + (BenchNum(j, "title") != "" && BenchNum(j, "title") != "?" ? ": " + BenchNum(j, "title") : "") + "\r\n" + BenchNum(j, "date") + "\r\n\r\n" +

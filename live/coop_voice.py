@@ -25,6 +25,7 @@ FUEL, FUEL_FULL = 0xAA, 0xAC
 SYSTEMS, SYS_N, SYS_REC = 0x31, 4, 5
 WEAPONS, WPN_N, WPN_REC, WPN_FULL, WPN_TREC = 0x45, 4, 15, 0x39511C, 0x24
 MISSION, NO_VOICE_MISSION, VOICE_HUSH, VOICE_SLOTS, SPEECH = 0x359708, 0x27, 0x35B77C, 0x35982D, 0x35DA84
+CLOCK = 0x446AE8                        # the game's clock: back to its start when a mission is played again (coop_guest.py)
 QUEUE_MAX, GAP = 6, 2.6                 # (no length of the sample here: the longest of these lines is about 2.4 s)
 
 
@@ -32,7 +33,7 @@ class SuitVoice:
     def __init__(self, g, say):
         self.g, self.say = g, say           # say(sound): to his window (coop_own_sound voice)
         self.queue, self.playing, self.until = [], None, 0.0
-        self.mission, self.lock = None, 0
+        self.mission, self.lock, self.clock = None, 0, 0
         self.suit = None
         self.systems = self.weapons = None
 
@@ -63,8 +64,10 @@ class SuitVoice:
         g = self.g
         try:
             m = struct.unpack('<I', g.read(MISSION, 4))[0]
-            if m != self.mission:
+            c = struct.unpack('<I', g.read(CLOCK, 4))[0]
+            if m != self.mission or c < self.clock:         # (a new mission, or the same one again: its clock went back)
                 self.mission, self.lock, self.queue = m, 0, []
+            self.clock = c
             if suit != self.suit:
                 self.suit, self.systems, self.weapons = suit, None, None    # (a suit taken: its values are new)
             if suit:

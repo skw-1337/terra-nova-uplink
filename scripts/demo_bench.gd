@@ -386,6 +386,8 @@ func _show(ser: Array, gser: Array) -> void:
 			get_viewport().get_texture().get_image().save_png(OS.get_environment("TN_BENCH_SHOT"))
 			if close_btn != null:                               # (and a click on Close, as the mouse would send it)
 				for down in [true, false]:
+					if close_btn == null:                       # (the press closed it already)
+						break
 					var ev := InputEventMouseButton.new()
 					ev.button_index = MOUSE_BUTTON_LEFT
 					ev.pressed = down

@@ -366,7 +366,7 @@ func _process(delta: float) -> void:
 				if not peer_fx and tag in FX_TAGS:
 					continue                                   # (an older guest: he drops them)
 				var fast := (tag == "VDL" or tag == "VDP" or tag == "BMS" or tag == "PTS" or tag == "GHD" or tag == "GMK" or tag == "SND" or tag == "MUS"
-						or tag == "ANM" or tag == "BLT" or tag == "GPW") and pk.size() <= UNRELIABLE_MAX
+						or tag == "ANM" or tag == "BLT") and pk.size() <= UNRELIABLE_MAX   # (not GPW: its tiles are changes, a lost one stayed on his screen)
 				if tag == "GHD" and pk.size() >= 40:
 					guest_pos = Vector3(pk.decode_float(28), pk.decode_float(36) - 0.12, pk.decode_float(32))
 					if pk[3] != 0:                         # (no suit of his: destroyed, flown out in EVAC MODE, the

@@ -4342,17 +4342,41 @@ static partial class Uplink
     static void Recordings()
     {
         if (!busy) { Cursor.Current = Cursors.WaitCursor; ClipsFinish(); Cursor.Current = Cursors.Default; }
-        Form d = new Form { Text = "Recordings", ClientSize = new Size(640, 380), FormBorderStyle = FormBorderStyle.FixedDialog,
+        Form d = new Form { Text = "Recordings", ClientSize = new Size(900, 400), FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, BackColor = CBack, ForeColor = CText,
             Font = form.Font, ShowInTaskbar = false };
-        ListBox list = new ListBox { Location = new Point(12, 12), Size = new Size(616, 270), BackColor = CPanel, ForeColor = CText,
+        ListBox list = new ListBox { Location = new Point(12, 12), Size = new Size(520, 300), BackColor = CPanel, ForeColor = CText,
             BorderStyle = BorderStyle.None, Font = Pt(new[] { "Consolas" }, 10f, FontStyle.Regular) };
         d.Controls.Add(list);
-        Label total = new Label { Location = new Point(12, 288), Size = new Size(616, 36), ForeColor = CDim, BackColor = CBack };
+        // the selected one: its picture (preview.jpg, Uplink's view a moment after it started) and what it is
+        PictureBox pic = new PictureBox { Location = new Point(548, 12), Size = new Size(340, 192), BackColor = CPanel, SizeMode = PictureBoxSizeMode.Zoom };
+        d.Controls.Add(pic);
+        Label info = new Label { Location = new Point(548, 212), Size = new Size(340, 100), ForeColor = CText, BackColor = CBack };
+        d.Controls.Add(info);
+        Label total = new Label { Location = new Point(12, 318), Size = new Size(876, 22), ForeColor = CDim, BackColor = CBack };
         d.Controls.Add(total);
         List<string> dirs = new List<string>();
         Func<string, bool> clip = delegate (string dir) { return ClipRead(dir) != null; };
         Func<string, bool> writing = delegate (string dir) { return File.Exists(Path.Combine(dir, "tape.raw")); };
+        Action<int> show = delegate (int i) {
+            Image old = pic.Image;
+            pic.Image = null;
+            if (old != null) old.Dispose();
+            if (i < 0 || i >= dirs.Count) { info.Text = ""; return; }
+            string dir = dirs[i], j = "";
+            try { j = File.ReadAllText(Path.Combine(dir, "demo.json")); } catch { }
+            string pv = Path.Combine(dir, "preview.jpg");
+            if (File.Exists(pv))
+                try { using (MemoryStream ms = new MemoryStream(File.ReadAllBytes(pv))) using (Image im = Image.FromStream(ms)) pic.Image = new Bitmap(im); }
+                catch { }
+            Match sec = Regex.Match(j, "\"seconds\"\\s*:\\s*([0-9.]+)");
+            string len = sec.Success ? TimeSpan.FromSeconds(double.Parse(sec.Groups[1].Value, CultureInfo.InvariantCulture)).ToString("m\\:ss") + ", " : "";
+            info.Text = Path.GetFileName(dir) + "\n" +
+                (clip(dir) ? "Clip: a film of what Uplink showed (no sound). Watch it." : "Demo: the game plays it again (Play in game), or Watch its film.") + "\n" +
+                len + Bytes(DirBytes(dir)) +
+                (writing(dir) ? (busy ? "\nBeing recorded." : "\nNot saved yet.") : !clip(dir) && !File.Exists(Path.Combine(dir, "tape.gz")) ? "\nNo film yet: play it once to keep one." : "") +
+                (pic.Image == null ? "\nNo preview (recorded before Uplink kept one)." : "");
+        };
         Action fill = delegate {
             list.Items.Clear(); dirs.Clear();
             long all = 0;
@@ -4363,24 +4387,22 @@ static partial class Uplink
             {
                 long n = DirBytes(dir);
                 all += n;
-                string j = "";
-                try { j = File.ReadAllText(Path.Combine(dir, "demo.json")); } catch { }
-                Match sec = Regex.Match(j, "\"seconds\"\\s*:\\s*([0-9.]+)");
-                string len = sec.Success ? TimeSpan.FromSeconds(double.Parse(sec.Groups[1].Value, CultureInfo.InvariantCulture)).ToString("m\\:ss") : "";
-                string what = clip(dir) ? "Clip" : "Demo";
-                string note = writing(dir) ? (busy ? "  (recording)" : "  (not saved)") : !clip(dir) && !File.Exists(Path.Combine(dir, "tape.gz")) ? "  (no film yet)" : "";
-                list.Items.Add(what.PadRight(6) + Path.GetFileName(dir).PadRight(38) + len.PadLeft(6) + Bytes(n).PadLeft(11) + note);
+                string nm = Path.GetFileName(dir);
+                if (nm.Length > 36) nm = nm.Substring(0, 35) + "…";
+                list.Items.Add((clip(dir) ? "Clip" : "Demo").PadRight(6) + nm.PadRight(37) + Bytes(n).PadLeft(10));
                 dirs.Add(dir);
             }
-            total.Text = dirs.Count == 0 ? "No recordings yet. A clip: the Record key in a mission (" + KeyName(RecordKey()) + ").\nA demo: More…, Demos and benchmark." :
+            total.Text = dirs.Count == 0 ? "No recordings yet. A clip: the Record key in a mission (" + KeyName(RecordKey()) + "). A demo: More…, Demos and benchmark." :
                 dirs.Count + (dirs.Count == 1 ? " recording, " : " recordings, ") + Bytes(all) + " in all. Deleted ones go to the Recycle Bin.";
+            if (dirs.Count > 0) list.SelectedIndex = 0; else show(-1);
         };
+        list.SelectedIndexChanged += delegate { show(list.SelectedIndex); };
         fill();
         Func<string> pick = delegate { int i = list.SelectedIndex; return i >= 0 && i < dirs.Count ? dirs[i] : null; };
         int bx = 12;
         Func<string, Color, Color, Tile> button = delegate (string text, Color b0, Color b1) {
-            Tile t = new Tile(text, null, b0, b1, CText) { Location = new Point(bx, 332), Size = new Size(96, 34), Small = true };
-            bx += 102;
+            Tile t = new Tile(text, null, b0, b1, CText) { Location = new Point(bx, 352), Size = new Size(110, 34), Small = true };
+            bx += 116;
             d.Controls.Add(t);
             return t;
         };
@@ -4403,6 +4425,7 @@ static partial class Uplink
             if (writing(dir) && busy) { MessageBox.Show(d, "This clip is being recorded: stop it first.", "Recordings"); return; }
             if (MessageBox.Show(d, "Delete " + Path.GetFileName(dir) + " (" + Bytes(DirBytes(dir)) + ")?\nIt goes to the Recycle Bin.", "Recordings",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            show(-1);                                         // (its picture let go first)
             if (ToRecycleBin(dir, d.Handle)) Status("Recording deleted (in the Recycle Bin): " + Path.GetFileName(dir) + ".", CGreen);
             else MessageBox.Show(d, "It could not be deleted (see the log).", "Recordings");
             fill();
@@ -4414,6 +4437,7 @@ static partial class Uplink
             foreach (string x in gone) n += DirBytes(x);
             if (MessageBox.Show(d, "Delete all " + gone.Count + " recordings (" + Bytes(n) + ")?\nThey go to the Recycle Bin.", "Recordings",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            show(-1);
             int ok = 0;
             foreach (string x in gone) if (ToRecycleBin(x, d.Handle)) ok++;
             Status(ok + " recording" + (ok == 1 ? "" : "s") + " deleted (in the Recycle Bin).", ok == gone.Count ? CGreen : CAmber);
@@ -4422,9 +4446,11 @@ static partial class Uplink
         button("Open folder", CButton, CButtonLine).Click += delegate {
             try { Directory.CreateDirectory(DemosDir); Process.Start("explorer.exe", "\"" + DemosDir + "\""); } catch { }
         };
+        bx = 900 - 12 - 110;
         button("Close", CButton, CButtonLine).Click += delegate { d.Close(); };
         Dpi(d);
         d.ShowDialog(form);
+        show(-1);
         d.Dispose();
         RefreshUi();
     }

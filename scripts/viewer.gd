@@ -5835,6 +5835,8 @@ func _clip_news(q: PackedByteArray) -> void:
 	if c == 1:
 		if not clip_on:
 			clip_t0 = Time.get_ticks_msec()
+			if q.size() > 5:
+				_preview_later(q.slice(5).get_string_from_utf8())
 		clip_on = true
 		_mode_toast("Recording a clip")
 	elif c == 0:
@@ -5847,6 +5849,31 @@ func _clip_news(q: PackedByteArray) -> void:
 		clip_on = false
 		_note(CLIP_NEWS.get(c, "Record"))
 	_rec_badge()
+
+
+# A recording's picture (preview.jpg in its folder, shown by the launcher's Recordings window): what this window shows a
+# moment after it started, without Uplink's notices (the REC, a demo's badge, the modes' notice), 480 wide
+var preview_done := false
+
+func _preview_later(dir: String) -> void:
+	await get_tree().create_timer(2.5).timeout
+	if dir == "" or not DirAccess.dir_exists_absolute(dir):
+		return
+	var hidden_n := []
+	for n in [rec_label, note_label, fps_label, demo_bench.badge if demo_bench != null else null]:
+		if n != null and n.visible:
+			n.visible = false
+			hidden_n.append(n)
+	if mode_toast != null:
+		mode_toast.hide_now()
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	for n in hidden_n:
+		n.visible = true
+	if img == null or img.get_width() < 16:
+		return
+	img.resize(480, maxi(1, roundi(img.get_height() * 480.0 / img.get_width())), Image.INTERPOLATE_LANCZOS)
+	img.save_jpg(dir.path_join("preview.jpg"), 0.85)
 
 
 func _rec_badge() -> void:
@@ -7118,6 +7145,9 @@ func _live_update() -> void:
 		elif q.size() == 9 and q.slice(0, 4).get_string_from_ascii() == "DEMO":
 			if demo_bench != null:
 				demo_bench.packet(q.decode_u8(4), q.decode_u32(5))   # the game records / plays a demo (demo_bench.gd)
+			if q.decode_u8(4) == 1 and not preview_done and OS.get_environment("TN_DEMO") == "rec":
+				preview_done = true                         # (a demo recorded: its picture where the launcher collects it)
+				_preview_later(OS.get_environment("TN_DEMO_LOOK").get_base_dir())
 		elif q.size() == 17 and q.slice(0, 4).get_string_from_ascii() == "TAPE":
 			if demo_player != null:                         # a demo's film: where it is (demo_player.gd)
 				demo_player.status(q.decode_float(4), q.decode_float(8), q.decode_u8(12) != 0, q.decode_float(13))

@@ -150,6 +150,9 @@ def collect(overlay, demos, mission, name=None, seconds=None, uplink=None, extra
             'bytes': os.path.getsize(os.path.join(d, 'demo.rec'))}
     if seconds:
         info['seconds'] = round(float(seconds), 1)
+    pv = os.path.join(overlay, 'preview.jpg')               # (Uplink's picture of the start: the Recordings window)
+    if os.path.isfile(pv):
+        shutil.copyfile(pv, os.path.join(d, 'preview.jpg'))
     look = os.path.join(overlay, 'look.txt')                 # (the player's mouse turns, kept by the bridge)
     if os.path.isfile(look):
         shutil.copyfile(look, os.path.join(d, 'look.txt'))

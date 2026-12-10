@@ -256,7 +256,7 @@ _tape_file = open(os.environ['TN_TAPE'], 'wb', buffering=1 << 20) if os.environ.
 # whole: the last packet of each kind that comes all the time, the screen's mode and the mission's name, are written
 # first (as demo_tape's jump). Only in a mission (the film needs its mission); stopped when the mission ends, after
 # CLIP_MAX seconds, or when Uplink quits (then the launcher packs what is left). Not during a demo (its own tape).
-# News for Uplink (not on the film): 'TREC' + a code: 1 recording, 0 stopped (being saved), 2 saved + its size (KB,
+# News for Uplink (not on the film): 'TREC' + a code: 1 recording (+ its folder), 0 stopped (being saved), 2 saved + its size (KB,
 # uint32) + its name, 3 not in a mission, 4 failed, 5 not during a demo, 6 stopped at the time limit
 CLIP_DIR = os.environ.get('TN_CLIP_DIR', '') if '--play' in sys.argv else ''
 CLIP_MAX = 20 * 60
@@ -345,7 +345,7 @@ def clip_start():
     _Tape.clip_info = (d, name, nom, now)
     _Tape.clip = f
     print('clip: recording %s' % name, flush=True)
-    clip_tell(1)
+    clip_tell(1, d.encode('utf-8'))                       # (its folder: Uplink keeps a picture there, preview.jpg)
 
 
 def clip_stop(code=0, pack=True):

@@ -5,6 +5,7 @@
 # wound back, slowed down or sped up, which the game's own playback (keys fed to the game again) cannot do.
 #
 #   python demo_tape.py pack --raw FILE --out DEMODIR\tape.gz      the bridge's raw tape, cut to the mission and packed
+#   python demo_tape.py finish --dir CLIPDIR                       a clip (Uplink's Record key): its tape.raw packed
 #   python demo_tape.py play --tape DEMODIR\tape.gz --res 1280x720|native
 #
 # play opens Uplink (as the bridge does, without the controls) and feeds it. Uplink's bar (scripts/demo_player.gd) sends
@@ -51,7 +52,8 @@ def pack(raw, out):
     pk = read(raw, False)
     if not pk:
         raise SystemExit('ERROR: the tape is empty.')
-    start = next((t for t, port, p in pk if port == UPLINK[1] and p[:4] == b'DEMO' and len(p) == 9 and p[4]), pk[0][0]) - 1.0
+    demo = next((t for t, port, p in pk if port == UPLINK[1] and p[:4] == b'DEMO' and len(p) == 9 and p[4]), None)
+    start = demo - 1.0 if demo is not None else pk[0][0]   # (a clip: from its first packets, what it starts from)
     count, size = {}, {}
     for t, port, p in pk:
         k = kind(port, p); count[k] = count.get(k, 0) + 1; size[k] = size.get(k, 0) + len(p)
@@ -78,6 +80,22 @@ def pack(raw, out):
     os.replace(out + '.tmp', out)
     print('tape: %d packets, %.1f s, %.1f MB' % (len(keep), keep[-1][0] - start, os.path.getsize(out) / 1e6))
     print('kinds:', ', '.join('%s %d (%d KB)' % (k.decode('latin-1'), n, size[k] // 1000) for k, n in sorted(count.items(), key=lambda x: -size[x[0]])[:16]))
+    return keep[-1][0] - start
+
+
+def finish_clip(d):
+    """A clip's folder (the bridge's clip key): its tape.raw packed into tape.gz, its demo.json told the length and the
+    size, the raw tape removed. Also the launcher's, for a clip Uplink's Quit or STOP cut before it was packed."""
+    import json
+    raw, gz, js = (os.path.join(d, n) for n in ('tape.raw', 'tape.gz', 'demo.json'))
+    secs = pack(raw, gz)
+    try: info = json.load(open(js, encoding='utf-8'))
+    except (OSError, ValueError): info = {'name': os.path.basename(d), 'mission': 0, 'kind': 'clip'}
+    info['seconds'] = round(secs, 1)
+    info['bytes'] = os.path.getsize(gz)
+    json.dump(info, open(js, 'w', encoding='utf-8'), indent=1)
+    os.remove(raw)
+    return info
 
 
 def play(path, res):
@@ -159,5 +177,6 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     opt = lambda n, d=None: a[a.index(n) + 1] if n in a and a.index(n) + 1 < len(a) else d
     if a[:1] == ['pack']: pack(opt('--raw'), opt('--out'))
+    elif a[:1] == ['finish']: print('clip: %r' % (finish_clip(opt('--dir')),))
     elif a[:1] == ['play']: play(opt('--tape'), opt('--res', '1280x720'))
     else: print(__doc__ or 'usage: demo_tape.py pack | play'); sys.exit(2)

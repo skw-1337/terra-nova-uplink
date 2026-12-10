@@ -24,7 +24,7 @@ const M4 := -2
 const M5 := -3
 # Uplink's own keys: the environment the launcher gives (as TN_KEY_<NAME>), the launcher's ini name
 const UPLINK_ENV := {"menu": "TN_KEY_MENU", "order": "TN_ORDER_KEY", "photo": "TN_KEY_PHOTO", "oldschool": "TN_KEY_OLDSCHOOL",
-		"sharp": "TN_KEY_SHARP", "shot": "TN_KEY_SHOT", "fps": "TN_KEY_FPS"}
+		"sharp": "TN_KEY_SHARP", "shot": "TN_KEY_SHOT", "fps": "TN_KEY_FPS", "record": "TN_KEY_RECORD"}
 
 var cmds := []                     # each: {group, id, name, kind ("game", "fixed", "tnplus", "uplink", "pad"), def: [sc, mods], key: [sc, mods], mouse,
                                    #        pad_def, pad: the co-op guest's gamepad ("B0", "A5+", "": none)}

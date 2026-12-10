@@ -250,32 +250,147 @@ s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 _tape_file = open(os.environ['TN_TAPE'], 'wb', buffering=1 << 20) if os.environ.get('TN_TAPE') else None
 
 
+# The clip key (Uplink's "Record on/off", 'TREC' + 1 / 0 on its input port): a film of what Uplink is shown from that
+# moment, kept as the demos' tape above but in a file of its own (TN_CLIP_DIR, the launcher's Demos\Clips: a folder per
+# clip, tape.raw while it records, packed into tape.gz when it stops by demo_tape.finish_clip in a thread). It starts
+# whole: the last packet of each kind that comes all the time, the screen's mode and the mission's name, are written
+# first (as demo_tape's jump). Only in a mission (the film needs its mission); stopped when the mission ends, after
+# CLIP_MAX seconds, or when Uplink quits (then the launcher packs what is left). Not during a demo (its own tape).
+# News for Uplink (not on the film): 'TREC' + a code: 1 recording, 0 stopped (being saved), 2 saved + its size (KB,
+# uint32) + its name, 3 not in a mission, 4 failed, 5 not during a demo, 6 stopped at the time limit
+CLIP_DIR = os.environ.get('TN_CLIP_DIR', '') if '--play' in sys.argv else ''
+CLIP_MAX = 20 * 60
+_news = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+
 class _Tape:
     # (the HUD's pictures, HCM + PAL + HUZ with one number for the three, are most of the weight: ten a second are
     # kept; the menus' pictures, SCR, are not: the film is the mission's)
     kept, last = b'', 0.0
+    clip = None                     # the clip being recorded: its tape.raw
+    clip_info = None                # its folder, name, mission's file and start
+    seen, count = {}, {}            # the last packet of each kind, how many came (a clip starts from them)
+    mis = (0.0, '')                 # the mission's name the HUD last told (every second in a mission), and when
     def __init__(self, sock):
         self.sock = sock
+    @staticmethod
+    def note(pk, port):
+        if port == 47823:
+            k = b'h' + bytes(pk[:3])
+            if k == b'hSCR': return
+            if k == b'hMIS' and len(pk) > 7:
+                _Tape.mis = (time.time(), bytes(pk[7:]).split(bytes(1))[0].decode('ascii', 'ignore'))
+        else:
+            t = bytes(pk[:4])
+            k = t if len(t) == 4 and all(65 <= c <= 90 or 48 <= c <= 57 for c in t) else (b'raw<' if len(pk) < 200 else b'raw>')
+            if k in (b'BEAM', b'DEMO', b'NCLP'): return
+        _Tape.seen[k] = (port, bytes(pk))
+        _Tape.count[k] = _Tape.count.get(k, 0) + 1
     def sendto(self, pk, addr):
         if addr[1] in (47821, 47823):
-            keep = True
-            if addr[1] == 47823:
-                tag = pk[:3]
-                if tag == b'SCR': keep = False
-                elif tag in (b'HCM', b'PAL', b'HUZ') and len(pk) >= 7 and pk[3:7] != _Tape.kept:
-                    now = time.time()
-                    if now - _Tape.last < 0.1: keep = False
-                    else: _Tape.kept, _Tape.last = pk[3:7], now
-            if keep:
-                # one write for the header and the packet: three threads send (state, HUD, menus), and two writes
-                # let another's header in between (the film cut short at that packet)
-                _tape_file.write(struct.pack('<dHI', time.time(), addr[1], len(pk)) + bytes(pk))
+            if CLIP_DIR: _Tape.note(pk, addr[1])
+            c = _Tape.clip
+            if _tape_file or c:
+                keep = True
+                if addr[1] == 47823:
+                    tag = pk[:3]
+                    if tag == b'SCR': keep = False
+                    elif tag in (b'HCM', b'PAL', b'HUZ') and len(pk) >= 7 and pk[3:7] != _Tape.kept:
+                        now = time.time()
+                        if now - _Tape.last < 0.1: keep = False
+                        else: _Tape.kept, _Tape.last = pk[3:7], now
+                if keep:
+                    # one write for the header and the packet: three threads send (state, HUD, menus), and two writes
+                    # let another's header in between (the film cut short at that packet)
+                    line = struct.pack('<dHI', time.time(), addr[1], len(pk)) + bytes(pk)
+                    if _tape_file: _tape_file.write(line)
+                    if c:
+                        try: c.write(line)
+                        except (ValueError, OSError): pass     # (closed meanwhile: the clip stopped)
         return self.sock.sendto(pk, addr)
     def __getattr__(self, n):
         return getattr(self.sock, n)
 
 
-if _tape_file:
+def clip_tell(code, extra=b''):
+    try: _news.sendto(b'TREC' + bytes([code]) + extra, ('127.0.0.1', 47821))
+    except OSError: pass
+
+
+def clip_start():
+    if not CLIP_DIR:
+        return clip_tell(5 if os.environ.get('TN_DEMO') else 4)
+    if _Tape.clip:
+        return clip_tell(1)
+    t, nom = _Tape.mis
+    if not nom or time.time() - t > 3.0:
+        return clip_tell(3)
+    m = re.search(r'(\d+)', nom)
+    name = '%s  %s' % ('Mission %d' % int(m.group(1)) if m else nom, time.strftime('%Y-%m-%d %H.%M.%S'))
+    d = os.path.join(CLIP_DIR, name)
+    try:
+        os.makedirs(d, exist_ok=True)
+        f = open(os.path.join(d, 'tape.raw'), 'wb', buffering=1 << 20)
+        now = time.time()
+        for k, (port, p) in list(_Tape.seen.items()):        # (what the film starts from: the screen's mode, the
+            if _Tape.count.get(k, 0) >= 20 or k in (b'hMIS', b'hMOD'):   # mission's name, the last state, HUD...)
+                f.write(struct.pack('<dHI', now, port, len(p)) + p)
+        import json
+        json.dump({'name': name, 'mission': int(m.group(1)) if m else 0, 'made': time.strftime('%Y-%m-%d %H.%M.%S'),
+                   'uplink': os.environ.get('TN_UPLINK_VERSION', ''), 'kind': 'clip'},
+                  open(os.path.join(d, 'demo.json'), 'w', encoding='utf-8'), indent=1)
+    except OSError as ex:
+        print('clip: could not start: %r' % (ex,), flush=True)
+        return clip_tell(4)
+    _Tape.clip_info = (d, name, nom, now)
+    _Tape.clip = f
+    print('clip: recording %s' % name, flush=True)
+    clip_tell(1)
+
+
+def clip_stop(code=0, pack=True):
+    f = _Tape.clip
+    if not f:
+        return
+    _Tape.clip = None
+    d, name, nom, t0 = _Tape.clip_info
+    try: f.close()
+    except OSError: pass
+    print('clip: stopped after %.0f s' % (time.time() - t0), flush=True)
+    clip_tell(code)
+    if not pack:
+        return                                            # (Uplink quits: the launcher packs it, demo_tape finish)
+    def packer():
+        try:
+            import demo_tape
+            info = demo_tape.finish_clip(d)
+            kb = int(info.get('bytes', 0)) // 1024
+            clip_tell(2, struct.pack('<I', kb) + name.encode('utf-8'))
+            print('clip: saved %s, %.0f s, %d KB' % (name, info.get('seconds', 0), kb), flush=True)
+        except BaseException as ex:                       # (pack ends with SystemExit on an empty tape)
+            print('clip: could not be saved: %r' % (ex,), flush=True)
+            clip_tell(4)
+    threading.Thread(target=packer, daemon=True).start()
+
+
+import atexit
+atexit.register(lambda: clip_stop(pack=False))      # (the bridge ending: the tape closed whole)
+
+
+def clip_tick():
+    """The clip stops by itself: the mission over (its name no longer told) or another, or the time limit"""
+    if not _Tape.clip:
+        return
+    t, nom = _Tape.mis
+    d, name, cnom, t0 = _Tape.clip_info
+    now = time.time()
+    if now - t > 20.0 or nom != cnom:
+        clip_stop()
+    elif now - t0 > CLIP_MAX:
+        clip_stop(6)
+
+
+if _tape_file or CLIP_DIR:
     s = _Tape(s)
 
 # HUD (--hud) : l'ecran du jeu 320 x 400 (tampon factice du mode HD) avec la 3D rendue transparente, comme le fait
@@ -1715,7 +1830,10 @@ def handle_input():
         except (BlockingIOError, OSError):
             break
         if pk == b'QUIT':                               # Uplink's menu: Quit (uplink_menu.gd quit_game)
+            clip_stop(pack=False)
             quitter()
+        elif pk[:4] == b'TREC' and len(pk) == 5:          # Uplink's Record on/off key: a clip (clip_start)
+            clip_start() if pk[4] else clip_stop()
         elif pk[:4] == b'SUBS' and len(pk) >= 5:         # Uplink's menu: the subtitles on / off
             if (pk[4:5] == b'1') != (sous_titres is not None):
                 subs_switch(pk[4:5] == b'1')
@@ -2347,7 +2465,7 @@ def menu_loop():
         return np.frombuffer(buf, np.uint8).reshape(h, w, 4)[:, :, 2::-1]
 
     tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    if _tape_file: tx = _Tape(tx)
+    if _tape_file or CLIP_DIR: tx = _Tape(tx)
     last_c, last_t, mode, n, img_n, prev, sent_t, mod_t = d32(COPIES), time.time(), 0, 0, 0, None, 0.0, 0.0
     fw, fh = 640, 480
     global menu_beat
@@ -3424,6 +3542,7 @@ while True:
             if os.environ.get('TN_DEBUG'): print('subtitles:', repr(ex), flush=True)
     if PLAY:
         handle_input()
+        clip_tick()
         photo_step(time.time(), x + y > 0 and not curseur['menu'])
         if cle_invite is not None and cle_invite.going():
             cle_invite.step()                     # (a co-op guest's key on its way: coop_keys.py)

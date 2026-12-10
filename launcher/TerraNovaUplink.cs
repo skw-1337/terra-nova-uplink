@@ -232,7 +232,9 @@ static partial class Uplink
     static Surface side;
     static Nav[] navs;
     static Switch fpsBox, oldBox, runTick, introBox, lookTick, wheelTick, strictTick, routesTick, subsTick, invertBox, padBox, hudTick, editTick, cheatTick;
-    static Btn wheelKeyBtn, photoKeyBtn, shotKeyBtn, oldKeyBtn, sharpKeyBtn, gameBtn, gameBtn2, toolsBtn, checkBtn;
+    static Btn wheelKeyBtn, photoKeyBtn, shotKeyBtn, oldKeyBtn, sharpKeyBtn, gameBtn, gameBtn2, toolsBtn, checkBtn, benchBtn;
+    static Txt benchText;
+    static bool pendingBench;                              // Uplink's Esc menu asked for the benchmark: started once its game is closed
     static Big playBtn, mapBtn;
     static CoopTile hostBtn, joinBtn;
     static GameLine gameLine, gameLine2;
@@ -1158,6 +1160,17 @@ static partial class Uplink
         toolsBtn = Key(c, X + 123 + 9, 34 + 36, 123, 28, "More…");
         toolsBtn.Click += delegate { ToolsMenu().Show(toolsBtn, new Point(0, toolsBtn.Height + 2)); };
         ay += 124 + 12;
+
+        // the benchmark (a fixed fight played by the game, data\benchmark) and the recordings (demos, clips), each on its
+        // key (the rest of the demos: More, Demos and benchmark). The benchmark is also in Uplink's Esc menu, Options
+        c = Card(pg, "BENCHMARK AND RECORDINGS", COrange, null, 18, ay, MW - 36, 98);
+        benchText = new Txt { Text = "", F = F115, Ink = CDim, Location = new Point(X, 30), Size = new Size(MW - 36 - 26, RH) };
+        c.Controls.Add(benchText);
+        benchBtn = Key(c, X, 60, 175, 28, "Run the benchmark");
+        benchBtn.Click += delegate { DemoStart("bench", BenchDemoDir); };
+        Key(c, X + 186, 60, 175, 28, "Last result").Click += delegate { BenchShow(); };
+        Key(c, X + 372, 60, 175, 28, "Recordings").Click += delegate { Recordings(); };
+        ay += 98 + 12;
 
         // what is installed: green lights
         c = Card(pg, "INSTALLED", CBlue, null, 18, ay, MW - 36, 98);
@@ -2994,6 +3007,7 @@ static partial class Uplink
         hostBtn.Enabled = !b || hostBtn.Stop;
         joinBtn.Enabled = !b || joinBtn.Stop;
         gameBtn.Enabled = gameBtn2.Enabled = gameLine.Enabled = gameLine2.Enabled = toolsBtn.Enabled = checkBtn.Enabled = !b;
+        BenchUi(b);
         if (glow) { pages[0].Dirty(); pages[2].Dirty(); }
         foreach (Control c in new Control[] { playBtn, mapBtn, hostBtn, joinBtn }) c.Invalidate();
         UpdNowUi();                                           // (Update now: greyed while something runs)
@@ -3523,7 +3537,8 @@ static partial class Uplink
             busy = false;
             running = null;
             Progress(0);
-            Ui(RefreshUi);
+            if (pendingBench) { pendingBench = false; Ui(delegate { RefreshUi(); DemoStart("bench", BenchDemoDir); }); }
+            else Ui(RefreshUi);
         }) { IsBackground = true }.Start();
     }
 
@@ -3713,15 +3728,21 @@ static partial class Uplink
             try { if (!bridge.WaitForExit(8000)) { Log("the bridge did not end with the game: closed"); bridge.Kill(); bridge.WaitForExit(3000); } } catch { }
             foreach (Proc p in Procs())
                 if (IsLive(p) && Mine(p)) Kill(p.Id);
+            TakeRequest();
+            ClipsFinish();
             return;
         }
+        bool bench = TakeRequest() == "bench" && !host && !coopRun && demoRun == null && sandbox == null;
         if (!stopping)
         {
-            Status(tnp != null && CloseOurGame() ? "Closed." :
+            bool closed = tnp != null && CloseOurGame();
+            Status(bench ? "Closed: starting the benchmark..." : closed ? "Closed." :
                 !GameOpen() ? "The game was closed." :
-                "Uplink was closed. Click " + (host ? "HOST A GAME" : "PLAY") + " to open it again.", CText);
+                "Uplink was closed. Click " + (host ? "HOST A GAME" : "PLAY") + " to open it again.", bench ? CAmber : CText);
             Session("No session.", CDim);
+            if (bench) pendingBench = true;
         }
+        ClipsFinish();
     }
 
     // the game's window tucked right behind Uplink's: out of sight, but not minimized (on the menus the bridge
@@ -3782,6 +3803,13 @@ static partial class Uplink
         Dictionary<string, string> env = Env();
         env["PYTHONIOENCODING"] = "utf-8";
         env["PYTHONUNBUFFERED"] = "1";
+        // Uplink's Esc menu, Options, Run the benchmark: it writes "bench" in this file, then quits (Live, TakeRequest).
+        // Offered when the benchmark is there, in a game of one's own (no co-op, no demo, not the editor's copy)
+        TakeRequest();
+        env["TN_LAUNCHER_REQUEST"] = LauncherRequestFile;
+        if (!host && !coopRun && demoRun == null && sandbox == null && DemoRead(BenchDemoDir, "bench") != null) env["TN_BENCH_AVAILABLE"] = "1";
+        // the clip key's folder (Uplink's Record on/off: live_bridge.py clip_start): not in a demo, it has its own film
+        if (demoRun == null) env["TN_CLIP_DIR"] = ClipsDir;
         if (sandbox != null)
         {   // the mission editor's mission played on its copy: Uplink (started by the bridge) reads the missions there
             env["TN_SANDBOX_DIR"] = sandbox;
@@ -4213,6 +4241,194 @@ static partial class Uplink
         catch { return null; }
     }
 
+    // ---- Uplink's requests (TN_LAUNCHER_REQUEST): its Esc menu's "Run the benchmark" writes "bench" there, then quits
+    static string LauncherRequestFile { get { return Path.Combine(Comp, "uplink_request.txt"); } }
+
+    // what Uplink asked for ("" nothing), the file removed: read once
+    static string TakeRequest()
+    {
+        try
+        {
+            if (!File.Exists(LauncherRequestFile)) return "";
+            string r = File.ReadAllText(LauncherRequestFile).Trim();
+            File.Delete(LauncherRequestFile);
+            Log("Uplink asked: " + r);
+            return r;
+        }
+        catch (Exception e) { Log("Uplink's request: " + e.Message); return ""; }
+    }
+
+    // Settings, BENCHMARK AND RECORDINGS: the benchmark's key (greyed while something runs, or without its files) and
+    // the line above it (the last result)
+    static void BenchUi(bool b)
+    {
+        if (benchBtn == null) return;
+        bool ok = DemoRead(BenchDemoDir, "bench") != null;
+        benchBtn.Enabled = !b && ok;
+        string last = BenchLine();
+        benchText.Text = !ok ? "The benchmark's files are not in this installation (components\\uplink\\data\\benchmark)." :
+            last != null ? "Last result: " + last + "." : "A fixed fight (mission 12, about 2 minutes) played by the game. Hands off while it runs.";
+        benchText.Invalidate();
+    }
+
+    // ---- The clips (Uplink's Record on/off key, live_bridge.py clip_start): Demos\Clips, a folder each, tape.gz + demo.json
+    static string ClipsDir { get { return Path.Combine(DemosDir, "Clips"); } }
+
+    static DemoRun ClipRead(string dir)
+    {
+        try
+        {
+            string j = File.ReadAllText(Path.Combine(dir, "demo.json"));
+            if (!Regex.IsMatch(j, "\"kind\"\\s*:\\s*\"clip\"")) return null;
+            Match m = Regex.Match(j, "\"mission\"\\s*:\\s*(\\d+)"), n = Regex.Match(j, "\"name\"\\s*:\\s*\"([^\"]*)\"");
+            return new DemoRun { Mode = "clip", Dir = dir, Mission = m.Success ? int.Parse(m.Groups[1].Value) : 0,
+                Title = n.Success ? n.Groups[1].Value : Path.GetFileName(dir), Routes = "1" };
+        }
+        catch { return null; }
+    }
+
+    // a clip Uplink's Quit or STOP cut before the bridge packed it (tape.raw left): packed now (demo_tape.py finish).
+    // Never while a game runs (the clip may be recording)
+    static void ClipsFinish()
+    {
+        try
+        {
+            if (!Directory.Exists(ClipsDir)) return;
+            foreach (string d in Directory.GetDirectories(ClipsDir))
+            {
+                if (!File.Exists(Path.Combine(d, "tape.raw"))) continue;
+                Process p = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "demo_tape.py") + "\" finish --dir \"" + d + "\"", UplinkDir, null, true);
+                if (!p.WaitForExit(180000)) { try { p.Kill(); } catch { } }
+                Log("clip packed: " + Path.GetFileName(d) + (File.Exists(Path.Combine(d, "tape.gz")) ? "" : " (failed)"));
+            }
+        }
+        catch (Exception e) { Log("clips: " + e.Message); }
+    }
+
+    // a folder to the Recycle Bin (SHFileOperation, undo allowed; Windows warns when the drive has none)
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct ShFileOp
+    {
+        public IntPtr hwnd; public uint wFunc; public string pFrom; public string pTo; public ushort fFlags;
+        [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted; public IntPtr hNameMappings; public string lpszProgressTitle;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref ShFileOp op);
+
+    static bool ToRecycleBin(string dir, IntPtr owner)
+    {
+        string full = Path.GetFullPath(dir).TrimEnd('\\');
+        string top = Path.GetFullPath(DemosDir).TrimEnd('\\');
+        string parent = Path.GetDirectoryName(full);
+        if (!(string.Equals(parent, top, StringComparison.OrdinalIgnoreCase) || string.Equals(parent, top + "\\Clips", StringComparison.OrdinalIgnoreCase)) ||
+            (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
+        { Log("not deleted, not a recording's folder: " + full); return false; }
+        ShFileOp op = new ShFileOp { hwnd = owner, wFunc = 3, pFrom = full + "\0\0", fFlags = 0x40 | 0x10 | 0x4000 | 0x4 };   // DELETE: ALLOWUNDO, NOCONFIRMATION, WANTNUKEWARNING, SILENT
+        int r = SHFileOperation(ref op);
+        if (r != 0 || op.fAnyOperationsAborted) Log("recycle bin: " + full + ", code " + r);
+        return !Directory.Exists(full);
+    }
+
+    static long DirBytes(string dir)
+    {
+        long n = 0;
+        try { foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories)) n += new FileInfo(f).Length; } catch { }
+        return n;
+    }
+
+    static string Bytes(long n) { return n >= 1L << 30 ? (n / (double)(1L << 30)).ToString("0.0") + " GB" : (n / (double)(1L << 20)).ToString("0.0") + " MB"; }
+
+    // Settings, Recordings: the demos (Demos) and the clips (Demos\Clips) with their size, to watch, play or delete
+    // (to the Recycle Bin, not lost). The benchmark's own (data\benchmark) is not listed: it comes with Uplink
+    static void Recordings()
+    {
+        if (!busy) { Cursor.Current = Cursors.WaitCursor; ClipsFinish(); Cursor.Current = Cursors.Default; }
+        Form d = new Form { Text = "Recordings", ClientSize = new Size(640, 380), FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, BackColor = CBack, ForeColor = CText,
+            Font = form.Font, ShowInTaskbar = false };
+        ListBox list = new ListBox { Location = new Point(12, 12), Size = new Size(616, 270), BackColor = CPanel, ForeColor = CText,
+            BorderStyle = BorderStyle.None, Font = Pt(new[] { "Consolas" }, 10f, FontStyle.Regular) };
+        d.Controls.Add(list);
+        Label total = new Label { Location = new Point(12, 288), Size = new Size(616, 20), ForeColor = CDim, BackColor = CBack };
+        d.Controls.Add(total);
+        List<string> dirs = new List<string>();
+        Func<string, bool> clip = delegate (string dir) { return ClipRead(dir) != null; };
+        Func<string, bool> writing = delegate (string dir) { return File.Exists(Path.Combine(dir, "tape.raw")); };
+        Action fill = delegate {
+            list.Items.Clear(); dirs.Clear();
+            long all = 0;
+            List<string> found = DemoDirs();
+            try { if (Directory.Exists(ClipsDir)) foreach (string c in Directory.GetDirectories(ClipsDir)) if (ClipRead(c) != null) found.Add(c); } catch { }
+            found.Sort(delegate (string a, string b) { return Directory.GetCreationTime(b).CompareTo(Directory.GetCreationTime(a)); });
+            foreach (string dir in found)
+            {
+                long n = DirBytes(dir);
+                all += n;
+                string j = "";
+                try { j = File.ReadAllText(Path.Combine(dir, "demo.json")); } catch { }
+                Match sec = Regex.Match(j, "\"seconds\"\\s*:\\s*([0-9.]+)");
+                string len = sec.Success ? TimeSpan.FromSeconds(double.Parse(sec.Groups[1].Value, CultureInfo.InvariantCulture)).ToString("m\\:ss") : "";
+                string what = clip(dir) ? "Clip" : "Demo";
+                string note = writing(dir) ? (busy ? "  (recording)" : "  (not saved)") : !clip(dir) && !File.Exists(Path.Combine(dir, "tape.gz")) ? "  (no film yet)" : "";
+                list.Items.Add(what.PadRight(6) + Path.GetFileName(dir).PadRight(38) + len.PadLeft(6) + Bytes(n).PadLeft(11) + note);
+                dirs.Add(dir);
+            }
+            total.Text = dirs.Count == 0 ? "No recordings yet. Demos: Settings, More, Demos and benchmark, Record. Clips: the Record key in a mission (" + KeyName(RecordKey()) + ")." :
+                dirs.Count + (dirs.Count == 1 ? " recording, " : " recordings, ") + Bytes(all) + " in all (" + DemosDir + ")";
+        };
+        fill();
+        Func<string> pick = delegate { int i = list.SelectedIndex; return i >= 0 && i < dirs.Count ? dirs[i] : null; };
+        int bx = 12;
+        Func<string, Color, Color, Tile> button = delegate (string text, Color b0, Color b1) {
+            Tile t = new Tile(text, null, b0, b1, CText) { Location = new Point(bx, 322), Size = new Size(96, 34), Small = true };
+            bx += 102;
+            d.Controls.Add(t);
+            return t;
+        };
+        button("Watch", CButton, CButtonLine).Click += delegate {
+            string dir = pick();
+            if (dir == null) return;
+            if (writing(dir)) { MessageBox.Show(d, "This clip is not saved yet.", "Recordings"); return; }
+            d.Close(); DemoWatch(dir);
+        };
+        button("Play in game", CButton, CButtonLine).Click += delegate {
+            string dir = pick();
+            if (dir == null) return;
+            if (clip(dir)) { MessageBox.Show(d, "A clip is a film of what Uplink showed: Watch it. Only a demo is played by the game.", "Recordings"); return; }
+            d.Close(); DemoStart("play", dir);
+        };
+        Color r0 = Color.FromArgb(110, 34, 30), r1 = Color.FromArgb(150, 54, 46);
+        button("Delete", r0, r1).Click += delegate {
+            string dir = pick();
+            if (dir == null) return;
+            if (writing(dir) && busy) { MessageBox.Show(d, "This clip is being recorded: stop it first.", "Recordings"); return; }
+            if (MessageBox.Show(d, "Delete " + Path.GetFileName(dir) + " (" + Bytes(DirBytes(dir)) + ")?\nIt goes to the Recycle Bin.", "Recordings",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            if (ToRecycleBin(dir, d.Handle)) Status("Recording deleted (in the Recycle Bin): " + Path.GetFileName(dir) + ".", CGreen);
+            else MessageBox.Show(d, "It could not be deleted (see the log).", "Recordings");
+            fill();
+        };
+        button("Delete all", r0, r1).Click += delegate {
+            List<string> gone = dirs.FindAll(x => !(writing(x) && busy));
+            if (gone.Count == 0) return;
+            long n = 0;
+            foreach (string x in gone) n += DirBytes(x);
+            if (MessageBox.Show(d, "Delete all " + gone.Count + " recordings (" + Bytes(n) + ")?\nThey go to the Recycle Bin.", "Recordings",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            int ok = 0;
+            foreach (string x in gone) if (ToRecycleBin(x, d.Handle)) ok++;
+            Status(ok + " recording" + (ok == 1 ? "" : "s") + " deleted (in the Recycle Bin).", ok == gone.Count ? CGreen : CAmber);
+            fill();
+        };
+        button("Open folder", CButton, CButtonLine).Click += delegate {
+            try { Directory.CreateDirectory(DemosDir); Process.Start("explorer.exe", "\"" + DemosDir + "\""); } catch { }
+        };
+        button("Close", CButton, CButtonLine).Click += delegate { d.Close(); };
+        Dpi(d);
+        d.ShowDialog(form);
+        d.Dispose();
+        RefreshUi();
+    }
+
     static List<string> DemoDirs()
     {
         List<string> l = new List<string>();
@@ -4274,7 +4490,7 @@ static partial class Uplink
                 Directory.CreateDirectory(DemosDir);
                 DemoPy("demo.py", "collect --overlay \"" + play + "\" --demos \"" + DemosDir + "\" --mission " + d.Mission + " --uplink " + VERSION +
                     " --routes " + d.Routes, "live\\demo.py", 300000);
-                Status("Demo saved in the Demos folder (Settings, More, Demos and benchmark, to play it).", CGreen);
+                Status("Demo saved: Settings, Recordings (to watch it, play it or delete it).", CGreen);
             }
             catch (Exception e) { Log("demo not kept: " + e); Status("The demo could not be kept: " + e.Message.TrimEnd('.') + ".", CRed); }
         }
@@ -4287,7 +4503,7 @@ static partial class Uplink
                 {
                     Status("Keeping the demo's film...", CAmber);
                     DemoPy("demo_tape.py", "pack --raw \"" + raw + "\" --out \"" + gz + "\"", "live\\demo_tape.py", 300000);
-                    Status("The demo's film is kept: Settings, More, Demos and benchmark, Watch a demo.", CGreen);
+                    Status("The demo's film is kept: Settings, Recordings, Watch.", CGreen);
                 }
             }
             catch (Exception e) { Log("film not kept: " + e); }
@@ -4295,7 +4511,7 @@ static partial class Uplink
         else if (d.Mode == "bench")
         {
             string s = BenchLine();
-            if (s != null) Status("Benchmark: " + s + " (Settings, More, Demos and benchmark, Last result).", CGreen);
+            if (s != null) Status("Benchmark: " + s + " (Settings, Last result).", CGreen);
             else if (!statusRed) Status("Benchmark not finished: the game was closed before the demo ended.", CAmber);
         }
     }
@@ -4305,7 +4521,7 @@ static partial class Uplink
     {
         if (busy) { Status("Close the game first (STOP), then choose it again.", CAmber); return; }
         if (stopper != null && stopper.IsAlive) { Status("Still stopping: click again in a moment.", CAmber); return; }
-        DemoRun d = DemoRead(dir, "play");
+        DemoRun d = DemoRead(dir, "play") ?? ClipRead(dir);
         string gz = Path.Combine(dir, "tape.gz");
         if (d == null || !File.Exists(gz)) { Status("This demo has no film yet: play it once (Play a demo), its film is kept then.", CAmber); return; }
         AdoptNow();
@@ -4347,7 +4563,7 @@ static partial class Uplink
 
     static void BenchShow()
     {
-        if (!File.Exists(BenchFile)) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nSettings, More, Demos and benchmark, Run the benchmark.", TITLE); return; }
+        if (!File.Exists(BenchFile)) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nSettings, Run the benchmark.", TITLE); return; }
         string j = File.ReadAllText(BenchFile);
         string dl = BenchNum(j, "dlss");
         MessageBox.Show(form, "Benchmark" + (BenchNum(j, "title") != "" && BenchNum(j, "title") != "?" ? ": " + BenchNum(j, "title") : "") + "\r\n" + BenchNum(j, "date") + "\r\n\r\n" +
@@ -4462,6 +4678,8 @@ static partial class Uplink
         env["TN_KEY_SHARP"] = SharpKey();
         env["TN_KEY_SHOT"] = ShotKey();
         env["TN_KEY_FPS"] = FpsKey();
+        env["TN_KEY_RECORD"] = RecordKey();
+        env["TN_UPLINK_VERSION"] = VERSION;
         env["TN_KEY_PHOTO"] = PhotoKey();
         env["TN_KEY_MENU"] = MenuKey();
         env["TN_HUD_COLOURS"] = Cfg("hud_colours") == "0" ? "0" : "1";
@@ -5690,7 +5908,7 @@ static partial class Uplink
             {
                 if (c.Id == "oldschool" && Cfg("keys_gen") == "1") { c.DefSc = 0x58; c.DefMods = 0; }   // (see OldKey)
                 int[] k = KeyParse(c.Id == "menu" ? MenuKey() : c.Id == "order" ? OrderKey() : c.Id == "photo" ? PhotoKey() :
-                    c.Id == "oldschool" ? OldKey() : c.Id == "sharp" ? SharpKey() : c.Id == "shot" ? ShotKey() : c.Id == "fps" ? FpsKey() : "");
+                    c.Id == "oldschool" ? OldKey() : c.Id == "sharp" ? SharpKey() : c.Id == "shot" ? ShotKey() : c.Id == "fps" ? FpsKey() : c.Id == "record" ? RecordKey() : "");
                 c.Sc = k[0]; c.Mods = k[1];
                 if (c.Id == "sharp" || c.Id == "shot" || c.Id == "fps")   // (they follow the old school look's key unless set)
                 {
@@ -6207,7 +6425,7 @@ static partial class Uplink
         string st;
         if (!s.TryGetValue("stamp", out st) || !long.TryParse(st, out stamp) || (long.TryParse(Cfg("game_stamp"), out had) && had >= stamp)) return false;
         string[] allowed = { "mouse", "old_school", "fx_marks", "fx_lights", "fx_cloud_shadows", "fx_look_down", "fx_cliffs", "fx_stars", "fx_tracks", "fx_smoke", "fx_mirror", "gfx_preset", "water_ripples",
-            "key_menu", "key_order", "key_photo", "key_oldschool", "key_sharp", "key_shot", "key_fps",
+            "key_menu", "key_order", "key_photo", "key_oldschool", "key_sharp", "key_shot", "key_fps", "key_record",
             "hud_colours", "crosshair", "fps_cap", "fps_counter", "window",          // (its Graphics page)
             "subtitles", "invert_y", "gamepad", "shift_run", "order_wheel", "strict_orders", "skip_intro", "instant_look" };   // (its Options page)
         foreach (string k in allowed)
@@ -6445,6 +6663,13 @@ static partial class Uplink
 
     // The photo mode's key (key_photo in the ini): L unless another is chosen, written as the other keys. O (18) was
     // the first default, but O is the game's own Options key: a saved "18" is taken as L too
+    // Record a clip on / off (key_record; Uplink's own, see viewer.gd _record_toggle): Alt with \ unless another is chosen
+    static string RecordKey()
+    {
+        string k = Cfg("key_record").ToUpperInvariant();
+        return KeyOk(k) && k != "" ? k : "ALT+2B";
+    }
+
     static string PhotoKey()
     {
         string k = Cfg("key_photo").ToUpperInvariant();
@@ -6550,7 +6775,7 @@ static partial class Uplink
         {
             if (d.ShowDialog(form) != DialogResult.OK) return;
             string spec = d.Spec;                             // ("": the middle button it came with)
-            if (spec != "" && (spec == OldKey() || spec == SharpKey() || spec == ShotKey() || spec == FpsKey() || spec == PhotoKey()))
+            if (spec != "" && (spec == OldKey() || spec == SharpKey() || spec == ShotKey() || spec == FpsKey() || spec == PhotoKey() || spec == RecordKey()))
             { Status(KeyName(spec) + " is already one of Uplink's keys.", CAmber); return; }
             if (spec == FreelookScan().ToString("X2") || spec == "45")
             { Status(KeyName(spec) + " already swaps the look and the game's cursor.", CAmber); return; }
@@ -6571,7 +6796,7 @@ static partial class Uplink
             if (d.ShowDialog(form) != DialogResult.OK) return;
             string spec = d.Spec;                             // ("": L, the key it came with)
             string now = spec == "" ? "18" : spec;
-            if (now == OldKey() || now == SharpKey() || now == ShotKey() || now == FpsKey() || now == OrderKey())
+            if (now == OldKey() || now == SharpKey() || now == ShotKey() || now == FpsKey() || now == OrderKey() || now == RecordKey())
             { Status(KeyName(now) + " is already one of Uplink's keys.", CAmber); return; }
             if (now == FreelookScan().ToString("X2") || now == "45")
             { Status(KeyName(now) + " already swaps the look and the game's cursor.", CAmber); return; }
@@ -6592,7 +6817,7 @@ static partial class Uplink
         {
             if (d.ShowDialog(form) != DialogResult.OK) return;
             string spec = d.Spec;                             // ("": Ctrl with the look's key, as it came)
-            if (spec != "" && (spec == OldKey() || spec == SharpKey() || spec == FpsKey() || spec == PhotoKey() || spec == OrderKey()))
+            if (spec != "" && (spec == OldKey() || spec == SharpKey() || spec == FpsKey() || spec == PhotoKey() || spec == OrderKey() || spec == RecordKey()))
             { Status(KeyName(spec) + " is already one of Uplink's keys.", CAmber); return; }
             if (spec == FreelookScan().ToString("X2") || spec == "45")
             { Status(KeyName(spec) + " already swaps the look and the game's cursor.", CAmber); return; }

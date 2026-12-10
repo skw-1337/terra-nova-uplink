@@ -4741,7 +4741,7 @@ static func _look_key() -> int:
 # if any, as TN+ writes its keys). The grid's not given: Shift with the look's key.
 # Two more of its own: a screenshot (TN_KEY_SHOT; not given: Ctrl with the look's key) and the frame counter on / off
 # (TN_KEY_FPS; not given: Ctrl+Shift with it).
-var own_keys := _own_keys()       # [the look's, the grid's, the screenshot's, the counter's], each [physical key, modifiers (KEY_MASK_...)]
+var own_keys := _own_keys()       # [the look's, the grid's, the screenshot's, the counter's, the clip's], each [physical key, modifiers (KEY_MASK_...)]
 var own_held := {}                # those that are down: their release is the viewer's too
 
 static func _own_keys() -> Array:
@@ -4757,7 +4757,10 @@ static func _own_keys() -> Array:
 	var fps := _own_key(OS.get_environment("TN_KEY_FPS"))
 	if fps.is_empty():
 		fps = [KEY_NONE, 0] if int(old[1]) != 0 else [old[0], KEY_MASK_CTRL | KEY_MASK_SHIFT]
-	return [old, sharp, shot, fps]
+	var rec := _own_key(OS.get_environment("TN_KEY_RECORD"))
+	if rec.is_empty():
+		rec = [KEY_BACKSLASH, KEY_MASK_ALT]          # (Record on/off: Alt with \, free in the game, TN+ and Uplink)
+	return [old, sharp, shot, fps, rec]
 
 
 static func _own_key(spec: String) -> Array:
@@ -5759,6 +5762,7 @@ func _look_keys(event: InputEventKey) -> bool:
 					1: _oldschool_sharper()
 					2: _shot_key()
 					3: _fps_toggle()
+					4: _record_toggle()
 			return true
 	return false
 
@@ -5771,9 +5775,13 @@ func _shot_key() -> void:
 		return
 	var path := _shot_path()
 	var dir := path.get_base_dir()
-	if mode_toast != null and mode_toast.hide_now():
+	var rec_seen := rec_label != null and rec_label.visible
+	if rec_seen:
+		rec_label.visible = false                       # (the clip's REC: not in the picture either)
+	if mode_toast != null and mode_toast.hide_now() or rec_seen:
 		await RenderingServer.frame_post_draw          # (the modes' notice: not in the picture)
 	var img := get_viewport().get_texture().get_image()
+	_rec_badge_text()
 	if img != null and img.save_png(path) == OK:
 		_note("Screenshot saved: " + path)
 	else:
@@ -5794,6 +5802,82 @@ func _fps_toggle() -> void:
 	if fps_label != null:
 		fps_label.visible = not fps_label.visible
 		_mode_toast("Frame counter: " + ("on" if fps_label.visible else "off"))
+
+
+# ------------------------------------------------------------------ the clip key (Record on/off)
+# A film of what Uplink is shown from that moment, kept by the bridge (live_bridge.py clip_start): the key asks, the
+# bridge answers ('TREC' + a code). A red "REC" with the time while it records, then "Clip saved" with its size. Watched
+# in the launcher (Settings, Recordings): in Uplink alone, no sound, this window's view. Not in the co-op guest's
+# window (the host's bridge films the host's view), nor during a demo (it has its own film)
+const CLIP_NEWS := {3: "Record: only in a mission", 4: "Record: the clip could not be saved", 5: "Record: not during a demo",
+		6: "Record: stopped at 20 minutes, the clip is being saved"}
+var clip_on := false
+var clip_t0 := 0
+var rec_label: Label = null
+
+
+func _record_toggle() -> void:
+	if not (live and play) or photo_on:
+		return
+	if guest_win:
+		_note("Record: only the host's window records (its own view)")
+	elif OS.get_environment("TN_DEMO") != "":
+		_note(CLIP_NEWS[5])
+	elif OS.get_environment("TN_CLIP_DIR") == "":
+		_note("Record: start Uplink from its launcher to record clips")
+	else:
+		_play_send("TREC".to_ascii_buffer() + PackedByteArray([0 if clip_on else 1]))
+
+
+# the bridge's answer, 'TREC' + a code (live_bridge.py clip_tell)
+func _clip_news(q: PackedByteArray) -> void:
+	var c := q[4]
+	if c == 1:
+		if not clip_on:
+			clip_t0 = Time.get_ticks_msec()
+		clip_on = true
+		_mode_toast("Recording a clip")
+	elif c == 0:
+		clip_on = false
+		_mode_toast("Clip stopped: saving...")
+	elif c == 2 and q.size() >= 9:
+		clip_on = false
+		_note("Clip saved (%.1f MB): %s. Watch it in the launcher: Settings, Recordings" % [q.decode_u32(5) / 1024.0, q.slice(9).get_string_from_utf8()])
+	else:
+		clip_on = false
+		_note(CLIP_NEWS.get(c, "Record"))
+	_rec_badge()
+
+
+func _rec_badge() -> void:
+	if rec_label == null:
+		var cl := CanvasLayer.new()
+		cl.layer = 20
+		add_child(cl)
+		var k := clampf(get_viewport().get_visible_rect().size.y / 900.0, 0.75, 2.5)
+		rec_label = Label.new()
+		rec_label.position = Vector2(14, 44) * k          # (where a demo's badge is: never both)
+		rec_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		rec_label.add_theme_font_size_override("font_size", roundi(17 * k))
+		rec_label.add_theme_color_override("font_color", Color(1.0, 0.27, 0.22))
+		rec_label.add_theme_color_override("font_outline_color", Color.BLACK)
+		rec_label.add_theme_constant_override("outline_size", 4)
+		cl.add_child(rec_label)
+		var tm := Timer.new()
+		tm.wait_time = 0.5
+		tm.autostart = true
+		tm.timeout.connect(_rec_badge_text)
+		cl.add_child(tm)
+	_rec_badge_text()
+
+
+func _rec_badge_text() -> void:
+	if rec_label == null:
+		return
+	rec_label.visible = clip_on and not photo_on
+	if clip_on:
+		var sec := (Time.get_ticks_msec() - clip_t0) / 1000
+		rec_label.text = "●  REC  %d:%02d" % [sec / 60, sec % 60]
 
 
 # ------------------------------------------------------------------ the modes' notice (mode_toast.gd)
@@ -6995,6 +7079,8 @@ func _live_update() -> void:
 			_subs_packet(q)                                 # a squadmate speaks (live_bridge.py, subtitles.py)
 		elif q.size() == 5 and q.slice(0, 4).get_string_from_ascii() == "PHOT":
 			photo_state = q[4]                              # the photo mode's pause, as the bridge has it (_photo_update)
+		elif q.size() >= 5 and q.slice(0, 4).get_string_from_ascii() == "TREC":
+			_clip_news(q)                                   # the clip key's answer (live_bridge.py clip_tell)
 		elif q.size() == 5 and q.slice(0, 4).get_string_from_ascii() == "NCLP":
 			_note(NOCLIP_NEWS.get(q[4], "Noclip"))          # the launcher's Cheats: the bridge's noclip (live/noclip.py NEWS)
 		elif q.size() == 5 and q.slice(0, 4).get_string_from_ascii() == "IRVW":

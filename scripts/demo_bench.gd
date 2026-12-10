@@ -367,7 +367,7 @@ func _show(ser: Array, gser: Array) -> void:
 		"   ·   old school look" if result["old_school"] else "",
 		("   ·   DLSS " + str(result["dlss"])) if str(result["dlss"]) != "" else ""]
 	_lab(col, sys, 13, DIM)
-	_lab(col, "The frame limit and the screen's sync were lifted for the run. You have the controls again. Saved for the launcher: Settings, More, Demos and benchmark.", 13, DIM)
+	_lab(col, "The frame limit and the screen's sync were lifted for the run. You have the controls again. Saved for the launcher: Settings, Last result.", 13, DIM)
 	var b := Button.new()
 	b.text = "Close  (Enter)"
 	b.custom_minimum_size = Vector2(180, 38) * k

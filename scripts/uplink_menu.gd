@@ -330,6 +330,20 @@ func _show(p: String) -> void:
 			var no := _button(row, "Cancel", func(): _show("main"))
 			no.custom_minimum_size.x = 240 * k
 			no.grab_focus()
+		"bench":
+			_place(560, 200)
+			_title(col, "RUN THE BENCHMARK?", ORANGE)
+			var t := Label.new()
+			t.text = "The game closes and the launcher starts the benchmark: a fixed fight, about 2 minutes. Hands off until the result shows. Unsaved mission progress is lost."
+			t.autowrap_mode = TextServer.AUTOWRAP_WORD
+			col.add_child(t)
+			var row := HBoxContainer.new()
+			col.add_child(row)
+			var yes := _button(row, "Run", _run_bench, ORANGE)
+			yes.custom_minimum_size.x = 240 * k
+			var no := _button(row, "Cancel", func(): _show("options"))
+			no.custom_minimum_size.x = 240 * k
+			no.grab_focus()
 		"closing":
 			_place(420, 110)
 			_title(col, "CLOSING TERRA NOVA...", ORANGE)
@@ -366,7 +380,7 @@ func _show(p: String) -> void:
 const MUSIC := [["ROLAND", "Roland / GS"], ["FM", "FM"], ["GAME'S OWN", "Game's own"], ["AWE32", "AWE32"]]
 
 func _options(col: VBoxContainer) -> void:
-	_place(1120, 640 if guest else 680)
+	_place(1120, 640 if guest else (740 if _bench_ok() else 680))
 	_title(col, "OPTIONS", ORANGE)
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", _px(36))
@@ -421,6 +435,8 @@ func _options(col: VBoxContainer) -> void:
 		_head(right, "START")
 		_switch(right, "Skip the intro videos  (next start)", OS.get_environment("TN_SKIP_INTRO") == "1", func(on: bool):
 			_later("TN_SKIP_INTRO", "skip_intro", on))
+		if _bench_ok():
+			_button(right, "Run the benchmark  (restarts the game)", func(): _show("bench"))
 	_note(right, "Each setting is kept for the next games, and the launcher shows it the same. The old school look and Uplink's extras: Graphics. The subtitles: Accessibility.")
 	var back := _button(col, "Back", func(): _show("main"))
 	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -1143,8 +1159,8 @@ func _saved() -> void:
 func _to_viewer() -> void:
 	var o: Dictionary = model.find("oldschool")
 	var arr := []
-	for id in ["oldschool", "sharp", "shot", "fps"]:
-		arr.append(_godot_key(model.find(id)["key"]))
+	for id in ["oldschool", "sharp", "shot", "fps", "record"]:
+		arr.append(_godot_key(model.find(id)["key"]) if not model.find(id).is_empty() else [KEY_NONE, 0])
 	v.own_keys = arr
 	v.photo_key = _godot_key(model.find("photo")["key"])
 	var ok: Array = model.find("order")["key"]
@@ -1235,6 +1251,29 @@ func _game_menu() -> void:
 # "Quit": the bridge closes the game (as the launcher's STOP: its window asked to close, ended after 3 s) and stops;
 # Uplink closes itself meanwhile. The launcher then finds its bridge gone and closes what is left of what it started
 # (Terra Nova Plus): as after STOP. A host's guest is told he left (leave_steam).
+# The benchmark from here (Options): the launcher says it is there (TN_BENCH_AVAILABLE: its files, a game of one's own,
+# no demo), Uplink asks through its file (TN_LAUNCHER_REQUEST: "bench") and quits as Quit does; the launcher, once the
+# game is closed, starts the benchmark (TerraNovaUplink.cs TakeRequest). An older launcher: no file named, not offered
+func _bench_ok() -> bool:
+	return not guest and not _hosting() and OS.get_environment("TN_BENCH_AVAILABLE") == "1" and \
+			OS.get_environment("TN_DEMO") == "" and OS.get_environment("TN_LAUNCHER_REQUEST") != ""
+
+
+func _run_bench() -> void:
+	if leaving:
+		return
+	if not _bench_ok():                                   # (a co-op lobby opened meanwhile)
+		_show("options")
+		return
+	var f := FileAccess.open(OS.get_environment("TN_LAUNCHER_REQUEST"), FileAccess.WRITE)
+	if f == null:
+		_show("options")
+		return
+	f.store_string("bench")
+	f.close()
+	quit_game()
+
+
 func quit_game() -> void:
 	if leaving:
 		return

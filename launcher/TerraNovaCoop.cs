@@ -4266,8 +4266,8 @@ static partial class Uplink
         bool ok = DemoRead(BenchDemoDir, "bench") != null;
         benchBtn.Enabled = !b && ok;
         string last = BenchLine();
-        benchText.Text = !ok ? "The benchmark's files are not in this installation (components\\uplink\\data\\benchmark)." :
-            last != null ? "Last result: " + last + "." : "A fixed fight (mission 12, about 2 minutes) played by the game. Hands off while it runs.";
+        benchText.Text = !ok ? "The benchmark's files are not installed (components\\uplink\\data\\benchmark)." :
+            last != null ? "Last result: " + last + "." : "A fixed fight (mission 12, about 2 minutes). Hands off while it runs.";
         benchText.Invalidate();
     }
 
@@ -4348,7 +4348,7 @@ static partial class Uplink
         ListBox list = new ListBox { Location = new Point(12, 12), Size = new Size(616, 270), BackColor = CPanel, ForeColor = CText,
             BorderStyle = BorderStyle.None, Font = Pt(new[] { "Consolas" }, 10f, FontStyle.Regular) };
         d.Controls.Add(list);
-        Label total = new Label { Location = new Point(12, 288), Size = new Size(616, 20), ForeColor = CDim, BackColor = CBack };
+        Label total = new Label { Location = new Point(12, 288), Size = new Size(616, 36), ForeColor = CDim, BackColor = CBack };
         d.Controls.Add(total);
         List<string> dirs = new List<string>();
         Func<string, bool> clip = delegate (string dir) { return ClipRead(dir) != null; };
@@ -4372,14 +4372,14 @@ static partial class Uplink
                 list.Items.Add(what.PadRight(6) + Path.GetFileName(dir).PadRight(38) + len.PadLeft(6) + Bytes(n).PadLeft(11) + note);
                 dirs.Add(dir);
             }
-            total.Text = dirs.Count == 0 ? "No recordings yet. Demos: Settings, More, Demos and benchmark, Record. Clips: the Record key in a mission (" + KeyName(RecordKey()) + ")." :
-                dirs.Count + (dirs.Count == 1 ? " recording, " : " recordings, ") + Bytes(all) + " in all (" + DemosDir + ")";
+            total.Text = dirs.Count == 0 ? "No recordings yet. A clip: the Record key in a mission (" + KeyName(RecordKey()) + ").\nA demo: More…, Demos and benchmark." :
+                dirs.Count + (dirs.Count == 1 ? " recording, " : " recordings, ") + Bytes(all) + " in all. Deleted ones go to the Recycle Bin.";
         };
         fill();
         Func<string> pick = delegate { int i = list.SelectedIndex; return i >= 0 && i < dirs.Count ? dirs[i] : null; };
         int bx = 12;
         Func<string, Color, Color, Tile> button = delegate (string text, Color b0, Color b1) {
-            Tile t = new Tile(text, null, b0, b1, CText) { Location = new Point(bx, 322), Size = new Size(96, 34), Small = true };
+            Tile t = new Tile(text, null, b0, b1, CText) { Location = new Point(bx, 332), Size = new Size(96, 34), Small = true };
             bx += 102;
             d.Controls.Add(t);
             return t;

@@ -5858,7 +5858,7 @@ func _rec_badge() -> void:
 		rec_label = Label.new()
 		rec_label.position = Vector2(14, 44) * k          # (where a demo's badge is: never both)
 		rec_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		rec_label.add_theme_font_size_override("font_size", roundi(17 * k))
+		rec_label.add_theme_font_size_override("font_size", roundi(20 * k))
 		rec_label.add_theme_color_override("font_color", Color(1.0, 0.27, 0.22))
 		rec_label.add_theme_color_override("font_outline_color", Color.BLACK)
 		rec_label.add_theme_constant_override("outline_size", 4)

@@ -90,4 +90,4 @@ Uplink|oldschool|Old school look|2B|uplink
 Uplink|sharp|Old school pixel size|SHIFT+2B|uplink
 Uplink|shot|Screenshot|CTRL+2B|uplink
 Uplink|fps|Frame counter|CTRL+SHIFT+2B|uplink
-Uplink|record|Record a clip on/off|ALT+2B|uplink
+Uplink|record|Record a clip on/off|23|uplink

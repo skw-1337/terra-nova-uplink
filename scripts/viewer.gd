@@ -4759,7 +4759,7 @@ static func _own_keys() -> Array:
 		fps = [KEY_NONE, 0] if int(old[1]) != 0 else [old[0], KEY_MASK_CTRL | KEY_MASK_SHIFT]
 	var rec := _own_key(OS.get_environment("TN_KEY_RECORD"))
 	if rec.is_empty():
-		rec = [KEY_BACKSLASH, KEY_MASK_ALT]          # (Record on/off: Alt with \, free in the game, TN+ and Uplink)
+		rec = [KEY_H, 0]                             # (Record on/off: H, free in the game, TN+ and Uplink; Alt+H stays the game's)
 	return [old, sharp, shot, fps, rec]
 
 

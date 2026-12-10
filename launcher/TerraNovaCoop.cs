@@ -6663,11 +6663,11 @@ static partial class Uplink
 
     // The photo mode's key (key_photo in the ini): L unless another is chosen, written as the other keys. O (18) was
     // the first default, but O is the game's own Options key: a saved "18" is taken as L too
-    // Record a clip on / off (key_record; Uplink's own, see viewer.gd _record_toggle): Alt with \ unless another is chosen
+    // Record a clip on / off (key_record; Uplink's own, see viewer.gd _record_toggle): H unless another is chosen
     static string RecordKey()
     {
         string k = Cfg("key_record").ToUpperInvariant();
-        return KeyOk(k) && k != "" ? k : "ALT+2B";
+        return KeyOk(k) && k != "" ? k : "23";
     }
 
     static string PhotoKey()

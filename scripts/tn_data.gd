@@ -5,6 +5,7 @@ extends RefCounted
 
 const LGRes = preload("res://scripts/lgres.gd")
 const AtomicFile = preload("res://scripts/atomic_file.gd")
+const MissionMod = preload("res://scripts/mission_mod.gd")
 
 const CANDIDATES := [
 	"C:/Program Files (x86)/GOG Galaxy/Games/Terra Nova Strike Force Centauri",
@@ -208,6 +209,35 @@ func resolve(mission_file: String, name: String) -> String:
 	return ""
 
 
+# The film benchmark's scene (TN_BENCH_SCENE: a creation of the mission editor, the .tnmod beside the film): put on
+# its mission in memory, as the editor's import does, so that the film's units find theirs here. Nothing is written.
+# Another mission, or a game whose file is not the one the creation was made on: the units as the file has them.
+func _scene_units(path: String, units: Array, zones: PackedByteArray) -> Array:
+	var sp := OS.get_environment("TN_BENCH_SCENE")
+	if sp == "" or not FileAccess.file_exists(sp):
+		return units
+	var mod: Dictionary = MissionMod.from_text(FileAccess.get_file_as_string(sp))
+	if mod.has("error") or not (mod.get("base") is Dictionary) or str(mod["base"].get("file", "")).to_upper() != path.get_file().to_upper():
+		return units
+	var cache := {}
+	var dir := path.get_base_dir()
+	var own := path.get_file().to_upper()
+	var source := func(f: String, i: int) -> PackedByteArray:
+		var l: Array = units
+		if f != own:
+			if not cache.has(f):
+				var o = LGRes.open(dir.path_join(f))
+				cache[f] = LGRes.frames(o.data(173)) if o != null and o.has(173) else []
+			l = cache[f]
+		return l[i] if i >= 0 and i < l.size() else PackedByteArray()
+	var st: Dictionary = MissionMod.apply(mod, path, units, zones, source)
+	if st.has("error"):
+		print("benchmark scene not used: ", st["error"])
+		return units
+	print("benchmark scene: ", units.size(), " -> ", st["recs"].size(), " units")
+	return st["recs"]
+
+
 # Mission file -> {map, groups, zones, entities}
 func load_mission(path: String) -> Dictionary:
 	var r = LGRes.open(path)
@@ -229,7 +259,7 @@ func load_mission(path: String) -> Dictionary:
 		if label.strip_edges() != "" or x != 0.0 or y != 0.0:
 			zones.append({"name": label, "x": x, "y": y, "index": i})
 	var ents := []
-	for t in LGRes.frames(r.data(173)):
+	for t in _scene_units(path, LGRes.frames(r.data(173)), zc):
 		var f: PackedByteArray = t
 		if f.size() < 24:
 			continue

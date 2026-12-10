@@ -7153,7 +7153,7 @@ func _live_update() -> void:
 				if q.decode_u8(12) == 0:
 					film_going = true
 				if demo_bench != null:
-					demo_bench.tape(q.decode_float(4))
+					demo_bench.tape(q.decode_float(4), q.decode_float(8), q.decode_u8(12) != 0)
 			if demo_player != null:                         # a demo's film: where it is (demo_player.gd)
 				demo_player.status(q.decode_float(4), q.decode_float(8), q.decode_u8(12) != 0, q.decode_float(13))
 		elif q.size() == 16 and q.slice(0, 4).get_string_from_ascii() == "WTHR":

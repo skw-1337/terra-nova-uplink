@@ -65,12 +65,27 @@ func _ready() -> void:
 		badge.visible = true
 
 
-func tape(at: float) -> void:
+# the film's place, ten times a second (viewer.gd, 'TAPE'). The film benchmark is measured on the film itself, from
+# its first running second to its end: a film recorded while its mission was being recorded says "recording" in its
+# 'DEMO' packets, one of a demo played says "playing", and neither says when the film ends
+func tape(at: float, length: float = 0.0, paused: bool = false) -> void:
 	film_at = at
+	if not film or out_file == "" or done:
+		return
+	if not running and not paused:
+		_begin(0)
+	elif running and length > 1.0 and at >= length - 0.5:
+		_end(0)
+	if running:
+		badge.text = "▶  BENCHMARK  %d s" % int((Time.get_ticks_usec() - t_start) / 1000000.0)
+		badge.add_theme_color_override("font_color", GREEN)
+		badge.visible = panel == null
 
 
 # the bridge's 'DEMO' packet
 func packet(st: int, clock: int) -> void:
+	if film:                                         # (the film's own 'DEMO' packets: tape() measures, see there)
+		return
 	if st != state:
 		if st == 2 and out_file != "" and not done:
 			_begin(clock)

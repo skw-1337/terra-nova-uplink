@@ -4638,7 +4638,17 @@ static partial class Uplink
     // seconds. Its figures are Uplink's alone (a little higher than with the game running): kept in their own file,
     // and said so. The full benchmark, with the game, stays in More…, Demos and benchmark.
     static string BenchFilmFile { get { return Path.Combine(DemosDir, "last_benchmark_film.json"); } }
-    static string BenchTape { get { return Path.Combine(BenchDemoDir, "tape.gz"); } }
+    // the film benchmark's folder: the stress scene (a creation of the mission editor, scene.tnmod, with its film) when
+    // it is there, else the recorded fight of the full benchmark
+    static string BenchFilmDir
+    {
+        get
+        {
+            string s = Path.Combine(UplinkDir, "data", "benchmark_stress");
+            return File.Exists(Path.Combine(s, "tape.gz")) ? s : BenchDemoDir;
+        }
+    }
+    static string BenchTape { get { return Path.Combine(BenchFilmDir, "tape.gz"); } }
     static bool BenchReady() { return File.Exists(BenchTape) || DemoRead(BenchDemoDir, "bench") != null; }
     static string BenchLatest()
     {
@@ -4661,7 +4671,7 @@ static partial class Uplink
         int mission = 12; string title = "Benchmark";
         try
         {
-            string dj = File.ReadAllText(Path.Combine(BenchDemoDir, "demo.json"));
+            string dj = File.ReadAllText(Path.Combine(BenchFilmDir, "demo.json"));
             Match m = Regex.Match(dj, "\"mission\"\\s*:\\s*(\\d+)"), n = Regex.Match(dj, "\"name\"\\s*:\\s*\"([^\"]*)\"");
             if (m.Success) mission = int.Parse(m.Groups[1].Value);
             if (n.Success) title = n.Groups[1].Value;
@@ -4680,6 +4690,8 @@ static partial class Uplink
             env["TN_DEMO"] = "play";
             env["TN_BENCH"] = BenchFilmFile;
             env["TN_BENCH_TITLE"] = title;
+            string scene = Path.Combine(BenchFilmDir, "scene.tnmod");
+            if (File.Exists(scene)) env["TN_BENCH_SCENE"] = scene; else env.Remove("TN_BENCH_SCENE");
             foreach (string k in new[] { "TN_CLIP_DIR", "TN_LAUNCHER_REQUEST", "TN_BENCH_AVAILABLE", "TN_DEMO_LOOK" }) env.Remove(k);
             Status("Starting the benchmark (Uplink alone, the recorded fight)...", CAmber);
             Process p = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "demo_tape.py") + "\" play --bench --tape \"" + BenchTape + "\" --res " + Cfg("window") +

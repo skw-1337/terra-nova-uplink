@@ -353,7 +353,7 @@ static partial class Uplink
     }
 
     // a dialog built for 100 %: its sizes at the screen's scale
-    static void Dpi(Form f) { if (K != 1f) f.Scale(new SizeF(K, K)); }
+    static void Dpi(Form f) { DarkBar(f); if (K != 1f) f.Scale(new SizeF(K, K)); }
 
     // the pages, built for 100 %: every control's place and size at the screen's scale
     static void ScaleTree(Control c)
@@ -388,6 +388,7 @@ static partial class Uplink
         form.BackColor = CBack;
         form.ForeColor = CText;
         form.Font = FBody;
+        DarkBar(form);
         try { form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         loading = true;
 
@@ -1167,7 +1168,7 @@ static partial class Uplink
         benchText = new Txt { Text = "", F = F115, Ink = CDim, Location = new Point(X, 30), Size = new Size(MW - 36 - 26, RH) };
         c.Controls.Add(benchText);
         benchBtn = Key(c, X, 60, 175, 28, "Run the benchmark");
-        benchBtn.Click += delegate { DemoStart("bench", BenchDemoDir); };
+        benchBtn.Click += delegate { BenchRun(); };
         Key(c, X + 186, 60, 175, 28, "Last result").Click += delegate { BenchShow(); };
         Key(c, X + 372, 60, 175, 28, "Recordings").Click += delegate { Recordings(); };
         ay += 98 + 12;
@@ -1276,7 +1277,7 @@ static partial class Uplink
         int bottom = 0;
         foreach (Control k in pg.Controls) bottom = Math.Max(bottom, k.Bottom);
         if (bottom + 16 <= MH) return;
-        Panel host = new Panel { Location = new Point(0, 0), Size = new Size(MW, MH), BackColor = CBack };
+        Panel host = new Panel { Location = new Point(0, 0), Size = new Size(MW + 60, MH), BackColor = CBack };   // (wider than the page: Windows' own bar is out of sight)
         Surface inner = new Surface { Location = new Point(0, 0), Size = new Size(MW - 18, bottom + 16) };
         inner.Look = delegate(Graphics g) { g.Clear(CBack); };
         Control[] all = new Control[pg.Controls.Count];
@@ -1292,6 +1293,68 @@ static partial class Uplink
         host.MouseWheel += delegate { host.Invalidate(true); };
         pg.Controls.Add(host);
         try { SetWindowTheme(host.Handle, "DarkMode_Explorer", null); } catch { }
+        ThinScroll bar = new ThinScroll { Host = host, Inner = inner, Location = new Point(MW - 12, 4), Size = new Size(8, MH - 8) };
+        pg.Controls.Add(bar);
+        bar.BringToFront();
+        host.Paint += delegate { bar.Invalidate(); };
+        inner.Move += delegate { bar.Invalidate(); };
+    }
+
+    // the bar of a page that scrolls: a thin rounded thumb in the launcher's colours (Windows' own bar is kept out of
+    // sight, it still does the scrolling); drag it, or click above / below it for a page
+    class ThinScroll : Control
+    {
+        public Panel Host; public Control Inner;
+        bool over, drag; int grab;
+        public ThinScroll() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); }
+        int View { get { return Host.ClientSize.Height; } }
+        int Max { get { return Math.Max(1, Inner.Height - View); } }
+        int Value { get { return Math.Max(0, Math.Min(Max, -Host.AutoScrollPosition.Y)); } }
+        int ThumbH { get { return Math.Max(Height / 8, (int)((long)Height * View / Math.Max(1, Inner.Height))); } }
+        int ThumbY { get { return (int)((long)(Height - ThumbH) * Value / Max); } }
+        void Go(int v) { Host.AutoScrollPosition = new Point(0, Math.Max(0, Math.Min(Max, v))); Host.Invalidate(true); Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { over = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { over = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Y >= ThumbY && e.Y < ThumbY + ThumbH) { drag = true; grab = e.Y - ThumbY; Capture = true; }
+            else Go(Value + (e.Y < ThumbY ? -1 : 1) * View * 3 / 4);
+            Invalidate();
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (drag && Height > ThumbH) Go((int)((long)(e.Y - grab) * Max / (Height - ThumbH)));
+        }
+        protected override void OnMouseUp(MouseEventArgs e) { drag = false; Capture = false; Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(CBack);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float w = drag || over ? Width : Width * 0.5f;
+            using (GraphicsPath p = Round(new RectangleF(Width - w, ThumbY, w - 1, ThumbH - 1), w / 2f))
+            using (Brush b = new SolidBrush(drag ? CTeal : over ? CButtonLine : CLine))
+                g.FillPath(b, p);
+        }
+    }
+
+    // a window's title bar in the launcher's colours (Windows 11; dark at least on Windows 10), not Windows' white one
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h, int attr, ref int value, int size);
+    static void DarkBar(Form f)
+    {
+        EventHandler set = delegate {
+            try
+            {
+                int on = 1, back = CBack.R | CBack.G << 8 | CBack.B << 16, ink = CText.R | CText.G << 8 | CText.B << 16, edge = CLine.R | CLine.G << 8 | CLine.B << 16;
+                if (DwmSetWindowAttribute(f.Handle, 20, ref on, 4) != 0) DwmSetWindowAttribute(f.Handle, 19, ref on, 4);
+                DwmSetWindowAttribute(f.Handle, 35, ref back, 4);
+                DwmSetWindowAttribute(f.Handle, 36, ref ink, 4);
+                DwmSetWindowAttribute(f.Handle, 34, ref edge, 4);
+            }
+            catch { }
+        };
+        if (f.IsHandleCreated) set(f, EventArgs.Empty);
+        f.HandleCreated += set;
     }
 
     static void Open(string url) { try { Process.Start(url); } catch { } }
@@ -2810,6 +2873,7 @@ static partial class Uplink
         Form f = new Form { Text = "Credits", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(420, 366), BackColor = CBack,
             FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false };
         try { f.Icon = form.Icon; } catch { }
+        DarkBar(f);
         f.Controls.Add(new Label { Text = "CREDITS", Font = Px(24f, 600), ForeColor = CAmber, AutoSize = true, Location = new Point(22, 16) });
         f.Controls.Add(new Panel { BackColor = CAmber, Location = new Point(24, 54), Size = new Size(90, 2) });
         f.Controls.Add(new Label { Text = "Terra Nova Uplink and Terra Nova Plus by skw-1337.", Font = Px(13f, 400), ForeColor = CText, AutoSize = true, Location = new Point(22, 72) });
@@ -3537,7 +3601,7 @@ static partial class Uplink
             busy = false;
             running = null;
             Progress(0);
-            if (pendingBench) { pendingBench = false; Ui(delegate { RefreshUi(); DemoStart("bench", BenchDemoDir); }); }
+            if (pendingBench) { pendingBench = false; Ui(delegate { RefreshUi(); BenchRun(); }); }
             else Ui(RefreshUi);
         }) { IsBackground = true }.Start();
     }
@@ -3807,7 +3871,7 @@ static partial class Uplink
         // Offered when the benchmark is there, in a game of one's own (no co-op, no demo, not the editor's copy)
         TakeRequest();
         env["TN_LAUNCHER_REQUEST"] = LauncherRequestFile;
-        if (!host && !coopRun && demoRun == null && sandbox == null && DemoRead(BenchDemoDir, "bench") != null) env["TN_BENCH_AVAILABLE"] = "1";
+        if (!host && !coopRun && demoRun == null && sandbox == null && BenchReady()) env["TN_BENCH_AVAILABLE"] = "1";
         // the clip key's folder (Uplink's Record on/off: live_bridge.py clip_start): not in a demo, it has its own film
         if (demoRun == null) env["TN_CLIP_DIR"] = ClipsDir;
         if (sandbox != null)
@@ -4263,11 +4327,11 @@ static partial class Uplink
     static void BenchUi(bool b)
     {
         if (benchBtn == null) return;
-        bool ok = DemoRead(BenchDemoDir, "bench") != null;
+        bool ok = BenchReady();
         benchBtn.Enabled = !b && ok;
         string last = BenchLine();
         benchText.Text = !ok ? "The benchmark's files are not installed (components\\uplink\\data\\benchmark)." :
-            last != null ? "Last result: " + last + "." : "A fixed fight (mission 12, about 2 minutes). Hands off while it runs.";
+            last != null ? "Last result: " + last + "." : "A fixed fight (mission 12, about 2 minutes), replayed by Uplink alone. Hands off while it runs.";
         benchText.Invalidate();
     }
 
@@ -4569,6 +4633,75 @@ static partial class Uplink
         RefreshUi();
     }
 
+    // ---- The benchmark on the film: Uplink alone replays the recorded fight (data\benchmark\tape.gz) and times its
+    // frames (live\demo_tape.py play --bench, scripts\demo_bench.gd). No game, no DOSBox, no menus: it starts in a few
+    // seconds. Its figures are Uplink's alone (a little higher than with the game running): kept in their own file,
+    // and said so. The full benchmark, with the game, stays in More…, Demos and benchmark.
+    static string BenchFilmFile { get { return Path.Combine(DemosDir, "last_benchmark_film.json"); } }
+    static string BenchTape { get { return Path.Combine(BenchDemoDir, "tape.gz"); } }
+    static bool BenchReady() { return File.Exists(BenchTape) || DemoRead(BenchDemoDir, "bench") != null; }
+    static string BenchLatest()
+    {
+        bool a = File.Exists(BenchFile), b = File.Exists(BenchFilmFile);
+        if (!a && !b) return null;
+        if (a && b) return File.GetLastWriteTimeUtc(BenchFilmFile) >= File.GetLastWriteTimeUtc(BenchFile) ? BenchFilmFile : BenchFile;
+        return a ? BenchFile : BenchFilmFile;
+    }
+
+    // "Run the benchmark": the film when it is installed, the full run with the game otherwise
+    static void BenchRun()
+    {
+        if (File.Exists(BenchTape)) BenchFilm(); else DemoStart("bench", BenchDemoDir);
+    }
+
+    static void BenchFilm()
+    {
+        if (busy) { Status("Close the game first (STOP), then choose it again.", CAmber); return; }
+        if (stopper != null && stopper.IsAlive) { Status("Still stopping: click again in a moment.", CAmber); return; }
+        int mission = 12; string title = "Benchmark";
+        try
+        {
+            string dj = File.ReadAllText(Path.Combine(BenchDemoDir, "demo.json"));
+            Match m = Regex.Match(dj, "\"mission\"\\s*:\\s*(\\d+)"), n = Regex.Match(dj, "\"name\"\\s*:\\s*\"([^\"]*)\"");
+            if (m.Success) mission = int.Parse(m.Groups[1].Value);
+            if (n.Success) title = n.Groups[1].Value;
+        }
+        catch { }
+        AdoptNow();
+        SaveOptions();
+        sessionName = sessionPing = "";
+        coopRun = false;
+        running = Mode.Play;
+        try { Directory.CreateDirectory(DemosDir); File.Delete(BenchFilmFile); } catch { }
+        Background(delegate {
+            Dictionary<string, string> env = Env();
+            env["PYTHONIOENCODING"] = "utf-8";
+            env["PYTHONUNBUFFERED"] = "1";
+            env["TN_DEMO"] = "play";
+            env["TN_BENCH"] = BenchFilmFile;
+            env["TN_BENCH_TITLE"] = title;
+            foreach (string k in new[] { "TN_CLIP_DIR", "TN_LAUNCHER_REQUEST", "TN_BENCH_AVAILABLE", "TN_DEMO_LOOK" }) env.Remove(k);
+            Status("Starting the benchmark (Uplink alone, the recorded fight)...", CAmber);
+            Process p = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "demo_tape.py") + "\" play --bench --tape \"" + BenchTape + "\" --res " + Cfg("window") +
+                " --mission MISS" + mission + ".RES", UplinkDir, env, true);
+            Status("Benchmark running: hands off until it ends (about 2 minutes). Esc stops it.", CGreen);
+            bool said = false;
+            while (!stopping && !p.HasExited)
+            {
+                Thread.Sleep(300);
+                if (!said && File.Exists(BenchFilmFile))
+                {
+                    said = true;
+                    string s = BenchLine();
+                    if (s != null) Status("Benchmark: " + s + " (Settings, Last result).", CGreen);
+                    Ui(delegate { RefreshUi(); });
+                }
+            }
+            if (!stopping && !said) Status("Benchmark not finished: Uplink was closed before the fight ended.", CAmber);
+        });
+        RefreshUi();
+    }
+
     static string BenchNum(string j, string key)
     {
         Match m = Regex.Match(j, "\"" + key + "\"\\s*:\\s*\"?([^\",}\\r\\n]*)");
@@ -4580,32 +4713,184 @@ static partial class Uplink
     {
         try
         {
-            if (!File.Exists(BenchFile)) return null;
-            string j = File.ReadAllText(BenchFile);
-            return BenchNum(j, "fps_avg") + " frames a second on average, 1 % low " + BenchNum(j, "fps_low1");
+            string f = BenchLatest();
+            if (f == null) return null;
+            string j = File.ReadAllText(f);
+            return BenchNum(j, "fps_avg") + " frames a second on average, 1 % low " + BenchNum(j, "fps_low1") +
+                (BenchNum(j, "source") == "film" ? " (Uplink alone)" : " (with the game)");
         }
         catch { return null; }
     }
 
+    // a list of numbers of the result file ("graph_fps": [1, 2.5, ...]); empty when it is not there
+    static List<float> BenchList(string j, string key)
+    {
+        List<float> l = new List<float>();
+        Match m = Regex.Match(j, "\"" + key + "\"\\s*:\\s*\\[([^\\]]*)\\]");
+        if (!m.Success) return l;
+        foreach (string t in m.Groups[1].Value.Split(','))
+        {
+            float v;
+            if (float.TryParse(t.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out v)) l.Add(v);
+        }
+        return l;
+    }
+
+    class BenchPanel : Control
+    {
+        public string J;
+        public BenchPanel() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); }
+        static string Val(string j, string key) { string v = BenchNum(j, key); return v == "" || v == "?" ? "–" : v; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(CBack);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            float k = K, W = Width / k;
+            Func<float, float> S = delegate (float v) { return v * k; };
+            using (Brush ink = new SolidBrush(CText), dim = new SolidBrush(CDim), soft = new SolidBrush(CSoft), or = new SolidBrush(COrange))
+            using (Pen line = new Pen(CLine, 1f))
+            using (StringFormat right = new StringFormat(SF) { Alignment = StringAlignment.Far }, mid = new StringFormat(SF) { Alignment = StringAlignment.Center })
+            {
+                // the head: what was run, and when
+                bool film = BenchNum(J, "source") == "film";      // (Uplink alone on the recorded fight; no word: with the game)
+                g.DrawString(film ? "BENCHMARK  ·  UPLINK ALONE, THE RECORDED FIGHT" : "BENCHMARK  ·  WITH THE GAME", F95b, or, S(20), S(16), SF);
+                string title = BenchNum(J, "title");
+                g.DrawString(title == "" || title == "?" ? "Benchmark" : title, F16b, ink, S(20), S(32), SF);
+                g.DrawString(Val(J, "date"), F11, dim, new RectangleF(S(W - 220), S(38), S(200), S(16)), right);
+
+                // the average, large, and the four numbers beside it
+                using (Font big = Px(44f, 700))
+                {
+                    string avg = Val(J, "fps_avg");
+                    g.DrawString(avg, big, ink, S(18), S(64), SF);
+                    float aw = g.MeasureString(avg, big, 9999, SF).Width / k;
+                    g.DrawString("frames a second", F12s, soft, S(24 + aw), S(86), SF);
+                    g.DrawString("on average", F11, dim, S(24 + aw), S(102), SF);
+                }
+                string[] names = { "1 % LOW", "0.1 % LOW", "SLOWEST FRAME", "THE GAME ITSELF" };
+                string[] vals = { Val(J, "fps_low1"), Val(J, "fps_low01"), Val(J, "ms_worst") + " ms", film ? "–" : Val(J, "game_fps") };
+                string[] notes = { "frames a second", "frames a second", "once in the run", film ? "not running in this one" : "pictures a second" };
+                float tw = (W - 40 - 3 * 10) / 4f, ty = 134;
+                for (int i = 0; i < 4; i++)
+                {
+                    RectangleF r = new RectangleF(S(20 + i * (tw + 10)), S(ty), S(tw), S(70));
+                    using (GraphicsPath p = Round(r, 8 * k))
+                    using (Brush b = new SolidBrush(CPanel))
+                    { g.FillPath(b, p); g.DrawPath(line, p); }
+                    g.DrawString(names[i], F95b, dim, r.X + S(12), r.Y + S(9), SF);
+                    g.DrawString(vals[i], F19b, ink, r.X + S(11), r.Y + S(24), SF);
+                    g.DrawString(notes[i], F10, dim, r.X + S(12), r.Y + S(51), SF);
+                }
+
+                // the run as a curve: frames a second by time (each slice's average; its slowest frame under it)
+                RectangleF box = new RectangleF(S(20), S(218), S(W - 40), S(170));
+                using (GraphicsPath p = Round(box, 8 * k))
+                using (Brush b = new SolidBrush(CPanel))
+                { g.FillPath(b, p); g.DrawPath(line, p); }
+                g.DrawString("FRAMES A SECOND DURING THE RUN", F95b, dim, box.X + S(12), box.Y + S(9), SF);
+                List<float> fps = BenchList(J, "graph_fps"), low = BenchList(J, "graph_fps_low");
+                if (fps.Count < 2)
+                    foreach (float ms in BenchList(J, "graph_ms")) fps.Add(ms > 0 ? 1000f / ms : 0);   // (a result of an older Uplink)
+                RectangleF plot = new RectangleF(box.X + S(44), box.Y + S(32), box.Width - S(58), box.Height - S(56));
+                if (fps.Count >= 2)
+                {
+                    List<float> sorted = new List<float>(fps);
+                    sorted.Sort();
+                    float top = sorted[(int)((sorted.Count - 1) * 0.98f)] * 1.12f;      // (a lone peak does not flatten the curve)
+                    float step = top > 400 ? 200 : top > 200 ? 100 : top > 100 ? 50 : top > 40 ? 20 : 10;
+                    top = (float)Math.Ceiling(top / step) * step;
+                    using (Pen grid = new Pen(CLine, 1f) { DashStyle = DashStyle.Dot })
+                        for (float v = 0; v <= top + 0.1f; v += step)
+                        {
+                            float y = plot.Bottom - plot.Height * v / top;
+                            g.DrawLine(v == 0 ? line : grid, plot.X, y, plot.Right, y);
+                            g.DrawString(v.ToString("0"), F10, dim, new RectangleF(box.X + S(4), y - S(7), S(34), S(14)), right);
+                        }
+                    Func<List<float>, PointF[]> pts = delegate (List<float> l) {
+                        PointF[] a = new PointF[l.Count];
+                        for (int i = 0; i < l.Count; i++)
+                            a[i] = new PointF(plot.X + plot.Width * i / (l.Count - 1), plot.Bottom - plot.Height * Math.Min(l[i], top) / top);
+                        return a;
+                    };
+                    if (low.Count == fps.Count)
+                        using (Pen pl = new Pen(Mix(COrange, CPanel, 0.35f), 1.2f * k) { LineJoin = LineJoin.Round }) g.DrawLines(pl, pts(low));
+                    PointF[] a2 = pts(fps);
+                    using (GraphicsPath area = new GraphicsPath())
+                    {
+                        area.AddLines(a2);
+                        area.AddLine(plot.Right, plot.Bottom, plot.X, plot.Bottom);
+                        area.CloseFigure();
+                        using (Brush fill = new LinearGradientBrush(new PointF(0, plot.Y), new PointF(0, plot.Bottom + 1), Color.FromArgb(70, CGreen), Color.FromArgb(0, CGreen)))
+                            g.FillPath(fill, area);
+                    }
+                    using (Pen pf = new Pen(CGreen, 1.6f * k) { LineJoin = LineJoin.Round }) g.DrawLines(pf, a2);
+                    float avgv;
+                    if (float.TryParse(BenchNum(J, "fps_avg"), NumberStyles.Float, CultureInfo.InvariantCulture, out avgv) && avgv > 0 && avgv < top)
+                        using (Pen pa = new Pen(CSoft, 1f) { DashStyle = DashStyle.Dash })
+                        {
+                            float y = plot.Bottom - plot.Height * avgv / top;
+                            g.DrawLine(pa, plot.X, y, plot.Right, y);
+                        }
+                    string secs = BenchNum(J, "seconds");
+                    g.DrawString("0 s", F10, dim, plot.X, plot.Bottom + S(4), SF);
+                    g.DrawString(secs + " s", F10, dim, new RectangleF(plot.Right - S(80), plot.Bottom + S(4), S(80), S(14)), right);
+                    // the key, on the title's line
+                    float kx = box.Right - S(12);
+                    Action<string, Color, bool> key = delegate (string t, Color c, bool dash) {
+                        float w = g.MeasureString(t, F10, 9999, SF).Width;
+                        kx -= w;
+                        g.DrawString(t, F10, dim, kx, box.Y + S(9), SF);
+                        kx -= S(22);
+                        using (Pen pk = new Pen(c, 1.6f * k)) { if (dash) pk.DashStyle = DashStyle.Dash; g.DrawLine(pk, kx, box.Y + S(16), kx + S(16), box.Y + S(16)); }
+                        kx -= S(14);
+                    };
+                    key("the run's average", CSoft, true);
+                    if (low.Count == fps.Count) key("slowest frame", Mix(COrange, CPanel, 0.35f), false);
+                    key("average", CGreen, false);
+                }
+                else g.DrawString("No curve in this result.", F11, dim, plot, mid);
+
+                // what it ran on
+                string dl = BenchNum(J, "dlss"), preset = BenchNum(J, "preset");
+                g.DrawString(Val(J, "gpu") + "   ·   " + Val(J, "cpu"), F11, soft, new RectangleF(S(20), S(398), S(W - 40), S(16)), SF);
+                g.DrawString(Val(J, "size") + "   ·   Uplink " + Val(J, "uplink") + (preset != "" && preset != "?" ? "   ·   " + preset + " preset" : "") +
+                    (dl != "" && dl != "?" ? "   ·   DLSS " + dl : "") + "   ·   " + Val(J, "frames") + " frames in " + Val(J, "seconds") + " s",
+                    F11, dim, new RectangleF(S(20), S(416), S(W - 40), S(16)), SF);
+            }
+        }
+    }
+
     static void BenchShow()
     {
-        if (!File.Exists(BenchFile)) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nSettings, Run the benchmark.", TITLE); return; }
-        string j = File.ReadAllText(BenchFile);
-        string dl = BenchNum(j, "dlss");
-        MessageBox.Show(form, "Benchmark" + (BenchNum(j, "title") != "" && BenchNum(j, "title") != "?" ? ": " + BenchNum(j, "title") : "") + "\r\n" + BenchNum(j, "date") + "\r\n\r\n" +
-            "Average: " + BenchNum(j, "fps_avg") + " frames a second\r\n" +
-            "1 % low: " + BenchNum(j, "fps_low1") + "\r\n0.1 % low: " + BenchNum(j, "fps_low01") + "\r\n" +
-            "Lowest: " + BenchNum(j, "fps_min") + "     Highest: " + BenchNum(j, "fps_max") + "\r\n" +
-            BenchNum(j, "frames") + " frames in " + BenchNum(j, "seconds") + " s; slowest frame " + BenchNum(j, "ms_worst") + " ms\r\n" +
-            "The game itself: " + BenchNum(j, "game_fps") + " pictures a second\r\n\r\n" +
-            BenchNum(j, "gpu") + "\r\n" + BenchNum(j, "cpu") + "\r\n" + BenchNum(j, "size") + ", Uplink " + BenchNum(j, "uplink") +
-            (BenchNum(j, "preset") != "" && BenchNum(j, "preset") != "?" ? ", " + BenchNum(j, "preset") + " preset" : "") + (dl != "" && dl != "?" ? "\r\nDLSS " + dl : ""), TITLE);
+        string file = BenchLatest();
+        if (file == null) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nSettings, Run the benchmark.", TITLE); return; }
+        string j = File.ReadAllText(file);
+        bool film = BenchNum(j, "source") == "film";
+        Form d = new Form { Text = "Benchmark result", ClientSize = new Size(700, 492), FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, BackColor = CBack, ForeColor = CText,
+            Font = form.Font, ShowInTaskbar = false };
+        d.Controls.Add(new BenchPanel { J = j, Location = new Point(0, 0), Size = new Size(700, 440) });
+        bool can = !busy && (film ? File.Exists(BenchTape) : DemoRead(BenchDemoDir, "bench") != null);
+        Tile again = new Tile("Run it again", null, CButton, CButtonLine, CText) { Location = new Point(20, 446), Size = new Size(130, 34), Small = true, Enabled = can };
+        again.Click += delegate { d.Close(); if (film) BenchFilm(); else DemoStart("bench", BenchDemoDir); };
+        d.Controls.Add(again);
+        Tile close = new Tile("Close", null, CButton, CButtonLine, CText) { Location = new Point(700 - 20 - 110, 446), Size = new Size(110, 34), Small = true };
+        close.Click += delegate { d.Close(); };
+        d.Controls.Add(close);
+        d.CancelButton = null;
+        d.KeyPreview = true;
+        d.KeyDown += delegate (object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.Enter) d.Close(); };
+        Dpi(d);
+        d.ShowDialog(form);
+        d.Dispose();
     }
 
     static void DemoMenu(ContextMenuStrip m)
     {
         ToolStripMenuItem dm = new ToolStripMenuItem("Demos and benchmark");
-        ToolStripItem b = dm.DropDownItems.Add("Run the benchmark", null, delegate { DemoStart("bench", BenchDemoDir); });
+        ToolStripItem b = dm.DropDownItems.Add("Full benchmark, with the game (slower to start)", null, delegate { DemoStart("bench", BenchDemoDir); });
         b.Enabled = DemoRead(BenchDemoDir, "bench") != null;
         dm.DropDownItems.Add("Last benchmark result", null, delegate { BenchShow(); });
         dm.DropDownItems.Add(new ToolStripSeparator());

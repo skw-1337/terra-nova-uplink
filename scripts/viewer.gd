@@ -7149,6 +7149,11 @@ func _live_update() -> void:
 				preview_done = true                         # (a demo recorded: its picture where the launcher collects it)
 				_preview_later(OS.get_environment("TN_DEMO_LOOK").get_base_dir())
 		elif q.size() == 17 and q.slice(0, 4).get_string_from_ascii() == "TAPE":
+			if bench_film:                                  # the film benchmark: it runs (no more 'TGO'), its second
+				if q.decode_u8(12) == 0:
+					film_going = true
+				if demo_bench != null:
+					demo_bench.tape(q.decode_float(4))
 			if demo_player != null:                         # a demo's film: where it is (demo_player.gd)
 				demo_player.status(q.decode_float(4), q.decode_float(8), q.decode_u8(12) != 0, q.decode_float(13))
 		elif q.size() == 16 and q.slice(0, 4).get_string_from_ascii() == "WTHR":
@@ -10496,7 +10501,30 @@ func _half_len(cls: int, sub: int) -> float:
 	return float(VEHICLE_HALF[sub]) if cls == 2 and sub >= 0 and sub < VEHICLE_HALF.size() else 0.0
 
 
+# The benchmark on a film (live/demo_tape.py play --bench): the film waits for this window. Once the mission's map is
+# loaded and a few frames are drawn, 'TGO' is said (again until the film's 'TAPE' says it runs)
+var bench_film := OS.get_environment("TN_BENCH_FILM") != ""
+var film_going := false
+var film_frames := 0
+var film_said := 0
+var film_udp: PacketPeerUDP = null
+
+func _film_go() -> void:
+	if current.is_empty():
+		return
+	film_frames += 1
+	if film_frames < 8 or Time.get_ticks_msec() - film_said < 250:
+		return
+	film_said = Time.get_ticks_msec()
+	if film_udp == null:
+		film_udp = PacketPeerUDP.new()
+		film_udp.set_dest_address("127.0.0.1", 47826)
+	film_udp.put_packet("TGO".to_ascii_buffer())
+
+
 func _process(delta: float) -> void:
+	if bench_film and not film_going:
+		_film_go()
 	ease_frame = _ticks_usec() / 1000.0               # (TN_SMOOTH=2: this frame's time, _now_ease)
 	_beam_held_tick()
 	if not live:

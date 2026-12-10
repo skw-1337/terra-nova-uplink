@@ -98,7 +98,13 @@ def finish_clip(d):
     return info
 
 
-def play(path, res):
+def play(path, res, bench=False):
+    # bench: the film as a benchmark (Uplink alone measures its frames, demo_bench.gd: no game). The film waits, paused
+    # at its start, until Uplink says its map is loaded ('TGO'), so the measure never starts on a half-loaded Uplink
+    try:
+        rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); rx.bind(ORDERS); rx.setblocking(False)
+    except OSError:
+        raise SystemExit('ERROR: another film is still open (close its Uplink window first).')
     pk = read(path, True)
     if len(pk) < 10:
         raise SystemExit('ERROR: this demo has no film (tape.gz).')
@@ -112,20 +118,25 @@ def play(path, res):
     vpath = os.environ.get('TN_VIEWER', os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     pos = ['--position', os.environ['TN_POS']] if 'TN_POS' in os.environ else []
     size = ['--', '--live', '--native'] if res == 'native' else ['--resolution', res] + pos + ['--', '--live']
-    env = dict(os.environ, TN_TAPE_PLAY='1')
-    for v in ('TN_DEMO', 'TN_BENCH'):
-        env.pop(v, None)
+    if bench:
+        env = dict(os.environ, TN_BENCH_FILM='1')
+        env.pop('TN_TAPE_PLAY', None)
+    else:
+        env = dict(os.environ, TN_TAPE_PLAY='1')
+        for v in ('TN_DEMO', 'TN_BENCH'):
+            env.pop(v, None)
     mis = [i for i in range(len(P)) if K[i] == b'hMIS' and len(P[i]) > 7]          # the mission's name: given at the start
     name = P[mis[0]][7:].split(bytes(1))[0].decode('ascii', 'ignore').upper() if mis else None
     viewer = subprocess.Popen([godot, '--path', vpath] + size + (['--mission', name] if name else []) + ['--hud'], env=env)
     print('demo player: Uplink pid %d, %.1f s of film' % (viewer.pid, length), flush=True)
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); rx.bind(ORDERS); rx.setblocking(False)
-    at, idx, paused, speed = 0.0, 0, False, 1.0
+    at, idx, paused, speed = 0.0, 0, bench, 1.0
+    go_by = time.perf_counter() + 15.0                   # (bench: Uplink never said 'TGO': the film starts anyway)
     last = time.perf_counter(); told = 0.0; clock0 = time.perf_counter()
 
     def send(i):
         p = P[i]
+        if bench and K[i] == b'hMOV': return             # (the drop film's name: no cutscene in a benchmark)
         if speed != 1.0 and p[:4] == b'GTIM' and len(p) >= 20:      # (another speed: the game's clock would not fit the
             p = p[:16] + struct.pack('<I', int((time.perf_counter() - clock0) * 1000) & 0xffffffff) + p[20:]   # arrival)
         try: s.sendto(p, ('127.0.0.1', PORT[i]))
@@ -143,7 +154,7 @@ def play(path, res):
             again.update(i for i in range(old, idx) if K[i] not in often and K[i] not in PASSING)
         for i in sorted(again): send(i)
 
-    time.sleep(1.0)                                      # (Uplink's window: the first packets are not lost)
+    if not bench: time.sleep(1.0)                        # (Uplink's window: the first packets are not lost)
     setup = [i for i in range(len(P)) if T[i] <= 0.01 and PORT[i] != UPLINK[1]]   # what the film starts from (the screen's
     setup_until = time.perf_counter() + 12.0                                       # mode, the mission): said again while
     setup_t = 0.0                                                                  # Uplink loads
@@ -152,6 +163,11 @@ def play(path, res):
         while True:
             try: o, _ = rx.recvfrom(64)
             except (BlockingIOError, OSError): break
+            if bench:
+                if o[:3] == b'TGO' and paused and idx == 0:
+                    paused = False; last = now = time.perf_counter(); dt = 0.0
+                    print('demo player: Uplink is ready, the film starts', flush=True)
+                continue
             if o[:4] == b'TPAU' and len(o) >= 5: paused = bool(o[4])
             elif o[:4] == b'TSEK' and len(o) >= 8: jump(struct.unpack('<f', o[4:8])[0])
             elif o[:4] == b'TSPD' and len(o) >= 8: speed = max(0.1, min(8.0, struct.unpack('<f', o[4:8])[0]))
@@ -161,7 +177,16 @@ def play(path, res):
             while idx < len(T) and T[idx] <= at:
                 send(idx); idx += 1
             if at >= length: paused = True               # (the end: it waits there)
-        if now < setup_until and now - setup_t > 1.5:
+        if bench:
+            if paused and idx == 0:
+                if now > go_by:
+                    paused = False; last = now
+                    print('demo player: no word from Uplink, the film starts', flush=True)
+                elif now - setup_t > 0.5:                # (while it waits: the mission's name only, never the film's
+                    setup_t = now                        # first screen mode, which is a menu's)
+                    for i in setup:
+                        if K[i] == b'hMIS': send(i)
+        elif now < setup_until and now - setup_t > 1.5:
             setup_t = now
             for i in setup:
                 if K[i] in (b'hMIS', b'hMOD'): send(i)
@@ -178,5 +203,5 @@ if __name__ == '__main__':
     opt = lambda n, d=None: a[a.index(n) + 1] if n in a and a.index(n) + 1 < len(a) else d
     if a[:1] == ['pack']: pack(opt('--raw'), opt('--out'))
     elif a[:1] == ['finish']: print('clip: %r' % (finish_clip(opt('--dir')),))
-    elif a[:1] == ['play']: play(opt('--tape'), opt('--res', '1280x720'))
+    elif a[:1] == ['play']: play(opt('--tape'), opt('--res', '1280x720'), '--bench' in a)
     else: print(__doc__ or 'usage: demo_tape.py pack | play'); sys.exit(2)

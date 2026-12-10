@@ -39,6 +39,11 @@ var was_captured := false
 var warm := false                       # the first 2 s are not counted (the mission's loading hitch)
 var panel: PanelContainer = null
 var result := {}
+# TN_BENCH_FILM: the benchmark on the film (live/demo_tape.py play --bench): Uplink alone replays the recorded fight,
+# no game runs. The film waits until Uplink's map is loaded (viewer.gd sends 'TGO'); its place comes with 'TAPE'
+var film := false
+var film_at := -1.0                     # the film's second, as last told
+var film_begin := -1.0                  # where the film was when the measure began (late = not the whole fight)
 
 
 func _ready() -> void:
@@ -53,6 +58,15 @@ func _ready() -> void:
 	badge.add_theme_constant_override("outline_size", 4)
 	badge.visible = false
 	add_child(badge)
+	film = OS.get_environment("TN_BENCH_FILM") != ""
+	if film:
+		badge.text = "▶  BENCHMARK  ·  loading the recorded fight"
+		badge.add_theme_color_override("font_color", GREEN)
+		badge.visible = true
+
+
+func tape(at: float) -> void:
+	film_at = at
 
 
 # the bridge's 'DEMO' packet
@@ -64,7 +78,7 @@ func packet(st: int, clock: int) -> void:
 			_end(clock)
 		state = st
 	clock1 = clock
-	badge.visible = st != 0 and panel == null
+	badge.visible = (st != 0 or (film and not done)) and panel == null
 	if st == 1:
 		badge.text = "●  RECORDING A DEMO"
 		badge.add_theme_color_override("font_color", RED)
@@ -87,7 +101,8 @@ func _begin(clock: int) -> void:
 	clock0 = clock
 	warm = true
 	game0 = int(v.get("gt_c")) if v != null else 0
-	print("benchmark: started")
+	film_begin = film_at
+	print("benchmark: started", (" (film at %.1f s)" % film_at) if film else "")
 
 
 func _process(_dt: float) -> void:
@@ -104,7 +119,7 @@ func _process(_dt: float) -> void:
 			game_us = now
 		last_us = now
 		return
-	if v != null:                                           # the game's pictures since the last frame: their time, shared
+	if v != null and not film:                              # the game's pictures since the last frame: their time, shared
 		var gc := int(v.get("gt_c"))
 		if gc != game_last:
 			var k_n := clampi(gc - game_last, 1, 20)
@@ -136,7 +151,7 @@ func _end(clock: int) -> void:
 		for i in m:
 			s += sorted[n - 1 - i]
 		return 1000.0 / (s / m)
-	var game_n := (int(v.get("gt_c")) - game0) if v != null else 0
+	var game_n := (int(v.get("gt_c")) - game0) if v != null and not film else 0   # (a film's are the recording PC's)
 	var win := get_window()
 	var dlss := ""
 	if Engine.has_singleton("LatencyUpscaling"):
@@ -156,6 +171,9 @@ func _end(clock: int) -> void:
 	}
 	# the graph: both curves on one scale, in frames a second, by time (240 slices of the run): each slice's average
 	# (the line) and its slowest frame (the faint line under it)
+	result["source"] = "film" if film else "game"            # (film: Uplink alone, the game was not running)
+	if film:
+		result["valid"] = film_begin < 2.5 and float(result["seconds"]) > 30.0
 	var ser := _series(times, total)
 	result["graph_slice_s"] = snappedf(total / 1000.0 / SLICES, 0.001)
 	result["graph_fps"] = _round_list(ser[0])
@@ -295,6 +313,9 @@ func _legend(parent: Control, colour: Color, text: String) -> void:
 
 
 func _close() -> void:
+	if film:                                # (a film: nothing to go back to, Uplink closes)
+		get_tree().quit()
+		return
 	if panel == null:
 		return
 	panel.queue_free()
@@ -308,6 +329,9 @@ func _close() -> void:
 # Close: its button, or Enter, Space, Esc
 func _input(event: InputEvent) -> void:
 	if panel == null:
+		if film and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_ESCAPE:
+			get_viewport().set_input_as_handled()   # (a film has no Esc menu: Esc closes the benchmark)
+			get_tree().quit()
 		return
 	if event is InputEventMouseButton:
 		get_viewport().set_input_as_handled()
@@ -354,20 +378,29 @@ func _show(ser: Array, gser: Array) -> void:
 		_lab(c, str(cell[0]), 14, DIM)
 	_lab(col, "Frames a second during the run: higher and flatter is better. Thick line: the average; faint line: the slowest frame.", 14, DIM)
 	var curves: Array = [{"avg": ser[0], "low": ser[1], "colour": GREEN}]
-	_legend(col, GREEN, "Uplink (what your screen shows):  %s on average, 1 %% low %s" % [result["fps_avg"], result["fps_low1"]])
+	if film:
+		_legend(col, GREEN, "Uplink alone, on the recorded fight (the game is not running):  %s on average, 1 %% low %s" % [result["fps_avg"], result["fps_low1"]])
+		if not bool(result.get("valid", true)):
+			_lab(col, "The film did not start from its beginning: these figures are not the whole fight. Run it again.", 14, RED)
+	else:
+		_legend(col, GREEN, "Uplink (what your screen shows):  %s on average, 1 %% low %s" % [result["fps_avg"], result["fps_low1"]])
 	if gser[0].size() > 1:
 		curves.append({"avg": gser[0], "low": gser[1], "colour": BLUE})
 		_legend(col, BLUE, "The game itself (Terra Nova in DOSBox, with Terra Nova Plus):  %s on average, 1 %% low %s" % [result["game_fps"], result["game_fps_low1"]])
 	_chart(col, curves, float(result["seconds"]))
-	_lab(col, "%s frames in %s s   ·   average %s ms, 99 %% under %s ms, slowest %s ms   ·   the game itself: %s pictures a second" % [
-		result["frames"], result["seconds"], result["ms_avg"], result["ms_p99"], result["ms_worst"], result["game_fps"]], 14, TEXT)
+	_lab(col, "%s frames in %s s   ·   average %s ms, 99 %% under %s ms, slowest %s ms%s" % [
+		result["frames"], result["seconds"], result["ms_avg"], result["ms_p99"], result["ms_worst"],
+		"" if film else "   ·   the game itself: %s pictures a second" % result["game_fps"]], 14, TEXT)
 	var sys := "%s   ·   %s (%d threads)\n%s%s   ·   Uplink %s%s%s%s" % [result["gpu"], result["cpu"], result["threads"], result["size"],
 		" fullscreen" if result["fullscreen"] else " window", result["uplink"],
 		("   ·   " + str(result["preset"]) + " preset") if str(result["preset"]) != "" else "",
 		"   ·   old school look" if result["old_school"] else "",
 		("   ·   DLSS " + str(result["dlss"])) if str(result["dlss"]) != "" else ""]
 	_lab(col, sys, 13, DIM)
-	_lab(col, "The frame limit and the screen's sync were lifted for the run. You have the controls again. Saved for the launcher: Settings, Last result.", 13, DIM)
+	if film:
+		_lab(col, "The frame limit and the screen's sync were lifted for the run. With the game running, a mission is a little lower:\nthe full benchmark (launcher: Settings, More…) measures that. Saved for the launcher: Settings, Last result.", 13, DIM)
+	else:
+		_lab(col, "The frame limit and the screen's sync were lifted for the run. You have the controls again. Saved for the launcher: Settings, Last result.", 13, DIM)
 	var b := Button.new()
 	b.text = "Close  (Enter)"
 	b.custom_minimum_size = Vector2(180, 38) * k

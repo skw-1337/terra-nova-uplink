@@ -7158,6 +7158,7 @@ func _live_update() -> void:
 			if bench_film:                                  # the film benchmark: it runs (no more 'TGO'), its second
 				if q.decode_u8(12) == 0:
 					film_going = true
+					fly_off = maxf(fly_off, q.decode_float(4) - Time.get_ticks_msec() / 1000.0)
 				if demo_bench != null:
 					demo_bench.tape(q.decode_float(4), q.decode_float(8), q.decode_u8(12) != 0)
 			if demo_player != null:                         # a demo's film: where it is (demo_player.gd)
@@ -10517,6 +10518,54 @@ var film_going := false
 var bench_fly := bench_film and OS.get_environment("TN_BENCH_FLY") != "0"
 var fly_t0 := -1
 var fly_mid := Vector3.ZERO
+# A film can come with its own camera track (camera.json beside tape.gz, TN_BENCH_CAM; made offline from the film's
+# content: a cut every few seconds, each shot a move, always aimed at where the shots, blasts and deaths are). It is
+# flown on the film's own second ('TAPE'), so it shows the same thing at every run. Without it: the orbit below.
+var fly_track := {}
+var fly_shot_t := PackedFloat32Array()
+var fly_off := -INF                                  # film second - this PC's clock (a packet is only ever late: the largest)
+
+
+func _fly_load() -> void:
+	var p := OS.get_environment("TN_BENCH_CAM")
+	if p == "" or not FileAccess.file_exists(p):
+		return
+	var j = JSON.parse_string(FileAccess.get_file_as_string(p))
+	if typeof(j) != TYPE_DICTIONARY or not (j.get("shots") is Array) or not (j.get("focus") is Array):
+		return
+	if (j["shots"] as Array).is_empty() or (j["focus"] as Array).size() < 2 or float(j.get("focus_step", 0.0)) <= 0.0 or not j.has("seconds") or not j.has("focus_t0"):
+		return
+	fly_track = j
+	for sh in j["shots"]:
+		fly_shot_t.append(float(sh["t"]))
+	print("benchmark camera: ", fly_shot_t.size(), " shots")
+
+
+func _fly_v(a: Array) -> Vector3:
+	return Vector3(float(a[0]), float(a[2]), float(a[1]))
+
+
+func _fly_track_at() -> bool:
+	if fly_track.is_empty() or fly_off == -INF:
+		return false
+	var t := fly_off + Time.get_ticks_msec() / 1000.0
+	var shots: Array = fly_track["shots"]
+	var i := clampi(fly_shot_t.bsearch(t, false) - 1, 0, shots.size() - 1)
+	var sh: Dictionary = shots[i]
+	var t1: float = fly_shot_t[i + 1] if i + 1 < shots.size() else float(fly_track["seconds"])
+	var u := clampf((t - float(sh["t"])) / maxf(t1 - float(sh["t"]), 0.01), 0.0, 1.0)
+	var p := _fly_v(sh["from"]).lerp(_fly_v(sh["to"]), u)
+	p.y = maxf(p.y, TNData.height_at(current["map"], p.x, p.z) + 0.8)
+	var foc: Array = fly_track["focus"]
+	var k := clampf((t - float(fly_track["focus_t0"])) / float(fly_track["focus_step"]), 0.0, foc.size() - 1.001)
+	var aim := _fly_v(foc[int(k)]).lerp(_fly_v(foc[int(k) + 1]), k - int(k))
+	var d := aim - p
+	photo_pos = p
+	photo_yaw = atan2(-d.x, -d.z)
+	photo_pitch = atan2(d.y, Vector2(d.x, d.z).length())
+	photo_roll = 0.0
+	photo_fov = float(sh.get("fov", 75.0))
+	return true
 
 
 func _fly_start() -> void:
@@ -10526,6 +10575,7 @@ func _fly_start() -> void:
 	photo_freeze = false
 	photo_still = false
 	if fly_t0 < 0:
+		_fly_load()
 		fly_t0 = Time.get_ticks_msec()
 		fly_mid = cam_to[0]
 		photo_pos = fly_mid + Vector3(21.0, 8.0, 0.0)
@@ -10534,6 +10584,8 @@ func _fly_start() -> void:
 # each frame: a slow orbit around where the player is (followed with a delay), wider and higher by turns, never
 # under 2.5 units above the ground it flies over, looking at the fight
 func _fly_path(dt: float) -> void:
+	if _fly_track_at():
+		return
 	var t := (Time.get_ticks_msec() - fly_t0) / 1000.0
 	fly_mid = fly_mid.lerp(cam_to[0], clampf(dt / 3.0, 0.0, 1.0))
 	var a := t * 0.16

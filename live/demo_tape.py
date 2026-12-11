@@ -121,6 +121,9 @@ def play(path, res, bench=False):
     if bench:
         env = dict(os.environ, TN_BENCH_FILM='1')
         env.pop('TN_TAPE_PLAY', None)
+        cam = os.path.join(os.path.dirname(os.path.abspath(path)), 'camera.json')   # the film's own camera track
+        if os.path.exists(cam): env['TN_BENCH_CAM'] = cam
+        else: env.pop('TN_BENCH_CAM', None)
     else:
         env = dict(os.environ, TN_TAPE_PLAY='1')
         for v in ('TN_DEMO', 'TN_BENCH'):

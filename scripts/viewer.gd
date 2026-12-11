@@ -7752,8 +7752,12 @@ func _mech_pad_lift(node: Node3D, p: Array, m: Dictionary) -> Vector2:
 # does not, and the bridge's own test, perimees, let some through): taken as none, so that after GAIT_STALE_MOVING
 # the suit walks on its own steps. Measured (18/11/2026, Aegis, enemies 50-75 units from the host near the guest):
 # their legs did not move on 100 % of the frames they walked, on these stale poses. (TN_COOP_UNIT_LEAD=0: off)
+# A film (a demo watched, the film benchmark): the same, its camera goes where the game's player did not look. Measured
+# (11/12/2026, the stress scene's film): of the walking suits' poses, 31 to 99 % had legs unchanged for 0.25 s (the
+# suits behind the player, the far ones): they glided past the flying camera.
+var film_view := OS.get_environment("TN_TAPE_PLAY") != "" or OS.get_environment("TN_BENCH_FILM") != ""
 func _pose_stuck(node: Node3D, j: Array, now: int) -> bool:
-	if not (unit_lead and guest_win) or j.size() < 6:
+	if not ((unit_lead and guest_win) or film_view) or j.size() < 6:
 		return false
 	# (the bridge sends them in the suit's frame: left behind in the world, they still move against it; what stays is
 	# how far apart the two knees and the two ankles are)

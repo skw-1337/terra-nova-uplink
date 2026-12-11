@@ -2347,7 +2347,11 @@ def send_hud():
             st['turn'] += 1
             st['nt'] = st.get('nt', 0) + 1
         st['turn'][ch] = 0
-        cockpit = (st['turn'] >= 20) | ((st['age'] >= st['n'] - 1) & (st['n'] >= 30))
+        # (by unit, below: not "kept its colour through 20 turning pictures". A lock held on a unit in the middle of
+        # the view keeps its box and the first letters of its name on the same pixels that long: those came out left
+        # behind, the text in pieces, 11/12/2026 his second video. Around a unit the game bracketed, the rest is enough)
+        fixe = (st['age'] >= st['n'] - 1) & (st['n'] >= 30)
+        cockpit = (st['turn'] >= 20) | fixe
         wa = alpha[fy0:fy0 + fh, fx0:fx0 + fw]
         # a gauge of the cockpit that changes (the armour bar under fire: its red is a bracket's) was taken for a mark
         # and slid with the view until 20 more turning pictures. (Not "what kept its colour through 90 turning pictures
@@ -2360,14 +2364,20 @@ def send_hud():
         # (deep in it only: nothing of the picture ever seen within 3 pixels. A lock box that has stood still since the
         # window came is thin lines over the picture: taken whole for the cockpit's, it came out double in the turn)
         sv = np.zeros((fh + 7, fw + 7), np.int32); sv[4:-3, 4:-3] = st['vu']; sv = sv.cumsum(0).cumsum(1)
-        cockpit |= (sv[7:, 7:] - sv[:-7, 7:] - sv[7:, :-7] + sv[:-7, :-7]) == 0
+        jamais = (sv[7:, 7:] - sv[:-7, 7:] - sv[7:, :-7] + sv[:-7, :-7]) == 0
+        cockpit |= jamais
+        fixe |= jamais
         # and the game's own gauges and pictures in this view (its list of screen regions, hud_places: the weapon's
         # picture over the radar, which flashes with each shot, the armour bar): theirs whatever they do, with a
         # pixel around ("the icon moves when I hold fire", "my life bar moved again", 06/12/2026)
         hud_places((fx0, fy0, fw, fh))
         for gx0, gy0, gx1, gy1 in hud_gauges:
             cockpit[max(0, gy0 - 1 - fy0):max(0, gy1 + 1 - fy0), max(0, gx0 - 1 - fx0):max(0, gx1 + 1 - fx0)] = True
+            fixe[max(0, gy0 - 1 - fy0):max(0, gy1 + 1 - fy0), max(0, gx0 - 1 - fx0):max(0, gx1 + 1 - fx0)] = True
         mk = hud_cadres[win_s] & (wa == 255) & ~cockpit
+        # the lock's box and its text (its sides: the armour's colour on that side, whole / worn / low, 0x286994; the
+        # bar's white ends; the text's red): opaque, not the cockpit's for good. Not the 20-turning-pictures rule
+        lock_mk = np.isin(win_s, (0x84, 0x4E, 0x44, 0x1D)) & (wa == 255) & ~fixe
         # (and the white dot at each end of the lock's armour bar, 0x1D: next to a mark on its row)
         nb = np.zeros_like(mk); nb[:, 1:] |= mk[:, :-1]; nb[:, :-1] |= mk[:, 1:]
         mk |= (win_s == 0x1D) & (wa == 255) & ~cockpit & nb
@@ -2375,6 +2385,7 @@ def send_hud():
         # not known before the view has turned through 20 pictures; no mark until then (they lag a moment, as before
         # this), instead of the ring drawn twice
         if st.get('nt', 0) < 20: mk[:] = False
+        if st.get('nt', 0) < 20 or st['n'] < 30: lock_mk[:] = False   # (new window: what is the cockpit's not known yet)
         # Only what lies around a unit the game bracketed in this picture is one of its marks (11/12/2026: "the yellow
         # text at the top moves like the life bar did", a training hint in a squadmate's yellow; any text or gauge in
         # a bracket's colour slid with the view until the guesses above caught it). Each unit's marks are one group
@@ -2385,17 +2396,17 @@ def send_hud():
             lk, who, lx0, ly0, lx1, ly1 = struct.unpack('<HH4h', lock)
             gid = np.full((fh, fw), -1, np.int16)
             groups = []
-            def gate(x0, y0, x1, y1, want, k):
+            def gate(x0, y0, x1, y1, want, k, base=None):
                 x0, y0 = max(x0 - fx0, 0), max(y0 - fy0, 0)
                 x1, y1 = min(x1 - fx0 + 1, fw), min(y1 - fy0 + 1, fh)
                 if x0 >= x1 or y0 >= y1: return None
                 z = gid[y0:y1, x0:x1]
-                m = mk[y0:y1, x0:x1] & want(win_s[y0:y1, x0:x1]) & (z < 0)
+                w_ = win_s[y0:y1, x0:x1]
+                m = (mk if base is None else base)[y0:y1, x0:x1] & want(w_) & (z < 0)
                 if not m.any(): return None
                 z[m] = k
                 ys, xs = np.nonzero(m)              # (and its top left pixel: where its shape starts)
                 return [x0 + fx0, y0 + fy0, x1 - 1 + fx0, y1 - 1 + fy0], (x0 + fx0 + int(xs.min()), y0 + fy0 + int(ys.min()))
-            box_cols = lambda v: hud_cadres[v] | (v == 0x1D)
             # the units' own brackets first, the smallest box first (a unit's brackets are inside its own box: the one
             # that holds them most tightly is theirs, not a neighbour's whose bigger box overlaps), the red text of the
             # unit the game wrote it for last (its red is the hostiles' brackets' too)
@@ -2407,7 +2418,7 @@ def send_hud():
                 k = len(groups)
                 # (the lock's box with its armour bar 12 rows under its middle and the white dots at its ends; the
                 # brackets, 11 x 18 around a point of the unit inside its box)
-                mark = gate(x0 - 8, y0 - 12, x1 + 8, y1 + 16, box_cols, k) if ent == lk else gate(x0 - 6, y0 - 10, x1 + 6, y1 + 10, hud_cadres.__getitem__, k)
+                mark = gate(x0 - 8, y0 - 12, x1 + 8, y1 + 16, lambda v: v == v, k, lock_mk) if ent == lk else gate(x0 - 6, y0 - 10, x1 + 6, y1 + 10, hud_cadres.__getitem__, k)
                 if mark is None and ent != who: continue
                 # Where the shape starts (its top left pixel), against the unit's box: the game rounds each on its own,
                 # a pixel apart one picture and not the next (11/12/2026, his video: the lock's box went 6 pixels left
@@ -2415,10 +2426,32 @@ def send_hud():
                 # the red text beside it is to its right and lower, it does not move it (its extent did: the distance's
                 # digits, "LOCKED"). No shape (the text alone): the box's own corner, no gap to smooth
                 at = mark[1] if mark else (x0, y0)
+                if mark and ent == lk:
+                    # the lock's own point P, from its armour bar: a white dot at each end (P.x - 7, P.x + 7) on row
+                    # P.y + 12. Its top left pixel moved with what of it was drawn (a tick hidden by the picture's
+                    # edge, by the cockpit): the box went up and down by three rows (his second video)
+                    gx0, gy0, gx1, gy1 = mark[0]
+                    a0, b0 = max(gx0 - fx0, 0), max(gy0 - fy0, 0)
+                    dots = np.argwhere((win_s[b0:gy1 - fy0 + 1, a0:gx1 - fx0 + 1] == 0x1D) & (gid[b0:gy1 - fy0 + 1, a0:gx1 - fx0 + 1] == k))
+                    best = None
+                    sub = win_s[b0:gy1 - fy0 + 1, a0:gx1 - fx0 + 1]
+                    for yy in (np.unique(dots[:, 0]) if len(dots) else ()):
+                        row = set(dots[dots[:, 0] == yy][:, 1].tolist())
+                        for xi in sorted(row):
+                            # (the bar between them, and P inside the unit's box: not another unit's bar nearby)
+                            if xi + 14 not in row or (sub[yy, xi + 1] not in (0x84, 0x4E, 0x44) and sub[yy, xi + 13] not in (0x84, 0x4E, 0x44)):
+                                continue
+                            px, py = xi + a0 + fx0 + 7, int(yy) + b0 + fy0 - 12
+                            if x0 - 1 <= px <= x1 + 1 and y0 - 1 <= py <= y1 + 1:
+                                best = (px - 7, py - 10)
+                                break
+                        if best: break
+                    if best:
+                        at = best                 # (where its top left is when it is drawn whole: P - (7, 10))
                 groups.append([ent, x0, y0, x1, y1] + (mark[0] if mark else [32767, 32767, -32768, -32768]) + list(at))
                 if ent == who: kw = k
             if kw >= 0:                           # its name, distance and "LOCKED", in red, beside its box
-                q = gate(lx0 + 8, ly0 - 8, lx1 + 104, ly1 + 64, lambda v: v == 0x44, kw)
+                q = gate(lx0 + 8, ly0 - 8, lx1 + 104, ly1 + 64, lambda v: v == 0x44, kw, lock_mk if lk == who else None)
                 if q:
                     r = groups[kw]
                     r[5:9] = [min(r[5], q[0][0]), min(r[6], q[0][1]), max(r[7], q[0][2]), max(r[8], q[0][3])]

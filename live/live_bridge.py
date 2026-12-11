@@ -1282,13 +1282,34 @@ def mouse_evt(ev, bt, pos=None):
 tenues = {}                                   # code -> [instant de l'appui, derniere repetition]
 
 
+# ... but not a key TN+ has moved whose own code is one of the game's turn keys (Q, D on his AZERTY: strafe) when
+# it became one of the game's move keys: now and then one of its repeats reached the game as it is, past TN+'s
+# translation (seen 11/12/2026: the game's key queue went 2C 2C 1E 2C with TN+'s word for Q still 802C), and the
+# suit turned until tour_garde let go. A move key held needs no repeat: the game reads its state. A command that
+# acts on presses (the jump jets moved onto Q or the keypad's 4 / 6) keeps its repeats
+MOVE_TARGETS = (0x11, 0x2D, 0x2C, 0x2E, 0x1E, 0x20)    # the game's forward, back, side steps, turns
+
+
+def repeat_wanted(sc, tnp):
+    if sc not in TURN_KEYS or not tnp: return True
+    try:
+        w = struct.unpack('<H', g.read(KB_TNP_ACT + 2 * sc, 2))[0]
+    except BaseException:
+        return True
+    return not (w & 0x8000 and not w & 0x4000 and (w & 0x7F) in MOVE_TARGETS)
+
+
 def repeter_touches():
     if ordres is not None and ordres.typing: return      # (an order's keys are going: nothing else is typed into the COMM menu)
     now = time.time()
+    tnp = None
     for sc, t in list(tenues.items()):
         if now - t[0] > 0.25 and now - t[1] > 0.033:
             t[1] = now
-            post_key(sc, True, True)
+            if sc in TURN_KEYS and tnp is None:
+                try: tnp = bool(tnp_touches()) and struct.unpack('<I', g.read(KB_TNP_ON, 4))[0] == 1
+                except BaseException: tnp = False
+            if repeat_wanted(sc, bool(tnp)): post_key(sc, True, True)
 
 
 # The view that turned by itself as he walked (02/12/2026, once in co-op; the same on 18/11, then with Alt or Ctrl +
@@ -1376,15 +1397,26 @@ def tour_garde():
         if not down:
             tour['vu'].clear(); return
         tnp = tnp_touches() and struct.unpack('<I', g.read(KB_TNP_ON, 4))[0] == 1
-        mine = set()
+        mine, moved = set(), set()
         for h in list(tenues) + list(joueur):
             k = h & 0x7F
             w = struct.unpack('<H', g.read(KB_TNP_ACT + 2 * k, 2))[0] if tnp and not h & 0xE000 else 0
             mine.add(w & 0x7F if w & 0x8000 and not w & 0x4000 else k)
+            if w & 0x8000 and not w & 0x4000: moved.add(k)
         for sc in list(tour['vu']):
             if sc not in down or sc in mine: tour['vu'].pop(sc)
         for sc in down:
             if sc in mine: continue
+            if sc in moved:
+                # the game's own key of a key he holds that TN+ moved (Q held for strafe, the game turning left): only
+                # the game's byte is let go, at once; his key stays down, translated (posting its release stopped
+                # the strafe he still held)
+                v = g.read(kb + 0x410 + sc, 1)[0]
+                g.write(kb + 0x410 + sc, bytes([v & 0xFE]))
+                tour['vu'].pop(sc, None)
+                print('keys: %s the game had its turn key %02X down from a key TN+ moves (held %s): the game\'s key let go, '
+                      'the held key kept' % (time.strftime('%H:%M:%S'), sc, ' '.join('%02X' % k for k in tenues) or 'none'), flush=True)
+                continue
             t0 = tour['vu'].setdefault(sc, now)
             if now - t0 < 0.12: continue
             tour['vu'].pop(sc)

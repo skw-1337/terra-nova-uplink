@@ -5062,8 +5062,12 @@ static partial class Uplink
         // (drawn by software: with Direct3D or OpenGL NVIDIA's overlay hooked this hidden window, and its notification
         // came out in the picture Uplink copies, pixelated. The output is named too: TN+'s own conf says opengl when
         // its scaling is "sharp", and the texture renderer is then ignored)
+        // (the sound: the editions let SDL pick its block, and WASAPI gave 480 frames, 10 ms, with 25 ms ahead: a busy PC
+        // (Uplink drawing, the game running and firing) missed a block now and then and the sound crackled. A whole
+        // 1024-frame block and 60 ms ahead: ~35 ms later, no gaps)
         return new[] { "[sdl]", "fullscreen = false", "output = texturenb", "texture_renderer = software",
-            "windowresolution = " + (Cfg("window") == "native" || Cfg("window") == "" ? "1696x960" : Cfg("window")) };
+            "windowresolution = " + (Cfg("window") == "native" || Cfg("window") == "" ? "1696x960" : Cfg("window")),
+            "[mixer]", "negotiate = false", "blocksize = 1024", "prebuffer = 60" };
     }
 
     static void OpenSandbox()

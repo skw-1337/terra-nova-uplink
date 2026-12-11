@@ -6239,7 +6239,13 @@ static partial class Uplink
             // no beeps of TN+'s behind Uplink (its "game found" beep was heard at every start; its own keys, whose
             // beeps they are, are Uplink's here). "Skip the intro videos": TN+ takes the game straight to its main
             // menu (a TN+ that does not know the key yet leaves them to the bridge, which skips them once it sees them)
-            { "sound", "0" }, { "skip_intro", Cfg("skip_intro") == "1" ? "1" : "0" } };
+            { "sound", "0" }, { "skip_intro", Cfg("skip_intro") == "1" ? "1" : "0" },
+            // DOSBox's CPU: 1200000 cycles, not TN+'s 1800000. Behind Uplink the game draws 848x480 and keeps the same
+            // frame rate (69-89 fps, mission 37, 11/12/2026), but at 1800000 DOSBox ran at the edge of its core and lost
+            // emulated time while he ran and fired (22-198 ms in 98 s, against 6-10 at 1200000): DOSBox 0.82's sound
+            // follows emulated time and never makes up for it, so its buffer emptied (crackles) and the AWE32 music's
+            // notes came late (a tempo that wobbled)
+            { "cpu_cycles", "1200000" } };
         List<string> lines = File.Exists(ini) ? new List<string>(File.ReadAllLines(ini)) : new List<string> { "; Terra Nova Plus settings (written by Terra Nova Uplink)" };
         foreach (KeyValuePair<string, string> kv in want)
         {

@@ -4909,7 +4909,7 @@ static partial class Uplink
                 string dl = BenchNum(J, "dlss"), preset = BenchNum(J, "preset");
                 g.DrawString(Val(J, "gpu") + "   ·   " + Val(J, "cpu"), F11, soft, new RectangleF(S(20), S(398), S(W - 40), S(16)), SF);
                 g.DrawString(Val(J, "size") + "   ·   Uplink " + Val(J, "uplink") + (preset != "" && preset != "?" ? "   ·   " + preset + " preset" : "") +
-                    (dl != "" && dl != "?" ? "   ·   DLSS " + dl : "") + "   ·   " + Val(J, "frames") + " frames in " + Val(J, "seconds") + " s",
+                    (dl != "" && dl != "?" ? "   ·   DLSS " + dl : "") + (BenchNum(J, "old_school") == "true" ? "   ·   old school look" : "") + "   ·   " + Val(J, "frames") + " frames in " + Val(J, "seconds") + " s",
                     F11, dim, new RectangleF(S(20), S(416), S(W - 40), S(16)), SF);
             }
         }

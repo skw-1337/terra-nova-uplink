@@ -366,7 +366,7 @@ func _ready() -> void:
 		fl.add_child(fps_label)
 		# the launcher's "In game" switches: the counter is off unless asked for (ticket #13), and a cap on the pictures
 		# a second (the view ran as fast as the card goes: 240 a second for nothing on a fast one)
-		fps_label.visible = OS.get_environment("TN_FPS") == "1"
+		fps_label.visible = OS.get_environment("TN_FPS") == "1" and OS.get_environment("TN_BENCH_FILM") == ""   # (the film benchmark shows its own figure: one counter, not two)
 		var cap := int(OS.get_environment("TN_FPS_CAP"))
 		if cap > 0:
 			Engine.max_fps = clampi(cap, 20, 1000)

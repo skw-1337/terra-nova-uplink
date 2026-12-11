@@ -2110,8 +2110,9 @@ def hud_targets():
         out = []
         for k in range(n):
             x0, y0, x1, y1, ent = struct.unpack_from('<4hH', raw, 10 * k)
-            if ent and x1 >= x0 and y1 >= y0:
-                out.append((ent, x0 + ox, y0 + oy, x1 + ox, y1 + oy))
+            b = (x0 + ox, y0 + oy, x1 + ox, y1 + oy)
+            if ent and x1 >= x0 and y1 >= y0 and all(-32000 <= v <= 32000 for v in b):
+                out.append((ent,) + b)
         return out
     except (struct.error, OSError, OverflowError):
         return []
@@ -2390,26 +2391,51 @@ def send_hud():
                 if x0 >= x1 or y0 >= y1: return None
                 z = gid[y0:y1, x0:x1]
                 m = mk[y0:y1, x0:x1] & want(win_s[y0:y1, x0:x1]) & (z < 0)
+                if not m.any(): return None
                 z[m] = k
-                return (x0 + fx0, y0 + fy0, x1 - 1 + fx0, y1 - 1 + fy0) if m.any() else None
+                ys, xs = np.nonzero(m)              # (and its top left pixel: where its shape starts)
+                return [x0 + fx0, y0 + fy0, x1 - 1 + fx0, y1 - 1 + fy0], (x0 + fx0 + int(xs.min()), y0 + fy0 + int(ys.min()))
             box_cols = lambda v: hud_cadres[v] | (v == 0x1D)
-            red = lambda v: v == 0x44
-            mine = [(who, lx0, ly0, lx1, ly1)] if who else []
-            for ent, x0, y0, x1, y1 in mine + [t for t in targs if t[0] != who]:
+            # the units' own brackets first, the smallest box first (a unit's brackets are inside its own box: the one
+            # that holds them most tightly is theirs, not a neighbour's whose bigger box overlaps), the red text of the
+            # unit the game wrote it for last (its red is the hostiles' brackets' too)
+            units = ([(who, lx0, ly0, lx1, ly1)] if who else []) + [t for t in targs if t[0] != who]
+            units.sort(key=lambda t: (t[3] - t[1] + 1) * (t[4] - t[2] + 1))
+            kw = -1
+            for ent, x0, y0, x1, y1 in units:
                 if len(groups) >= 48: break
                 k = len(groups)
-                parts = [gate(x0 - 6, y0 - 10, x1 + 6, y1 + 10, box_cols if ent == lk else hud_cadres.__getitem__, k)]
-                if ent == who:                    # its name, distance and "LOCKED" beside it, in red
-                    parts.append(gate(x0 + 8, y0 - 8, x1 + 104, y1 + 64, red, k))
-                parts = [q for q in parts if q]
-                if not parts: continue
-                src = (min(q[0] for q in parts), min(q[1] for q in parts), max(q[2] for q in parts), max(q[3] for q in parts))
-                groups.append((ent, x0, y0, x1, y1) + src)
+                # (the lock's box with its armour bar 12 rows under its middle and the white dots at its ends; the
+                # brackets, 11 x 18 around a point of the unit inside its box)
+                mark = gate(x0 - 8, y0 - 12, x1 + 8, y1 + 16, box_cols, k) if ent == lk else gate(x0 - 6, y0 - 10, x1 + 6, y1 + 10, hud_cadres.__getitem__, k)
+                if mark is None and ent != who: continue
+                # Where the shape starts (its top left pixel), against the unit's box: the game rounds each on its own,
+                # a pixel apart one picture and not the next (11/12/2026, his video: the lock's box went 6 pixels left
+                # and right of the crate he strafed past, 30 times a second). The viewer smooths that gap. Its top left:
+                # the red text beside it is to its right and lower, it does not move it (its extent did: the distance's
+                # digits, "LOCKED"). No shape (the text alone): the box's own corner, no gap to smooth
+                at = mark[1] if mark else (x0, y0)
+                groups.append([ent, x0, y0, x1, y1] + (mark[0] if mark else [32767, 32767, -32768, -32768]) + list(at))
+                if ent == who: kw = k
+            if kw >= 0:                           # its name, distance and "LOCKED", in red, beside its box
+                q = gate(lx0 + 8, ly0 - 8, lx1 + 104, ly1 + 64, lambda v: v == 0x44, kw)
+                if q:
+                    r = groups[kw]
+                    r[5:9] = [min(r[5], q[0][0]), min(r[6], q[0][1]), max(r[7], q[0][2]), max(r[8], q[0][3])]
+            keep = [k for k, r in enumerate(groups) if r[5] <= r[7]]      # (a unit with nothing drawn: none)
+            if len(keep) < len(groups):           # (numbered again without them)
+                lut = np.full(len(groups) + 1, -1, np.int16)
+                lut[keep] = np.arange(len(keep), dtype=np.int16)
+                gid = np.where(gid >= 0, lut[gid], -1).astype(np.int16)
+                groups = [groups[k] for k in keep]
             wa[mk & (gid < 0)] = 255
             sel = gid >= 0
             wa[sel] = (192 + gid[sel]).astype(np.uint8)
-            s.sendto(b'MRK' + struct.pack('<IB', hud_n, len(groups)) + b''.join(struct.pack('<H8h', *q) for q in groups),
-                     ('127.0.0.1', 47823))
+            try:
+                s.sendto(b'MRK' + struct.pack('<IB', hud_n, len(groups)) + b''.join(struct.pack('<H10h', *q) for q in groups),
+                         ('127.0.0.1', 47823))
+            except struct.error:
+                pass
             if os.environ.get('TN_HUD_SLIP_DEBUG') and hud_n % 60 == 0:
                 print('marks debug: picture %d, units listed %d, groups %d, mark-coloured left alone %d, lock %d/%d' % (
                     hud_n, len(targs), len(groups), int((mk & ~sel).sum()), lk, who), flush=True)

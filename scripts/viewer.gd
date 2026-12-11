@@ -3659,8 +3659,9 @@ void fragment() {
 			t.g = 0.0;                      // ... and not where the game's picture had it
 		}
 	}
-	if (abs(t.g * 255.0 - 253.0) < 0.5) {
-		t.g = 1.0;
+	float ta = t.g * 255.0;
+	if (abs(ta - 253.0) < 0.5 || (ta > 191.5 && ta < 240.5)) {
+		t.g = 1.0;                          // (a mark of the game's not moved: where it drew it)
 	}
 	float i = floor(t.r * 255.0 + 0.5);
 	vec3 c = texture(pal, vec2((i + 0.5) / 256.0, 0.5)).rgb;
@@ -4010,20 +4011,21 @@ func _hud_update() -> void:
 		elif tag == "HUZ":
 			last_huz = pk
 		elif tag == "MRK" and pk.size() >= 8:       # its marks by unit (_hud_marks)
-			if hud_marks_q.size() > 8:
-				hud_marks_q.clear()
+			while hud_marks_q.size() > 8:
+				hud_marks_q.erase(hud_marks_q.keys()[0])
 			var gs := []
 			for k in int(pk[7]):
-				var o := 8 + 18 * k
-				if o + 18 > pk.size():
+				var o := 8 + 22 * k
+				if o + 22 > pk.size():
 					break
 				gs.append([pk.decode_u16(o), Rect2(pk.decode_s16(o + 2), pk.decode_s16(o + 4),
 						pk.decode_s16(o + 6) - pk.decode_s16(o + 2) + 1, pk.decode_s16(o + 8) - pk.decode_s16(o + 4) + 1),
-						Vector4(pk.decode_s16(o + 10), pk.decode_s16(o + 12), pk.decode_s16(o + 14) + 1, pk.decode_s16(o + 16) + 1)])
+						Vector4(pk.decode_s16(o + 10), pk.decode_s16(o + 12), pk.decode_s16(o + 14) + 1, pk.decode_s16(o + 16) + 1),
+						Vector2(pk.decode_s16(o + 18), pk.decode_s16(o + 20))])
 			hud_marks_q[frame] = gs
 		elif tag == "HCM" and pk.size() >= 11:      # the camera the game drew that picture with (_hud_slip)
-			if hud_cams.size() > 8:
-				hud_cams.clear()
+			while hud_cams.size() > 8:
+				hud_cams.erase(hud_cams.keys()[0])
 			hud_cams[frame] = Vector2(pk.decode_u16(7), pk.decode_s16(9))
 		elif tag == "HUD":
 			if frame != hud_frame:
@@ -4089,6 +4091,8 @@ var hud_slip_set := false
 var hud_marks_q := {}             # the game's marks by unit ('MRK') by HUD picture, until it comes
 var hud_marks := []               # ... of the picture shown: [unit, its box, the group's place], on the 320 x 400 screen
 var hud_marks_set := false
+var marks_gap := {}               # by unit: its brackets' middle against its box's, smoothed (_hud_marks)
+var marks_raw := OS.get_environment("TN_MARKS_SMOOTH") == "0"   # (tests: that gap as the game rounds it)
 
 
 # The game's marks on what it sees (brackets, the lock's box and lines) are in its HUD picture where its own view had
@@ -4121,6 +4125,8 @@ func _hud_slip() -> void:
 	if hud_marks_set:
 		hud_marks_set = false
 		(hud_rect.material as ShaderMaterial).set_shader_parameter("mk_on", false)
+		if cv_cues != null:
+			cv_cues.shift([], PackedVector4Array(), Vector2.ONE)
 	if not on:
 		if hud_slip_set:
 			hud_slip_set = false
@@ -4153,12 +4159,33 @@ func _hud_marks(turn_ok: bool, dy: float, dp: float) -> void:
 		back = (Basis.from_euler(camera.rotation - Vector3(dp, dy, 0)).inverse() * Basis.from_euler(camera.rotation)).inverse()
 	var offs := PackedVector4Array()
 	var srcs := PackedVector4Array()
+	var seen := PackedVector2Array()            # (tests: where Uplink draws each unit's middle)
 	for gr in hud_marks:
 		var box: Rect2 = gr[1]
 		var at := (box.position + box.size * 0.5) * k             # the game's middle of the unit, in the window's pixels
 		var off := Vector2.ZERO
 		var mine := _mark_box(_live_node(gr[0]))
-		if mine.size != Vector2.ZERO:
+		seen.append(mine.get_center() if mine.size != Vector2.ZERO else Vector2(-1, -1))
+		if mine.size != Vector2.ZERO and not marks_raw:
+			# where its shape starts against its box's middle, kept within the game's rounding: each is rounded on its
+			# own, the gap went a pixel of the game's (6 of his screen) one way then the other while he strafed past a
+			# crate. Held while it stays within a pixel of the game's, eased toward it with each picture; a real
+			# change (the unit walks, comes closer) is followed at once past that pixel
+			var mid: Vector2 = gr[3]
+			var gap: Vector2 = mid - (box.position + box.size * 0.5)
+			var st: Array = marks_gap.get(gr[0], [])
+			var now_s := Time.get_ticks_msec() / 1000.0
+			if st.is_empty() or (gap - (st[0] as Vector2)).length() > 3.0 or now_s - float(st[2]) > 0.5:
+				st = [gap, hud_version, now_s]
+			else:
+				var g0: Vector2 = st[0]
+				g0 = Vector2(clampf(g0.x, gap.x - 1.0, gap.x + 1.0), clampf(g0.y, gap.y - 1.0, gap.y + 1.0))
+				if st[1] != hud_version:
+					g0 = g0.lerp(gap, 0.05)
+				st = [g0, hud_version, now_s]
+			marks_gap[gr[0]] = st
+			off = mine.get_center() + (st[0] as Vector2) * k - mid * k
+		elif mine.size != Vector2.ZERO:
 			off = mine.get_center() - at
 		elif turn_ok:
 			var d := back * Vector3(at.x - vs.x * 0.5, yc - at.y, -f)
@@ -4169,10 +4196,14 @@ func _hud_marks(turn_ok: bool, dy: float, dp: float) -> void:
 		offs.append(Vector4(off.x / vs.x, off.y / vs.y, 0.0, 0.0))
 		srcs.append(gr[2])
 	if marks_dbg != "":
-		_marks_debug(offs, turn_ok and (absf(dy) > 0.002 or absf(dp) > 0.002))
+		_marks_debug(offs, seen, turn_ok and (absf(dy) > 0.002 or absf(dp) > 0.002))
 	while offs.size() < 48:
 		offs.append(Vector4.ZERO)
 		srcs.append(Vector4.ZERO)
+	if marks_gap.size() > 256:
+		marks_gap.clear()
+	if cv_cues != null:
+		cv_cues.shift(hud_marks, offs, vs)
 	var m := hud_rect.material as ShaderMaterial
 	m.set_shader_parameter("mk_off", offs)
 	m.set_shader_parameter("mk_src", srcs)
@@ -4188,9 +4219,11 @@ func _hud_marks(turn_ok: bool, dy: float, dp: float) -> void:
 # in marks.txt, and 90 frames in a row saved as pictures once the view turns with marks shown
 var marks_dbg := OS.get_environment("TN_MARKS_DEBUG")
 var marks_dbg_shots := 0
+var marks_dbg_all := OS.get_environment("TN_MARKS_DEBUG_ALL") == "1"   # (300 frames in a row, 0.3 s after marks first come)
+var marks_dbg_t0 := 0
 
 
-func _marks_debug(offs: PackedVector4Array, turning: bool) -> void:
+func _marks_debug(offs: PackedVector4Array, seen: PackedVector2Array, turning: bool) -> void:
 	var f := FileAccess.open(marks_dbg.path_join("marks.txt"), FileAccess.READ_WRITE if FileAccess.file_exists(marks_dbg.path_join("marks.txt")) else FileAccess.WRITE)
 	if f == null:
 		return
@@ -4201,11 +4234,15 @@ func _marks_debug(offs: PackedVector4Array, turning: bool) -> void:
 		var gr: Array = hud_marks[i]
 		var box: Rect2 = gr[1]
 		var c := box.position + box.size * 0.5
-		line += " | %d %.1f %.1f %.2f %.2f %d" % [gr[0], c.x, c.y, offs[i].x * vs.x, offs[i].y * vs.y,
-				int(_mark_box(_live_node(gr[0])).size != Vector2.ZERO)]
+		var a: Vector2 = gr[3]
+		line += " | %d %.1f %.1f %.2f %.2f %.1f %.1f %d %d" % [gr[0], c.x, c.y, offs[i].x * vs.x, offs[i].y * vs.y,
+				seen[i].x, seen[i].y, int(a.x), int(a.y)]
 	f.store_line(line)
 	f.close()
-	if turning and marks_dbg_shots < 90:
+	if marks_dbg_all and not hud_marks.is_empty() and marks_dbg_t0 == 0:
+		marks_dbg_t0 = Time.get_ticks_msec()
+	var all_now := marks_dbg_all and marks_dbg_t0 > 0 and Time.get_ticks_msec() - marks_dbg_t0 > 300 and marks_dbg_shots < 300
+	if (turning and not marks_dbg_all and marks_dbg_shots < 90) or all_now:
 		var name := marks_dbg.path_join("f%03d_%s.png" % [marks_dbg_shots, line.get_slice(" ", 0)])
 		marks_dbg_shots += 1
 		RenderingServer.frame_post_draw.connect(func():          # (this frame once drawn, not the one before)
@@ -4218,32 +4255,40 @@ func _marks_debug(offs: PackedVector4Array, turning: bool) -> void:
 func _mark_box(n: Node3D) -> Rect2:
 	if n == null or not is_instance_valid(n) or not n.visible:
 		return Rect2()
-	var ab: AABB
-	if n.has_meta("mark_aabb"):
-		ab = n.get_meta("mark_aabb")
+	var parts: Array
+	if n.has_meta("mark_parts"):                 # (its meshes, found once; their box taken each frame: a suit's
+		parts = n.get_meta("mark_parts")         # limbs move)
 	else:
-		var first := true
-		var inv := n.global_transform.affine_inverse()
 		var todo: Array = [n]
 		while not todo.is_empty():
 			var x = todo.pop_back()
 			todo.append_array(x.get_children())
-			if x is MeshInstance3D and (x as MeshInstance3D).visible and (x as MeshInstance3D).mesh != null:
-				var b: AABB = (inv * (x as MeshInstance3D).global_transform) * (x as MeshInstance3D).get_aabb()
-				ab = b if first else ab.merge(b)
-				first = false
-		if first:
-			return Rect2()
-		n.set_meta("mark_aabb", ab)
+			if x is MeshInstance3D and (x as MeshInstance3D).mesh != null:
+				parts.append(x)
+		n.set_meta("mark_parts", parts)
+	var ab := AABB()
+	var first := true
+	for x in parts:
+		var mi := x as MeshInstance3D
+		if mi == null or not is_instance_valid(mi) or not mi.is_visible_in_tree():
+			continue
+		var b: AABB = mi.global_transform * mi.get_aabb()
+		ab = b if first else ab.merge(b)
+		first = false
+	if first:
+		return Rect2()
 	var r := Rect2()
-	var xf := n.global_transform
+	var any := false
 	for i in 8:
-		var pt := xf * ab.get_endpoint(i)
-		if camera.is_position_behind(pt):
-			return Rect2()
+		var pt := ab.get_endpoint(i)
+		if camera.is_position_behind(pt):           # (a corner behind the eye: the rest of it)
+			continue
 		var px := _order_pixel(pt)
-		r = Rect2(px, Vector2.ZERO) if i == 0 else r.expand(px)
-	return r
+		r = r.expand(px) if any else Rect2(px, Vector2.ZERO)
+		any = true
+	if not any:
+		return Rect2()
+	return r.intersection(Rect2(Vector2(-2000, -2000), get_viewport().get_visible_rect().size + Vector2(4000, 4000)))
 
 
 var cv_game := [0, 0, Rect2i()]   # the bridge's lock for the picture shown (cv_note)
@@ -4253,6 +4298,17 @@ var cv_seen := {}                 # ... by picture, until that picture comes
 class CvCues extends Control:
 	var cues := PackedVector2Array()     # the triangles' tips, in the game's 320 x 400 screen
 	var col := Color.MAGENTA
+	var groups := []                     # the marks moved with their units (_hud_marks): [their place, the move]
+	var moves := PackedVector2Array()
+
+	func shift(gs: Array, offs: PackedVector4Array, vs: Vector2) -> void:
+		groups = []
+		moves = PackedVector2Array()
+		for i in gs.size():
+			groups.append(gs[i][2])
+			moves.append(Vector2(offs[i].x * vs.x, offs[i].y * vs.y))
+		if not cues.is_empty():
+			queue_redraw()
 
 	func _ready() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -4260,7 +4316,13 @@ class CvCues extends Control:
 	func _draw() -> void:
 		var k := (get_parent() as Control).size / Vector2(320.0, 400.0)     # (over the whole game's screen)
 		for c in cues:
-			ColourVision.foe_cue(self, c.x + 0.5, c.y, k, col)
+			var o := Vector2.ZERO
+			for i in groups.size():                # (a tip is over its brackets: within 24 of their place)
+				var r: Vector4 = groups[i]
+				if c.x >= r.x - 24.0 and c.x < r.z + 24.0 and c.y >= r.y - 24.0 and c.y < r.w + 24.0:
+					o = moves[i] / k
+					break
+			ColourVision.foe_cue(self, c.x + 0.5 + o.x, c.y + o.y, k, col)
 
 
 # the mode as it is now (at the start, and from the Esc menu)

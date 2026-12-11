@@ -48,6 +48,7 @@ var film_begin := -1.0                  # where the film was when the measure be
 # a second right now, the average so far, and the curve as it is drawn (one point each half second). Redrawn twice a
 # second only, so that it weighs nothing in what it measures.
 var strip: Control = null
+var fps_was := false
 var film_len := 0.0
 var live := PackedFloat32Array()        # frames a second, one value each half second of the run
 var live_n := 0
@@ -141,6 +142,9 @@ func _begin(clock: int) -> void:
 		strip.draw.connect(_strip_draw)
 		add_child(strip)
 	strip.visible = true
+	if v != null and v.get("fps_label") != null:     # Uplink's own frame counter: off for the run (one figure, the strip's)
+		fps_was = v.fps_label.visible
+		v.fps_label.visible = false
 	print("benchmark: started", (" (film at %.1f s)" % film_at) if film else "")
 
 
@@ -243,6 +247,8 @@ func _end(clock: int) -> void:
 	running = false
 	if strip != null:
 		strip.visible = false
+	if v != null and v.get("fps_label") != null and not film:
+		v.fps_label.visible = fps_was                # (with the game: the mission goes on, his counter as it was)
 	done = true
 	Engine.max_fps = cap
 	DisplayServer.window_set_vsync_mode(vsync)

@@ -5800,6 +5800,8 @@ func _shot_path(tag := "") -> String:
 
 func _fps_toggle() -> void:
 	if fps_label != null:
+		if demo_bench != null and (demo_bench.running or (demo_bench.film and not demo_bench.done)):
+			return                                      # (a benchmark shows its own figure: this counter stays off)
 		fps_label.visible = not fps_label.visible
 		_mode_toast("Frame counter: " + ("on" if fps_label.visible else "off"))
 

@@ -30,6 +30,8 @@ var clock0 := 0
 var clock1 := 0
 var game0 := 0
 var cap := 0
+var cover: ColorRect = null                  # the film benchmark's loading: black until the film runs
+var cover_us := 0
 var vsync := DisplayServer.VSYNC_ENABLED     # the screen's sync, off for the run (it holds the rate at the screen's)
 var game_times := PackedFloat32Array()  # the game's own pictures (DOSBox): the time each took, ms
 var game_last := 0
@@ -71,6 +73,14 @@ func _ready() -> void:
 	add_child(badge)
 	film = OS.get_environment("TN_BENCH_FILM") != ""
 	if film:
+		# the film's loading: black under its line of text until the film runs (the mission's map, then its first
+		# objects, used to pop on the screen one after the other), then the view fades in (_process)
+		cover = ColorRect.new()
+		cover.color = Color.BLACK
+		cover.set_anchors_preset(Control.PRESET_FULL_RECT)
+		cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(cover)
+		move_child(cover, 0)
 		badge.text = "▶  BENCHMARK  ·  loading the recorded fight"
 		badge.add_theme_color_override("font_color", GREEN)
 		badge.visible = true
@@ -87,6 +97,7 @@ func tape(at: float, length: float = 0.0, paused: bool = false) -> void:
 		return
 	if not running and not paused:
 		_begin(0)
+		cover_us = Time.get_ticks_usec()
 	elif running and length > 1.0 and at >= length - 0.5:
 		_end(0)
 	if running:
@@ -151,6 +162,12 @@ func _begin(clock: int) -> void:
 func _process(_dt: float) -> void:
 	if panel != null and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if cover != null and cover_us > 0:                       # the film runs: its picture in, over 0.4 s
+		var ca := 1.0 - clampf((Time.get_ticks_usec() - cover_us - 200000) / 400000.0, 0.0, 1.0)
+		cover.color.a = ca
+		if ca <= 0.0:
+			cover.queue_free()
+			cover = null
 	if not running:
 		return
 	var now := Time.get_ticks_usec()
@@ -249,6 +266,9 @@ func _end(clock: int) -> void:
 		strip.visible = false
 	if v != null and v.get("fps_label") != null and not film:
 		v.fps_label.visible = fps_was                # (with the game: the mission goes on, his counter as it was)
+	if v != null and not film and OS.get_environment("TN_OLDSCHOOL") == "1" and v.get("oldschool_rect") != null and v.oldschool_rect != null and v.oldschool_key != "":
+		v.oldschool_rect.visible = true              # (and his old school look, off for the run: back)
+		v._apply_look()
 	done = true
 	Engine.max_fps = cap
 	DisplayServer.window_set_vsync_mode(vsync)

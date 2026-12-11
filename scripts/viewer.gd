@@ -3266,11 +3266,15 @@ func _oldschool_palette() -> void:
 		if oldschool_key == "":
 			oldschool_rect.visible = (live and not ("--smooth" in OS.get_cmdline_user_args()) and OS.get_environment("TN_OLDSCHOOL") == "1") \
 					or (not live and OS.get_environment("TN_OLDSCHOOL") == "1")     # (the map viewer: on when asked)
+			if OS.get_environment("TN_BENCH") != "":      # a benchmark is always run in Uplink's own look (one look: results compare)
+				oldschool_rect.visible = false
 			_apply_look()
 		oldschool_key = pal_key
 
 
 func _oldschool_toggle() -> void:
+	if demo_bench != null and (demo_bench.running or (demo_bench.film and not demo_bench.done)):
+		return                                          # (not during a benchmark's run: see _oldschool_palette)
 	if oldschool_rect != null and oldschool_key != "":
 		oldschool_rect.visible = not oldschool_rect.visible
 		_apply_look()

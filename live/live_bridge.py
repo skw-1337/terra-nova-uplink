@@ -2090,6 +2090,33 @@ LOCK_TEXT = _lock_sig(('bf', None, '66a3', None, 'c1fb1066a3'), lambda v: v[1] =
 WIN3D = _lock_sig(('8b0d', None, '8b41068b510ac1f810c1fa10'), lambda v: True, 0x389EA8 if FR else 0x389DF4)
 
 
+# The units the game bracketed in this picture (its list, filled while it draws its 3D: 0x26A11C): a count (dword, 64
+# at most) and 10-byte records, the unit's box x0, y0, x1, y1 in the 3D window then the unit (u16). The brackets are
+# drawn around a point of the unit inside that box (11 x 18 pixels, 0x26A380), the lock's box, armour bar and lines
+# around the locked one's, its name in red beside it. English count 0x35BF80, list 0x397CA0; French 0x35BFA0, 0x397D50
+HUD_MARKS = os.environ.get('TN_HUD_MARKS') != '0'
+TARG_COUNT, TARG_LIST = (0x35BFA0, 0x397D50) if FR else (0x35BF80, 0x397CA0)
+
+
+def hud_targets():
+    """[(unit, x0, y0, x1, y1)] on the 320 x 400 screen: the units the game drew this picture, [] when not known"""
+    try:
+        n = struct.unpack('<I', g.read(TARG_COUNT, 4))[0]
+        if not 0 < n <= 64: return []
+        p = struct.unpack('<I', g.read(WIN3D, 4))[0]
+        if not 0x300000 <= p < 0x500000: return []
+        ox, oy = struct.unpack('<hh', g.read(p + 8, 4))
+        raw = g.read(TARG_LIST, 10 * n)
+        out = []
+        for k in range(n):
+            x0, y0, x1, y1, ent = struct.unpack_from('<4hH', raw, 10 * k)
+            if ent and x1 >= x0 and y1 >= y0:
+                out.append((ent, x0 + ox, y0 + oy, x1 + ox, y1 + oy))
+        return out
+    except (struct.error, OSError, OverflowError):
+        return []
+
+
 def hud_lock():
     try:
         lk = struct.unpack('<H', g.read(LOCK_WORD, 2))[0]
@@ -2147,6 +2174,7 @@ def send_hud():
     hud_copies = c                            # une seule tentative par image (elle ne se represente pas)
     scr = np.frombuffer(g.read(sbuf, 640 * 400), np.uint8).reshape(400, 640)[:, :320]
     lock = hud_lock()                         # (the unit the game wrote its text for in this picture)
+    targs = hud_targets() if HUD_MARKS else []    # (the units it bracketed in it)
     camh = struct.unpack('<Hh', g.read(A_SAVH, 2) + g.read(A_SAVP, 2)) if A_SAVH is not None else None    # (the camera it drew this picture with)
     alpha = np.full((400, 320), 255, np.uint8)
     still = None
@@ -2346,7 +2374,47 @@ def send_hud():
         # not known before the view has turned through 20 pictures; no mark until then (they lag a moment, as before
         # this), instead of the ring drawn twice
         if st.get('nt', 0) < 20: mk[:] = False
-        wa[mk] = 253
+        # Only what lies around a unit the game bracketed in this picture is one of its marks (11/12/2026: "the yellow
+        # text at the top moves like the life bar did", a training hint in a squadmate's yellow; any text or gauge in
+        # a bracket's colour slid with the view until the guesses above caught it). Each unit's marks are one group
+        # (alpha 192 + its number, 48 at most): the viewer moves each whole with its unit as it draws it, every frame
+        # ('MRK': the unit, its box as the game had it, the group's place on the screen). What is in no group stays
+        # where the game drew it. TN_HUD_MARKS=0: as before (alpha 253, the view's turn only)
+        if HUD_MARKS and lock:
+            lk, who, lx0, ly0, lx1, ly1 = struct.unpack('<HH4h', lock)
+            gid = np.full((fh, fw), -1, np.int16)
+            groups = []
+            def gate(x0, y0, x1, y1, want, k):
+                x0, y0 = max(x0 - fx0, 0), max(y0 - fy0, 0)
+                x1, y1 = min(x1 - fx0 + 1, fw), min(y1 - fy0 + 1, fh)
+                if x0 >= x1 or y0 >= y1: return None
+                z = gid[y0:y1, x0:x1]
+                m = mk[y0:y1, x0:x1] & want(win_s[y0:y1, x0:x1]) & (z < 0)
+                z[m] = k
+                return (x0 + fx0, y0 + fy0, x1 - 1 + fx0, y1 - 1 + fy0) if m.any() else None
+            box_cols = lambda v: hud_cadres[v] | (v == 0x1D)
+            red = lambda v: v == 0x44
+            mine = [(who, lx0, ly0, lx1, ly1)] if who else []
+            for ent, x0, y0, x1, y1 in mine + [t for t in targs if t[0] != who]:
+                if len(groups) >= 48: break
+                k = len(groups)
+                parts = [gate(x0 - 6, y0 - 10, x1 + 6, y1 + 10, box_cols if ent == lk else hud_cadres.__getitem__, k)]
+                if ent == who:                    # its name, distance and "LOCKED" beside it, in red
+                    parts.append(gate(x0 + 8, y0 - 8, x1 + 104, y1 + 64, red, k))
+                parts = [q for q in parts if q]
+                if not parts: continue
+                src = (min(q[0] for q in parts), min(q[1] for q in parts), max(q[2] for q in parts), max(q[3] for q in parts))
+                groups.append((ent, x0, y0, x1, y1) + src)
+            wa[mk & (gid < 0)] = 255
+            sel = gid >= 0
+            wa[sel] = (192 + gid[sel]).astype(np.uint8)
+            s.sendto(b'MRK' + struct.pack('<IB', hud_n, len(groups)) + b''.join(struct.pack('<H8h', *q) for q in groups),
+                     ('127.0.0.1', 47823))
+            if os.environ.get('TN_HUD_SLIP_DEBUG') and hud_n % 60 == 0:
+                print('marks debug: picture %d, units listed %d, groups %d, mark-coloured left alone %d, lock %d/%d' % (
+                    hud_n, len(targs), len(groups), int((mk & ~sel).sum()), lk, who), flush=True)
+        else:
+            wa[mk] = 253
         s.sendto(b'HCM' + struct.pack('<IHh', hud_n, camh[0], camh[1]), ('127.0.0.1', 47823))
         if os.environ.get('TN_HUD_SLIP_DEBUG') and hud_n % 60 == 0:
             cc = hud_cadres[win_s] & (wa >= 253)

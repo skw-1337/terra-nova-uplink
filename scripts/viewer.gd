@@ -3615,13 +3615,35 @@ uniform vec4 cvd_arm = vec4(0.0);
 uniform bool slip_on = false;      // the game's marks (alpha 253: its brackets, the lock's lines) where the view has them
 uniform mat3 slip_m = mat3(1.0);   // now (_hud_slip): a ray of the view now -> of the camera the game drew the picture with
 uniform vec4 slip_v = vec4(1.0);   // the window's width, height, the view's centre row and focal, in its pixels
+uniform bool mk_on = false;        // the game's marks by unit (alpha 192 + the group: _hud_marks), each moved whole
+uniform int mk_n = 0;
+uniform vec4 mk_off[48];           // ... by its offset (UV)
+uniform vec4 mk_src[48];           // ... from its place on the game's screen (x0, y0, x1 + 1, y1 + 1 in 320 x 400)
 const vec3 LIT = vec3(255.0, 165.0, 40.0) / 255.0;
 const vec3 DIM = vec3(170.0, 95.0, 25.0) / 255.0;
 const vec3 BLUE = vec3(135.0, 200.0, 255.0) / 255.0;
 bool inside(vec2 p, vec4 r) { return p.x >= r.x && p.x < r.z && p.y >= r.y && p.y < r.w; }
 void fragment() {
 	vec4 t = texture(TEXTURE, UV);
-	if (slip_on) {
+	vec2 src = UV;
+	if (mk_on) {
+		float a = t.g * 255.0;
+		if (a > 191.5 && a < 240.5) {
+			t.g = 0.0;                      // a mark of the game's: not where its picture had it
+		}
+		for (int k = 0; k < mk_n; k++) {
+			vec2 q = UV - mk_off[k].xy;
+			vec2 qp = q * vec2(320.0, 400.0);
+			if (inside(qp, mk_src[k])) {
+				vec4 t2 = texture(TEXTURE, q);
+				if (abs(t2.g * 255.0 - (192.0 + float(k))) < 0.5) {
+					t = vec4(t2.r, 1.0, 0.0, 0.0);   // ... but where Uplink draws its unit now
+					src = q;
+					break;
+				}
+			}
+		}
+	} else if (slip_on) {
 		vec2 s = UV * slip_v.xy;
 		vec3 d = slip_m * vec3(s.x - slip_v.x * 0.5, slip_v.z - s.y, -slip_v.w);
 		vec4 t2 = vec4(0.0);
@@ -3642,7 +3664,7 @@ void fragment() {
 	}
 	float i = floor(t.r * 255.0 + 0.5);
 	vec3 c = texture(pal, vec2((i + 0.5) / 256.0, 0.5)).rgb;
-	vec2 p = UV * vec2(320.0, 400.0);
+	vec2 p = src * vec2(320.0, 400.0);
 	if (i >= 131.0 && i <= 139.0 && energy.z > energy.x) {
 		if (inside(p, energy)) {            // the leds, from the brightest (0x83) to the dimmest (0x8B)
 			c = mix(LIT, DIM, (i - 131.0) / 8.0);
@@ -3987,6 +4009,18 @@ func _hud_update() -> void:
 			cv_note(frame, pk)
 		elif tag == "HUZ":
 			last_huz = pk
+		elif tag == "MRK" and pk.size() >= 8:       # its marks by unit (_hud_marks)
+			if hud_marks_q.size() > 8:
+				hud_marks_q.clear()
+			var gs := []
+			for k in int(pk[7]):
+				var o := 8 + 18 * k
+				if o + 18 > pk.size():
+					break
+				gs.append([pk.decode_u16(o), Rect2(pk.decode_s16(o + 2), pk.decode_s16(o + 4),
+						pk.decode_s16(o + 6) - pk.decode_s16(o + 2) + 1, pk.decode_s16(o + 8) - pk.decode_s16(o + 4) + 1),
+						Vector4(pk.decode_s16(o + 10), pk.decode_s16(o + 12), pk.decode_s16(o + 14) + 1, pk.decode_s16(o + 16) + 1)])
+			hud_marks_q[frame] = gs
 		elif tag == "HCM" and pk.size() >= 11:      # the camera the game drew that picture with (_hud_slip)
 			if hud_cams.size() > 8:
 				hud_cams.clear()
@@ -4006,6 +4040,8 @@ func _hud_update() -> void:
 					hud_img.set_data(320, 400, false, Image.FORMAT_RG8, buf)
 					hud_tex.update(hud_img)
 					hud_version += 1
+					hud_cam = hud_cams.get(frame, hud_cam)
+					hud_marks = hud_marks_q.get(frame, [])
 					cv_scan()
 					if OS.has_environment("TN_DEBUG") and frame % 20 == 0:
 						print("hud image ", frame, " win ", hud_win)
@@ -4031,6 +4067,7 @@ func _hud_update() -> void:
 			hud_tex.update(hud_img)
 			hud_version += 1
 			hud_cam = hud_cams.get(last_huz.decode_u32(3))
+			hud_marks = hud_marks_q.get(last_huz.decode_u32(3), [])
 			cv_game = cv_seen.get(last_huz.decode_u32(3), cv_game)
 			cv_scan()
 
@@ -4049,6 +4086,9 @@ var hud_cams := {}                # the game's camera (its saved heading, pitch:
 var hud_cam = null                # ... of the picture shown (null: not told)
 var hud_slip_on := OS.get_environment("TN_HUD_SLIP") != "0"
 var hud_slip_set := false
+var hud_marks_q := {}             # the game's marks by unit ('MRK') by HUD picture, until it comes
+var hud_marks := []               # ... of the picture shown: [unit, its box, the group's place], on the 320 x 400 screen
+var hud_marks_set := false
 
 
 # The game's marks on what it sees (brackets, the lock's box and lines) are in its HUD picture where its own view had
@@ -4073,6 +4113,14 @@ func _hud_slip() -> void:
 		if look_dn != null:
 			dp += look_dn.extra
 		on = absf(dy) < 0.5 and absf(dp) < 1.0 and (absf(dy) > 0.00002 or absf(dp) > 0.00002)
+	var by_unit: bool = not hud_marks.is_empty() and play and not guest_win and not photo_on and not menu_mode \
+			and camera.projection == Camera3D.PROJECTION_FRUSTUM and camera.size > 0.0
+	if by_unit:
+		_hud_marks(on, dy, dp)
+		return
+	if hud_marks_set:
+		hud_marks_set = false
+		(hud_rect.material as ShaderMaterial).set_shader_parameter("mk_on", false)
 	if not on:
 		if hud_slip_set:
 			hud_slip_set = false
@@ -4087,6 +4135,115 @@ func _hud_slip() -> void:
 			vs.x * 0.5 / tan(deg_to_rad(camera.fov) * 0.5)))
 	m.set_shader_parameter("slip_on", true)
 	hud_slip_set = true
+
+
+# The game's marks by unit (the bridge's 'MRK', 11/12/2026: brackets and the lock box shook, a hint text slid with
+# the view). Each unit's marks move whole, every frame, by where Uplink draws that unit now against where the game had
+# it: the middle of its box on the screen (the game's from its list, Uplink's from the unit's model seen by the view,
+# both the box of the model's corners). The pixels stay the game's own, only their place follows the unit smoothly
+# instead of the game's 320-column steps at its picture rate. A unit Uplink does not draw: the view's turn only (as
+# _hud_slip). TN_HUD_MARKS=0 at the bridge: _hud_slip as before
+func _hud_marks(turn_ok: bool, dy: float, dp: float) -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var k := Vector2(vs.x / 320.0, vs.y / 400.0)
+	var f := vs.x * 0.5 / tan(deg_to_rad(camera.fov) * 0.5)
+	var yc := vs.y * 0.5 + camera.frustum_offset.y / camera.size * vs.x
+	var back := Basis()
+	if turn_ok:
+		back = (Basis.from_euler(camera.rotation - Vector3(dp, dy, 0)).inverse() * Basis.from_euler(camera.rotation)).inverse()
+	var offs := PackedVector4Array()
+	var srcs := PackedVector4Array()
+	for gr in hud_marks:
+		var box: Rect2 = gr[1]
+		var at := (box.position + box.size * 0.5) * k             # the game's middle of the unit, in the window's pixels
+		var off := Vector2.ZERO
+		var mine := _mark_box(_live_node(gr[0]))
+		if mine.size != Vector2.ZERO:
+			off = mine.get_center() - at
+		elif turn_ok:
+			var d := back * Vector3(at.x - vs.x * 0.5, yc - at.y, -f)
+			if d.z < -0.001:
+				off = Vector2(vs.x * 0.5 - d.x / d.z * f, yc + d.y / d.z * f) - at
+		if absf(off.x) > vs.x * 0.5 or absf(off.y) > vs.y * 0.5:
+			off = Vector2.ZERO
+		offs.append(Vector4(off.x / vs.x, off.y / vs.y, 0.0, 0.0))
+		srcs.append(gr[2])
+	if marks_dbg != "":
+		_marks_debug(offs, turn_ok and (absf(dy) > 0.002 or absf(dp) > 0.002))
+	while offs.size() < 48:
+		offs.append(Vector4.ZERO)
+		srcs.append(Vector4.ZERO)
+	var m := hud_rect.material as ShaderMaterial
+	m.set_shader_parameter("mk_off", offs)
+	m.set_shader_parameter("mk_src", srcs)
+	m.set_shader_parameter("mk_n", mini(hud_marks.size(), 48))
+	if not hud_marks_set:
+		m.set_shader_parameter("mk_on", true)
+		m.set_shader_parameter("slip_on", false)
+		hud_marks_set = true
+		hud_slip_set = false
+
+
+# TN_MARKS_DEBUG=<folder> (tests): each frame's groups (unit, the game's middle, the offset, drawn by Uplink or not)
+# in marks.txt, and 90 frames in a row saved as pictures once the view turns with marks shown
+var marks_dbg := OS.get_environment("TN_MARKS_DEBUG")
+var marks_dbg_shots := 0
+
+
+func _marks_debug(offs: PackedVector4Array, turning: bool) -> void:
+	var f := FileAccess.open(marks_dbg.path_join("marks.txt"), FileAccess.READ_WRITE if FileAccess.file_exists(marks_dbg.path_join("marks.txt")) else FileAccess.WRITE)
+	if f == null:
+		return
+	f.seek_end()
+	var vs := get_viewport().get_visible_rect().size
+	var line := "%d %d %d" % [Time.get_ticks_usec(), hud_version, int(turning)]
+	for i in hud_marks.size():
+		var gr: Array = hud_marks[i]
+		var box: Rect2 = gr[1]
+		var c := box.position + box.size * 0.5
+		line += " | %d %.1f %.1f %.2f %.2f %d" % [gr[0], c.x, c.y, offs[i].x * vs.x, offs[i].y * vs.y,
+				int(_mark_box(_live_node(gr[0])).size != Vector2.ZERO)]
+	f.store_line(line)
+	f.close()
+	if turning and marks_dbg_shots < 90:
+		var name := marks_dbg.path_join("f%03d_%s.png" % [marks_dbg_shots, line.get_slice(" ", 0)])
+		marks_dbg_shots += 1
+		RenderingServer.frame_post_draw.connect(func():          # (this frame once drawn, not the one before)
+			var img := get_viewport().get_texture().get_image()
+			if img != null:
+				img.save_png(name), CONNECT_ONE_SHOT)
+
+
+# a unit's box on the window as Uplink draws it now: its model's corners (the model's box, kept once with the node)
+func _mark_box(n: Node3D) -> Rect2:
+	if n == null or not is_instance_valid(n) or not n.visible:
+		return Rect2()
+	var ab: AABB
+	if n.has_meta("mark_aabb"):
+		ab = n.get_meta("mark_aabb")
+	else:
+		var first := true
+		var inv := n.global_transform.affine_inverse()
+		var todo: Array = [n]
+		while not todo.is_empty():
+			var x = todo.pop_back()
+			todo.append_array(x.get_children())
+			if x is MeshInstance3D and (x as MeshInstance3D).visible and (x as MeshInstance3D).mesh != null:
+				var b: AABB = (inv * (x as MeshInstance3D).global_transform) * (x as MeshInstance3D).get_aabb()
+				ab = b if first else ab.merge(b)
+				first = false
+		if first:
+			return Rect2()
+		n.set_meta("mark_aabb", ab)
+	var r := Rect2()
+	var xf := n.global_transform
+	for i in 8:
+		var pt := xf * ab.get_endpoint(i)
+		if camera.is_position_behind(pt):
+			return Rect2()
+		var px := _order_pixel(pt)
+		r = Rect2(px, Vector2.ZERO) if i == 0 else r.expand(px)
+	return r
 
 
 var cv_game := [0, 0, Rect2i()]   # the bridge's lock for the picture shown (cv_note)

@@ -413,9 +413,9 @@ func _show(ser: Array, gser: Array) -> void:
 		("   ·   DLSS " + str(result["dlss"])) if str(result["dlss"]) != "" else ""]
 	_lab(col, sys, 13, DIM)
 	if film:
-		_lab(col, "The frame limit and the screen's sync were lifted for the run. With the game running, a mission is a little lower:\nthe full benchmark (launcher: Settings, More…) measures that. Saved for the launcher: Settings, Last result.", 13, DIM)
+		_lab(col, "The frame limit and the screen's sync were lifted for the run. With the game running, a mission is a little lower:\nthe full benchmark (launcher: Settings, More…) measures that. Saved for the launcher: Settings, Results.", 13, DIM)
 	else:
-		_lab(col, "The frame limit and the screen's sync were lifted for the run. You have the controls again. Saved for the launcher: Settings, Last result.", 13, DIM)
+		_lab(col, "The frame limit and the screen's sync were lifted for the run. You have the controls again. Saved for the launcher: Settings, Results.", 13, DIM)
 	var b := Button.new()
 	b.text = "Close  (Enter)"
 	b.custom_minimum_size = Vector2(180, 38) * k

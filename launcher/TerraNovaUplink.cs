@@ -1169,7 +1169,7 @@ static partial class Uplink
         c.Controls.Add(benchText);
         benchBtn = Key(c, X, 60, 175, 28, "Run the benchmark");
         benchBtn.Click += delegate { BenchRun(); };
-        Key(c, X + 186, 60, 175, 28, "Last result").Click += delegate { BenchShow(); };
+        Key(c, X + 186, 60, 175, 28, "Results").Click += delegate { BenchShow(); };
         Key(c, X + 372, 60, 175, 28, "Recordings").Click += delegate { Recordings(); };
         ay += 98 + 12;
 
@@ -4383,13 +4383,14 @@ static partial class Uplink
         string full = Path.GetFullPath(dir).TrimEnd('\\');
         string top = Path.GetFullPath(DemosDir).TrimEnd('\\');
         string parent = Path.GetDirectoryName(full);
-        if (!(string.Equals(parent, top, StringComparison.OrdinalIgnoreCase) || string.Equals(parent, top + "\\Clips", StringComparison.OrdinalIgnoreCase)) ||
+        if (!(string.Equals(parent, top, StringComparison.OrdinalIgnoreCase) || string.Equals(parent, top + "\\Clips", StringComparison.OrdinalIgnoreCase) ||
+              (string.Equals(parent, top + "\\Benchmarks", StringComparison.OrdinalIgnoreCase) && File.Exists(full))) ||
             (File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0)
         { Log("not deleted, not a recording's folder: " + full); return false; }
         ShFileOp op = new ShFileOp { hwnd = owner, wFunc = 3, pFrom = full + "\0\0", fFlags = 0x40 | 0x10 | 0x4000 | 0x4 };   // DELETE: ALLOWUNDO, NOCONFIRMATION, WANTNUKEWARNING, SILENT
         int r = SHFileOperation(ref op);
         if (r != 0 || op.fAnyOperationsAborted) Log("recycle bin: " + full + ", code " + r);
-        return !Directory.Exists(full);
+        return !Directory.Exists(full) && !File.Exists(full);
     }
 
     static long DirBytes(string dir)
@@ -4601,7 +4602,7 @@ static partial class Uplink
         else if (d.Mode == "bench")
         {
             string s = BenchLine();
-            if (s != null) Status("Benchmark: " + s + " (Settings, Last result).", CGreen);
+            if (s != null) Status("Benchmark: " + s + " (Settings, Results).", CGreen);
             else if (!statusRed) Status("Benchmark not finished: the game was closed before the demo ended.", CAmber);
         }
     }
@@ -4705,7 +4706,7 @@ static partial class Uplink
                 {
                     said = true;
                     string s = BenchLine();
-                    if (s != null) Status("Benchmark: " + s + " (Settings, Last result).", CGreen);
+                    if (s != null) Status("Benchmark: " + s + " (Settings, Results).", CGreen);
                     Ui(delegate { RefreshUi(); });
                 }
             }
@@ -4721,8 +4722,26 @@ static partial class Uplink
     }
 
     // "182.4 frames a second on average, 1 % low 121.0", null when there is no result
+    // every result kept: Demos\Benchmarks\<its date> film|game.json, a copy of the result file as Uplink wrote it
+    static string BenchHistDir { get { return Path.Combine(DemosDir, "Benchmarks"); } }
+    static void BenchKeep()
+    {
+        foreach (string f in new[] { BenchFile, BenchFilmFile })
+            try
+            {
+                if (!File.Exists(f)) continue;
+                string j = File.ReadAllText(f), date = BenchNum(j, "date");
+                if (date == "" || date == "?") continue;
+                Directory.CreateDirectory(BenchHistDir);
+                string to = Path.Combine(BenchHistDir, date.Replace(':', '.').Replace('/', '-') + (BenchNum(j, "source") == "film" ? " film" : " game") + ".json");
+                if (!File.Exists(to)) File.Copy(f, to);
+            }
+            catch (Exception e) { Log("benchmark history: " + e.Message); }
+    }
+
     static string BenchLine()
     {
+        BenchKeep();
         try
         {
             string f = BenchLatest();
@@ -4751,6 +4770,8 @@ static partial class Uplink
     class BenchPanel : Control
     {
         public string J;
+        public string Ref;          // a pinned run to compare with (its result), null: none
+        static float Num(string j, string key) { float v; return float.TryParse(BenchNum(j, key), NumberStyles.Float, CultureInfo.InvariantCulture, out v) ? v : 0f; }
         public BenchPanel() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); }
         static string Val(string j, string key) { string v = BenchNum(j, key); return v == "" || v == "?" ? "–" : v; }
         protected override void OnPaint(PaintEventArgs e)
@@ -4780,10 +4801,25 @@ static partial class Uplink
                     float aw = g.MeasureString(avg, big, 9999, SF).Width / k;
                     g.DrawString("frames a second", F12s, soft, S(24 + aw), S(86), SF);
                     g.DrawString("on average", F11, dim, S(24 + aw), S(102), SF);
+                    float mine = Num(J, "fps_avg"), his = Ref != null ? Num(Ref, "fps_avg") : 0f;
+                    if (mine > 0 && his > 0)
+                    {
+                        float pc = (mine - his) * 100f / his;
+                        using (Brush db = new SolidBrush(pc >= 0 ? CGreen : CRed))
+                            g.DrawString((pc >= 0 ? "+" : "−") + Math.Abs(pc).ToString("0.0", CultureInfo.InvariantCulture) + " %  against the pinned run (" +
+                                his.ToString("0.0", CultureInfo.InvariantCulture) + ")", F12s, db, new RectangleF(S(W - 380), S(86), S(360), S(18)), right);
+                        g.DrawString(Val(Ref, "title") + "  ·  " + Val(Ref, "date"), F10, dim, new RectangleF(S(W - 380), S(104), S(360), S(14)), right);
+                    }
                 }
                 string[] names = { "1 % LOW", "0.1 % LOW", "SLOWEST FRAME", "THE GAME ITSELF" };
                 string[] vals = { Val(J, "fps_low1"), Val(J, "fps_low01"), Val(J, "ms_worst") + " ms", film ? "–" : Val(J, "game_fps") };
                 string[] notes = { "frames a second", "frames a second", "once in the run", film ? "not running in this one" : "pictures a second" };
+                if (Ref != null)
+                {
+                    notes[0] = "pinned: " + Val(Ref, "fps_low1");
+                    notes[1] = "pinned: " + Val(Ref, "fps_low01");
+                    notes[2] = "pinned: " + Val(Ref, "ms_worst") + " ms";
+                }
                 float tw = (W - 40 - 3 * 10) / 4f, ty = 134;
                 for (int i = 0; i < 4; i++)
                 {
@@ -4808,7 +4844,9 @@ static partial class Uplink
                 RectangleF plot = new RectangleF(box.X + S(44), box.Y + S(32), box.Width - S(58), box.Height - S(56));
                 if (fps.Count >= 2)
                 {
+                    List<float> other = Ref != null ? BenchList(Ref, "graph_fps") : new List<float>();
                     List<float> sorted = new List<float>(fps);
+                    sorted.AddRange(other);
                     sorted.Sort();
                     float top = sorted[(int)((sorted.Count - 1) * 0.98f)] * 1.12f;      // (a lone peak does not flatten the curve)
                     float step = top > 400 ? 200 : top > 200 ? 100 : top > 100 ? 50 : top > 40 ? 20 : 10;
@@ -4828,6 +4866,8 @@ static partial class Uplink
                     };
                     if (low.Count == fps.Count)
                         using (Pen pl = new Pen(Mix(COrange, CPanel, 0.35f), 1.2f * k) { LineJoin = LineJoin.Round }) g.DrawLines(pl, pts(low));
+                    if (other.Count >= 2)
+                        using (Pen po = new Pen(CAmber, 1.3f * k) { LineJoin = LineJoin.Round }) g.DrawLines(po, pts(other));
                     PointF[] a2 = pts(fps);
                     using (GraphicsPath area = new GraphicsPath())
                     {
@@ -4859,6 +4899,7 @@ static partial class Uplink
                         kx -= S(14);
                     };
                     key("the run's average", CSoft, true);
+                    if (other.Count >= 2) key("pinned run", CAmber, false);
                     if (low.Count == fps.Count) key("slowest frame", Mix(COrange, CPanel, 0.35f), false);
                     key("average", CGreen, false);
                 }
@@ -4876,27 +4917,108 @@ static partial class Uplink
 
     static void BenchShow()
     {
-        string file = BenchLatest();
-        if (file == null) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nSettings, Run the benchmark.", TITLE); return; }
-        string j = File.ReadAllText(file);
-        bool film = BenchNum(j, "source") == "film";
-        Form d = new Form { Text = "Benchmark result", ClientSize = new Size(700, 492), FormBorderStyle = FormBorderStyle.FixedDialog,
+        BenchKeep();
+        List<string> files = new List<string>();
+        try { if (Directory.Exists(BenchHistDir)) files.AddRange(Directory.GetFiles(BenchHistDir, "*.json")); } catch { }
+        if (files.Count == 0) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nSettings, Run the benchmark.", TITLE); return; }
+        files.Sort(StringComparer.OrdinalIgnoreCase);
+        files.Reverse();                                  // (their names start with the date: the newest first)
+        const int LW = 250;
+        Form d = new Form { Text = "Benchmark results", ClientSize = new Size(LW + 700, 492), FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, BackColor = CBack, ForeColor = CText,
             Font = form.Font, ShowInTaskbar = false };
-        d.Controls.Add(new BenchPanel { J = j, Location = new Point(0, 0), Size = new Size(700, 440) });
-        bool can = !busy && (film ? File.Exists(BenchTape) : DemoRead(BenchDemoDir, "bench") != null);
-        Tile again = new Tile("Run it again", null, CButton, CButtonLine, CText) { Location = new Point(20, 446), Size = new Size(130, 34), Small = true, Enabled = can };
-        again.Click += delegate { d.Close(); if (film) BenchFilm(); else DemoStart("bench", BenchDemoDir); };
-        d.Controls.Add(again);
-        Tile close = new Tile("Close", null, CButton, CButtonLine, CText) { Location = new Point(700 - 20 - 110, 446), Size = new Size(110, 34), Small = true };
+        Label head = new Label { Text = "YOUR RUNS", Location = new Point(14, 14), Size = new Size(LW - 20, 16), ForeColor = COrange, BackColor = CBack, Font = F95b };
+        d.Controls.Add(head);
+        ListBox list = new ListBox { Location = new Point(12, 36), Size = new Size(LW - 12, 400), BackColor = CPanel, ForeColor = CText,
+            BorderStyle = BorderStyle.None, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 40 };
+        d.Controls.Add(list);
+        BenchPanel panel = new BenchPanel { J = "", Location = new Point(LW, 0), Size = new Size(700, 440) };
+        d.Controls.Add(panel);
+        string pinned = null;
+        Dictionary<string, string> text = new Dictionary<string, string>();
+        Func<string, string> read = delegate (string f) {
+            string t;
+            if (!text.TryGetValue(f, out t)) { try { t = File.ReadAllText(f); } catch { t = ""; } text[f] = t; }
+            return t;
+        };
+        list.DrawItem += delegate (object o, DrawItemEventArgs e) {
+            if (e.Index < 0 || e.Index >= files.Count) return;
+            string f = files[e.Index], t = read(f);
+            bool sel = (e.State & DrawItemState.Selected) != 0;
+            using (Brush bg = new SolidBrush(sel ? CButton : CPanel)) e.Graphics.FillRectangle(bg, e.Bounds);
+            e.Graphics.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            string title = BenchNum(t, "title");
+            using (Brush ink = new SolidBrush(CText), dim = new SolidBrush(CDim), am = new SolidBrush(CAmber))
+            {
+                float x = e.Bounds.X + 8 * K, y = e.Bounds.Y;
+                if (f == pinned) { e.Graphics.DrawString("●", F11, am, x, y + 4 * K, SF); x += 14 * K; }
+                e.Graphics.DrawString(BenchNum(t, "fps_avg") + " fps   ·   1 % low " + BenchNum(t, "fps_low1"), F11, ink, x, y + 4 * K, SF);
+                e.Graphics.DrawString(BenchNum(t, "date") + "   " + (title == "" || title == "?" ? "Benchmark" : title), F10, dim,
+                    new RectangleF(x, y + 21 * K, e.Bounds.Right - x - 4 * K, 15 * K), SF);
+            }
+        };
+        foreach (string f in files) list.Items.Add(Path.GetFileNameWithoutExtension(f));
+        Tile again = new Tile("Run it again", null, CButton, CButtonLine, CText) { Location = new Point(LW + 20, 446), Size = new Size(124, 34), Small = true };
+        Tile pin = new Tile("Pin to compare", null, CButton, CButtonLine, CText) { Location = new Point(LW + 154, 446), Size = new Size(140, 34), Small = true };
+        Tile del = new Tile("Delete", null, CButton, CButtonLine, CText) { Location = new Point(LW + 304, 446), Size = new Size(90, 34), Small = true };
+        Tile close = new Tile("Close", null, CButton, CButtonLine, CText) { Location = new Point(LW + 700 - 20 - 110, 446), Size = new Size(110, 34), Small = true };
+        Label tip = new Label { Text = "", Location = new Point(12, 446), Size = new Size(LW - 12, 36), ForeColor = CDim, BackColor = CBack, Font = F10 };
+        d.Controls.Add(tip);
+        Action show = delegate {
+            int i = list.SelectedIndex;
+            if (i < 0 || i >= files.Count) return;
+            string f = files[i], t = read(f);
+            panel.J = t;
+            panel.Ref = pinned != null && pinned != f ? read(pinned) : null;
+            panel.Invalidate();
+            bool film = BenchNum(t, "source") == "film";
+            again.Enabled = !busy && (film ? File.Exists(BenchTape) : DemoRead(BenchDemoDir, "bench") != null);
+            pin.Text = f == pinned ? "Unpin" : "Pin to compare";
+            pin.Invalidate();
+            tip.Text = pinned == null ? "Pin a run, then click another: both curves and the difference are shown." : "● the pinned run. Click another to compare.";
+            list.Invalidate();
+        };
+        list.SelectedIndexChanged += delegate { show(); };
+        again.Click += delegate {
+            int i = list.SelectedIndex;
+            bool film = i >= 0 && BenchNum(read(files[i]), "source") == "film";
+            d.Close();
+            if (film) BenchFilm(); else DemoStart("bench", BenchDemoDir);
+        };
+        pin.Click += delegate {
+            int i = list.SelectedIndex;
+            if (i < 0) return;
+            pinned = files[i] == pinned ? null : files[i];
+            show();
+        };
+        del.Click += delegate {
+            int i = list.SelectedIndex;
+            if (i < 0) return;
+            if (MessageBox.Show(d, "Delete this result?\r\n\r\n" + list.Items[i] + "\r\n\r\nIt goes to the Recycle Bin.", TITLE, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            string f = files[i];
+            if (!ToRecycleBin(f, d.Handle)) return;
+            // (the two "last result" files are its source: gone with it, or it would be kept again)
+            foreach (string last in new[] { BenchFile, BenchFilmFile })
+                try { if (File.Exists(last) && BenchNum(File.ReadAllText(last), "date") == BenchNum(read(f), "date")) File.Delete(last); } catch { }
+            if (f == pinned) pinned = null;
+            files.RemoveAt(i);
+            list.Items.RemoveAt(i);
+            if (files.Count == 0) { d.Close(); return; }
+            list.SelectedIndex = Math.Min(i, files.Count - 1);
+        };
         close.Click += delegate { d.Close(); };
+        d.Controls.Add(again);
+        d.Controls.Add(pin);
+        d.Controls.Add(del);
         d.Controls.Add(close);
-        d.CancelButton = null;
         d.KeyPreview = true;
-        d.KeyDown += delegate (object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape || e.KeyCode == Keys.Enter) d.Close(); };
+        d.KeyDown += delegate (object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) d.Close(); };
         Dpi(d);
+        list.ItemHeight = (int)Math.Round(40 * K);
+        list.SelectedIndex = 0;
         d.ShowDialog(form);
         d.Dispose();
+        RefreshUi();
     }
 
     static void DemoMenu(ContextMenuStrip m)
@@ -4904,7 +5026,7 @@ static partial class Uplink
         ToolStripMenuItem dm = new ToolStripMenuItem("Demos and benchmark");
         ToolStripItem b = dm.DropDownItems.Add("Full benchmark, with the game (slower to start)", null, delegate { DemoStart("bench", BenchDemoDir); });
         b.Enabled = DemoRead(BenchDemoDir, "bench") != null;
-        dm.DropDownItems.Add("Last benchmark result", null, delegate { BenchShow(); });
+        dm.DropDownItems.Add("Benchmark results", null, delegate { BenchShow(); });
         dm.DropDownItems.Add(new ToolStripSeparator());
         dm.DropDownItems.Add("Record a demo (the mission chosen in START AT)", null, delegate { DemoStart("rec", null); });
         ToolStripMenuItem pl = new ToolStripMenuItem("Play a demo"), be = new ToolStripMenuItem("Benchmark a demo");

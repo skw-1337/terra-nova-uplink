@@ -6002,6 +6002,8 @@ func _photo_hides() -> bool:
 
 # the photo mode's key, and everything while it is on: true if the event was its
 func _photo_input(event: InputEvent) -> bool:
+	if bench_fly:                                         # (the benchmark flies it: no key or mouse is the camera's)
+		return false
 	var pk := int(photo_key[0])
 	if event is InputEventKey and pk != KEY_NONE and event.physical_keycode == pk:
 		if not event.pressed:
@@ -6091,6 +6093,8 @@ func _photo_release() -> void:
 # the bridge is told (twice a second while it lasts): the game paused for the photo mode, or resumed
 func _photo_tell() -> void:
 	photo_sent_t = Time.get_ticks_msec()
+	if bench_fly:                                         # (a film: no game to tell)
+		return
 	_play_send(PackedByteArray([0x58, 1 if photo_on and photo_freeze else 0]))
 
 
@@ -6180,6 +6184,8 @@ func _photo_update() -> void:
 			return
 		if real - photo_sent_t > 500:
 			_photo_tell()
+	if bench_fly:
+		_fly_path(dt)
 	var b := Basis.from_euler(Vector3(photo_pitch, photo_yaw, 0.0))
 	var move := Vector3.ZERO
 	if photo_held.has(KEY_W):
@@ -6280,7 +6286,7 @@ func _photo_show() -> void:
 		parts.append("%s: leave" % _photo_key_name(photo_key))
 		photo_help.text = "   ".join(parts)
 		photo_help.add_theme_font_size_override("font_size", clampi(roundi(vs.y / 72.0), 11, 28))
-	photo_help.visible = not photo_busy                   # (not in its pictures)
+	photo_help.visible = not photo_busy and not bench_fly                   # (not in its pictures)
 
 
 # a key as this keyboard prints it, with its Shift, Ctrl or Alt ([physical key, modifiers])
@@ -10505,6 +10511,43 @@ func _half_len(cls: int, sub: int) -> float:
 # loaded and a few frames are drawn, 'TGO' is said (again until the film's 'TAPE' says it runs)
 var bench_film := OS.get_environment("TN_BENCH_FILM") != ""
 var film_going := false
+# The film benchmark seen from the air (TN_BENCH_FLY, on unless "0"): the photo mode's free camera, flown by Uplink
+# around the fight on a path that is the same at every run (so that two results compare), the cockpit and the HUD
+# hidden, the player's own suit drawn. Nothing of it outside the film benchmark.
+var bench_fly := bench_film and OS.get_environment("TN_BENCH_FLY") != "0"
+var fly_t0 := -1
+var fly_mid := Vector3.ZERO
+
+
+func _fly_start() -> void:
+	_photo_set(true)
+	if not photo_on:
+		return
+	photo_freeze = false
+	photo_still = false
+	if fly_t0 < 0:
+		fly_t0 = Time.get_ticks_msec()
+		fly_mid = cam_to[0]
+		photo_pos = fly_mid + Vector3(21.0, 8.0, 0.0)
+
+
+# each frame: a slow orbit around where the player is (followed with a delay), wider and higher by turns, never
+# under 2.5 units above the ground it flies over, looking at the fight
+func _fly_path(dt: float) -> void:
+	var t := (Time.get_ticks_msec() - fly_t0) / 1000.0
+	fly_mid = fly_mid.lerp(cam_to[0], clampf(dt / 3.0, 0.0, 1.0))
+	var a := t * 0.16
+	var r := 21.0 + 9.0 * sin(t * 0.07)
+	var p := fly_mid + Vector3(cos(a) * r, 0.0, sin(a) * r)
+	var ground: float = TNData.height_at(current["map"], p.x, p.z)
+	p.y = lerpf(photo_pos.y, maxf(ground + 3.5, fly_mid.y + 6.5 + 4.0 * sin(t * 0.11 + 1.0)), clampf(dt * 1.5, 0.0, 1.0))
+	p.y = maxf(p.y, ground + 2.5)
+	photo_pos = p
+	var d := fly_mid + Vector3(0.0, 1.0, 0.0) - p
+	photo_yaw = atan2(-d.x, -d.z)
+	photo_pitch = atan2(d.y, Vector2(d.x, d.z).length())
+	photo_roll = 0.0
+	photo_fov = 75.0
 var film_frames := 0
 var film_said := 0
 var film_udp: PacketPeerUDP = null
@@ -10556,6 +10599,8 @@ func _process(delta: float) -> void:
 		_live_update()
 		if coop_motion != null:
 			coop_motion.frame()                          # (co-op guest: his shots between views, coop_motion.gd)
+		if bench_fly and film_going and not photo_on and not menu_mode and not current.is_empty() and live_units_seen >= 2 and cam_to.size() > 0:
+			_fly_start()
 		if photo_on:
 			_photo_update()
 		_dust_update()

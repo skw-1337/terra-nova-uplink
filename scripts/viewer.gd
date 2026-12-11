@@ -3714,6 +3714,7 @@ void fragment() {
 	hud_rect.add_child(cv_cues)
 	cv_cues.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	cv_apply()
+	_gm_setup(layer)
 	var ml := CanvasLayer.new()                    # the game's screen out of its 3D: over the view and the HUD
 	ml.layer = 10
 	add_child(ml)
@@ -4049,6 +4050,7 @@ func _hud_update() -> void:
 						print("hud image ", frame, " win ", hud_win)
 				hud_parts.clear()
 	if not last_pal.is_empty():
+		_gm_parse(last_pal)
 		hud_win = Rect2i(last_pal.decode_s16(7), last_pal.decode_s16(9), last_pal.decode_s16(11), last_pal.decode_s16(13))
 		if play and not guest_win and not menu_mode and hud_win.size.y > 0:
 			_mode_toast("Full view", "full", hud_win.size.y > 300)   # (the game's full view: its 3D window down to the bottom)
@@ -4241,7 +4243,7 @@ func _marks_debug(offs: PackedVector4Array, seen: PackedVector2Array, turning: b
 	f.close()
 	if marks_dbg_all and not hud_marks.is_empty() and marks_dbg_t0 == 0:
 		marks_dbg_t0 = Time.get_ticks_msec()
-	var all_now := marks_dbg_all and marks_dbg_t0 > 0 and Time.get_ticks_msec() - marks_dbg_t0 > 300 and marks_dbg_shots < 300
+	var all_now := marks_dbg_all and marks_dbg_t0 > 0 and Time.get_ticks_msec() - marks_dbg_t0 > int(OS.get_environment("TN_MARKS_DEBUG_DELAY") if OS.get_environment("TN_MARKS_DEBUG_DELAY") != "" else "300") and marks_dbg_shots < 300
 	if (turning and not marks_dbg_all and marks_dbg_shots < 90) or all_now:
 		var name := marks_dbg.path_join("f%03d_%s.png" % [marks_dbg_shots, line.get_slice(" ", 0)])
 		marks_dbg_shots += 1
@@ -4255,17 +4257,7 @@ func _marks_debug(offs: PackedVector4Array, seen: PackedVector2Array, turning: b
 func _mark_box(n: Node3D) -> Rect2:
 	if n == null or not is_instance_valid(n) or not n.visible:
 		return Rect2()
-	var parts: Array
-	if n.has_meta("mark_parts"):                 # (its meshes, found once; their box taken each frame: a suit's
-		parts = n.get_meta("mark_parts")         # limbs move)
-	else:
-		var todo: Array = [n]
-		while not todo.is_empty():
-			var x = todo.pop_back()
-			todo.append_array(x.get_children())
-			if x is MeshInstance3D and (x as MeshInstance3D).mesh != null:
-				parts.append(x)
-		n.set_meta("mark_parts", parts)
+	var parts: Array = _mark_parts(n)            # (its meshes, found once; their box taken each frame: a suit's limbs move)
 	var ab := AABB()
 	var first := true
 	for x in parts:
@@ -4373,6 +4365,13 @@ func cv_scan() -> void:
 		return
 	var m := hud_rect.material as ShaderMaterial
 	if not ColourVision.on():
+		if not cv_cues.cues.is_empty():
+			cv_cues.cues = PackedVector2Array()
+			cv_cues.queue_redraw()
+		return
+	if _gm_on():                    # (the marks are Uplink's: recoloured and cued as game_marks.gd draws them)
+		m.set_shader_parameter("cvd_boxes", 0)
+		m.set_shader_parameter("cvd_areas", 0)
 		if not cv_cues.cues.is_empty():
 			cv_cues.cues = PackedVector2Array()
 			cv_cues.queue_redraw()
@@ -8582,6 +8581,7 @@ func _live_smooth() -> void:
 	if own_look != null:
 		own_look.apply()                             # (the host, solo: his look, own_look.gd)
 	_hud_slip()
+	_gm_frame()
 
 
 # The co-op guest's own view and shots between two views of the host (coop_feel.gd, coop_motion.gd), his window only
@@ -11073,3 +11073,235 @@ func _cloud_cover(clouds: Texture2D) -> ImageTexture:
 	for i in 65536:
 		out[i] = int(255.0 * ranked.bsearch(lum[i]) / 65535.0)
 	return ImageTexture.create_from_image(Image.create_from_data(256, 256, false, Image.FORMAT_R8, out))
+
+
+# TN_HUD_DRAWN (12/12/2026): the game's marks over its 3D (its brackets, its lock's ticks, armour bar and label) drawn by
+# Uplink itself, every frame, on the units as Uplink draws them (game_marks.gd), the game's own being hidden by the
+# bridge ('GMK' at the end of 'PAL', live_bridge.hud_drawn_marks). Moving the game's pixels came apart under fire (the
+# impacts' red is the label's) and shook by a game pixel (his videos, 11/12/2026). TN_HUD_DRAWN=0: the old way.
+const GameMarks = preload("res://scripts/game_marks.gd")
+const GM_LGRes = preload("res://scripts/lgres.gd")
+const GM_NONE := Vector2(-100000, -100000)
+const GM_CHEST := 0.2        # a soldier: the game's point is up its chest, not its model's middle
+var gm := {}
+var gm_t := 0
+var gm_pal := PackedColorArray()
+var gm_pal_raw := PackedByteArray()
+var gm_clip: Control
+var gm_canvas: Control
+var gm_letters: RefCounted
+var gm_texts := {}
+var gm_hello_t := 0
+var gm_want := OS.get_environment("TN_HUD_DRAWN") != "0"
+var gm_dbg := OS.get_environment("TN_GM_DEBUG")
+var gm_dbg_t0 := 0
+var gm_dbg_shots := 0
+
+
+func _gm_setup(layer: CanvasLayer) -> void:
+	gm_clip = Control.new()                         # the game's 3D window only, over the HUD's picture
+	gm_clip.clip_contents = true
+	gm_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gm_clip.visible = false
+	layer.add_child(gm_clip)
+	layer.move_child(gm_clip, 0)                    # (under the HUD's picture: its cockpit in front, as in the game)
+	gm_canvas = Control.new()
+	gm_canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	gm_canvas.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	gm_clip.add_child(gm_canvas)
+	gm_canvas.draw.connect(_gm_draw)
+
+
+func _gm_parse(pk: PackedByteArray) -> void:
+	var o := 15 + 768 + 16 + 12
+	if pk.size() < o + 25 or pk.slice(o, o + 3).get_string_from_ascii() != "GMK":
+		gm = {}
+		return
+	var fl: int = pk[o + 4]
+	var iff := []
+	for i in int(pk[o + 24]):
+		var q := o + 25 + 7 * i
+		if q + 7 > pk.size():
+			break
+		iff.append([pk.decode_u16(q), int(pk[q + 2]), Vector2(pk.decode_s16(q + 3), pk.decode_s16(q + 5))])
+	gm = {"on": (fl & 1) != 0, "map": (fl & 2) != 0, "ticks": (fl & 4) != 0, "far": (fl & 8) != 0,
+		"aim": (fl & 16) != 0, "hover": (fl & 128) != 0, "lock": pk.decode_u16(o + 5), "label": pk.decode_u16(o + 7),
+		"cls": int(pk[o + 9]), "type": int(pk[o + 10]), "kind": int(pk[o + 11]), "arg": int(pk[o + 12]),
+		"bar": int(pk[o + 13]), "tc": [int(pk[o + 14]), int(pk[o + 15]), int(pk[o + 16]), int(pk[o + 17])],
+		"metres": pk.decode_u16(o + 18), "p": Vector2(pk.decode_s16(o + 20), pk.decode_s16(o + 22)), "iff": iff,
+		"box": Rect2(pk.decode_s16(o - 8), pk.decode_s16(o - 6), pk.decode_s16(o - 4) - pk.decode_s16(o - 8) + 1,
+				pk.decode_s16(o - 2) - pk.decode_s16(o - 6) + 1)}
+	gm_t = Time.get_ticks_msec()
+	var raw := pk.slice(15, 15 + 768)
+	if raw != gm_pal_raw:
+		gm_pal_raw = raw
+		gm_pal.resize(256)
+		for i in 256:
+			gm_pal[i] = Color8(raw[3 * i], raw[3 * i + 1], raw[3 * i + 2])
+
+
+func _gm_on() -> bool:
+	return gm_want and not gm.is_empty() and gm["on"] and not gm["map"] \
+		and not guest_win and not menu_mode and not _photo_hides() and hud_rect != null and hud_rect.visible \
+		and hud_win.size.x > 0 and hud_win.size.y > 0 and gm_pal.size() == 256 and camera != null \
+		and camera.projection == Camera3D.PROJECTION_FRUSTUM
+
+
+func _gm_frame() -> void:
+	if gm_clip == null:
+		return
+	if gm_want and play and not guest_win and Time.get_ticks_msec() - gm_hello_t > 1000:
+		gm_hello_t = Time.get_ticks_msec()
+		_play_send("GMKV".to_ascii_buffer() + PackedByteArray([1]))     # (the bridge hides only while this comes)
+	var on := _gm_on()
+	gm_clip.visible = on
+	if not on:
+		return
+	var vs := get_viewport().get_visible_rect().size
+	var k := vs / Vector2(320.0, 400.0)
+	gm_clip.position = Vector2(hud_win.position) * k
+	gm_clip.size = Vector2(hud_win.size) * k
+	gm_canvas.position = -gm_clip.position
+	gm_canvas.size = vs
+	gm_canvas.queue_redraw()
+
+
+func _mark_parts(n: Node3D) -> Array:
+	if n.has_meta("mark_parts"):
+		return n.get_meta("mark_parts")
+	var parts: Array = []
+	var todo: Array = [n]
+	while not todo.is_empty():
+		var x = todo.pop_back()
+		todo.append_array(x.get_children())
+		if x is MeshInstance3D and (x as MeshInstance3D).mesh != null:
+			parts.append(x)
+	n.set_meta("mark_parts", parts)
+	return parts
+
+
+# where Uplink draws unit e now, as the game's point for its marks (its model's middle, up a soldier's chest), in the
+# game's 320 x 400 units; that point on the model is taken again every half second and eased (limbs: no wobble)
+func _gm_anchor(e: int, cls: int, k: Vector2) -> Vector2:
+	var n := _live_node(e)
+	if n == null or not is_instance_valid(n) or not n.is_visible_in_tree():
+		return GM_NONE
+	var now := Time.get_ticks_msec()
+	if not n.has_meta("gm_mid") or now - int(n.get_meta("gm_mid_t")) > 500:
+		var ab := AABB()
+		var first := true
+		for x in _mark_parts(n):
+			var mi := x as MeshInstance3D
+			if mi != null and is_instance_valid(mi) and mi.is_visible_in_tree():
+				var b: AABB = mi.global_transform * mi.get_aabb()
+				ab = b if first else ab.merge(b)
+				first = false
+		var loc := Vector3(0, 0.35, 0)
+		if not first:
+			loc = n.to_local(ab.get_center() + Vector3(0, ab.size.y * GM_CHEST if cls == 1 else 0.0, 0))
+		if n.has_meta("gm_mid"):
+			loc = (n.get_meta("gm_mid") as Vector3).lerp(loc, 0.5)
+		n.set_meta("gm_mid", loc)
+		n.set_meta("gm_mid_t", now)
+	var p := n.to_global(n.get_meta("gm_mid"))
+	if camera.is_position_behind(p):
+		return GM_NONE
+	return _order_pixel(p) / k
+
+
+func _gm_text(rid: int, i: int) -> String:
+	if not gm_texts.has(rid):
+		var r = GM_LGRes.open(data.data_dir().path_join("RESGAME.RES"))
+		gm_texts[rid] = r.strings(rid) if r and r.has(rid) else PackedStringArray()
+	var s: PackedStringArray = gm_texts[rid]
+	return s[i] if i >= 0 and i < s.size() else ""
+
+
+func _gm_font() -> RefCounted:
+	if gm_letters == null:
+		gm_letters = preload("res://scripts/game_letters.gd").new()
+		var r = GM_LGRes.open(data.data_dir().path_join("RESHLMHI.RES"))
+		if r and r.has(503):
+			gm_letters.f = r.data(503)
+	return gm_letters
+
+
+func _gm_cls(e: int) -> int:
+	return int(live_ents[e][0]) if live_ents.has(e) else 0
+
+
+func _gm_draw() -> void:
+	if not _gm_on():
+		return
+	var ci := gm_canvas
+	var k := get_viewport().get_visible_rect().size / Vector2(320.0, 400.0)
+	var px := Vector2.ONE / k                         # (on the window's pixels, never the game's: no steps of 6)
+	var w := Rect2(hud_win).grow(16.0)
+	for r in gm["iff"]:                                # the brackets first, then the lock and its text (the game's order)
+		var e: int = r[0]
+		if (e == gm["lock"] and e != 0) or e == live_player:
+			continue                                   # (the lock: its ticks below; a hovered unit keeps its brackets)
+		var c := _gm_anchor(e, _gm_cls(e), k)
+		if c == GM_NONE:
+			if _live_node(e) != null:
+				continue                               # (behind the eye)
+			c = r[2]                                   # (a unit Uplink does not draw: where the game had it)
+		c = (c / px).round() * px
+		if not w.has_point(c):
+			continue
+		GameMarks.brackets(ci, k, c.x, c.y, ColourVision.idx(gm_pal, r[1]))
+		if ColourVision.on() and ColourVision.is_foe(r[1]):
+			ColourVision.foe_cue(ci, c.x + 0.5, c.y - 11.0, k, ColourVision.foe_colour())
+	var lab: int = gm["label"]
+	if lab == 0:
+		return
+	var cl: Vector2 = _gm_anchor(lab, gm["cls"], k)
+	if cl == GM_NONE:
+		if _live_node(lab) != null:
+			return                                      # (behind the eye)
+		cl = gm["p"] if gm["p"].x > -32768.0 else gm["box"].get_center()   # (not drawn by Uplink: the game's point)
+	cl = (cl / px).round() * px
+	if gm_dbg != "":
+		_gm_debug(lab, cl)
+	if gm["ticks"]:
+		var tc := []
+		for t in gm["tc"]:
+			tc.append(ColourVision.idx(gm_pal, t))
+		GameMarks.ticks(ci, k, cl.x, cl.y, tc, gm["aim"])
+	var name := ""
+	match int(gm["kind"]):
+		1: name = _gm_text(375, gm["arg"])
+		2: name = _gm_text(364, gm["arg"])
+		3:
+			name = data.type_name(gm["cls"], gm["type"])
+			if name.begins_with("?"):
+				name = ""
+	if name == "":
+		return                                          # (no name: the game draws its ticks only)
+	var mark := _gm_text(370, 2) if not gm["ticks"] else _gm_text(370, 0x11 if gm["far"] else 1)
+	var red := ColourVision.idx(gm_pal, 0x44)
+	GameMarks.label(ci, k, _gm_font(), GameMarks.lines(_gm_text(370, 0), name, gm["metres"], mark),
+			cl.x + 12.0, cl.y - 5.0, red, 12.0)
+	if gm["ticks"] and gm["bar"] > 0:
+		GameMarks.bar(ci, k, cl.x, cl.y + 12.0, gm["bar"], gm_pal[0x1D], ColourVision.idx(gm_pal, 0x84), red)
+
+
+# TN_GM_DEBUG=<folder>: a line a frame (the drawn point, the game's point, its box's middle) in gm.txt
+func _gm_debug(e: int, c: Vector2) -> void:
+	var f := FileAccess.open(gm_dbg.path_join("gm.txt"), FileAccess.READ_WRITE if FileAccess.file_exists(gm_dbg.path_join("gm.txt")) else FileAccess.WRITE)
+	if f == null:
+		return
+	f.seek_end()
+	f.store_line("%d e %d drawn %.2f %.2f P %.0f %.0f box %.1f %.1f ticks %d bar %d metres %d" % [Time.get_ticks_usec(), e,
+			c.x, c.y, gm["p"].x, gm["p"].y, gm["box"].get_center().x, gm["box"].get_center().y, int(gm["ticks"]), gm["bar"], gm["metres"]])
+	f.close()
+	if gm["ticks"] and gm_dbg_t0 == 0:                # (TN_GM_DEBUG_DELAY ms after the first lock: 300 frames in a row)
+		gm_dbg_t0 = Time.get_ticks_msec()
+	var wait := int(OS.get_environment("TN_GM_DEBUG_DELAY")) if OS.get_environment("TN_GM_DEBUG_DELAY") != "" else 300
+	if gm_dbg_t0 > 0 and Time.get_ticks_msec() - gm_dbg_t0 > wait and gm_dbg_shots < 300:
+		var name := gm_dbg.path_join("g%03d.png" % gm_dbg_shots)
+		gm_dbg_shots += 1
+		RenderingServer.frame_post_draw.connect(func():
+			var img := get_viewport().get_texture().get_image()
+			if img != null:
+				img.save_png(name), CONNECT_ONE_SHOT)

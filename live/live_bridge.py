@@ -1864,6 +1864,8 @@ def handle_input():
         if pk == b'QUIT':                               # Uplink's menu: Quit (uplink_menu.gd quit_game)
             clip_stop(pack=False)
             quitter()
+        elif pk[:4] == b'GMKV' and len(pk) == 5:          # the viewer draws the game's marks itself (game_marks.gd)
+            gm_viewer['t'], gm_viewer['v'] = time.time(), pk[4]
         elif pk[:4] == b'TREC' and len(pk) == 5:          # Uplink's Record on/off key: a clip (clip_start)
             clip_start() if pk[4] else clip_stop()
         elif pk[:4] == b'SUBS' and len(pk) >= 5:         # Uplink's menu: the subtitles on / off
@@ -2160,6 +2162,183 @@ def hud_torn(win, same, rect):
     return False
 
 
+# TN_HUD_DRAWN (12/12/2026): Uplink draws the game's marks over its 3D itself (brackets, the lock's ticks, its armour bar,
+# its label: game_marks.gd, as the co-op guest's cockpit does), on the units as it draws them, every frame. Here the
+# game's own are hidden in its picture by WHERE the game draws them (its list of bracketed units, its lock's box: alpha
+# 0, in their colours only, never the cockpit's) and what they say goes to the viewer ('GMK', the end of 'PAL'). No
+# place is ever taken from pixels: moved pixels came apart under fire (the impacts' and explosions' red is the label's,
+# his third video, 11/12/2026). The viewer asks for it ('GMKV' every second): an old viewer keeps the game's marks.
+import game_marks
+HUD_DRAWN = PLAY and not FR and os.environ.get('TN_HUD_DRAWN') != '0'
+GM_LAB_W, GM_LAB_ROWS = 80, 120        # the label: its widest line, 10 lines of 12 rows
+hud_gm = {'rect': None, 'held': {}, 'info': None, 'info_t': 0.0}
+gm_viewer = {'t': 0.0, 'v': 0}
+hud_me = 0
+
+
+def _gm_lock_p(win, rect, box):
+    """the game's point P of its lock (never in memory) from its armour bar: white 0x1D at P.x -/+ 7 on row P.y + 12,
+    green 0x84 then red 0x44 between, P in the unit's box (+-1). (px, py, green length), or None"""
+    import numpy as np
+    fx0, fy0, fw, fh = rect
+    x0, y0, x1, y1 = box
+    ya, yb = max(y0 + 11 - fy0, 0), min(y1 + 14 - fy0, fh)
+    xa, xb = max(x0 - 8 - fx0, 0), min(x1 + 9 - fx0, fw)
+    if ya >= yb or xb - xa < 15:
+        return None
+    sub = win[ya:yb, xa:xb]
+    ys, xs = np.nonzero(sub == 0x1D)
+    for yy, xx in zip(ys.tolist(), xs.tolist()):
+        if xx + 14 >= sub.shape[1] or sub[yy, xx + 14] != 0x1D:
+            continue
+        seg = sub[yy, xx + 1:xx + 14]
+        nz = seg != 0x84
+        gr = int(np.argmax(nz)) if nz.any() else 13
+        if gr < 1 or not (seg[gr:] == 0x44).all():
+            continue
+        px, py = xa + fx0 + xx + 7, ya + fy0 + yy - 12
+        if x0 - 1 <= px <= x1 + 1 and y0 - 1 <= py <= y1 + 1:
+            return px, py, min(gr, 12)
+    return None
+
+
+def _gmk(flags, lk, who, lab, P, iff):
+    return (b'GMK' + struct.pack('<BBHHBBBBB4BHhhB', 1, flags, lk, who, lab['cls'], lab['typ'], lab['kind'],
+                                 lab['arg'], lab['bar'], *lab['cols'], lab['metres'],
+                                 P[0] if P else -32768, P[1] if P else -32768, len(iff))
+            + b''.join(struct.pack('<HBhh', e, c, x, y) for e, c, x, y in iff))
+
+
+def hud_drawn_marks(scr, alpha, rect, lock, targs, carte):
+    """the game's marks hidden in its picture (alpha 0) and what the viewer needs to draw them ('GMK'); b'': not done
+    for this picture (the old way then)"""
+    import numpy as np
+    try:
+        fx0, fy0, fw, fh = rect
+        lk, who, lx0, ly0, lx1, ly1 = struct.unpack('<HH4h', lock) if len(lock) == 12 else (0,) * 6
+        lab = dict(cls=0, typ=0, kind=0, arg=0, bar=0, cols=(0x84,) * 4, metres=0)
+        flags, iff, P, lab_e = 1, [], None, 0
+        if carte or not (0 < fw <= 320 and 0 < fh <= 400):
+            return _gmk(flags | (2 if carte else 0), lk, 0, lab, None, [])
+        st = hud_gm
+        win = scr[fy0:fy0 + fh, fx0:fx0 + fw]
+        wa = alpha[fy0:fy0 + fh, fx0:fx0 + fw]                  # (a view of alpha: written through)
+        if st['rect'] != rect:
+            br = hud_cadres.copy(); br[0x26] = True
+            lkc = np.zeros(256, bool); lkc[[0x84, 0x4E, 0x44, 0x1D]] = True
+            red = np.zeros(256, bool); red[0x44] = True
+            st.update(rect=rect, base=win.copy(), bn=np.zeros((fh, fw), np.uint8), vu=np.zeros((fh, fw), bool),
+                      lut=(br, lkc, red), n=0)
+        br, lkc, red = st['lut']
+        st['n'] += 1
+        op = wa == 255                                          # (opaque: not the cursor's 254, not the 3D's 0)
+        hide = np.zeros((fh, fw), bool)
+        inr = np.zeros((fh, fw), bool)
+
+        def area(x0, y0, x1, y1, lut):
+            a0, b0 = max(x0 - fx0, 0), max(y0 - fy0, 0)
+            a1, b1 = min(x1 - fx0 + 1, fw), min(y1 - fy0 + 1, fh)
+            if a0 < a1 and b0 < b1:
+                inr[b0:b1, a0:a1] = True
+                hide[b0:b1, a0:a1] |= lut[win[b0:b1, a0:a1]]
+
+        def at(x, y):
+            return int(win[y - fy0, x - fx0]) if 0 <= x - fx0 < fw and 0 <= y - fy0 < fh else -1
+        d = A_MASTER - 0x3C3240
+        now = time.time()
+        if st['info'] is None or now - st['info_t'] > 0.25:     # (who is whose, his suit's contacts: 4 times a second)
+            st['info'] = (game_marks.pilots(g, d), game_marks.contacts(g, game_marks.suit(g, A_MASTER, hud_me)),
+                          g.read(game_marks.IFF_ALL + d, 1)[0])
+            st['info_t'] = now
+        pil, cont, all_c = st['info']
+        # 1. every listed unit's brackets but the lock's: around a point of it in its box
+        for ent, x0, y0, x1, y1 in targs:
+            if ent == lk or ent == hud_me:
+                continue
+            c = game_marks.bracket_colour(g, A_MASTER, d, ent, lk, pil, cont, all_c)
+            if not c:
+                continue
+            area(x0 - 6, y0 - 10, x1 + 6, y1 + 9, br)
+            if len(iff) < 64:
+                iff.append((ent, c, (x0 + x1) // 2, (y0 + y1) // 2))
+        # 2. the lock (its ticks, bar, label) or, with none, the unit under the freed cursor (its label)
+        if who and (who == lk or lk == 0):
+            lab_e = who
+            rec = g.read(A_MASTER + 0x25 * who, 0x25)
+            lab.update(cls=rec[1], typ=rec[2])
+            mid = ((lx0 + lx1) // 2, (ly0 + ly1) // 2)
+            held = st['held'].get(who)
+            if held and now - held['t'] > 1.0:
+                held = None
+            if who == lk:
+                flags |= 4
+                q = _gm_lock_p(win, rect, (lx0, ly0, lx1, ly1))
+                if q:
+                    px, py, ln = q
+                    P = (px, py)
+                    arm = (0x84, 0x4E, 0x44)
+                    cols = tuple(v if v in arm else 0x84 for v in (at(px, py - 10), at(px - 6, py), at(px, py + 9), at(px + 6, py)))
+                    held = dict(off=(px - mid[0], py - mid[1]), bar=ln, cols=cols,
+                                aim=at(px - 5, py) in arm and at(px, py - 9) in arm, t=now)
+                    st['held'] = {who: held}
+                    flags |= 32
+                if held:
+                    hx, hy = mid[0] + held['off'][0], mid[1] + held['off'][1]
+                    m = 0 if P else 3                           # (held: the game rounds its point anew each picture)
+                    area(hx - 7 - m, hy - 10 - m, hx + 7 + m, hy + 12 + m, lkc)
+                    area(hx + 12 - m, hy - 5 - m, hx + 12 + GM_LAB_W + m, hy - 5 + GM_LAB_ROWS + m, red)
+                    lab.update(bar=held['bar'], cols=held['cols'])
+                    if held['aim']:
+                        flags |= 16
+                else:
+                    area(lx0 - 7, ly0 - 10, lx1 + 7, ly1 + 12, lkc)
+                    area(lx0 + 12, ly0 - 5, lx1 + 12 + GM_LAB_W, ly1 - 5 + GM_LAB_ROWS, red)
+                    lab['bar'] = 12
+            else:
+                flags |= 128                                    # (no lock: the name and the distance only)
+                area(lx0 + 12, ly0 - 5, lx1 + 12 + GM_LAB_W, ly1 - 5 + GM_LAB_ROWS, red)
+            kind, arg = game_marks.name_source(rec, who, pil)
+            dist, rng = game_marks.lock_values(g, A_MASTER, who, hud_me)
+            lab.update(kind=kind, arg=arg, metres=min(65535, int(dist * 6)))
+            if who == lk and 0 < rng < 2000 and dist >= rng:
+                flags |= 8
+        # 3. never the cockpit's: its gauges (1 pixel around), what the 3D never showed through (3 pixels deep), and
+        #    what kept one colour 8 pictures or more while outside every mark's area (the aiming ring, the dashboard)
+        hud_places(rect)
+        prot = np.zeros((fh, fw), bool)
+        for gx0, gy0, gx1, gy1 in hud_gauges:
+            prot[max(0, gy0 - 1 - fy0):max(0, gy1 + 1 - fy0), max(0, gx0 - 1 - fx0):max(0, gx1 + 1 - fx0)] = True
+        st['vu'] |= ~op
+        sv = np.zeros((fh + 7, fw + 7), np.int32); sv[4:-3, 4:-3] = st['vu']; sv = sv.cumsum(0).cumsum(1)
+        prot |= (sv[7:, 7:] - sv[:-7, 7:] - sv[7:, :-7] + sv[:-7, :-7]) == 0
+        base, bn = st['base'], st['bn']
+        prot |= (bn >= 8) & (win == base)
+        out = ~inr
+        same = out & op & (win == base)
+        new = out & op & (win != base)
+        gone = out & ~op
+        bn[same] = np.minimum(bn[same], 249) + 1
+        base[new] = win[new]; bn[new] = 1
+        bn[gone] = np.maximum(bn[gone], 1) - 1
+        if st['n'] < 30:                                        # (a new window: the cockpit not learnt yet, nothing hidden)
+            return b''
+        clr = hide & op & ~prot
+        wa[clr] = 0
+        if os.environ.get('TN_HUD_DRAWN_DEBUG'):
+            ys, xs = np.nonzero(inr)
+            esc = 0
+            if len(ys):
+                ring = np.zeros_like(inr)
+                ring[max(ys.min() - 8, 0):ys.max() + 9, max(xs.min() - 8, 0):xs.max() + 9] = True
+                esc = int((ring & ~inr & op & ~prot & (lkc[win] | br[win])).sum())
+            print('gm: pic %d lk %d who %d P %s bar %d cols %s flags %d iff %d hidden %d prot_in %d escaped %d' % (
+                hud_n, lk, who, P, lab['bar'], lab['cols'], flags, len(iff), int(clr.sum()),
+                int((hide & op & prot).sum()), esc), flush=True)
+        return _gmk(flags, lk, lab_e, lab, P, iff)
+    except (struct.error, OSError, OverflowError, ValueError, IndexError, KeyError, TypeError):
+        return b''
+
+
 def send_hud():
     import numpy as np
     global hud_n, hud_copies, hud_rate, hud_rect, hud_mobile, hud_carte_n, hud_cadres
@@ -2175,7 +2354,7 @@ def send_hud():
     hud_copies = c                            # une seule tentative par image (elle ne se represente pas)
     scr = np.frombuffer(g.read(sbuf, 640 * 400), np.uint8).reshape(400, 640)[:, :320]
     lock = hud_lock()                         # (the unit the game wrote its text for in this picture)
-    targs = hud_targets() if HUD_MARKS else []    # (the units it bracketed in it)
+    targs = hud_targets() if HUD_MARKS or HUD_DRAWN else []    # (the units it bracketed in it)
     camh = struct.unpack('<Hh', g.read(A_SAVH, 2) + g.read(A_SAVP, 2)) if A_SAVH is not None else None    # (the camera it drew this picture with)
     alpha = np.full((400, 320), 255, np.uint8)
     still = None
@@ -2322,6 +2501,9 @@ def send_hud():
     pal = g.read(PAL, 768)
     if pal_fade(pal) < 0.999 and pal_ref is not None:
         pal = pal_ref                         # (fading: the viewer darkens the whole window itself, 'FAD')
+    gmk = b''
+    if HUD_DRAWN and time.time() - gm_viewer['t'] < 3.0 and gm_viewer['v'] >= 1:
+        gmk = hud_drawn_marks(scr, alpha, (fx0, fy0, fw, fh), lock, targs, carte)
     # The game's marks on what it sees (its brackets, the lock's box, bar and lines) are drawn where its own picture
     # has the units: a picture behind the player's view, which turns at his window's rate (own_look.gd). They are
     # told apart here (alpha 253) and the camera of this picture goes with it ('HCM': heading, pitch as the game
@@ -2331,7 +2513,7 @@ def send_hud():
     # turned (a pixel's worth or more: a mark moved then), or has never changed since the window came (30 pictures
     # at least). Not "still for 30 pictures": the lock's lines, read at rest for a second, were then the cockpit's,
     # stayed behind in the next turn and the text came out in pieces. TN_HUD_SLIP=0: not.
-    if HUD_SLIP and camh is not None and 0 < fw <= 320 and 0 < fh <= 400 and not carte:
+    if not gmk and HUD_SLIP and camh is not None and 0 < fw <= 320 and 0 < fh <= 400 and not carte:
         win_s = scr[fy0:fy0 + fh, fx0:fx0 + fw]
         st = hud_slip
         if st.get('rect') != (fx0, fy0, fw, fh):
@@ -2469,6 +2651,16 @@ def send_hud():
                          ('127.0.0.1', 47823))
             except struct.error:
                 pass
+            if os.environ.get('TN_HUD_SLIP_DEBUG') == '2' and who:      # (tests: what of the lock's colours stays behind)
+                a0, b0 = max(lx0 - 12 - fx0, 0), max(ly0 - 14 - fy0, 0)
+                a1, b1 = min(lx1 + 110 - fx0, fw), min(ly1 + 66 - fy0, fh)
+                lc = np.isin(win_s[b0:b1, a0:a1], (0x84, 0x4E, 0x44, 0x1D)) & (wa[b0:b1, a0:a1] >= 192)
+                gg = gid[b0:b1, a0:a1]
+                print('lock debug: picture %d lk %d who %d box %d,%d-%d,%d groups %d left %d grouped %d fixe %d notopaque %d anchor %s' % (
+                    hud_n, lk, who, lx0, ly0, lx1, ly1, len(groups), int((lc & (gg < 0)).sum()), int((lc & (gg >= 0)).sum()),
+                    int((np.isin(win_s[b0:b1, a0:a1], (0x84, 0x4E, 0x44, 0x1D)) & fixe[b0:b1, a0:a1]).sum()),
+                    int((np.isin(win_s[b0:b1, a0:a1], (0x84, 0x4E, 0x44, 0x1D)) & (wa[b0:b1, a0:a1] < 192)).sum()),
+                    [g_[9:11] for g_ in groups if g_[0] == lk]), flush=True)
             if os.environ.get('TN_HUD_SLIP_DEBUG') and hud_n % 60 == 0:
                 print('marks debug: picture %d, units listed %d, groups %d, mark-coloured left alone %d, lock %d/%d' % (
                     hud_n, len(targs), len(groups), int((mk & ~sel).sum()), lk, who), flush=True)
@@ -2480,7 +2672,7 @@ def send_hud():
             print('slip debug: picture %d, bracket-coloured opaque %d, marks %d, cockpit %d, window %s, gauges %s' % (
                 hud_n, int(cc.sum()), int((wa == 253).sum()), int((cc & cockpit).sum()), (fx0, fy0, fw, fh), hud_gauges), flush=True)
     s.sendto(b'PAL' + struct.pack('<I4h', hud_n, fx0, fy0, fw, fh) + pal + struct.pack('<8h', *hud_places((fx0, fy0, fw, fh)))
-             + lock, ('127.0.0.1', 47823))
+             + (((lock or bytes(12)) + gmk) if gmk else lock), ('127.0.0.1', 47823))
     # what is clear goes without its colour (the viewer never shows it): in the full view (G) the screen is all 3D, and
     # with its colours the packet went over what one packet holds (66 to 80 KB) as soon as the picture was busy (the
     # player in the air): not sent, the HUD stayed as it was until he landed. 6 KB without them
@@ -3274,6 +3466,7 @@ while True:
                 sys.exit(0)
     pic_watch(d32(COPIES))
     pid = guest.host_id() if guest else u16(A_PID + 2)   # (never the guest's suit: coop_guest.host_entity)
+    hud_me = pid
     e = A_MASTER + pid * 0x25
     for _ in range(3):                        # (the place and the clock of the same frame: read again if it ticked meanwhile)
         clk = d32(A_CLOCK)

@@ -44,6 +44,16 @@ var result := {}
 var film := false
 var film_at := -1.0                     # the film's second, as last told
 var film_begin := -1.0                  # where the film was when the measure began (late = not the whole fight)
+# While it runs: a strip at the bottom of the picture: how far the run is (a bar, the time over the whole), the frames
+# a second right now, the average so far, and the curve as it is drawn (one point each half second). Redrawn twice a
+# second only, so that it weighs nothing in what it measures.
+var strip: Control = null
+var film_len := 0.0
+var live := PackedFloat32Array()        # frames a second, one value each half second of the run
+var live_n := 0
+var live_ms := 0.0
+var live_sum := 0.0                     # the whole run so far: frames, ms
+var live_frames := 0
 
 
 func _ready() -> void:
@@ -70,6 +80,8 @@ func _ready() -> void:
 # 'DEMO' packets, one of a demo played says "playing", and neither says when the film ends
 func tape(at: float, length: float = 0.0, paused: bool = false) -> void:
 	film_at = at
+	if length > 1.0:
+		film_len = length
 	if not film or out_file == "" or done:
 		return
 	if not running and not paused:
@@ -77,9 +89,9 @@ func tape(at: float, length: float = 0.0, paused: bool = false) -> void:
 	elif running and length > 1.0 and at >= length - 0.5:
 		_end(0)
 	if running:
-		badge.text = "▶  BENCHMARK  %d s" % int((Time.get_ticks_usec() - t_start) / 1000000.0)
-		badge.add_theme_color_override("font_color", GREEN)
-		badge.visible = panel == null
+		badge.visible = false                        # (the strip at the bottom says it, _strip_draw)
+		if live.is_empty() and strip != null:
+			strip.queue_redraw()                     # (its first seconds: the bar, before the first figure)
 
 
 # the bridge's 'DEMO' packet
@@ -117,6 +129,18 @@ func _begin(clock: int) -> void:
 	warm = true
 	game0 = int(v.get("gt_c")) if v != null else 0
 	film_begin = film_at
+	live.clear()
+	live_n = 0
+	live_ms = 0.0
+	live_sum = 0.0
+	live_frames = 0
+	if strip == null:
+		strip = Control.new()
+		strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		strip.set_anchors_preset(Control.PRESET_FULL_RECT)
+		strip.draw.connect(_strip_draw)
+		add_child(strip)
+	strip.visible = true
 	print("benchmark: started", (" (film at %.1f s)" % film_at) if film else "")
 
 
@@ -142,12 +166,83 @@ func _process(_dt: float) -> void:
 				game_times.append((now - game_us) / 1000.0 / k_n)
 			game_last = gc
 			game_us = now
-	times.append((now - last_us) / 1000.0)
+	var ms := (now - last_us) / 1000.0
+	times.append(ms)
 	last_us = now
+	live_n += 1
+	live_ms += ms
+	live_frames += 1
+	live_sum += ms
+	if live_ms >= 500.0:
+		live.append(live_n * 1000.0 / live_ms)
+		live_n = 0
+		live_ms = 0.0
+		if strip != null:
+			strip.queue_redraw()
+
+
+func _mmss(sec: float) -> String:
+	return "%d:%02d" % [int(sec) / 60, int(sec) % 60]
+
+
+func _strip_draw() -> void:
+	if not running or panel != null:
+		return
+	var font := ThemeDB.fallback_font
+	var scr := strip.size
+	var w := minf(scr.x - 40.0 * k, 760.0 * k)
+	var h := 104.0 * k
+	var box := Rect2((scr.x - w) / 2.0, scr.y - h - 22.0 * k, w, h)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.06, 0.055, 0.82)
+	sb.border_color = Color(0.2, 0.34, 0.3, 0.9)
+	sb.set_border_width_all(maxi(1, roundi(k)))
+	sb.set_corner_radius_all(roundi(8 * k))
+	strip.draw_style_box(sb, box)
+	var pad := 14.0 * k
+	var dim := Color(0.55, 0.66, 0.62)
+	var ink := Color(0.86, 0.91, 0.88)
+	# the first line: what runs, the time over the whole
+	var name_s := "BENCHMARK" + ("  ·  " + title if title != "" else "")
+	strip.draw_string(font, box.position + Vector2(pad, 22.0 * k), name_s, HORIZONTAL_ALIGNMENT_LEFT, w * 0.6, roundi(13 * k), GREEN)
+	var done_s := film_at if film and film_len > 1.0 else (Time.get_ticks_usec() - t_start) / 1000000.0
+	var time_s := (_mmss(done_s) + " / " + _mmss(film_len)) if film and film_len > 1.0 else _mmss(done_s)
+	strip.draw_string(font, box.position + Vector2(w * 0.5, 22.0 * k), time_s, HORIZONTAL_ALIGNMENT_RIGHT, w * 0.5 - pad, roundi(13 * k), ink)
+	# the bar
+	var share := clampf(done_s / film_len, 0.0, 1.0) if film and film_len > 1.0 else 0.0
+	var bar := Rect2(box.position + Vector2(pad, 30.0 * k), Vector2(w - 2.0 * pad, 5.0 * k))
+	strip.draw_rect(bar, Color(0.14, 0.2, 0.19))
+	if share > 0.0:
+		strip.draw_rect(Rect2(bar.position, Vector2(bar.size.x * share, bar.size.y)), GREEN)
+	# the frames a second now and so far
+	var now_fps := live[live.size() - 1] if live.size() > 0 else 0.0
+	var avg := live_frames * 1000.0 / live_sum if live_sum > 0.0 else 0.0
+	var left_w := 150.0 * k
+	strip.draw_string(font, box.position + Vector2(pad, 74.0 * k), ("%d" % roundi(now_fps)) if live.size() > 0 else "…", HORIZONTAL_ALIGNMENT_LEFT, left_w, roundi(30 * k), ink)
+	strip.draw_string(font, box.position + Vector2(pad, 92.0 * k), "fps now   ·   average %d" % roundi(avg), HORIZONTAL_ALIGNMENT_LEFT, left_w + 60.0 * k, roundi(11 * k), dim)
+	# the curve so far: the whole run's width, filled as it goes
+	var plot := Rect2(box.position + Vector2(pad + left_w + 66.0 * k, 44.0 * k), Vector2(w - 2.0 * pad - left_w - 66.0 * k, h - 54.0 * k))
+	strip.draw_line(Vector2(plot.position.x, plot.end.y), plot.end, Color(0.2, 0.3, 0.28), maxf(1.0, k))
+	if live.size() >= 2:
+		var top := 1.0
+		for f in live:
+			top = maxf(top, f)
+		top *= 1.12
+		var slots := maxi(live.size(), int(film_len * 2.0) if film and film_len > 1.0 else live.size())
+		var pts := PackedVector2Array()
+		for i in live.size():
+			pts.append(Vector2(plot.position.x + plot.size.x * i / maxf(slots - 1, 1), plot.end.y - plot.size.y * minf(live[i], top) / top))
+		var ay := plot.end.y - plot.size.y * avg / top
+		strip.draw_dashed_line(Vector2(plot.position.x, ay), Vector2(plot.end.x, ay), Color(0.55, 0.66, 0.62, 0.7), maxf(1.0, k), 5.0 * k)
+		strip.draw_polyline(pts, GREEN, maxf(1.5, 1.6 * k), true)
+		strip.draw_string(font, Vector2(plot.position.x - 62.0 * k, plot.position.y + 9.0 * k), "%d" % roundi(top), HORIZONTAL_ALIGNMENT_RIGHT, 56.0 * k, roundi(10 * k), dim)
+		strip.draw_string(font, Vector2(plot.position.x - 62.0 * k, plot.end.y), "0", HORIZONTAL_ALIGNMENT_RIGHT, 56.0 * k, roundi(10 * k), dim)
 
 
 func _end(clock: int) -> void:
 	running = false
+	if strip != null:
+		strip.visible = false
 	done = true
 	Engine.max_fps = cap
 	DisplayServer.window_set_vsync_mode(vsync)

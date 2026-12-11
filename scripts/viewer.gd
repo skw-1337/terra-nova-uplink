@@ -2290,6 +2290,12 @@ func _live_size(node: Node3D, sz: Array) -> void:
 func _gait_wanted(node: Node3D, now: int) -> bool:
 	if not node.has_meta("leg_rest") or node.has_meta("corpse"):
 		return false
+	# The film benchmark's flying camera: every suit on its own steps. The game poses a suit for ITS player's eyes:
+	# beyond 8.5 units of him the knees are not solved, the feet flat, the arms hang (suit_gait.gd detail), and out of
+	# his view not at all. The camera here flies close to suits that were far from him: they looked stiff (seen by
+	# skw, 11/12/2026).
+	if bench_fly and game_gait and node.has_meta("gk"):
+		return true
 	return node.has_meta("player_body") or \
 			now - int(node.get_meta("jt", -100000)) > _gait_stale(node, now) or now - int(node.get_meta("jt0", -100000)) < GAIT_BACK
 
@@ -2680,7 +2686,7 @@ func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 		sg.setup(gk[0], gk[1], gk[2], node.has_meta("player_body"))
 	# as detailed as the game draws a suit of that size on its screen (suit_gait.gd detail): far ones with stiff legs
 	# and still arms, as the suits it poses beside them (TN_GAIT_DETAIL=full: always all of it)
-	if gait_full:
+	if gait_full or bench_fly:                       # (the flying camera: all of it, _gait_wanted)
 		sg.detail = 99
 	else:
 		var far := maxf(node.global_position.distance_to(camera.global_position), 0.5)

@@ -2630,7 +2630,11 @@ class Guest:
             try:
                 e = self.master + 0x25 * self.gid
                 eye = (self.i32(e + 0x0F) / 65536, self.i32(e + 0x13) / 65536, self.game_eye(self.gid)[2])
-                pk = coop_gun_flash.add(pk, eye, self.u16(e + 0x1B) / 65536 * 2 * math.pi, self.pitch)
+                now, lz = time.time(), getattr(self, 'gf_z', None)   # (his vertical speed: coop_gun_flash.up_for)
+                vz = (eye[2] - lz[0]) / (now - lz[1]) if lz and 0.0 < now - lz[1] < 0.2 else 0.0
+                self.gf_z = (eye[2], now)
+                pk = coop_gun_flash.add(pk, eye, self.u16(e + 0x1B) / 65536 * 2 * math.pi, self.pitch,
+                                        coop_gun_flash.up_for(vz))
             except (OSError, struct.error):
                 pass
         if self.remote:

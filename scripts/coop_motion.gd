@@ -10,12 +10,18 @@ extends RefCounted
 # camera eases to). His own gun's beam (coop_gun_flash.py: the stretch from his gun the game never draws for him)
 # stays on his gun as his view moves and turns. Only their pictures: what the host sends stays the truth.
 # (WIP 75a16bf led them on past their place instead: its beams overshot by up to 2 units.) TN_COOP_SHOT_EASE=0: off.
+# 12/12/2026 ("he jumps and fires his laser: the laser is broken"): the gun piece's far end stayed at the chain's place
+# in the world while the chain itself, new in the view, was drawn shifted with his camera (from + lag, eased back):
+# with his camera moving up or down the two came apart near his gun. That end now follows the chain's near end as it
+# is drawn (_guns). And while he watches the host, a beam of the host's gun drawn on its own (viewer.gd _beam_flashes,
+# _beam_follow) keeps its gun end on the eased camera too. TN_COOP_BEAM_FOLLOW=0: neither (as before).
 
 const KINDS := [0, 6, 7, 8, 9, 12, 13, 14]       # viewer.gd _live_fx kinds: shots in flight and the game's beams
 const JUMP := 6.0                                 # units: further between two views, a new shot in the same slot
 
 var v: Node                                       # the viewer
 var on := OS.get_environment("TN_COOP_SHOT_EASE") != "0"
+var follow := OS.get_environment("TN_COOP_BEAM_FOLLOW") != "0"
 var st := {}                                      # live_fx index -> [kind, from, to, t0, due, beam colour, on its way]
 var guns := {}                                    # live_fx index of his gun's beam -> [its gun end in the view's
 												  # camera frame, its far end, colour]
@@ -142,10 +148,20 @@ func _guns() -> void:
 	if guns.is_empty():
 		return
 	var cam := Transform3D(Basis.from_euler(Vector3(float(v.pitch), float(v.yaw), 0.0)), v.camera.position)
+	var now: float = v._now_ease()
 	for idx in guns.keys():
 		var mi = v.live_fx.get(idx)
 		var g: Array = guns[idx]
 		if not is_instance_valid(mi) or not mi.visible or int(g[3]) != int(v.live_seen):
 			guns.erase(idx)                             # (gone, or its index another beam's since a newer view)
 			continue
-		v._live_beam(idx, [cam * (g[0] as Vector3), g[1], g[2]])
+		var far: Vector3 = g[1]
+		if follow:                                      # (the chain it joins, where that is drawn now)
+			for s in st.values():
+				if int(s[0]) != 13:
+					continue
+				var end := 0 if (s[2][0] as Vector3).is_equal_approx(far) else (1 if (s[2][1] as Vector3).is_equal_approx(far) else -1)
+				if end >= 0:
+					far = _at(s, now)[end]
+					break
+		v._live_beam(idx, [cam * (g[0] as Vector3), far, g[2]])

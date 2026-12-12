@@ -10239,8 +10239,24 @@ func _beam_flashes() -> void:
 		elif not f[3] or now - int(f[2]) < beam_hold:
 			f[3] = true
 			_live_beam(-1 - keep.size(), b)
+			_beam_follow(-1 - keep.size(), b)
 			keep.append(f)
 	beam_flash = keep
+
+
+# A co-op guest who watches the host: a beam of the host's gun drawn on its own (no longer in the game's state, or one
+# that came and went between two views) came with the view his camera eases to, and was drawn where that view has it
+# while his camera was still on its way: in the air (the host's jets, fast) its gun end floated half a metre to a metre
+# off the host's gun (12/12/2026). Its gun end now kept on his eased camera (coop_motion.gd gun_beam), its far end in
+# the world. Only one that starts at that view's eye (BEAM_EYE_NEAR): not a squadmate's next to him.
+const BEAM_EYE_NEAR := 0.6
+func _beam_follow(idx: int, b: Array) -> void:
+	if coop_motion == null or not guest_win or not bool(coop_motion.get("follow")):
+		return
+	if coop_hud_node == null or not is_instance_valid(coop_hud_node) or int(coop_hud_node.state) == 0:
+		return
+	if (b[0] as Vector3).distance_to(cam_to[0]) < BEAM_EYE_NEAR:
+		coop_motion.gun_beam(idx, b)
 
 
 func _game_colour(i: int) -> Color:

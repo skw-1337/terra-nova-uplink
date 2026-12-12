@@ -18,6 +18,12 @@ GUN_F = 0.04                       # the gun, forward of his eye (units)
 NEAR = (0.12, 1.7)                 # his chain's nearest end, forward from his eye (units): its first picture
 SIDE = (0.07, 0.17)                # ... aside (the arm's 0.12)
 UP = 0.08
+# ... more while his suit goes up or down fast (jets, a jump: 3-5 units a second): the bridge reads the game's beams an
+# update or more after the cave fired, and his eye has moved on by then (12/12/2026: "he jumps and fires: the laser is
+# broken", no piece added in the air). The margin grows by his vertical speed x UP_LAG, UP_MORE at most.
+# TN_COOP_GUN_FLASH_AIR=0: UP only, as before.
+UP_LAG, UP_MORE = 0.035, 0.2
+AIR = os.environ.get('TN_COOP_GUN_FLASH_AIR') != '0'
 ONCE = 0.09                        # one picture of the game: a side's gun beam lasts this long (s), sent again with
                                    # each packet meanwhile, no new one on that side
 _last = {}
@@ -25,8 +31,13 @@ LONG = 0.1                         # a chain's segment (laser, ionic rifle: 0.14
                                    # bars (0.02-0.06) start at his gun already: nothing added to them
 
 
-def add(pk, eye, heading, pitch):
-    """the 'BEAM' packet with his gun's segments added (eye: x, y, z; heading, pitch in radians, + up)"""
+def up_for(vz):
+    """how far above or below his eye his chain's near end may be, his eye going up or down vz units a second"""
+    return UP + (min(UP_MORE, abs(vz) * UP_LAG) if AIR else 0.0)
+
+
+def add(pk, eye, heading, pitch, up=UP):
+    """the 'BEAM' packet with his gun's segments added (eye: x, y, z; heading, pitch in radians, + up; up: up_for)"""
     if len(pk) < 6:
         return pk
     n = struct.unpack_from('<H', pk, 4)[0]
@@ -46,7 +57,7 @@ def add(pk, eye, heading, pitch):
         a, b = (x0, y0, z0), (x1, y1, z1)
         ra, rb = rel(a), rel(b)
         near, far, rn = (a, b, ra) if ra[0] <= rb[0] else (b, a, rb)
-        if abs(rn[2]) > UP or not SIDE[0] <= abs(rn[1]) <= SIDE[1] or math.dist(a, b) < LONG:
+        if abs(rn[2]) > up or not SIDE[0] <= abs(rn[1]) <= SIDE[1] or math.dist(a, b) < LONG:
             continue
         s = 1 if rn[1] > 0 else -1
         if rn[0] < NEAR[0]:

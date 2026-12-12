@@ -472,7 +472,7 @@ static partial class Uplink
         Fit();
         // a new Uplink since the last look at What's new: said once
         if (Cfg("uplink_sha") != "" && Cfg("news_seen") != Cfg("uplink_sha") && File.Exists(NewsFile))
-            form.Shown += delegate { toast.Say("Updated: see What's new, bottom left.", CGreen); };
+            form.Shown += delegate { const string upd = "Updated: see What's new, bottom left."; Remember(upd, CGreen); toast.Say(upd, CGreen); };
     }
 
     // ---- Play: the game (every Terra Nova found on the PC, one picked), the one big button, where to start
@@ -1282,13 +1282,15 @@ static partial class Uplink
     }
 
     // a page taller than the window: its cards in a panel that scrolls (the mouse wheel, the bar on the right); the
-    // cards keep their places, the bar takes no width from them
+    // cards keep their places, the bar takes no width from them. The view ends 16 px above the page's foot: the toast's
+    // strip is there (Toast.Place), never over a card
     static void ScrollPage(Surface pg)
     {
+        const int VH = MH - 16;
         int bottom = 0;
         foreach (Control k in pg.Controls) bottom = Math.Max(bottom, k.Bottom);
-        if (bottom + 16 <= MH) return;
-        Panel host = new Panel { Location = new Point(0, 0), Size = new Size(MW + 60, MH), BackColor = CBack };   // (wider than the page: Windows' own bar is out of sight)
+        if (bottom + 16 <= VH) return;
+        Panel host = new Panel { Location = new Point(0, 0), Size = new Size(MW + 60, VH), BackColor = CBack };   // (wider than the page: Windows' own bar is out of sight)
         Surface inner = new Surface { Location = new Point(0, 0), Size = new Size(MW - 18, bottom + 16) };
         inner.Look = delegate(Graphics g) { g.Clear(CBack); };
         Control[] all = new Control[pg.Controls.Count];
@@ -1304,7 +1306,7 @@ static partial class Uplink
         host.MouseWheel += delegate { host.Invalidate(true); };
         pg.Controls.Add(host);
         try { SetWindowTheme(host.Handle, "DarkMode_Explorer", null); } catch { }
-        ThinScroll bar = new ThinScroll { Host = host, Inner = inner, Location = new Point(MW - 12, 4), Size = new Size(8, MH - 8) };
+        ThinScroll bar = new ThinScroll { Host = host, Inner = inner, Location = new Point(MW - 12, 4), Size = new Size(8, VH - 8) };
         pg.Controls.Add(bar);
         bar.BringToFront();
         host.Paint += delegate { bar.Invalidate(); };
@@ -2871,12 +2873,15 @@ static partial class Uplink
     }
 
     // what the launcher has to say: a small box at the top right of the page, gone by itself after a few seconds.
-    // What went wrong (red) or is still going on (amber) stays until the next one, or a click on it.
+    // What went wrong (red) stays until the next one, or a click on it. On the pages of cards (Display to Settings,
+    // the wheel) it is a strip of one line at the foot of the page, cut with "..." when longer: a click there opens
+    // Help > Recent messages, where the whole text is.
     class Toast : Form
     {
+        const int BAND_Y = 485, BAND_H = 15;                  // (the strip, in the window: x from the side bar, as at 100 %)
         string msg = "";
         Color edge = CBlue;
-        bool stays;
+        bool stays, band, cut;
         DateTime until;
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 40 };
         public Toast()
@@ -2889,7 +2894,11 @@ static partial class Uplink
                 if (left <= 0) { timer.Stop(); Hide(); }
                 else if (left < 0.6) Opacity = 0.96 * left / 0.6;
             };
-            Click += delegate { timer.Stop(); Hide(); };
+            Click += delegate {
+                bool more = band && cut;
+                timer.Stop(); Hide();
+                if (more && form != null && !form.IsDisposed) form.BeginInvoke(new Action(RecentMessages));
+            };
         }
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override CreateParams CreateParams
@@ -2903,7 +2912,7 @@ static partial class Uplink
             if (form == null || form.IsDisposed || !form.Visible) return;
             msg = s; Text = s;
             edge = c == CRed ? CRed : c == CAmber ? CAmber : CBlue;
-            stays = c == CRed || c == CAmber;
+            stays = c == CRed;
             Place();
             Opacity = 0.96;
             until = DateTime.Now.AddSeconds(Math.Min(12, 4 + s.Length * 0.05));
@@ -2915,14 +2924,23 @@ static partial class Uplink
         {
             if (form == null || !form.Visible || form.WindowState == FormWindowState.Minimized) return;
             // Where it covers nothing: on a page with a picture, at its top right under the page's first line (Co-op:
-            // under the session's line); the pages of cards and lists are full, so there it sits in the side bar,
-            // between the pages' names and What's new, as narrow as the bar
-            bool side = pageNow > 2;
-            Size sz = TextRenderer.MeasureText(GM, msg, F12, new Size(side ? S(SB - 16 - 28) : S(330), 2000), TFWrap);
-            ClientSize = new Size(side ? S(SB - 16) : sz.Width + S(28), sz.Height + S(17));
+            // under the session's line); the pages of cards and lists are full, so there it is the strip at the foot
+            // of the page (everything on them ends above it: Controls' buttons, Settings' scrolling view)
+            band = pageNow > 2;
+            if (band)
+            {
+                cut = TextRenderer.MeasureText(GM, msg, F11, new Size(8000, 200), TF).Width > S(MW - 36 - 18);
+                ClientSize = new Size(S(MW - 36), S(BAND_H));
+                using (GraphicsPath p = Round(new Rectangle(0, 0, Width, Height), 3)) Region = new Region(p);
+                Location = form.PointToScreen(new Point(S(SB + 18), S(BAND_Y)));
+                Invalidate();
+                return;
+            }
+            cut = false;
+            Size sz = TextRenderer.MeasureText(GM, msg, F12, new Size(S(330), 2000), TFWrap);
+            ClientSize = new Size(sz.Width + S(28), sz.Height + S(17));
             using (GraphicsPath p = Round(new Rectangle(0, 0, Width, Height), 5)) Region = new Region(p);
-            Location = form.PointToScreen(side ? new Point(S(8), S(436) - Height)
-                                               : new Point(S(SB + MW - 18) - Width, S(pageNow == 1 ? 82 : 56)));
+            Location = form.PointToScreen(new Point(S(SB + MW - 18) - Width, S(pageNow == 1 ? 82 : 56)));
             Invalidate();
         }
         protected override void OnPaint(PaintEventArgs e)
@@ -2931,10 +2949,12 @@ static partial class Uplink
             g.Clear(CPanel);
             using (Pen l = new Pen(CLine)) g.DrawRectangle(l, 0, 0, Width - 1, Height - 1);
             using (Brush b = new SolidBrush(edge)) g.FillRectangle(b, 0, 0, S(3), Height);
-            RectangleF r = new RectangleF(15, 8, Width / K - 26, Height / K - 8);
-            StrIn(g, msg, F12, CText, r, TFWrap);
-            int cut = msg.IndexOf(": ");                      // "Photo mode: O ..." : its first words in the edge's colour
-            if (cut > 0 && cut < 28) StrIn(g, msg.Substring(0, cut), F12, edge == CBlue ? Color.FromArgb(120, 176, 250) : edge, r, TFWrap);
+            Font f = band ? F11 : F12;
+            TextFormatFlags tf = band ? TFLeft : TFWrap;
+            RectangleF r = band ? new RectangleF(12, 0, Width / K - 18, Height / K) : new RectangleF(15, 8, Width / K - 26, Height / K - 8);
+            StrIn(g, msg, f, CText, r, tf);
+            int head = msg.IndexOf(": ");                     // "Photo mode: O ..." : its first words in the edge's colour
+            if (head > 0 && head < 28) StrIn(g, msg.Substring(0, head), f, edge == CBlue ? Color.FromArgb(120, 176, 250) : edge, r, tf);
         }
     }
 
@@ -2952,11 +2972,68 @@ static partial class Uplink
         m.Items.Add("What's new", null, delegate { WhatsNew(); });
         m.Items.Add("Co-op guide", null, delegate { Open(CoopGuideUrl()); });
         m.Items.Add(logBox.Visible ? "Hide the log" : "Show the log", null, delegate { ToggleLog(); });
+        m.Items.Add("Recent messages", null, delegate { RecentMessages(); });
         m.Items.Add("Report a bug...", null, delegate { ReportAsk(); });
         m.Items.Add("Copy system info", null, delegate { CopySystemInfo(); });
         m.Items.Add("Discord", null, delegate { Open(DISCORD); });
         m.Items.Add("Credits", null, delegate { Credits(); });
         return m;
+    }
+
+    // what the toast said, the last 20 (Help > Recent messages; in memory only). The same line again within 10 s (the
+    // same colour and first 16 letters: "Waiting for Steam... (175 s left)") takes the place of the one before.
+    class Said { public DateTime At; public string Text; public Color C; }
+    static readonly List<Said> recent = new List<Said>();
+    static void Remember(string s, Color c)
+    {
+        if (string.IsNullOrEmpty(s)) return;
+        DateTime now = DateTime.Now;
+        lock (recent)
+        {
+            Said last = recent.Count > 0 ? recent[recent.Count - 1] : null;
+            if (last != null && last.C.ToArgb() == c.ToArgb() && (now - last.At).TotalSeconds < 10
+                && string.Compare(last.Text, 0, s, 0, 16, StringComparison.Ordinal) == 0) recent.RemoveAt(recent.Count - 1);
+            recent.Add(new Said { At = now, Text = s, C = c });
+            while (recent.Count > 20) recent.RemoveAt(0);
+        }
+    }
+
+    static void RecentMessages()
+    {
+        Said[] all;
+        lock (recent) all = recent.ToArray();
+        Form f = new Form { Text = "Recent messages", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(560, 420), BackColor = CBack,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, KeyPreview = true };
+        try { f.Icon = form.Icon; } catch { }
+        f.Controls.Add(new Label { Text = "RECENT MESSAGES", Font = Px(24f, 600), ForeColor = CAmber, AutoSize = true, Location = new Point(22, 16) });
+        f.Controls.Add(new Panel { BackColor = CAmber, Location = new Point(24, 54), Size = new Size(90, 2) });
+        Box box = new Box { Location = new Point(20, 70), Size = new Size(520, 290) };
+        f.Controls.Add(box);
+        RichTextBox rt = new RichTextBox { ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = CPanel, ForeColor = CText, DetectUrls = false,
+            Location = new Point(16, 12), Size = new Size(488, 266), ScrollBars = RichTextBoxScrollBars.Vertical, TabStop = false, Cursor = Cursors.Default };
+        box.Controls.Add(rt);
+        try { SetWindowTheme(rt.Handle, "DarkMode_Explorer", null); } catch { }   // (its scrollbar: dark, not Windows' white one)
+        Font fTime = Px(12f, 400), fText = Px(13f, 400);
+        int tab = TextRenderer.MeasureText("00:00:00", fTime).Width + S(12);   // (the texts in a column after the times)
+        for (int i = all.Length - 1; i >= 0; i--)                 // (the newest first)
+        {
+            Said x = all[i];
+            int argb = x.C.ToArgb();
+            rt.SelectionTabs = new[] { tab }; rt.SelectionIndent = 0; rt.SelectionHangingIndent = tab;
+            rt.SelectionFont = fTime; rt.SelectionColor = argb == CRed.ToArgb() ? CRed : argb == CAmber.ToArgb() ? CAmber : CDim;
+            rt.AppendText(x.At.ToString("HH:mm:ss") + "\t");
+            rt.SelectionFont = fText; rt.SelectionColor = CText;
+            rt.AppendText(x.Text + (i > 0 ? "\n" : ""));
+        }
+        if (all.Length == 0) { rt.SelectionFont = fText; rt.SelectionColor = CDim; rt.AppendText("Nothing yet."); }
+        Tile ok = new Tile("Close", null, CButton, CButtonLine, CText) { Location = new Point(560 - 20 - 110, 374), Size = new Size(110, 32), Small = true };
+        ok.Click += delegate { f.Close(); };
+        f.Controls.Add(ok);
+        f.KeyDown += delegate (object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) f.Close(); };
+        f.Shown += delegate { rt.SelectionStart = 0; rt.SelectionLength = 0; rt.ScrollToCaret(); ok.Focus(); };
+        Dpi(f);
+        f.ShowDialog(form);
+        f.Dispose();
     }
 
     // Help > Co-op guide: the guide of the Uplink installed here. A beta's (the beta channel, or a pre-release
@@ -3134,9 +3211,11 @@ static partial class Uplink
         try { if (form.InvokeRequired) form.BeginInvoke(a); else a(); } catch { }
     }
 
-    // what is going on: said in the toast (top right of the page), and kept in the log
+    // what is going on: said in the toast (top right of the page, or the strip at the foot of a page of cards), kept
+    // in Help > Recent messages and in the log
     static void Status(string s, Color c)
     {
+        Remember(s, c);
         statusRed = c.ToArgb() == CRed.ToArgb();
         if (s.StartsWith("Downloading ")) stepSaid = StepOf(s);   // (what a failed download names: see FailOf)
         UxStatus(s);                                          // (what PLAY and the line under it show)
@@ -4145,6 +4224,7 @@ static partial class Uplink
         string line = f.Title + ". " + f.Cause;
         statusRed = true;
         Log("== " + line);
+        Remember(line, CRed);
         int pm = playing;
         if (pm > 0) PlayStatus(pm, line, CRed);
         Ui(delegate {
@@ -7271,7 +7351,7 @@ static partial class Uplink
             F = F11, Ink = CDim, Location = new Point(18, 424), Size = new Size(MW - 36, 16) });
         pg.Controls.Add(new Txt { Text = "start of the game, Uplink's at the next start of Uplink (in game: Esc, then Controls: at once).",
             F = F11, Ink = CDim, Location = new Point(18, 440), Size = new Size(MW - 36, 16) });
-        Btn reset = Key(pg, 18, 460, 170, 28, "Reset to defaults");
+        Btn reset = Key(pg, 18, 460, 170, 24, "Reset to defaults");     // (the three: 24 high, they end above the toast's strip)
         reset.Click += delegate {
             if (!Ask("Put every key back as it comes (freelook on F, the old school look on \\, Centre view without a key)?")) return;
             foreach (Cmd c in cmds)
@@ -7282,9 +7362,9 @@ static partial class Uplink
             padSticks = new Dictionary<string, string>();
             ControlsSave(); PadSave(); ControlsLoad(); keyList.Invalidate(); Status("Every key is as it comes.", CGreen);   // (read again: the old school look's three companions follow its key)
         };
-        Btn sticks = Key(pg, 18 + 178, 460, 150, 28, "Gamepad sticks...");
+        Btn sticks = Key(pg, 18 + 178, 460, 150, 24, "Gamepad sticks...");
         sticks.Click += delegate { using (PadSticks d = new PadSticks()) d.ShowDialog(form); };
-        Btn adv = Key(pg, MW - 18 - 190, 460, 190, 28, "Advanced (Terra Nova Plus)...");
+        Btn adv = Key(pg, MW - 18 - 190, 460, 190, 24, "Advanced (Terra Nova Plus)...");
         adv.Click += delegate { GameKeys(); };
     }
 

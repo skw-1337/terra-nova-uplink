@@ -9,6 +9,7 @@ signal made(key: int, tex: Texture2D)
 
 const SIZE := 128
 const DIR := "user://editor_thumbs"
+const VERSION := 2                # bumped when the models' colours change (2: the key colour 255 drawn black)
 const AtomicFile = preload("res://scripts/atomic_file.gd")
 const LOADS_PER_FRAME := 8
 
@@ -73,7 +74,7 @@ func request(items: Array) -> void:
 
 
 func _file(cls: int, sub: int) -> String:
-	return "%s/%s_%d_%d.png" % [DIR, palette.get_basename().to_lower(), cls, sub]
+	return "%s/v%d_%s_%d_%d.png" % [DIR, VERSION, palette.get_basename().to_lower(), cls, sub]
 
 
 func _from_disk(cls: int, sub: int) -> Texture2D:

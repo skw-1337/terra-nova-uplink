@@ -23,6 +23,13 @@ const PROPS := 1364                        # + class: footprint and size of each
 const LAMP_TYPES := [56, 57]
 const LAMP_COLOR := 0x4B
 enum {LAMP_NONE = -1, LAMP_OFF = 0, LAMP_ON = 1}
+# Palette index 255 is the planets' key colour (ff58ff, violet, in all five RESPLNT palettes), never seen on a model in
+# the game: it draws a model's flat polygons through its light table (op 0x31 mode 1 -> canvas fill type 1, clut), and
+# every row of RESPLNT 53 on all five planets sends 255 to 0, black (rows 16-23 are copies of file row 0). Four faces
+# use it (op 0x33 colour word 0x80FF): two sides of the barrel 0/41, one of the earth mover 0/34 - 2/11 and of the
+# Hegemony pulse cannon 4/49. Live gets black from the table itself (model.gdshader); the map viewer, the mission
+# editor and its thumbnails light the palette colour itself, so they take the game's black too (they showed violet).
+const KEY_INDEX := 255
 
 var res                 # RESTNOBJ.RES
 var tex_ref := {}       # global texture index -> Vector2i(resource, frame), from RESMAP.RES 1440
@@ -881,6 +888,11 @@ static func _bitmap_idx(f: PackedByteArray, data_at: int = 0x1c) -> PackedByteAr
 	return idx
 
 
+# a flat polygon's (or a wire's) palette index as the map viewer colours it: the key colour as the game shows it
+static func flat_index(ci: int) -> int:
+	return 0 if ci == KEY_INDEX else ci
+
+
 func _build(f: PackedByteArray, pal: PackedColorArray, pal_key: String, params := PackedByteArray(), lamp := LAMP_NONE) -> Dictionary:
 	if f.size() < 0x5e:
 		return {}
@@ -924,7 +936,7 @@ func _build(f: PackedByteArray, pal: PackedColorArray, pal_key: String, params :
 			var col := Color.WHITE
 			if s < 0:
 				var ci: int = p[3]
-				col = pal[ci & 0xFF] if ci >= 0 else (Color.BLACK if lamp == LAMP_OFF else pal[LAMP_COLOR])
+				col = pal[flat_index(ci & 0xFF)] if ci >= 0 else (Color.BLACK if lamp == LAMP_OFF else pal[LAMP_COLOR])
 				if gs:                                   # (model.gdshader: the palette index)
 					col = Color((ci & 0xFF) / 255.0, 0.0, 0.0) if ci >= 0 else Color(0.0, 0.0, 0.0)
 			for k in range(1, v.size() - 1):
@@ -982,9 +994,9 @@ func _build(f: PackedByteArray, pal: PackedColorArray, pal_key: String, params :
 			if not joints.is_empty():
 				sl.set_bones(PackedInt32Array([seg[3], 0, 0, 0]))
 				sl.set_weights(bone_w)
-			sl.set_color(pal[int(seg[2]) & 0xFF])
+			sl.set_color(pal[flat_index(int(seg[2]) & 0xFF)])
 			sl.add_vertex(Vector3(a.z, -a.y, a.x))
-			sl.set_color(pal[int(seg[2]) & 0xFF])
+			sl.set_color(pal[flat_index(int(seg[2]) & 0xFF)])
 			sl.add_vertex(Vector3(b.z, -b.y, b.x))
 		var lm := StandardMaterial3D.new()
 		lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

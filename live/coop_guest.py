@@ -451,6 +451,7 @@ class Guest:
         self.subv_pk = None                                    # (when, 'SUBV') the host's side views while he watches
         self.spec_marks_t = 0.0                                # his window draws the host's marks (spec_marks_on)
         self.spec_lock = (0.0, 0)                              # (when, the host's target) the marks last hidden for him
+        self.host_cross = 0                                    # the host window's own crosshair (live_bridge.py 'F')
         self.fxr = coop_fx_relay.FxRelay() if remote else None   # online: effects' frames, lightning, ground tiles
         self.joined = not remote                               # online: once his window speaks (coop_net.gd's 'R' / 'N')
         self.enc, self.resync_t = coop_view.Encoder() if remote else None, 0.0

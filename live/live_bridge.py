@@ -1922,8 +1922,9 @@ def handle_input():
             regard['t'] = 0.0                           # (the mouse is free: the cursor is the player's)
             g.write(m_cur, pk[1:5]); g.write(m_warp, b'\x01')
             with trace_lock: trace.append((time.time(), bytes(pk[1:5])))
-        elif pk[:1] == b'F' and len(pk) == 2:
+        elif pk[:1] == b'F' and len(pk) >= 2:          # (+ the crosshair the viewer draws instead: 1 dot, 2 none)
             curseur['libre'] = time.time() if pk[1] else 0.0
+            curseur['kind'] = pk[2] if len(pk) > 2 and pk[1] else 0
             if pk[1]: regard['t'] = 0.0
         elif pk[:1] == b'X' and len(pk) == 2:
             if bool(pk[1]) != photo['want']:
@@ -2516,6 +2517,8 @@ def send_hud():
     gmk = b''
     if HUD_DRAWN and time.time() - gm_viewer['t'] < 3.0 and gm_viewer['v'] >= 1:
         gmk = hud_drawn_marks(scr, alpha, (fx0, fy0, fw, fh), lock, targs, carte)
+    if guest is not None:                     # (the host's own dot or none in place of the game's crosshair: coop_spec_view.py)
+        guest.host_cross = curseur['kind'] if curseur['mission'] else 0
     if gmk and guest is not None and guest.spec_marks_on():   # a guest who watches draws them himself (coop_guest.py
         a2 = hud_last[1].copy()                                # spec_marks_on): hidden from what he gets of our screen
         a2[alpha == 0] = 0
@@ -2963,7 +2966,7 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
 CUR_FILE = os.path.join(os.environ.get('TEMP', '.'), 'tn_curseurs.bin')
 curseur = {'orig': {}, 'img': {}, 'pos': None, 'still': 0.0, 'cur_t': 0.0, 'vide': set(), 'non': set(), 'own': False,
            'last': None, 'libre': 0.0, 'mission': False, 'menu': 0, 'remis': {}, 'last3d': None, 't3d': 0.0, 'vu3d': 0.0,
-           'c3d': {}}
+           'c3d': {}, 'kind': 0}
 cur_lock = threading.Lock()               # the menus' thread and the main loop both empty and put back cursors
 import collections
 trace, trace_lock = collections.deque(maxlen=64), threading.Lock()   # the cursor's last places ('P'): (when, x y)

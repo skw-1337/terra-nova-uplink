@@ -8,11 +8,14 @@ extends RefCounted
 
 const F_FRESH := 1
 const F_WHOLE := 2
+const F_MAP := 4
+const F_DOT := 8                       # the host's window draws a dot instead of the game's crosshair (none in his pixels)
 
 var img: Image
 var tex: ImageTexture
 var on := false                        # something of the host's screen is in the layer
 var whole := false                     # the host's full view: the whole screen, the cockpit picture hidden
+var dot := false                       # the host aims with his own dot (F_DOT): drawn here where his is
 var win := Rect2()                     # the host's 3D window
 var held := false                      # this window's own 3D window is put aside (own_win)
 var own_win := Rect2()
@@ -36,6 +39,7 @@ func feed(hud: Node, pk: PackedByteArray) -> void:
 		img.fill(Color(0, 0, 0, 0))
 	win = w
 	whole = wh
+	dot = (flags & F_DOT) != 0 and (flags & F_MAP) == 0
 	on = true
 	var raw := pk.slice(at).decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE) if n > 0 else PackedByteArray()
 	var o := 0
@@ -84,6 +88,7 @@ func leave(hud: Node) -> void:
 		return
 	on = false
 	whole = false
+	dot = false
 	win = Rect2()
 	if img:
 		img.fill(Color(0, 0, 0, 0))
@@ -103,3 +108,9 @@ func leave(hud: Node) -> void:
 func draw(hud: Node) -> void:
 	if on and tex != null and hud.state != 0:
 		hud.panel.draw_texture_rect(tex, hud._grect(0, 0, 320, 400), false)
+		if dot:                                          # the host's dot, on his aim pixel (viewer.gd _cross_pixel:
+			var c: Vector2 = hud._g(win.position.x + floorf(win.size.x / 2.0) + 0.5,   # the middle of his 3D window,
+					win.position.y + floorf(win.size.y / 2.0) + 3.5)                  # 3 rows down)
+			var d := maxf(4.0, roundf(hud.get_viewport().get_visible_rect().size.y / 180.0))
+			hud.panel.draw_rect(Rect2(c - Vector2(d, d) / 2.0 - Vector2.ONE, Vector2(d, d) + Vector2(2, 2)), Color(0, 0, 0, 0.6))
+			hud.panel.draw_rect(Rect2(c - Vector2(d, d) / 2.0, Vector2(d, d)), Color(0.25, 1.0, 0.35))

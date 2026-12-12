@@ -8,7 +8,10 @@
 #         + zlib(for each tile: its pixels (the cockpit's palette numbers, 0 where see-through), then one byte a
 #           pixel: 255 opaque, 0 see-through)
 #   flags: 1 = start afresh (the layer is emptied first: the window or the mode changed, and now and then for a
-#   packet that was lost), 2 = the whole screen (the host's full view: no cockpit under it), 4 = the host's map
+#   packet that was lost), 2 = the whole screen (the host's full view: no cockpit under it), 4 = the host's map,
+#   8 = the host's window draws its own dot instead of the game's crosshair (TN_CROSSHAIR = dot: the game's cursor is
+#   emptied, so none is in these pixels): the guest's window draws the dot on the host's aim pixel (an older one
+#   ignores the bit)
 # The cockpit view: the tiles of the 3D window only (the rest is the cockpit picture and 'GPN'). The full view: the
 # whole screen. The host's map (in his HUD, the cockpit around it): the 3D window, opaque. An older window drops
 # 'GPW' (coop_net.gd) and stays as it was; the cockpit picture is not touched by any of this.
@@ -19,7 +22,15 @@ FAST, SLOW = 0.1, 2.0                     # between two packets; SLOW: online, h
 BPS = 4000.0                              # ... and longer after a big one: under 4 KB a second (a target's box and
                                           # lines crossing the screen while the host turns: 1 KB a packet, 9 KB/s)
 FRESH_MIN, FRESH_BPS = 5.0, 300.0         # afresh: every 5 s at least apart, and under 300 bytes a second
-F_FRESH, F_WHOLE, F_MAP = 1, 2, 4
+F_FRESH, F_WHOLE, F_MAP, F_DOT = 1, 2, 4, 8
+# The small box under the 3D window (the selected weapon's picture, 146, 226 to 172, 252: the HUD's region 0x265094),
+# washed for a moment when the host fires (not ready yet). The cockpit's 3D window ends at row 241: its top rows came
+# here every 0.1 s, its bottom rows with the panels ('GPN') every 0.5 to 2 s, so the guest saw the flash lit in its top
+# half only (12/12/2026). In the cockpit view the whole box is sent here too, opaque, in one piece over the tiles, as
+# soon as it changes (and after any tile that covers part of it). TN_COOP_SPEC_BOX=0: not.
+import os
+BOX = (146, 226, 172, 252)
+SPEC_BOX = os.environ.get('TN_COOP_SPEC_BOX') != '0'
 
 
 class SpecView:
@@ -31,16 +42,17 @@ class SpecView:
         """he has a suit again (or the mission ended): the next time starts afresh"""
         self.key, self.last, self.fresh_t, self.fresh_gap, self.sent_t, self.wait = None, {}, 0.0, FRESH_MIN, 0.0, 0.0
 
-    def packet(self, src, big_map, slow=False, now=None):
+    def packet(self, src, big_map, slow=False, now=None, cross=0):
         """the next 'GPW' packets for the bridge's last picture src (screen, alpha, 3D window, ...); none: nothing
-        to send"""
+        to send. cross: the host's own crosshair in place of the game's (live_bridge.py 'F': 1 the dot, 2 none)"""
         import numpy as np
         now = time.time() if now is None else now
         scr, alpha, (fx0, fy0, fw, fh) = src[:3]
         if fw < 100 or fh < 100 or fx0 < 0 or fy0 < 0 or fx0 + fw > 320 or fy0 + fh > 400:
             return []                                          # (a menu, the game's own full-screen pages)
         whole = fh > 300
-        key = (fx0, fy0, fw, fh, bool(big_map))
+        dot = cross == 1 and not big_map
+        key = (fx0, fy0, fw, fh, bool(big_map), dot)   # (a change: a packet afresh at once)
         if key != self.key:
             self.key, self.last, self.fresh_t = key, {}, 0.0
         fresh = now - self.fresh_t > self.fresh_gap
@@ -64,10 +76,19 @@ class SpecView:
                 if fresh or self.last.get((x, y)) != px:
                     heads.append(struct.pack('<4h', x, y, xe - x, ye - y))
                     data.append(px)
+        if SPEC_BOX and not whole and not big_map:
+            bx0, by0, bx1, by1 = BOX
+            cover = any(x < bx1 and x + TILE > bx0 and y < by1 and y + TILE > by0
+                        for x, y, _, _ in (struct.unpack('<4h', h) for h in heads))
+            px = scr[by0:by1, bx0:bx1].astype(np.uint8).tobytes() + b'\xff' * ((bx1 - bx0) * (by1 - by0))
+            last[('box',)] = px
+            if fresh or cover or self.last.get(('box',)) != px:
+                heads.append(struct.pack('<4h', bx0, by0, bx1 - bx0, by1 - by0))
+                data.append(px)
         self.last = last
         if not heads and not fresh:
             return []
-        flags = (F_WHOLE if whole else 0) | (F_MAP if big_map else 0)
+        flags = (F_WHOLE if whole else 0) | (F_MAP if big_map else 0) | (F_DOT if dot else 0)
         pks, parts = [], [(heads, data)]
         while parts:
             hs, ds = parts.pop(0)
@@ -88,7 +109,7 @@ class SpecView:
         src = guest.hud_src() if guest.hud_src else None
         if not src:
             return
-        for pk in self.packet(src, big_map, slow):
+        for pk in self.packet(src, big_map, slow, cross=getattr(guest, 'host_cross', 0)):
             guest.s.sendto(pk, to)
             if not self.said:
                 self.said = True

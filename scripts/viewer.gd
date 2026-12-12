@@ -6942,13 +6942,19 @@ func _play_cursor() -> void:
 	var free := play_started and not menu_mode and (play_drag or Input.mouse_mode != Input.MOUSE_MODE_CAPTURED)
 	# (the game's cursor emptied: for the free cursor, shown here, and for a look mode without the game's crosshair)
 	var empty := free or _cross_own(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED)
-	if int(empty) != play_free or now - play_free_t > 500:
-		play_free = int(empty)
+	var dot := _cross_own(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and crosshair == "dot" and not play_drag \
+			and play_cur_img != null and now - play_cur_t < 1500
+	# (and which crosshair this window draws instead of the game's: 1 the dot, 2 none, 0 the free cursor or the
+	# game's own. The bridge tells a co-op guest who watches, whose copy of our screen has no crosshair then)
+	var kind := 0
+	if empty and not free:
+		kind = 1 if dot else (2 if crosshair == "none" else 0)
+	if int(empty) + 4 * kind != play_free or now - play_free_t > 500:
+		play_free = int(empty) + 4 * kind
 		play_free_t = now
-		_play_send(PackedByteArray([0x46, play_free]))
+		_play_send(PackedByteArray([0x46, int(empty), kind]))
 	var vs := get_viewport().get_visible_rect().size
-	_cross_draw(_cross_own(Input.mouse_mode == Input.MOUSE_MODE_CAPTURED) and crosshair == "dot" and not play_drag
-			and play_cur_img != null and now - play_cur_t < 1500, vs)
+	_cross_draw(dot, vs)
 	var want := "%d %s %s" % [play_cur_n, vs, play_drag] if free and play_cur_img != null and now - play_cur_t < 1500 else ""
 	if want == play_cur_set:
 		if want != "" and not play_drag and Input.mouse_mode != Input.MOUSE_MODE_VISIBLE:

@@ -1867,6 +1867,14 @@ def handle_input():
             quitter()
         elif pk[:4] == b'GMKV' and len(pk) == 5:          # the viewer draws the game's marks itself (game_marks.gd)
             gm_viewer['t'], gm_viewer['v'] = time.time(), pk[4]
+        elif pk == b'KINI':                               # Uplink's menu, Controls, Apply: the game's keys now (tnp_keys.py)
+            import tnp_keys
+            try:
+                ok, why = tnp_keys.apply(g, tnp_keys.run_ini(g))
+            except (OSError, ValueError, struct.error) as ex:
+                ok, why = False, repr(ex)
+            print('keys: %s' % why, flush=True)
+            s.sendto(b'KAPL' + bytes([1 if ok else 0]) + why.encode('utf-8', 'replace')[:300], ('127.0.0.1', 47821))
         elif pk[:4] == b'LDWN' and len(pk) == 8:          # the host's look past the game's limit (viewer.gd _look_dn_send)
             if guest is not None:                         # for a guest who watches through his eyes (coop_guest.py)
                 guest.host_look_down = (struct.unpack('<f', pk[4:8])[0], time.time())

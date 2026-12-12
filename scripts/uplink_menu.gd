@@ -983,15 +983,34 @@ func _controls(col: VBoxContainer) -> void:
 	note_label.autowrap_mode = TextServer.AUTOWRAP_WORD
 	note_label.add_theme_color_override("font_color", DIM)
 	note_label.add_theme_font_size_override("font_size", _px(15))
-	note_label.text = ("Your keys change at once (they are kept for the next game too)." if guest else
-			("Esc opens this menu in a mission (Options), %s too; its Game menu is the game's own menu (O). " % _menu_key_name() if esc_menu else "") +
-			"Uplink's keys change at once. The game's keys change at the next start of the game (Terra Nova Plus reads them when it starts).") + \
-			"  Keys are places on the keyboard: the name shown is yours."
+	note_label.text = _keys_note()
 	col.add_child(note_label)
 	var bottom := HBoxContainer.new()
 	col.add_child(bottom)
+	# TN+'s keyboard presets (controls.gd apply_preset), and Apply: a host's or a solo player's game keys into the
+	# running game now (its bridge writes TN+'s key table again, live/tnp_keys.py), not at the next start only
+	preset_btn = OptionButton.new()
+	preset_btn.focus_mode = Control.FOCUS_NONE
+	preset_btn.add_theme_font_size_override("font_size", _px(15))
+	preset_btn.custom_minimum_size = Vector2(400 * k, 40 * k)
+	var det := Controls.detect_layout()
+	for l in KEY_PRESETS.size():
+		preset_btn.add_item(str(KEY_PRESETS[l]) + ("  (your keyboard)" if l == det else ""), l)
+	preset_btn.add_item("Custom keys", 99)
+	preset_btn.item_selected.connect(func(i: int):
+		var l := preset_btn.get_item_id(i)
+		if l != 99 and model != null:
+			model.apply_preset(l)
+			for c in model.cmds:
+				_apply(c, false)
+			_saved()
+			_fill_rows())
+	bottom.add_child(preset_btn)
+	_preset_show()
+	var ap := _button(bottom, "Apply", _keys_apply, ORANGE)
+	ap.custom_minimum_size.x = 150 * k
 	var rs := _button(bottom, "Reset all to defaults", _reset)
-	rs.custom_minimum_size.x = 300 * k
+	rs.custom_minimum_size.x = 280 * k
 	var bk := _button(bottom, "Back", func(): _show("main"))
 	bk.custom_minimum_size.x = 200 * k
 	_fill_rows()
@@ -1130,6 +1149,52 @@ func _capture_input(event: InputEvent) -> bool:
 	return true
 
 
+const KEY_PRESETS := ["Original game keys", "Modern: W A S D (QWERTY)", "Modern: Z Q S D (AZERTY)",
+		"Modern: W A S D (QWERTZ)", "Modern (Dvorak)", "Modern (Colemak)"]
+var preset_btn: OptionButton
+var keys_said := ""                    # what the game said of the last Apply
+
+
+func _keys_note() -> String:
+	return ("Your keys change at once (they are kept for the next game too)." if guest else
+			("Esc opens this menu in a mission (Options), %s too; its Game menu is the game's own menu (O). " % _menu_key_name() if esc_menu else "") +
+			"Uplink's keys change at once. Press Apply to use the game's keys now; otherwise at the next start of the game.") + \
+			"  Keys are places on the keyboard: the name shown is yours." + ("\n" + keys_said if keys_said != "" else "")
+
+
+# the preset the keys are as now (or Custom keys)
+func _preset_show() -> void:
+	if preset_btn == null or model == null:
+		return
+	var l: int = model.current_preset()
+	preset_btn.select(preset_btn.get_item_index(l if l >= 0 else 99))
+
+
+# Apply: kept as they are (every change is saved at once), and for a host or a solo player the running game's keys
+# changed now (the bridge: 'KINI', its answer 'KAPL' -> keys_applied); a guest's window turns his keys itself
+func _keys_apply() -> void:
+	if model == null:
+		return
+	_saved()
+	_to_viewer()
+	if guest:
+		keys_said = "Applied: your keys are in use."
+	elif v.get("play"):
+		keys_said = "Applying..."
+		v._play_send("KINI".to_ascii_buffer())
+	else:
+		keys_said = "Saved: the game's keys change at its next start."
+	if note_label != null and is_instance_valid(note_label):
+		note_label.text = _keys_note()
+
+
+# the bridge's answer to Apply (viewer.gd 'KAPL')
+func keys_applied(ok: bool, what: String) -> void:
+	keys_said = ("Applied in the game: " + what) if ok else ("Not applied now (" + what + "): at the next start of the game.")
+	if page == "controls" and note_label != null and is_instance_valid(note_label):
+		note_label.text = _keys_note()
+
+
 func _reset() -> void:
 	if model == null:
 		return
@@ -1146,6 +1211,7 @@ func _apply(c: Dictionary, save := true) -> void:
 		_saved()
 	_to_viewer()
 	_fill_rows()
+	_preset_show()
 
 
 func _saved() -> void:
@@ -1176,8 +1242,7 @@ func _to_viewer() -> void:
 		v.look_key = pk
 	if guest:
 		v.key_map = model.key_map()
-	else:
-		v.binds = _binds()
+	v.binds = _binds()                                # (a guest's second binds too: his Uplink presses their key)
 	if v.get("pad_map"):
 		v.pad_map.reload(model)                          # (the gamepad: at once)
 

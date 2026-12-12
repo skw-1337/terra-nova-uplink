@@ -7639,6 +7639,9 @@ func _live_update() -> void:
 		elif q.size() == 6 and q.slice(0, 4).get_string_from_ascii() == "HPIT":
 			if look_dn != null:
 				look_dn.head_is(q.decode_s16(4))            # the game's head pitch (look_down.gd)
+		elif q.size() >= 5 and q.slice(0, 4).get_string_from_ascii() == "KAPL":
+			if uplink_menu != null and uplink_menu.has_method("keys_applied"):   # the game's keys applied now, or not
+				uplink_menu.keys_applied(q[4] == 1, q.slice(5).get_string_from_utf8())   # (live/tnp_keys.py)
 		elif q.size() == 8 and q.slice(0, 4).get_string_from_ascii() == "HLDN":
 			if look_dn != null and guest_win:
 				look_dn.host_extra(q.decode_float(4))       # (co-op guest watching: the host's look past the limit)

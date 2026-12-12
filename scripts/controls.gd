@@ -6,7 +6,12 @@
 #   WHEELUP / WHEELDOWN / PGUP..., its own keys key_freelook... Read as TN+ reads them (its keys' version 4: freelook
 #   on F and Centre view without a key; settings with keys from before keep freelook on Y, Centre view on F, and a
 #   plain game key on one of TN+'s own goes to a spare key). TN+ reads its settings when the game starts: a host's
-#   game keys change at the next start; a guest's are turned by his own Uplink (the viewer's key_map): at once.
+#   game keys change at the next start, or at once with the menu's Apply (the bridge writes TN+'s key table again in
+#   the running game, live/tnp_keys.py); a guest's are turned by his own Uplink (the viewer's key_map): at once.
+#   The key lines are written into every TN+ of this Uplink (tnplus\ and tnplus_coop\, as the launcher's SyncKeys
+#   does when it hosts): the game that runs reads the same keys, and its next start keeps them.
+# - presets: TN+'s keyboard layouts (TNPlusKeys.cs LayoutChords: the game's own keys, or moves on W A S D / Z Q S D
+#   with the letter shortcuts where the keyboard prints them), applied to the game's commands (apply_preset).
 # - Uplink's own keys are the launcher's (TN_KEY_* when it starts this window). A change made here is kept in this
 #   Uplink's viewer.cfg, [launcher] key_<id>, with the time it was made: the launcher takes it over (it reads that
 #   section when it starts and whenever its window comes to the front) and gives it again at the next start.
@@ -16,6 +21,21 @@ extends RefCounted
 
 const CFG := "user://viewer.cfg"
 const SPARE := [0x25, 0x26, 0x27, 0x08, 0x09, 0x0A, 0x0B]      # TN+: a game key on one of its own goes to the first free
+# TN+'s layout presets (TNPlusKeys.cs: LAYOUT_NAMES, LAYOUT_ROWS, LETTER_KEYS), its commands in its own order
+const LAYOUT_NAMES := ["GAME", "QWERTY", "AZERTY", "QWERTZ", "DVORAK", "COLEMAK"]
+const LAYOUT_ROWS := [["QWERTYUIOP", "ASDFGHJKL;", "ZXCVBNM"], ["AZERTYUIOP", "QSDFGHJKLM", "WXCVBN"],
+		["QWERTZUIOP", "ASDFGHJKL\u00d6", "YXCVBNM"], ["',.PYFGCRL", "AOEUIDHTNS", ";QJKXBMWVZ"],
+		["QWFPGJLUY;", "ARSTDHNEIO", "ZXCVBKM"]]
+const LETTER_KEYS := [["full", "G"], ["ir", "I"], ["recentre", "N"], ["v360", "B"], ["maphud", "M"], ["pause", "P"],
+		["tnext", "T"], ["tprev", "Y"], ["o_attack", "A"], ["o_cover", "C"], ["o_caution", "D"], ["o_form", "F"],
+		["o_hold", "H"], ["o_follow", "M"], ["o_nav", "N"], ["o_pickup", "P"], ["o_retreat", "R"],
+		["o_status", "S"], ["o_target", "T"], ["exit", "X"]]
+const TNP_ORDER := ["fwd", "back", "turnl", "turnr", "stop", "sidel", "sider", "jump", "crouch", "bound", "lookup",
+		"lookdn", "lookl", "lookr", "centre", "v360", "full", "ir", "zoomin", "zoomout", "mfd", "w1", "w2", "w3", "w4",
+		"asf", "tnext", "tprev", "sq1", "sq2", "sq3", "sqall", "drop", "o_attack", "o_cover", "o_caution", "o_form",
+		"o_hold", "o_follow", "o_nav", "o_pickup", "o_retreat", "o_status", "o_target", "recentre", "maphud", "mapout",
+		"mapin", "squadinfo", "sensor", "wrange", "minfo", "d_up", "d_down", "d_recall", "pause", "objectives", "help",
+		"exit", "options", "abort"]
 const TOOL_IDS := ["freelook", "noclip", "distance", "stereo"]
 const MOUSE_INI := ["", "MID", "M4", "M5", "WHEELUP", "WHEELDOWN", "PGUP", "PGDN", "HOME", "END", "INS", "DEL"]
 const MOUSE_SHORT := ["", "Middle", "Mouse 4", "Mouse 5", "Wheel up", "Wheel down", "PgUp", "PgDn", "Home", "End", "Ins", "Del"]
@@ -29,6 +49,7 @@ const UPLINK_ENV := {"menu": "TN_KEY_MENU", "order": "TN_ORDER_KEY", "photo": "T
 var cmds := []                     # each: {group, id, name, kind ("game", "fixed", "tnplus", "uplink", "pad"), def: [sc, mods], key: [sc, mods], mouse,
                                    #        pad_def, pad: the co-op guest's gamepad ("B0", "A5+", "": none)}
 var ini_path := ""                 # TN+'s settings ("": none found: the game's keys are shown, not kept)
+var layout := -1                   # the preset picked last (TN+'s keys_layout), -1: none
 var scancodes := {}                # Godot's physical key -> PC scancode (viewer.gd SCANCODES)
 
 
@@ -153,6 +174,7 @@ func _tnplus_ini() -> String:
 
 func _read_tnplus() -> void:
 	ini_path = _tnplus_ini()
+	layout = -1
 	var lines := PackedStringArray()
 	if ini_path != "":
 		lines = FileAccess.get_file_as_string(ini_path).split("\n")
@@ -170,6 +192,8 @@ func _read_tnplus() -> void:
 			saw_keys = true
 		if k == "keys_version":
 			kv = v.to_int()
+		if k == "keys_layout":
+			layout = LAYOUT_NAMES.find(v.to_upper())
 		saw[k] = true
 		vals[k] = v
 	# as it comes (version 4): Centre view without a key, freelook on F; before it: on F and on Y
@@ -298,6 +322,7 @@ func save_tnplus() -> bool:
 		var l := raw.strip_edges(false, true)
 		var k := l.strip_edges().to_lower()
 		if k.begins_with("key_game_") or k.begins_with("mouse_") or k.begins_with("keys_version") or k.begins_with("key_freelook") \
+				or (k.begins_with("keys_layout") and layout >= 0) \
 				or k.begins_with("key_noclip") or k.begins_with("key_distance") or k.begins_with("key_stereo"):
 			continue
 		keep.append(l)
@@ -307,6 +332,8 @@ func save_tnplus() -> bool:
 		if c["kind"] == "tnplus":
 			keep.append("key_%s = %02X" % [c["id"], int(c["key"][0])])
 	keep.append("keys_version = 4")
+	if layout >= 0:
+		keep.append("keys_layout = %s" % LAYOUT_NAMES[layout])
 	for c in cmds:
 		if c["kind"] != "game":
 			continue
@@ -324,7 +351,161 @@ func save_tnplus() -> bool:
 	if f == null:
 		return false
 	f.store_string("\r\n".join(keep) + "\r\n")
+	f.close()
+	for other in _tnplus_inis():                       # (the other TN+ of this Uplink: its key lines the same)
+		if other != ini_path:
+			copy_keys(ini_path, other)
 	return true
+
+
+# every TNPlus.ini of this Uplink (tnplus\, tnplus_coop\); only the checks' own file when one is given
+func _tnplus_inis() -> Array:
+	if OS.get_environment("TN_TNPLUS_INI") != "":
+		return [OS.get_environment("TN_TNPLUS_INI")]
+	var out := []
+	var comp := ProjectSettings.globalize_path("res://").trim_suffix("/").get_base_dir()
+	for d in ["tnplus", "tnplus_coop"]:
+		var p := comp.path_join(d).path_join("TNPlus.ini")
+		if FileAccess.file_exists(p):
+			out.append(p)
+	return out
+
+
+# the key lines of one TNPlus.ini into another, its other settings kept (the launcher's CopyKeys, KEY_LINES)
+static func copy_keys(from: String, to: String) -> bool:
+	var is_key := func(l: String) -> bool:
+		var t := l.strip_edges(true, false)
+		return t.begins_with("key_") or t.begins_with("keys_") or t.begins_with("mouse_") or t.begins_with("invert_y")
+	if not FileAccess.file_exists(from) or not FileAccess.file_exists(to):
+		return false
+	var mine := PackedStringArray()
+	for l in FileAccess.get_file_as_string(to).replace("\r\n", "\n").split("\n"):
+		if not is_key.call(l):
+			mine.append(l)
+	while mine.size() > 0 and mine[mine.size() - 1] == "":
+		mine.remove_at(mine.size() - 1)
+	for l in FileAccess.get_file_as_string(from).replace("\r\n", "\n").split("\n"):
+		if is_key.call(l):
+			mine.append(l)
+	var f := FileAccess.open(to, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string("\r\n".join(mine) + "\r\n")
+	return true
+
+
+# ---------------------------------------------------------------- presets (TN+'s LayoutChords, LayoutMoves)
+func _tool_keys() -> Dictionary:
+	var t := {}
+	for c in cmds:
+		if c["kind"] == "tnplus" and int(c["key"][0]) > 0:
+			t[int(c["key"][0])] = true
+	return t
+
+
+func _letter_sc(l: int, ch: String) -> int:
+	var start := [0x10, 0x1E, 0x2C]
+	for r in 3:
+		var i: int = str(LAYOUT_ROWS[l - 1][r]).find(ch)
+		if i >= 0:
+			return start[r] + i
+	return 0
+
+
+# the keys a preset gives each of TN+'s commands: {id: [sc, mods]}
+func preset_keys(l: int) -> Dictionary:
+	var ch := {}
+	var fixed := {}
+	for id in TNP_ORDER:
+		var c := find(id)
+		if c.is_empty():
+			continue
+		ch[id] = ([0, 0] if id == "centre" else (c["def"] as Array).duplicate())
+		fixed[id] = c["kind"] == "fixed"
+	var tools := _tool_keys()
+	if l > 0:
+		ch["back"] = [0x1F, 0]
+		ch["stop"] = [0x2D, 0]
+		ch["sidel"] = [0x1E, 0]
+		ch["sider"] = [0x20, 0]
+		ch["turnl"] = [0x2C, 0]
+		ch["turnr"] = [0x2E, 0]
+		var moved := true
+		while moved:
+			moved = false
+			for lk in LETTER_KEYS:
+				var id: String = lk[0]
+				var sc := _letter_sc(l, lk[1])
+				if not ch.has(id) or sc == 0 or sc == int(ch[id][0]):
+					continue
+				var free: bool = not (int(ch[id][1]) == 0 and tools.has(sc))
+				for j in ch:
+					if j != id and int(ch[j][0]) == sc and int(ch[j][1]) == int(ch[id][1]):
+						free = false
+						break
+				if free:
+					ch[id] = [sc, int(ch[id][1])]
+					moved = true
+	for id in TNP_ORDER:                               # (off TN+'s own keys, as ResolveToolClashes)
+		if not ch.has(id) or fixed[id] or int(ch[id][1]) != 0 or not tools.has(int(ch[id][0])):
+			continue
+		for f in SPARE:
+			var used: bool = tools.has(f)
+			for j in ch:
+				if int(ch[j][0]) == f and int(ch[j][1]) == 0:
+					used = true
+			if not used:
+				ch[id] = [f, 0]
+				break
+	return ch
+
+
+func apply_preset(l: int) -> void:
+	var ch := preset_keys(l)
+	for id in ch:
+		var c := find(id)
+		if c["kind"] == "game":
+			c["key"] = ch[id]
+	layout = l
+
+
+# the preset the game's keys are as (the one picked first, then the keyboard's), -1: none (custom keys)
+func current_preset() -> int:
+	var order := []
+	if layout >= 0:
+		order.append(layout)
+	var det := detect_layout()
+	if not order.has(det):
+		order.append(det)
+	for l in LAYOUT_NAMES.size():
+		if not order.has(l):
+			order.append(l)
+	for l in order:
+		var ch := preset_keys(l)
+		var same := true
+		for id in ch:
+			if find(id)["key"] != ch[id]:
+				same = false
+				break
+		if same:
+			return l
+	return -1
+
+
+# this keyboard's layout, from where its letters are (TN+'s DetectLayout): 1 QWERTY ... 5 COLEMAK
+static func detect_layout() -> int:
+	if DisplayServer.get_name() == "headless":
+		return 1                                      # (the checks: no keyboard to ask)
+	var lab := func(k: Key) -> Key: return DisplayServer.keyboard_get_label_from_physical(k)
+	if lab.call(KEY_Q) == KEY_A:
+		return 2
+	if lab.call(KEY_Y) == KEY_Z:
+		return 3
+	if lab.call(KEY_E) == KEY_F:
+		return 5
+	if lab.call(KEY_R) == KEY_P:
+		return 4
+	return 1
 
 
 # Uplink's own keys: in viewer.cfg for the launcher to take over (with the time: newer than its own)

@@ -18,6 +18,10 @@ extends RefCounted
 #    about 50 ms on one PC (his window takes the last view of each picture: a game step and a picture's wait), 60 to
 #    80 ms online with 25-35 ms each way (95 % of them only: 5 ms less, the view less even). TN_COOP_CLOCK=0: off.
 # What the host sends stays the truth: only when it is drawn changes.
+# While he walks (his move keys held, 12/12/2026: "rubber-banding" online), a late picture is gone on past for at most
+# LEAD_WALK_STEPS / LEAD_WALK_MAX instead: his place comes only from the host's views (it is not predicted here), and
+# a view carried on 45 ms then pulled back to the real picture was felt as his suit snapping back, more so as the host's
+# game slowed and its steps grew. Unproven online (not replayed in a real session). TN_COOP_WALK_LEAD=0: as before.
 
 const LOOK_MAX := 200              # counts of one 'M' the bridge takes at most (coop_guest.py LOOK_MAX)
 const PITCH_LIM := 0.9             # his pitch's limit (coop_guest.py PITCH_LIM)
@@ -33,10 +37,14 @@ const DELAY_UP := 0.04             # ms of delay a ms of play while it grows (th
 const DELAY_DOWN := 0.02           # ... while it shrinks (2 % faster)
 const LEAD_STEPS := 1.5            # a late picture: on along the way for at most this many of the game's steps
 const LEAD_MAX := 45.0             # ms
+const LEAD_WALK_STEPS := 1.0       # ... while he walks
+const LEAD_WALK_MAX := 20.0        # ms
+const MOVE_KEYS := [0x11, 0x1F, 0x1E, 0x20]   # the game's Forward, Back, Sidesteps (his keys as sent: viewer key_map)
 
 var v: Node                        # the viewer
 var look_on := OS.get_environment("TN_COOP_LOOK") != "0"
 var clock_on := OS.get_environment("TN_COOP_CLOCK") != "0"
+var walk_lead_on := OS.get_environment("TN_COOP_WALK_LEAD") != "0"
 var seq := 0                       # his last numbered move
 var tot := Vector2i.ZERO           # his moves' totals since his window came (int32, as in each 'M')
 var pend: Array = []               # [number, dx, dy] sent and not yet in a view
@@ -186,7 +194,18 @@ func _clock(clock: int) -> void:
 func amax(span: float) -> float:
 	if not clock_set or span < 0.5 * step_med:
 		return 1.0
-	return 1.0 + minf(lead / maxf(span, 1.0), 1.0)
+	var l := lead
+	if walk_lead_on and walking():
+		l = minf(l, minf(LEAD_WALK_STEPS * step_med, LEAD_WALK_MAX))
+	return 1.0 + minf(l / maxf(span, 1.0), 1.0)
+
+
+# his move keys held (as his window sent them to the host)
+func walking() -> bool:
+	for sc in MOVE_KEYS:
+		if v.play_held.has(sc):
+			return true
+	return false
 
 
 # his look drawn: the last view's turned by his moves since, a turn not his eased away (after each _live_smooth)

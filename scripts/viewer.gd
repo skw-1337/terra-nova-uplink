@@ -6675,6 +6675,7 @@ func _set_menu_mode(on: bool) -> void:
 		start_hold = true                               # (black until the mission is ready, _start_ready)
 		start_hold_t = _ticks()
 		live_units_seen = 0
+		start_hold_hud = hud_version
 	if on:
 		menu_fresh = false                              # its picture: one taken from now on (the last one is an old screen)
 		menu_mode_t = _ticks()
@@ -6856,6 +6857,10 @@ var game_fade_t := 0
 var live_mis_name := ""
 var start_hold := false
 var start_hold_t := 0
+# The game's cockpit pictures received when the black started (start_hold): the view shows once new ones come. A
+# mission left from the game's options (Abort Mission) goes back to its 3D for half a second with no cockpit drawn,
+# its camera already gone: its map was seen bare, the cockpit empty, before the debriefing (seen 12/12/2026)
+var start_hold_hud := 0
 # The start (the launcher's PLAY): the window is black with one line from its first picture until the game's first
 # one, a screen of its menus or its cockpit over the mission's map once loaded (as start_hold: 4 s at most). The
 # small flat map (or the mission's, being loaded) was seen for several seconds before.
@@ -6958,6 +6963,8 @@ func _menu_fade() -> void:
 # a mission back in the game's 3D is ready to be seen: its map loaded (the one the bridge names) and its objects placed
 func _start_ready() -> bool:
 	if current.is_empty() or live_units_seen < 2:
+		return false
+	if hud_version > 0 and hud_version < start_hold_hud + 2:   # (the game draws its cockpit again: see start_hold_hud)
 		return false
 	return live_mis_name != "" and current["entry"]["file"].get_file().to_upper() == live_mis_name
 

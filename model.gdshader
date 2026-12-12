@@ -4,8 +4,11 @@
 // (0x41C228: rows 0-15 = RESPLNT 53 read backwards, 16-23 = its row 0), through which every texel's palette index is
 // swapped: faces turned from the sun get the game's darkness, in the game's own colours.
 // tn_model_light: xyz towards the sun (Godot axes), w 1 = on; tn_model_shade: x ambient, y diffuse (map res 82).
+// The haze: the ground's (tn_haze, the game's levels in its own colours), not Godot's fog: in linear light that lifted
+// the models' dark colours far more than the ground around them (buildings and vehicles washed out blue-grey in the
+// distance, on ground still green: seen 12/12/2026).
 shader_type spatial;
-render_mode unshaded, cull_back;
+render_mode unshaded, cull_back, fog_disabled;
 
 #include "res://tn_haze.gdshaderinc"
 
@@ -55,6 +58,7 @@ void fragment() {
 	int row = clamp(int(floor(i * 16.0)), 0, 23);
 	int frow = max(0, 15 - row);
 	int j = int(texelFetch(shade_idx, ivec2(idx, frow), 0).r * 255.0 + 0.5);
-	ALBEDO = tn_game_colour(texelFetch(pal_tex, ivec2(j, 0), 0).rgb) * (1.0 + tn_shot_light((INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz));
+	vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	ALBEDO = tn_haze(tn_game_colour(texelFetch(pal_tex, ivec2(j, 0), 0).rgb) * (1.0 + tn_shot_light(wp)), wp, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);
 	}
 }

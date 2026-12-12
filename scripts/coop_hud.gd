@@ -127,6 +127,10 @@ var hint_label: Label
 var down_title: Label
 var down_text: Label
 var spec_label: Label
+var spec_t := -1.0                     # (clock) when the line was last said in full (_spec_place)
+var spec_said := ""
+const SPEC_FULL := 4.0
+const SPEC_SHORT := "WATCHING THE HOST"
 var cockpit: TextureRect             # the game's cockpit (from the host's screen), over the whole window
 var cockpit_img: Image               # ... its picture and its palette (watching the host: _panels_live)
 var cockpit_pal := PackedByteArray()
@@ -313,10 +317,33 @@ func _ready() -> void:
 	down_text.text = "switching to the next teammate..."
 	_centre(down_text, 0, 30)
 	centre.add_child(down_text)
-	spec_label = _label(22, warn_col)
+	spec_label = _label(16, warn_col)                    # (placed on the host's 3D window each update: _spec_place)
 	spec_label.text = watch.text()
-	_centre(spec_label, -160, 34)
-	centre.add_child(spec_label)
+	spec_label.add_theme_constant_override("outline_size", 3)
+	root.add_child(spec_label)
+
+
+# Watching the host (state 2): the line said in full for SPEC_FULL s, low on the host's 3D window (not over his
+# crosshair), sized to the window, then only a small dim "WATCHING THE HOST" in its bottom left corner. It was 22 px,
+# bright, 160 px above the screen's middle for the whole mission, in the way of the view (12/12/2026: the trainings
+# and MISS37, where the guest has no suit at all, are watched from start to end).
+func _spec_place() -> void:
+	var t: String = watch.text()                              # (none left, or none in this mission at all)
+	if spec_t < 0.0 or t != spec_said:
+		spec_t = clock
+		spec_said = t
+	var full := clock - spec_t < SPEC_FULL
+	var fs := int(clampf(root.size.y * 0.018, 11.0, 18.0))
+	var w := win if win.size.x > 8 and win.size.y > 8 else Rect2(0, 0, 320, 400)
+	var r := _grect(w.position.x, w.position.y, w.end.x, w.end.y)
+	if not full:
+		fs = maxi(10, fs - 3)
+	spec_label.add_theme_font_size_override("font_size", fs)
+	spec_label.text = t if full else SPEC_SHORT
+	spec_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if full else HORIZONTAL_ALIGNMENT_LEFT
+	spec_label.size = Vector2(r.size.x - fs, fs * 1.6)
+	spec_label.position = Vector2(r.position.x + fs * 0.5, r.end.y - fs * 2.2)
+	spec_label.modulate.a = 0.8 if full else 0.45
 
 
 func _label(size: int, col: Color) -> Label:
@@ -476,7 +503,10 @@ func _update() -> void:
 	down_title.text = "EVAC MODE" if state == 3 else "SUIT DESTROYED"
 	down_text.text = "your suit is being flown out..." if state == 3 else "switching to the next teammate..."
 	spec_label.visible = state == 2
-	spec_label.text = watch.text()                                 # (none left, or none in this mission at all)
+	if state == 2:
+		_spec_place()
+	else:
+		spec_t = -1.0
 	if state != 0:
 		return
 	var f := clampf(float(armour) / float(armour_max), 0.0, 1.0)

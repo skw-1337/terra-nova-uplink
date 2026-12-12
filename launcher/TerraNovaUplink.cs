@@ -319,6 +319,7 @@ static partial class Uplink
         if (k == P_WHEEL) WheelUi();
         if (k == P_CONTROLS) { ControlsLoad(); keyList.Top0 = 0; keyList.Invalidate(); }
         if (toast != null) toast.Place();
+        BarUi();                                              // (the thin line at the foot: not under the install panel)
     }
 
     // One family for the whole window, in three weights. Bahnschrift (Windows 10 and 11's own DIN): the face Uplink
@@ -494,6 +495,8 @@ static partial class Uplink
         pg.Controls.Add(playLine);
         BuildFail();                                          // (the failure card: moved to Co-op or Maps when one of theirs fails)
         pg.Controls.Add(failCard);
+        installPanel = new InstallPanel { Location = new Point(18, FAIL_Y[0]), Size = new Size(574, 104), Visible = false };   // (same place: never both, see PanelTick)
+        pg.Controls.Add(installPanel);
         pg.Look = delegate(Graphics g) { Hero(g, heroes[0]); if (!playBtn.Stop && !playBtn.Busy) Glow(g, Rectangle.Round(Logical(playBtn)), COrange); };
     }
 
@@ -2543,6 +2546,85 @@ static partial class Uplink
         }
     }
 
+    // what an install is doing (PanelTick fills it): the step, its MB and time left, a bar, the steps of the mode ticked.
+    // The bar slides when the size is not known or while building (never a percentage that loops)
+    class InstallPanel : Drawn
+    {
+        string l1 = "", l2 = "";
+        float frac = -1;
+        string[] names = new string[0];
+        int now = -1;
+        bool[] have = new bool[4];
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 40 };
+        public InstallPanel() : base(false) { anim.Tick += delegate { Invalidate(BarRect()); }; }
+
+        Rectangle BarRect() { return new Rectangle(S(16) - 1, S(58) - 1, Width - S(32) + 2, S(6) + 2); }
+        public void Anim() { bool on = Visible && frac < 0; if (anim.Enabled != on) anim.Enabled = on; }
+
+        // repainted only when something shown moved
+        public void Set(string a, string b, float f, string[] n, int step, bool[] h)
+        {
+            bool same = a == l1 && b == l2 && (int)(f * 1000) == (int)(frac * 1000) && step == now && n.Length == names.Length;
+            for (int i = 0; same && i < n.Length; i++) same = n[i] == names[i] && (i >= h.Length || h[i] == have[i]);
+            l1 = a; l2 = b; frac = f; names = n; now = step; have = (bool[])h.Clone();
+            Anim();
+            if (!same) Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = Begin(e);
+            float w = W, h = H;
+            using (GraphicsPath p = Round(new RectangleF(0.5f, 0.5f, w - 1, h - 1), 6))
+            {
+                using (Brush b = new SolidBrush(Color.FromArgb(232, 8, 17, 15))) g.FillPath(b, p);
+                GraphicsState st = g.Save();
+                g.SetClip(p);
+                using (Brush b = new SolidBrush(COrange)) g.FillRectangle(b, 0, 0, 3, h);
+                g.Restore(st);
+                using (Pen l = new Pen(Color.FromArgb(160, COrange))) g.DrawPath(l, p);
+            }
+            StrIn(g, l1, F14s, Color.White, new RectangleF(16, 9, w - 32, 22), TFLeft);
+            StrIn(g, l2, F12, CSoft, new RectangleF(16, 34, w - 32, 18), TFLeft);
+
+            RectangleF tr = new RectangleF(16, 58, w - 32, 6);
+            using (GraphicsPath p = Round(tr, 3))
+            {
+                using (Brush b = new SolidBrush(COff)) g.FillPath(b, p);
+                RectangleF fr;
+                if (frac >= 0) fr = new RectangleF(tr.X, tr.Y, tr.Width * Math.Min(1f, frac), tr.Height);
+                else
+                {   // a segment 22 % wide going across, once every 1.6 s
+                    float seg = tr.Width * 0.22f, t = (Environment.TickCount & 0x7fffffff) % 1600 / 1600f;
+                    fr = new RectangleF(tr.X - seg + (tr.Width + seg) * t, tr.Y, seg, tr.Height);
+                }
+                if (fr.Width > 0.5f)
+                {
+                    GraphicsState st = g.Save();
+                    g.SetClip(p);
+                    using (Brush b = new SolidBrush(COrange)) g.FillRectangle(b, fr);
+                    g.Restore(st);
+                }
+            }
+
+            // the steps: ticked when done, amber the one being done, dim the ones to come
+            float x = 16;
+            for (int i = 0; i < names.Length && x + 14 < w - 16; i++)
+            {
+                bool done = i < now || (i < have.Length && have[i] && i != now), cur = i == now;
+                if (done)
+                    using (Pen k = new Pen(CGreen, 1.8f)) g.DrawLines(k, new[] { new PointF(x, 84), new PointF(x + 3, 87), new PointF(x + 8.5f, 80.5f) });
+                else
+                {
+                    if (cur) using (Brush b = new SolidBrush(Color.FromArgb(46, CAmber))) g.FillEllipse(b, x - 3, 77, 14, 14);
+                    using (Brush b = new SolidBrush(cur ? CAmber : CLedOff)) g.FillEllipse(b, x, 80, 8, 8);
+                }
+                StrIn(g, names[i], F11, done ? CText : cur ? Color.White : CDim, new RectangleF(x + 14, 74, w - 16 - x - 14, 20), TFLeft);
+                x += StrW(g, names[i], F11) + 26;
+            }
+        }
+    }
+
     // the game's folder: GOG / STEAM on green, then where it is
     class GameLine : Drawn
     {
@@ -3066,7 +3148,8 @@ static partial class Uplink
     static void Progress(int pct)
     {
         if (pct > 0 && busy && phase == Phase.Preparing) SetPhase(Phase.Downloading);   // (a download said nothing first: PLAY waiting for Update now's)
-        Ui(delegate { barFill.Size = new Size(bar.Width * Math.Max(0, Math.Min(100, pct)) / 100, bar.Height); bar.Visible = pct > 0; });
+        if (!dlActive) { if (pct > 0) fetchState = 1; else if (fetchState == 1) fetchState = 2; }   // (UFetch's: receiving, then received)
+        Ui(delegate { barFill.Size = new Size(bar.Width * Math.Max(0, Math.Min(100, pct)) / 100, bar.Height); lastPct = pct; BarUi(); });
     }
 
     // the session line (co-op only), at the top of the Co-op page while a session runs
@@ -3643,9 +3726,19 @@ static partial class Uplink
     static bool needInstall, uplinkMissing, noUpd;            // (read by RefreshUi: the timer does not touch the disk)
     static LedLine playLine;
     static System.Windows.Forms.Timer uxTimer;
+    // the install panel (above PLAY, or the tiles of the mode): shown once a run downloads or builds something
+    static volatile bool installSeen;                         // (this run has downloaded or built something)
+    static bool[] stepHave = new bool[4];                     // the parts there when the run began (ticked in the panel)
+    static volatile string panelNote;                         // "Connection dropped: trying again (1 of 3)...", until bytes come again
+    static long dlGot, dlTotal;                               // Download's bytes so far and in all (-1: not said), read with Interlocked
+    static volatile bool dlActive;                            // (Download is receiving: its bytes are known)
+    static volatile int fetchState;                           // since the last "Downloading" line: 0 nothing yet, 1 receiving, 2 received (unpacking)
+    static volatile int lastPct;                              // the last Progress: the thin line at the foot shows while it is above 0
+    static InstallPanel installPanel;
 
     static void SetPhase(Phase p)
     {
+        if (p == Phase.Downloading || p == Phase.Building) installSeen = true;
         if (phase == p) return;
         phase = p;
         Ui(ButtonsUi);
@@ -3657,8 +3750,9 @@ static partial class Uplink
     {
         Phase p = phase;
         if (!busy || (p != Phase.Preparing && p != Phase.Downloading && p != Phase.Building)) return;
-        if (s.StartsWith("Downloading ")) { stepNow = StepNo(s, stepNow); SetPhase(Phase.Downloading); }
-        else if (s.StartsWith("Building ")) { stepNow = StepNo(s, stepNow); SetPhase(Phase.Building); }
+        if (s.StartsWith("Downloading ")) { stepNow = StepNo(s, stepNow); fetchState = 0; panelNote = null; SetPhase(Phase.Downloading); }
+        else if (s.StartsWith("Building ")) { stepNow = StepNo(s, stepNow); fetchState = 0; panelNote = null; SetPhase(Phase.Building); }
+        else if (s.StartsWith("Connection dropped")) panelNote = s;
     }
 
     static int StepNo(string s, int keep)
@@ -3732,6 +3826,133 @@ static partial class Uplink
         if (playLine.Text != t || playLine.On != led) { playLine.Text = t; playLine.On = led; playLine.Invalidate(); }
         bool show = !(failCard != null && failCard.Visible && failCard.Parent == pages[0]);   // (the card says it then)
         if (playLine.Visible != show) playLine.Visible = show;
+        PanelTick();
+    }
+
+    // ---- the install panel: which step, its size and time left, the steps of the mode ticked as they are done.
+    // Download (Godot, Python, the wheels, the heads path's zips) gives its bytes; the release path's downloads
+    // (UFetch, RELEASE CHANNELS) only their .part file, so they show the MB received
+    static readonly List<long[]> dlSamples = new List<long[]>();   // (ms, bytes) of the last seconds: the speed
+    static int dlTicks;                                        // (a tick count: the time left is said once a second)
+    static string dlLeft = "";
+
+    static string StepName(int i, Mode? m)
+    {
+        switch (i)
+        {
+            case 0: return "Uplink";
+            case 1: return "Godot " + GODOT_VER;
+            case 2: return m == Mode.Host ? "Terra Nova Plus's co-op build" : "Terra Nova Plus";
+            case 3: return "Python";
+        }
+        return "";
+    }
+
+    // 4.2 MB, 41 MB
+    static string Mb(long b)
+    {
+        double v = b / 1048576.0;
+        return v < 10 ? v.ToString("0.0", CultureInfo.InvariantCulture) : Math.Floor(v).ToString("0", CultureInfo.InvariantCulture);
+    }
+
+    static string LeftText(double s)
+    {
+        if (s < 60)
+        {
+            int n = (int)Math.Ceiling(Math.Max(1, s));
+            if (n > 10) n = (n + 4) / 5 * 5;
+            return n >= 60 ? "about 1 min left" : "about " + n + " s left";
+        }
+        return "about " + (int)Math.Ceiling(s / 60) + " min left";
+    }
+
+    // the newest .part of the release path's downloads (UpdDir\s-<ref>.zip.part), written in the last seconds; else -1
+    static long PartBytes()
+    {
+        try
+        {
+            if (!Directory.Exists(UpdDir)) return -1;
+            FileInfo best = null;
+            foreach (string f in Directory.GetFiles(UpdDir, "*.part"))
+            {
+                FileInfo i = new FileInfo(f);
+                if (best == null || i.LastWriteTimeUtc > best.LastWriteTimeUtc) best = i;
+            }
+            if (best == null || (DateTime.UtcNow - best.LastWriteTimeUtc).TotalSeconds > 15) return -1;
+            return best.Length;
+        }
+        catch { return -1; }
+    }
+
+    static void PanelTick()
+    {
+        if (installPanel == null) return;
+        Mode? r = running;
+        Phase p = phase;
+        int pg = PageOf(r);
+        bool show = busy && installSeen && (p == Phase.Preparing || p == Phase.Downloading || p == Phase.Building) &&
+            !(failCard != null && failCard.Visible && failCard.Parent == pages[pg]);
+        if (show && installPanel.Parent != pages[pg])
+        {
+            if (installPanel.Parent != null) installPanel.Parent.Controls.Remove(installPanel);
+            pages[pg].Controls.Add(installPanel);
+            installPanel.Bounds = new Rectangle(S(18), S(FAIL_Y[pg]), S(574), S(104));
+        }
+        if (installPanel.Visible != show)
+        {
+            installPanel.Visible = show;
+            if (show) installPanel.BringToFront();
+            else { dlSamples.Clear(); dlLeft = ""; }
+            BarUi();
+        }
+        if (!show) { installPanel.Anim(); return; }
+
+        int now = stepNow, of = r == Mode.Join || r == Mode.Maps ? 2 : 4;
+        if (now >= of) of = 4;                                // (an update of the release path may bring TN+ to a guest)
+        string l1 = now >= 0 && now < of ? "Step " + (now + 1) + " of " + of + " · " + StepName(now, r) : "Installing...";
+
+        long bytes = -1, total = -1;
+        int fs = fetchState;
+        if (dlActive) { bytes = Interlocked.Read(ref dlGot); total = Interlocked.Read(ref dlTotal); }
+        else if (fs == 1) bytes = PartBytes();
+        float frac = -1;
+        string l2;
+        if (p == Phase.Building) l2 = "Building on your PC...";
+        else if (p == Phase.Preparing) l2 = "Getting things ready...";
+        else if (dlActive || fs == 1)
+        {
+            if (bytes < 0) l2 = "Connecting...";
+            else if (total > 0)
+            {
+                long ms = Environment.TickCount & 0x7fffffff;
+                if (dlSamples.Count > 0 && (bytes < dlSamples[dlSamples.Count - 1][1] || ms < dlSamples[dlSamples.Count - 1][0])) { dlSamples.Clear(); dlLeft = ""; }
+                dlSamples.Add(new[] { ms, bytes });
+                while (dlSamples.Count > 2 && ms - dlSamples[0][0] > 8000) dlSamples.RemoveAt(0);
+                double span = (ms - dlSamples[0][0]) / 1000.0, speed = span > 0 ? (bytes - dlSamples[0][1]) / span : 0;
+                if (++dlTicks % 4 == 0 || dlLeft == "")       // (said again once a second: no flicker)
+                    dlLeft = span >= 3 && speed > 0 ? " · " + LeftText((total - bytes) / speed) : "";
+                l2 = Mb(bytes) + " / " + Mb(total) + " MB" + dlLeft;
+                frac = Math.Min(1f, bytes / (float)total);
+            }
+            else l2 = Mb(bytes) + " MB received";
+        }
+        else if (fs == 2) l2 = "Unpacking and checking...";
+        else l2 = "Connecting...";
+        string note = panelNote;
+        if (note != null) l2 = note;
+        if (total <= 0) { dlSamples.Clear(); dlLeft = ""; }
+
+        string[] names = new string[of];
+        for (int i = 0; i < of; i++) names[i] = i == 2 ? "Terra Nova Plus" : StepName(i, r);
+        installPanel.Set(l1, l2, frac, names, now, stepHave);
+    }
+
+    // the thin line at the foot of the window: not under the install panel, which says the same
+    static void BarUi()
+    {
+        if (bar == null) return;
+        bool v = lastPct > 0 && !(installPanel != null && installPanel.Visible && installPanel.Parent == pages[pageNow]);
+        if (bar.Visible != v) bar.Visible = v;
     }
 
     static void Background(Action a)
@@ -3739,8 +3960,11 @@ static partial class Uplink
         if (busy) return;
         busy = true; stopping = false;
         phase = Phase.Preparing; stepNow = -1;
+        installSeen = false; panelNote = null; fetchState = 0;
         startClick = DateTime.Now;
         Mode? m = running;                                    // (what was started: the card's page; Retry only after a Start)
+        stepHave = new[] { File.Exists(Path.Combine(UplinkDir, "project.godot")), File.Exists(GodotExe),
+                           File.Exists(m == Mode.Host ? TnpCoopExe : TnpExe), File.Exists(PythonExe) };   // (what the panel ticks from the start)
         bool again = fromStart;
         fromStart = false;
         stepSaid = null;
@@ -7807,6 +8031,8 @@ static partial class Uplink
                 try { if (Directory.Exists(Path.Combine(Comp, d))) Directory.Delete(Path.Combine(Comp, d), true); } catch (Exception e) { Log(e.Message); }
             try { File.Delete(TnpExe); } catch { }
             try { File.Delete(TnpCoopExe); } catch { }
+            try { foreach (string f in Directory.GetFiles(Comp, "*.part*")) File.Delete(f); } catch (Exception e) { Log(e.Message); }   // (no download goes on from a kept part: all again)
+            stepHave = new bool[4];                           // (the panel ticks nothing that is about to come again)
             Set("uplink_sha", ""); Set("tnplus_sha", ""); Set("tnplus_coop_sha", ""); SaveCfg();
             Install(Mode.Play);
             Status("Repaired: everything is installed again.", CGreen);
@@ -7914,30 +8140,123 @@ static partial class Uplink
         }
     }
 
+    // a download into components\, written as name.part and renamed once whole. Cut (connection dropped, server
+    // error): tried again up to 3 times, from where it stopped when the server allows it (its ETag, HTTP 206); a STOP
+    // keeps the .part, so the next start goes on from there. The checks after it (sha-256, unzip) are the callers'
     static string Download(string url, string name)
     {
-        string dest = Path.Combine(Comp, name);
+        string dest = Path.Combine(Comp, name), part = dest + ".part", tagFile = part + ".etag";
         Log("download " + url);
+        fetchState = 1;
+        Interlocked.Exchange(ref dlGot, 0); Interlocked.Exchange(ref dlTotal, -1);
+        dlActive = true;
+        if (busy && (phase == Phase.Preparing || phase == Phase.Building)) SetPhase(Phase.Downloading);
+        try
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try { DownloadOnce(url, part, tagFile); break; }
+                catch (Exception e)
+                {
+                    if (stopping || attempt >= 4 || !Transient(e)) throw;
+                    int wait = attempt == 1 ? 2 : attempt == 2 ? 5 : 10;
+                    Log("download cut (" + e.Message + "): trying again in " + wait + " s (" + attempt + " of 3)");
+                    Status("Connection dropped: trying again (" + attempt + " of 3)...", CAmber);
+                    for (int t = 0; t < wait * 10; t++) { if (stopping) throw new Exception("stopped"); Thread.Sleep(100); }
+                }
+            }
+            if (File.Exists(dest)) File.Delete(dest);
+            File.Move(part, dest);
+            try { File.Delete(tagFile); } catch { }
+            fetchState = 2;
+            return dest;
+        }
+        finally { dlActive = false; }
+    }
+
+    static void DownloadOnce(string url, string part, string tagFile)
+    {
+        long have = File.Exists(part) ? new FileInfo(part).Length : 0;
+        string etag = have > 0 && File.Exists(tagFile) ? File.ReadAllText(tagFile).Trim() : "";
+        if (have > 0 && etag == "") { File.Delete(part); have = 0; }   // (nothing to tell the server which file it was: from the start)
         HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(Net(url));
         rq.UserAgent = TITLE + "/" + VERSION;
         rq.Timeout = 30000; rq.ReadWriteTimeout = 60000;
-        using (WebResponse rs = rq.GetResponse())
-        using (Stream s = rs.GetResponseStream())
-        using (FileStream f = File.Create(dest))
+        if (have > 0) { rq.AddRange(have); rq.Headers["If-Range"] = etag; }
+        try
         {
-            long total = rs.ContentLength, got = 0;
-            byte[] buf = new byte[1 << 16];
-            int n, last = -1;
-            while ((n = s.Read(buf, 0, buf.Length)) > 0)
+            using (HttpWebResponse rs = (HttpWebResponse)rq.GetResponse())
+            using (Stream s = rs.GetResponseStream())
             {
-                if (stopping) throw new Exception("stopped");
-                f.Write(buf, 0, n);
-                got += n;
-                int pct = total > 0 ? (int)(got * 100 / total) : (int)(got / 1000000 % 100);
-                if (pct != last) { last = pct; Progress(pct); }
+                bool resumed = have > 0 && rs.StatusCode == HttpStatusCode.PartialContent && ContentRangeStart(rs) == have;
+                if (!resumed) have = 0;                   // (the server sent the whole file: start over)
+                else Log("download goes on from " + have + " bytes");
+                string tag = rs.Headers["ETag"];
+                if (string.IsNullOrEmpty(tag) || tag.StartsWith("W/")) { try { File.Delete(tagFile); } catch { } }
+                else File.WriteAllText(tagFile, tag);
+                long total = rs.ContentLength >= 0 ? have + rs.ContentLength : -1, got = have;
+                Interlocked.Exchange(ref dlTotal, total);
+                Interlocked.Exchange(ref dlGot, got);
+                panelNote = null;                             // (bytes come again: no more "Connection dropped")
+                using (FileStream f = new FileStream(part, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read))
+                {
+                    byte[] buf = new byte[1 << 16];
+                    int n, last = -1;
+                    while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        if (stopping) throw new Exception("stopped");
+                        f.Write(buf, 0, n);
+                        got += n;
+                        Interlocked.Exchange(ref dlGot, got);
+                        int pct = total > 0 ? (int)(got * 100 / total) : Math.Max(1, (int)(got / 1000000 % 100));
+                        if (pct != last) { last = pct; Progress(pct); }
+                    }
+                }
+                if (total > 0 && got != total) throw new IOException("the download was cut (" + got + " of " + total + " bytes)");
             }
         }
-        return dest;
+        catch (WebException e)
+        {
+            HttpWebResponse r = e.Response as HttpWebResponse;
+            if (r != null && (int)r.StatusCode == 416)
+            {   // (what is kept is not a start of this file: from the start next time)
+                try { File.Delete(part); } catch { }
+                try { File.Delete(tagFile); } catch { }
+            }
+            throw;
+        }
+    }
+
+    // "bytes 1000-1999/5000" -> 1000 (-1: not said)
+    static long ContentRangeStart(HttpWebResponse rs)
+    {
+        Match m = Regex.Match(rs.Headers["Content-Range"] ?? "", @"^\s*bytes\s+(\d+)-");
+        long v;
+        return m.Success && long.TryParse(m.Groups[1].Value, out v) ? v : -1;
+    }
+
+    // worth trying again: the connection dropped or timed out, a server error. Not: no internet at all (no name
+    // found: the card at once), refused (403, 404, 429), TLS, a full disk or a file in use
+    static bool Transient(Exception e)
+    {
+        WebException w = e as WebException;
+        if (w != null)
+        {
+            switch (w.Status)
+            {
+                case WebExceptionStatus.ConnectFailure: case WebExceptionStatus.ReceiveFailure: case WebExceptionStatus.SendFailure:
+                case WebExceptionStatus.Timeout: case WebExceptionStatus.ConnectionClosed: case WebExceptionStatus.KeepAliveFailure:
+                case WebExceptionStatus.PipelineFailure:
+                    return true;
+                case WebExceptionStatus.ProtocolError:
+                    HttpWebResponse r = w.Response as HttpWebResponse;
+                    int code = r != null ? (int)r.StatusCode : 0;
+                    return code >= 500 || code == 416;
+            }
+            return false;
+        }
+        int h = e.HResult & 0xFFFF;
+        return e.GetType() == typeof(IOException) && !DiskFull(e) && h != 0x20 && h != 0x21;
     }
 
     static void Unzip(string zip, string dest)

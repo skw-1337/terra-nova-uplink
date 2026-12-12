@@ -1922,7 +1922,7 @@ def handle_input():
             regard['t'] = 0.0                           # (the mouse is free: the cursor is the player's)
             g.write(m_cur, pk[1:5]); g.write(m_warp, b'\x01')
             with trace_lock: trace.append((time.time(), bytes(pk[1:5])))
-        elif pk[:1] == b'F' and len(pk) >= 2:          # (+ the crosshair the viewer draws instead: 1 dot, 2 none)
+        elif pk[:1] == b'F' and len(pk) in (2, 3):     # (+ the crosshair the viewer draws instead: 1 dot, 2 none)
             curseur['libre'] = time.time() if pk[1] else 0.0
             curseur['kind'] = pk[2] if len(pk) > 2 and pk[1] else 0
             if pk[1]: regard['t'] = 0.0

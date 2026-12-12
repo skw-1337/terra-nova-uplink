@@ -30,7 +30,11 @@ extends RefCounted
 # 8); uploads of 128 kbit/s to 1 Mbit/s with the queue in the modem: the waits and drops of before (at most 7 ms more
 # on average, at 280 kbit/s).
 
-const HZ_MAX := 40
+# the most views a second: 40, or the launcher's coop_view_hz (TN_COOP_VIEW_HZ, 41 to 120: a fast link, the host's
+# game making more pictures than 40 a second; 12/12/2026 on a LAN: one picture of the game in two or three reached
+# the guest). Unproven in a real session: off unless set.
+const HZ_DEFAULT := 40
+var hz_max := clampi(int(OS.get_environment("TN_COOP_VIEW_HZ")), HZ_DEFAULT, 120) if OS.get_environment("TN_COOP_VIEW_HZ").is_valid_int() else HZ_DEFAULT
 const HZ_MIN := 8
 const WINDOW := 1.0               # s: each sign's least over this long
 const Q_FULL := 16384             # bytes in Steam's send queue all through WINDOW: a queue
@@ -60,7 +64,7 @@ const GUARD_SPAN := 8.0           # s after learning it: our pings lost again: u
 const BLOCK_SPAN := 60.0          # ... and not learnt again for this long
 
 var on := OS.get_environment("TN_COOP_RATE") != "0"
-var hz := HZ_MAX
+var hz := hz_max
 var rtt := -1.0                   # ms: the last round trip (for the log)
 var rts: Array = []               # [t, ms] round trips
 var qs: Array = []                # [t, bytes] Steam's queue
@@ -80,19 +84,19 @@ var hist: Array = []              # [t, ms] round trips of the last HIST_SPAN s
 var pings: Array = []             # when each of our pings went (a tick each: coop_net.gd sends one before it)
 var answered: Array = []          # when each answered one went (its round trip back from its answer)
 var spell_t := -1.0               # when the round trip went over with no queue from Steam (-1: it is not)
-var spell_hz := HZ_MAX            # the rate then
+var spell_hz := hz_max            # the rate then
 var flat_n := 0                   # cuts since then that neither lowered it nor saw it grow
 var rebases := 0                  # (for the log: the link's own round trip learnt again)
 var undone := 0                   # (for the log: learnt, then undone)
 var rebase_t := -1.0
-var rebase_low := HZ_MAX          # the rate before the last learning
+var rebase_low := hz_max          # the rate before the last learning
 var old_mins: Array = []
 var block_t := -100.0
 var ours_t := -100.0              # the last cut for a queue of ours
 
 
 func reset() -> void:
-	hz = HZ_MAX
+	hz = hz_max
 	rtt = -1.0
 	rts = []
 	qs = []
@@ -174,7 +178,7 @@ func loss(a: float, b: float) -> float:
 # the rate to keep now; queued: Steam's send queue (bytes, 0 when not told)
 func tick(t: float, queued: int) -> int:
 	if not on:
-		return HZ_MAX
+		return hz_max
 	q = queued
 	if since < 0.0:
 		since = t
@@ -260,9 +264,9 @@ func tick(t: float, queued: int) -> int:
 	elif clear:
 		if clear_t < 0.0:
 			clear_t = t
-		if t - clear_t >= CLEAR_FOR and t - up_t >= UP_GAP and hz < HZ_MAX:
+		if t - clear_t >= CLEAR_FOR and t - up_t >= UP_GAP and hz < hz_max:
 			up_t = t
-			hz = mini(HZ_MAX, hz + UP)
+			hz = mini(hz_max, hz + UP)
 	else:
 		clear_t = -1.0
 	return hz

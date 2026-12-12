@@ -1960,7 +1960,7 @@ def handle_input():
         elif pk in (b'HOST', b'HOSTV') and guest is None:   # the viewer's "Host online" button: its coop_net.gd opens the lobby
             import coop_guest
             guest = coop_guest.Guest(g, A_MASTER, A_PID, NENT, EYE, SENS_X, fov_now, s, remote=True, versus=pk == b'HOSTV',
-                                     view_hz=arg('--view-hz', 40.0),   # (as --guest-remote: 20 a second before)
+                                     view_hz=arg('--view-hz', COOP_VIEW_HZ),   # (as --guest-remote: 20 a second before)
                                      eye_fixed='--eye' in sys.argv, oeil=OEIL)
             guest.hud_src, guest.post_key, guest.fov_rest = (lambda: hud_last), (post_key if PLAY else None), fov_rest
             guest.game_key = cle_invite
@@ -3340,10 +3340,16 @@ if viewer is not None and 'TN_POS' not in os.environ:      # (not the tests' win
     threading.Thread(target=barre_loop, daemon=True).start()
 import atexit
 guest = None
+# online: views a second to the guest at most, 40, or the launcher's coop_view_hz (41 to 120, with the host's window's
+# coop_rate.gd: a fast link; unproven in a real session, off unless set)
+try:
+    COOP_VIEW_HZ = min(120.0, max(40.0, float(os.environ.get('TN_COOP_VIEW_HZ') or 40)))
+except ValueError:
+    COOP_VIEW_HZ = 40.0
 if '--guest' in sys.argv or '--guest-remote' in sys.argv:   # coop (TN+ Coop build): a teammate played by a second player
     import coop_guest                           # (--guest-remote: online, through the host window's Steam link)
     guest = coop_guest.Guest(g, A_MASTER, A_PID, NENT, EYE, SENS_X, fov_now, s, remote='--guest-remote' in sys.argv,
-                             view_hz=arg('--view-hz', 40.0),   # online: views a second to the guest
+                             view_hz=arg('--view-hz', COOP_VIEW_HZ),   # online: views a second to the guest
                              versus='--versus' in sys.argv,     # 1v1 (Terra Nova Coop's mode)
                              eye_fixed='--eye' in sys.argv, oeil=OEIL)   # (his suit's eye: the game's, as the host's)
     guest.hud_src, guest.post_key, guest.fov_rest = (lambda: hud_last), (post_key if PLAY else None), fov_rest

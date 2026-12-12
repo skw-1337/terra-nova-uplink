@@ -6,7 +6,7 @@
 # read: the guest window's coop_net.gd sends its own gamepad as 'P' packets (lx, ly, rx, ry int8 with XInput signs,
 # fire 0 / 1), used only while fresh (0.3 s). The guest window's HUD gets 'GHD' packets (coop_hud.gd). Online the
 # view goes as coop_view.py messages (keyframes, deltas, decor), view_hz a second; 'R' from the guest: decor again.
-import builtins, ctypes, json, math, os, random, socket, struct, time, zlib
+import builtins, ctypes, json, math, os, random, socket, struct, threading, time, zlib
 import host_state
 import coop_voice
 from coop_voice import SuitVoice
@@ -362,6 +362,10 @@ MUTE_OWN_SUIT = os.environ.get('TN_COOP_MUTE_OWN_SUIT') != '0'
 # host's last three screens a fifth of a second apart have it (ck_majority: the game's damage moves from one moment to
 # the next). Watching the host: his live screen, as before. TN_COOP_CLEAN_COCKPIT=0: as before.
 CLEAN_COCKPIT = os.environ.get('TN_COOP_CLEAN_COCKPIT') != '0'
+# The cockpit picture's squeezing (256 KB, zlib) held the bridge's loop 10 to 16 ms every 15 s (12/12/2026: the
+# guest's view and the host's held back once each time): done in a thread of its own (zlib lets the loop go on
+# meanwhile). TN_COOP_GCK_THREAD=0: in the loop, as before.
+GCK_THREAD = os.environ.get('TN_COOP_GCK_THREAD') != '0'
 CK_SAMPLE_GAP = 0.2
 # A map marker for each player. The host's is the game's own nav marker. The guest's is Uplink's: his window asks for
 # it ('W' + world x, y, floats; x = 0: none), the bridge keeps it (the game is not told: it has one marker only) and
@@ -2081,11 +2085,18 @@ class Guest:
                 alpha[y0:y1, x0:x1] = a
         if not spec:
             scr[BAR_ROWS[0]:BAR_ROWS[1], BAR_LEDS] = 0
-        pk = b'GCK' + struct.pack('<4h', fx0, fy0, fw, fh) + pal + zlib.compress(np.dstack([scr, alpha]).tobytes() +
-                                                                       b'RGN' + b''.join(struct.pack('<2h', *r[:2]) for r in reg), 6)
-        if len(pk) < 60000:
-            self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
-            self.gck_lvl = sum(pal)
+        raw = np.dstack([scr, alpha]).tobytes() + b'RGN' + b''.join(struct.pack('<2h', *r[:2]) for r in reg)
+        head = b'GCK' + struct.pack('<4h', fx0, fy0, fw, fh) + pal
+
+        def send(raw=raw, head=head, lvl=sum(pal)):
+            pk = head + zlib.compress(raw, 6)
+            if len(pk) < 60000:
+                self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
+                self.gck_lvl = lvl
+        if GCK_THREAD:                                         # (its 256 KB squeezed off the bridge's loop: GCK_THREAD)
+            threading.Thread(target=send, daemon=True).start()
+        else:
+            send()
         if spec != self.gck_spec:                              # (sent or too big: not tried again each HUD tick; the
             self.gck_spec, self.gpn_last = spec, {}            # host's panels then come with 'GPN' alone)
 

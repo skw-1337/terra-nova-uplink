@@ -794,6 +794,10 @@ func _load(index: int) -> void:
 	order_tris.clear()                        # (the move-there aim's models: _order_wall)
 	live_fx.clear()
 	live_piles.clear()
+	own_piles.clear()                         # (Uplink's own bodies went with the old world: _own_piles)
+	pile_wait.clear()
+	piles_seen.clear()
+	dead_suits.clear()                        # (the last mission's dead: they named the suit of piles here)
 	scorch_prev = PackedByteArray()           # (the burns: on the new map's ground, _live_scorch)
 	anims.clear()
 	anim_seen.clear()
@@ -1711,6 +1715,7 @@ func _add_object(m: Dictionary, cls: int, sub: int, x: float, y: float, heading:
 	var ref: Vector2i = objects.ref_for(cls, sub, state) if objects_ok else Vector2i.ZERO
 	var no_picture := objects_ok and cls == 0 and state != 0 and ref == Vector2i.ZERO   # (the game draws nothing)
 	mi.set_meta("state", state)
+	mi.set_meta("type", sub)                 # (a killed soldier's type: _make_corpse)
 	var soldier := false
 	if cls == 1 and objects_ok:
 		var suit := TNObjects.suit_of(sub)
@@ -7816,6 +7821,7 @@ func _live_units(pk: PackedByteArray) -> void:
 		else:
 			print("live: mission entities at game index ", live_off, " (", best_n, " / ", mis.size(), " in place)")
 	var m: Dictionary = current["map"]
+	var revived := 0
 	if live_off >= 0:
 		for k in live_nodes.size():
 			var e = ents.get(live_off + k)
@@ -7827,16 +7833,24 @@ func _live_units(pk: PackedByteArray) -> void:
 					continue
 				node.remove_meta("corpse")              # active again in its own slot: the mission was restarted
 				node.set_meta("alive", false)           # (killed units stayed hidden after "Retry the mission")
+				revived += 1
 			if e == null and node.get_meta("alive", false) and (node.has_meta("soldier") or node.has_meta("mech")):
 				_make_corpse(node, m)                    # killed, and its slot already reused
 				continue
 			_live_place(node, e, m)
 			if e != null and e[2] != 0:
 				node.set_meta("alive", true)
+	if revived >= 2:
+		_own_piles_clear()                          # (a restart: the game's piles went, Uplink's own go too)
 	for d in [live_fx, live_piles, live_extra]:
 		_drop_freed(d)
 		for idx in d:
 			d[idx].visible = false
+	for idx in live_extra.keys():                   # a soldier set up in play whose slot went straight to a shot or an
+		var xn: Node3D = live_extra[idx]            # effect (freed and taken again between two packets): killed
+		if not ents.has(idx) and xn.has_meta("soldier") and not xn.has_meta("corpse"):
+			_make_corpse(xn, m)
+			live_extra.erase(idx)
 	puff_units.clear()
 	if ents.has(player):                             # the player's own jetpack only: around the other soldiers the
 		var u = ents[player]                         # weapons' dust settles at their feet too (thousands of 6/29 in a
@@ -7902,6 +7916,7 @@ func _live_units(pk: PackedByteArray) -> void:
 				live_player_node = live_extra[idx]
 		if live_extra.has(idx):
 			_live_place(live_extra[idx], e, m)
+	_own_piles(ei, ef, fx_at)
 	if draw_distance and not live_drawn.is_empty() and not free_look and not photo_on:
 		# as in the game (its distances per type, see the bridge's DRAW): hidden, not freed (a suit keeps its steps)
 		var all_idx: Array = ents.keys()
@@ -9086,6 +9101,88 @@ func _make_corpse(node: Node3D, m: Dictionary) -> void:
 	node.set_meta("corpse", true)
 	if node.has_meta("suit"):
 		dead_suits.append([node.position, int(node.get_meta("suit"))])
+		# its pile awaited (_own_piles); not for the soldiers the game flies away instead (types 0-2, and 13: its
+		# pba_dying list, 0x28A140), nor the player's own body (the death camera rides the game's pile), nor one never
+		# seen alive here ("lived", _live_place: already dead when Uplink came, as in a game loaded or joined late, its
+		# node still where the mission file put it)
+		var t := int(node.get_meta("type", -1))
+		if t > 2 and t != 13 and node != live_player_node and node.has_meta("lived"):
+			pile_wait.append([node.position.x, node.position.z, node.position.y + GAME_Z, int(node.get_meta("suit")), _ticks()])
+
+
+# A body the game could not make. A killed soldier's suit bursts into a pile (6/33), one of the game's effect objects,
+# and it has room for 127 of them (explosions, smoke, shots' dust and sparks, piles: pool 6, 0x2C bytes a record, the
+# bridge's FUM REC). In a big fight they can all be in use: the soldier then vanishes with only its sound, no blast,
+# no pile (the original game's limit, G19 in Freefall's BUGS.md: about one enemy in ten in its owner's big fights).
+# Each soldier killed (_make_corpse) waits PILE_WAIT_MS for a new pile born within PILE_NEAR of where it fell; none:
+# Uplink lays its own there (_live_debris, the suit it wore), kept as the game keeps its own (12 burst records, the
+# oldest dropped first), until the mission is loaded again or restarted. The mech has no pile in the game (0x282CFC
+# returns for suit 11) and no "suit" here: none awaited.
+const PILE_WAIT_MS := 500
+const PILE_NEAR := 2.0
+const OWN_PILE_ID := 0x30000                  # (above any game entity and the co-op guest's ids)
+const OWN_PILE_MAX := 12
+var pile_wait := []        # [x, y, z, suit, msec, effects in use then] of the soldiers killed whose pile is not seen yet
+var piles_seen := {}       # 6/33 entity -> [msec first seen, where (x, y), claimed by a death]
+var own_piles := {}        # id -> the entity _live_debris draws for it: [6, 33, 1, x, y, z, suit]
+var own_pile_next := OWN_PILE_ID
+var own_clock := 0         # the game's clock last seen (gt_clock): back by more than 2 s = the mission restarted
+
+
+func _own_piles_clear() -> void:
+	for id in own_piles:
+		if live_piles.has(id) and is_instance_valid(live_piles[id]):
+			live_piles[id].queue_free()
+		live_piles.erase(id)
+	own_piles.clear()
+	pile_wait.clear()
+
+
+func _own_piles(ei: PackedInt32Array, ef: PackedFloat32Array, fx_at: PackedInt32Array) -> void:
+	var now := _ticks()
+	if gt_clock + 2000 < own_clock:
+		_own_piles_clear()
+	own_clock = gt_clock
+	var cur := {}
+	var n6 := 0                                 # the game's effect objects in use (class 6, active: all sent)
+	for o in fx_at:
+		if ei[o + 1] == 6 and ei[o + 3] != 0:
+			n6 += 1
+		if ei[o + 1] == 6 and ei[o + 2] == 33 and ei[o + 3] != 0:
+			cur[ei[o]] = true
+			if not piles_seen.has(ei[o]):
+				piles_seen[ei[o]] = [now, Vector2(ef[o + 4], ef[o + 5]), false]
+	for idx in piles_seen.keys():
+		if not cur.has(idx):
+			piles_seen.erase(idx)                   # (its slot may hold a new pile later: a new one then)
+	for k in range(pile_wait.size() - 1, -1, -1):
+		var w: Array = pile_wait[k]
+		if w.size() == 5:
+			w.append(n6)                            # (the packet its death was seen in: 127 = the game had no room)
+		var at := Vector2(w[0], w[1])
+		var mine := false
+		for idx in piles_seen:
+			var ps: Array = piles_seen[idx]
+			if not ps[2] and int(ps[0]) >= int(w[4]) - PILE_WAIT_MS and (ps[1] as Vector2).distance_to(at) < PILE_NEAR:
+				ps[2] = true                        # (one pile for one death)
+				mine = true
+				break
+		if mine:
+			pile_wait.remove_at(k)
+		elif now - int(w[4]) > PILE_WAIT_MS:
+			pile_wait.remove_at(k)
+			if own_piles.size() >= OWN_PILE_MAX:
+				var oldest: int = own_piles.keys().min()
+				own_piles.erase(oldest)
+				if live_piles.has(oldest) and is_instance_valid(live_piles[oldest]):
+					live_piles[oldest].queue_free()
+				live_piles.erase(oldest)
+			own_piles[own_pile_next] = [6, 33, 1, w[0], w[1], w[2], float(w[3])]
+			own_pile_next += 1
+			if OS.has_environment("TN_PILE_LOG"):
+				print("pile: none from the game at %.1f, %.1f (suit %d, %d effects in use): Uplink's own" % [w[0], w[1], w[3], w[5]])
+	for id in own_piles:
+		_live_debris(id, own_piles[id])
 
 
 # The game's vegetation map, as it is now: a tree or bush hit empties its whole 4 x 4 cell (measured: shot tree ->
@@ -10684,6 +10781,7 @@ func _live_place(node: Node3D, e, m: Dictionary) -> void:
 	if e[0] == 1 and e[2] == 0:
 		_make_corpse(node, m)
 		return
+	node.set_meta("lived", true)                     # (seen active: its death awaits a pile, _make_corpse)
 	if node.has_meta("corpse"):                      # alive again: the mission was restarted
 		node.remove_meta("corpse")
 	# units (classes 1-3) and buildings set up in play (a deployed turret, a mine): the game's own height, already

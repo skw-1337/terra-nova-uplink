@@ -1,6 +1,7 @@
 # Offline check of coop_zones.py on a fake game memory (no game, no port): the guest's group place is written whole
 # (+0x12 words and +0x16 16.16, as the game's 0x2571D8 does for a standing group), only when it changed; the old
-# whole-units write with TN_COOP_ZONES_FINE=0; state changes summed, not told one by one.
+# whole-units write with TN_COOP_ZONES_FINE=0; state changes summed, not told one by one; his brain's square kept on
+# his suit (TN_COOP_BRAIN_SQUARE=0: not).
 # python live/test_coop_zones.py
 import os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -98,6 +99,31 @@ def main():
     suit(g, e, 110, 210)
     z.tick()
     check(not g.writes, 'a group he shares: nothing written')
+
+    # his brain's square (+0x0E / +0x10) kept on his suit, as 0x24D5B8 does for every other soldier
+    g, gu, e, a = setup()
+    ba = cz.BRAINS + cz.BRAIN_N * BRAIN
+    g.write(ba + cz.B_ENT, struct.pack('<H', GID))
+    g.write(ba + cz.B_SQUARE, struct.pack('<2h', 264, 338))
+    suit(g, e, 300.75, 350.5)
+    logs = []
+    z = cz.ZonePlace(gu, log=logs.append)
+    z.on, z.fine, z.square = True, True, True
+    z.tick()
+    sq = struct.unpack_from('<2h', g.read(ba + cz.B_SQUARE, 4))
+    check(sq == (300, 350), 'brain square on his suit: %r' % (sq,))
+    check(any('brain %d square' % BRAIN in l for l in logs), 'told once')
+    g.writes.clear()
+    z.tick()
+    check(all(w[0] != ba + cz.B_SQUARE for w in g.writes), 'not written again while it is his suit\'s')
+    g.write(ba + cz.B_ENT, struct.pack('<H', GID + 1))
+    g.write(ba + cz.B_SQUARE, struct.pack('<2h', 1, 2))
+    z.tick()
+    check(struct.unpack_from('<2h', g.read(ba + cz.B_SQUARE, 4)) == (1, 2), 'a brain that is not his suit\'s: untouched')
+    g.write(ba + cz.B_ENT, struct.pack('<H', GID))
+    z.square = False
+    z.tick()
+    check(struct.unpack_from('<2h', g.read(ba + cz.B_SQUARE, 4)) == (1, 2), 'TN_COOP_BRAIN_SQUARE=0: untouched')
     print('%d failure(s)' % fails)
     return 1 if fails else 0
 

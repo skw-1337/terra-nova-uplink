@@ -19,11 +19,21 @@
 # new route for the game to find. Now the place is written whole, both forms, as 0x2571D8 would (unproven to cure the
 # lag: the host's pictures a second are now logged, coop_perf.py). TN_COOP_ZONES_FINE=0: the whole units only, as
 # before. The state changes are summed in one line every 10 s instead of one line each.
+# 12/12/2026 (enemies "stuck" in mission 38): the guest's brain square. TN+ coop's AI hook skips AISoldierThink
+# (0x24DF10) for his suit, and with it 0x24D5B8, the only code that copies a soldier's place into its brain (+0x0E /
+# +0x10: the entity's x and y >> 16, each frame, for every soldier and the player alike). His stayed where he took the
+# suit. Enemies aim their AI at their target's brain square, not at the entity (0x24FD3C: the route to a firing place
+# toward it, once a second; 0x250CE0: the distances for the weapon's choice): those fighting him went for spots that
+# see where he took the suit. Each tick while he drives a suit, his brain's square is written as 0x24D5B8 would, when
+# it differs (only if that brain is his suit's: its entity at +0x0B). Unproven in a game (read from the code).
+# TN_COOP_BRAIN_SQUARE=0: not.
 import os, struct, time
 
 GROUPS, GROUP_N, BRAINS, BRAIN_N, AI_MAX = 0x3804F0, 0x170, 0x3832F0, 0x14E, 0x3C
 G_USED, G_COUNT, G_PLACE, G_FINE, G_STATE = 0x00, 0x10, 0x12, 0x16, 0x37
 ON = os.environ.get('TN_COOP_ZONES') != '0'
+B_SQUARE, B_ENT = 0x0E, 0x0B              # a brain's map square (2 words), its entity (word)
+SQUARE = os.environ.get('TN_COOP_BRAIN_SQUARE') != '0'
 FINE = os.environ.get('TN_COOP_ZONES_FINE') != '0'
 SUM_EVERY = 10.0
 
@@ -38,6 +48,9 @@ class ZonePlace:
         self.fine = FINE
         self.flips = 0                    # state changes of his group since the last summary
         self.sum_t, self.sum_w = time.time(), 0
+        self.square = SQUARE
+        self.sq_writes = self.sq_w = 0    # his brain's square written (all, at the last summary)
+        self.sq_said = None
 
     def tick(self):
         """each tick while he drives a suit (coop_guest.py step, state OK)"""
@@ -48,7 +61,20 @@ class ZonePlace:
         b = g.read(gu.master + 0x25 * gu.gid + 0x21, 1)[0]     # his suit's brain
         if not 0 < b < AI_MAX:
             return
-        grp = g.read(BRAINS + d + BRAIN_N * b + 6, 1)[0]
+        ba = BRAINS + d + BRAIN_N * b
+        if self.square:
+            br = g.read(ba + B_ENT, 7)                         # (+0x0B entity, +0x0E / +0x10 its square)
+            if struct.unpack_from('<H', br)[0] == gu.gid:
+                fx, fy = struct.unpack('<2i', g.read(gu.master + 0x25 * gu.gid + 0x0F, 8))
+                sq = struct.unpack_from('<2h', br, 3)
+                if sq != (fx >> 16, fy >> 16):
+                    g.write(ba + B_SQUARE, struct.pack('<2h', fx >> 16, fy >> 16))
+                    self.sq_writes += 1
+                    if self.sq_said != (gu.gid, b):
+                        self.sq_said = (gu.gid, b)
+                        self.log('coop zones: suit %d\'s brain %d square (%d, %d) kept on the suit (%d, %d)' % (
+                            gu.gid, b, sq[0], sq[1], fx >> 16, fy >> 16))
+        grp = g.read(ba + 6, 1)[0]
         if not 0 < grp < 32:
             return
         a = GROUPS + d + GROUP_N * grp
@@ -84,8 +110,9 @@ class ZonePlace:
                 self.writes += 1
         now = time.time()
         if now - self.sum_t >= SUM_EVERY:
-            if self.flips:
-                self.log('coop zones: group %d: %d state changes, %d place writes in %.0f s (now state %d)%s' % (
-                    grp, self.flips, self.writes - self.sum_w, now - self.sum_t, r[G_STATE],
-                    '' if self.fine else ' [whole units only: TN_COOP_ZONES_FINE=0]'))
-            self.flips, self.sum_t, self.sum_w = 0, now, self.writes
+            if self.flips or self.sq_writes != self.sq_w:
+                self.log('coop zones: group %d: %d state changes, %d place writes, %d brain square writes in %.0f s '
+                         '(now state %d)%s' % (
+                    grp, self.flips, self.writes - self.sum_w, self.sq_writes - self.sq_w, now - self.sum_t,
+                    r[G_STATE], '' if self.fine else ' [whole units only: TN_COOP_ZONES_FINE=0]'))
+            self.flips, self.sum_t, self.sum_w, self.sq_w = 0, now, self.writes, self.sq_writes

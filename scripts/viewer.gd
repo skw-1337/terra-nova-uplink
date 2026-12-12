@@ -8566,6 +8566,15 @@ const CLOCK_DRIFT := 0.1                             # ms a state: the least lat
 var clock_delay := float(OS.get_environment("TN_SMOOTH_DELAY")) if OS.get_environment("TN_SMOOTH_DELAY") != "" else CLOCK_DELAY
 var clk_last := -1                                   # the game's clock of the last state (-1: none yet, or not a clock)
 var clk_off := INF                                   # our time less the game's clock: the least late state's
+# A game that stood still (a game screen opened, the PAUSED state: its clock stops, ours goes on) and then goes on
+# with steps of the usual size: every state after it looked later than clk_off by the pause's length, which CLOCK_DRIFT
+# lets go at 4 ms a second (a 3 s pause: 12 minutes), each view meanwhile due before it came and taken in one go at
+# 40 Hz (12/12/2026, watching the host: "not smooth, then smooth again after a while"). A state that comes more than
+# clock_pause_ms later than its clock's step after the one before starts the clock afresh (as a step of 250 ms does);
+# a burst of the network's: the least lateness found again within a few states. TN_COOP_PAUSE_REBASE=0: as before.
+var clock_pause_ms := 150.0                           # (ms)
+var clock_pause_on := OS.get_environment("TN_COOP_PAUSE_REBASE") != "0"
+var clk_last_t := -1                                 # (our ms) when clk_last came
 var state_due := 0.0                                 # when the state last received is due (our ms; 0: by its arrival)
 var state_new := false                               # ... and it is a new picture of the game (its clock moved)
 var cam_due := 0.0                                   # when the camera is due at cam_to
@@ -8593,7 +8602,10 @@ func _state_clock(now: int) -> void:
 		return                                           # (the same state again: due as it was)
 	state_new = true
 	var ok := clk_last >= 0 and step > 0 and step < 250  # (the first one, a pause, a clock that is not one: by arrival)
+	if ok and clock_pause_on and clk_last_t >= 0 and float(now - clk_last_t - step) > clock_pause_ms:
+		ok = false                                       # (the game stood still meanwhile: afresh)
 	clk_last = gt_clock
+	clk_last_t = now
 	if not ok:
 		clk_off = INF
 		state_due = 0.0

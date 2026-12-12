@@ -155,7 +155,14 @@ func _clock(clock: int) -> void:
 	if clock == last_clock:
 		return
 	var step := clock - last_clock
-	if last_clock >= 0 and step > 0 and step < 250 and v.clk_off < INF:
+	# (the game stood still since the last picture, then went on: viewer.gd starts its clock afresh, and that gap
+	# is no view's need: 120 ms of delay for 1.5 s after it, with a clk_off already stale)
+	var paused: bool = v.clock_pause_on and last_clock >= 0 and last_state_t >= 0 and step > 0 \
+			and float(now - last_state_t - step) > float(v.clock_pause_ms)
+	if paused:
+		need.clear()
+		steps.clear()
+	elif last_clock >= 0 and step > 0 and step < 250 and v.clk_off < INF:
 		# due at its clock + clk_off + delay: the view before this one needed this one here by then
 		need.append([now, float(now) - float(clock) - float(v.clk_off) + float(step)])
 		steps.append([now, float(step)])

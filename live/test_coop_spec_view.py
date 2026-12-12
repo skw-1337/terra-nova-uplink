@@ -20,9 +20,10 @@ def check(ok, what):
 
 def src():
     scr = np.full((400, 320), 7, np.uint8)
-    alpha = np.zeros((400, 320), np.uint8)
+    alpha = np.full((400, 320), 255, np.uint8)         # (the cockpit around: opaque)
     alpha[42:241, 11:309] = 0                          # (the 3D: see-through)
     alpha[100:110, 150:170] = 255                      # (a mark over it)
+    alpha[226:241, 146:172] = 255                      # (the weapon box's top rows, drawn over the 3D)
     return scr, alpha
 
 
@@ -69,6 +70,16 @@ t += 0.2
 pks = v.packet((scr2, alpha, WIN), 0, now=t, cross=2)
 f, hs, raw = tiles(pks[0]) if pks else (0, [], b'')
 check(pks and not f & sv.F_DOT, 'no crosshair at all (none): no dot')
+
+t += 0.2
+a3 = alpha.copy()
+a3[230, 150] = 0                                       # (a see-through pixel of the box inside the 3D window)
+pks = v.packet((scr2, a3, WIN), 0, now=t)
+f, hs, raw = tiles(pks[0]) if pks else (0, [], b'')
+bi = [k for k, h in enumerate(hs) if h == (146, 226, 26, 26)]
+off = sum(2 * h[2] * h[3] for h in hs[:bi[0]]) if bi else 0
+check(bi and raw[off + 26 * 26 + 4 * 26 + 4] == 0 and raw[off + 4 * 26 + 4] == 0 and raw[off + 26 * 26 + 20 * 26 + 4] == 255,
+      'in the 3D window the box keeps the see-through pixels (never the game\'s 3D), below it opaque')
 
 sv.SPEC_BOX = False
 v2 = sv.SpecView()

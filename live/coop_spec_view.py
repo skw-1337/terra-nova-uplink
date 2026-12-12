@@ -80,7 +80,13 @@ class SpecView:
             bx0, by0, bx1, by1 = BOX
             cover = any(x < bx1 and x + TILE > bx0 and y < by1 and y + TILE > by0
                         for x, y, _, _ in (struct.unpack('<4h', h) for h in heads))
-            px = scr[by0:by1, bx0:bx1].astype(np.uint8).tobytes() + b'\xff' * ((bx1 - bx0) * (by1 - by0))
+            bop = np.ones((by1 - by0, bx1 - bx0), bool)        # (opaque below the 3D window; in it, what the HUD
+            iy0, iy1 = max(by0, fy0), min(by1, fy0 + fh)       # draws only, as the tiles: never the game's own 3D
+            ix0, ix1 = max(bx0, fx0), min(bx1, fx0 + fw)       # pixels over his, whatever the window's size)
+            if iy0 < iy1 and ix0 < ix1:
+                bop[iy0 - by0:iy1 - by0, ix0 - bx0:ix1 - bx0] = op[iy0:iy1, ix0:ix1]
+            px = np.where(bop, scr[by0:by1, bx0:bx1], 0).astype(np.uint8).tobytes() + \
+                np.where(bop, 255, 0).astype(np.uint8).tobytes()
             last[('box',)] = px
             if fresh or cover or self.last.get(('box',)) != px:
                 heads.append(struct.pack('<4h', bx0, by0, bx1 - bx0, by1 - by0))

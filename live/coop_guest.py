@@ -1423,13 +1423,32 @@ class Guest:
         if not src or len(px) != 21 * 27 or src[0].shape != (400, 320):
             return None
         face = np.frombuffer(px, np.uint8).reshape(27, 21)
-        area = src[0][FACE_AREA[1]:FACE_AREA[3], FACE_AREA[0]:FACE_AREA[2]]
-        win = np.lib.stride_tricks.sliding_window_view(area[:area.shape[0] - 26], 21, axis=1)
-        hit = (win == face[0]).mean(axis=2) > 0.9           # (its first row, then the whole of it)
-        for y, x in zip(*np.nonzero(hit)):
-            if (area[y:y + 27, x:x + 21] == face).mean() > 0.97:
-                return (FACE_AREA[0] + int(x), FACE_AREA[1] + int(y))
-        return None
+        if len(np.unique(face)) < 4:                       # (a face of one or two colours would be found on any
+            return None                                    # plain stretch of the cockpit)
+        scr = src[0]
+        last = getattr(self, 'gfac_at', None)               # (where it was: looked at first, a few microseconds)
+        if last and FACE_AREA[0] <= last[0] <= FACE_AREA[2] - 21 and FACE_AREA[1] <= last[1] <= FACE_AREA[3] - 27 \
+                and (scr[last[1]:last[1] + 27, last[0]:last[0] + 21] == face).mean() > 0.97:
+            return tuple(last)
+        now = time.time()                                  # (the whole area at most twice a second: 10 times a second
+        if now - getattr(self, 'gfac_scan_t', 0.0) < 0.5:  # was up to tens of ms of the loop with a plain first row)
+            return None
+        self.gfac_scan_t = now
+        area = scr[FACE_AREA[1]:FACE_AREA[3], FACE_AREA[0]:FACE_AREA[2]]
+        h = area.shape[0] - 26
+        rows = sorted(range(27), key=lambda r: -len(np.unique(face[r])))[:3]   # (its three most varied rows, then
+        score = sum((np.lib.stride_tricks.sliding_window_view(area[r:r + h], 21, axis=1) == face[r]).mean(axis=2)
+                    for r in rows) / 3.0                       # the whole of it)
+        ys, xs = np.nonzero(score > 0.9)
+        if len(ys) > 32:                                       # (the best ones only)
+            best = np.argsort(score[ys, xs])[-32:]
+            ys, xs = ys[best], xs[best]
+        found, top = None, 0.97
+        for y, x in zip(ys, xs):
+            m = (area[y:y + 27, x:x + 21] == face).mean()
+            if m > top:
+                found, top = (FACE_AREA[0] + int(x), FACE_AREA[1] + int(y)), m
+        return found
 
     def status_marks(self):
         """M_SYS: his suit's systems as the game's STATUS pages list them (each %: record [suit +0x9C], 5 bytes a

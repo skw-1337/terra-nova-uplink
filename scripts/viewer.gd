@@ -10285,6 +10285,8 @@ func _beam_follow(idx: int, b: Array) -> void:
 		return
 	if (b[0] as Vector3).distance_to(cam_to[0]) < BEAM_EYE_NEAR:
 		coop_motion.gun_beam(idx, b)
+	elif (b[1] as Vector3).distance_to(cam_to[0]) < BEAM_EYE_NEAR:   # (the game's beam the other way round)
+		coop_motion.gun_beam(idx, [b[1], b[0], b[2]])
 
 
 func _game_colour(i: int) -> Color:

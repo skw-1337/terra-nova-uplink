@@ -2089,6 +2089,110 @@ func _steep_eye(mid: Vector3, cp: Vector3, fw: Vector3) -> Vector3:
 	return mid + Vector3(hd.x * cos(elv), sin(elv), hd.y * cos(elv)) * d
 
 
+# The photo mode's pause also froze each suit as the game posed it for the player's eye: beyond ~8.5 units of him (16
+# of its pixels) its knees half way between hip and ankle, the feet flat, the arms hanging, forearms straight ahead
+# (suit_gait.gd detail), and the suits on Uplink's own steps the same (_gait_game: as the game would draw them). The
+# photo camera flies up to them: they stood stiff. Once the game is paused (clock_stop), every suit in sight is posed
+# again at that moment as the game draws one up close: its walk taken over from the pose drawn (the ankles, hips and
+# pelvis where they are, the knees solved, the arms swung from the feet and lifted to their aim), or for a suit on its
+# own steps a copy of them, all of it at once (no easing, no cross-fade: both run on the stopped clock and would hold
+# the pose drawn). A suit that comes into sight meanwhile, the same as it comes. The suits the game drew in full
+# keep its pose (aiming, crouching, dying), the player's own body its own. Leaving, each one gets back the pose it had
+# and the game's poses and their steps go on as before (the walk itself was not touched). Not in the film benchmark
+# (its suits are on their own steps in full, _gait_wanted) nor without the game's walk (TN_GAIT=old, no GAIT).
+const PHOTO_FULL := 15                   # suit_gait.gd detail: above, the game solves the knees and swings the arms
+var photo_eye := Vector3.ZERO            # the player's eye when the photo mode began
+var photo_posed := {}                    # suit -> its pose before ([joints, refs]), or null: left as it was
+
+
+func _photo_repose() -> void:
+	if clock_stop < 0 or current.is_empty() or not game_gait:
+		return
+	var m: Dictionary = current["map"]
+	var now := _ticks()
+	for node in live_nodes + live_extra.values():
+		if node == null or not is_instance_valid(node) or not node.visible or not node.has_meta("soldier") \
+				or photo_posed.has(node):
+			continue
+		photo_posed[node] = null
+		if node.has_meta("player_body") or node.has_meta("corpse") or not node.has_meta("leg_rest") \
+				or not node.has_meta("gk") or not node.has_meta("pose_at"):
+			continue
+		_pose_flush(node)
+		var gk: Array = node.get_meta("gk")
+		var st: Dictionary = node.get_meta("gait", {})
+		var sg: RefCounted = st.get("sg")
+		var xf: Transform3D = node.global_transform
+		if sg != null:
+			sg = _gait_copy(sg)                      # (its own steps: a copy, theirs go on as they were afterwards)
+			xf.origin.y = float(node.get_meta("gait_y", xf.origin.y))   # (as _gait_game laid it, _y_ease on top)
+		else:
+			var gv: PackedFloat32Array = gk[0]
+			var far := maxf(node.global_position.distance_to(photo_eye), 0.5)
+			if roundi(live_lod * (gv[0] + gv[18]) / far) > PHOTO_FULL:
+				continue                             # (drawn in full by the game: its own pose)
+			var jn := _joints_now(node)
+			if jn.size() != 16:
+				continue
+			var arr := []
+			for j in 16:
+				var w: Vector3 = jn[j]
+				arr.append(Vector3(w.x, w.z, w.y))
+			sg = SuitGait.new()
+			sg.ground = func(x: float, y: float) -> float: return TNData.height_at(m, x, y)
+			sg.setup(gk[0], gk[1], gk[2], false)
+			sg.take_over(arr, -node.rotation.y, 0.0, _unit_velocity(node, now), gk[3], gk[4], gk[5])
+			sg.aim = (gk[6] as PackedFloat32Array).duplicate()
+			sg.stand = gk[7]
+			for leg in 2:                            # (a foot in a step: where the game has it, not where the
+				if int(sg.l_state[leg]) == 1:        # step taken up would put it)
+					sg.l_from[leg] = arr[2 + leg]
+					sg.l_to[leg] = arr[2 + leg]
+					sg.l_lift[leg] = 0.0
+		sg.detail = SuitGait.FULL
+		sg.d_now = -1e9                              # (the pose itself, no easing: suit_gait.gd _display)
+		sg.pose()
+		var jj: Array[Vector3] = sg.D
+		var inv: Transform3D = xf.affine_inverse()
+		var q := []
+		for j in 16:
+			var l: Vector3 = inv * Vector3(jj[j].x, jj[j].z, jj[j].y)
+			q.append(Vector3(l.z, l.y / SUIT_SQUASH, l.x))
+		var rf: Array = [-1.0]
+		for v in sg.refs():
+			var lv: Vector3 = inv.basis * Vector3(v.x, v.z, v.y)
+			rf.append(Vector3(lv.z, lv.y, lv.x))
+		var p := _leg_lengths(q, node.get_meta("leg_rest"))
+		if _bones_long(node, p):
+			continue
+		photo_posed[node] = node.get_meta("pose_at")
+		node.set_meta("photo_pose", true)
+		_pose_apply(node, p, rf, _pose_eye(node, rf))
+
+
+# leaving the photo mode: each suit posed again as it was (the game's poses and its steps take over from the next frame)
+func _photo_unpose() -> void:
+	for node in photo_posed:
+		var pa = photo_posed[node]
+		if pa == null or not is_instance_valid(node):
+			continue
+		node.remove_meta("photo_pose")
+		_pose_apply(node, pa[0], pa[1], _pose_eye(node, pa[1]))
+	photo_posed.clear()
+
+
+# a copy of a suit's own steps (suit_gait.gd: every value of it, its arrays copied)
+func _gait_copy(sg: RefCounted) -> RefCounted:
+	var c: RefCounted = SuitGait.new()
+	for pr in sg.get_property_list():
+		if int(pr["usage"]) & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			var v = sg.get(pr["name"])
+			if v is Array or v is PackedFloat32Array:
+				v = v.duplicate()
+			c.set(pr["name"], v)
+	return c
+
+
 # A pose without the game's reference vectors (live: the co-op host's suit in the guest's window, a rest pose): the
 # ones the game's walk gives a suit standing straight, its side vector for every chain (suit_gait.gd refs), so that
 # its limbs take their views by the game's rule too (the feet above all: by the shader's own rule a foot pointing
@@ -6279,6 +6383,9 @@ const PHOTO_LOOK := 0.003                # radians a pixel of mouse (the map vie
 const PHOTO_BODY := 0.35                 # the player's own suit is drawn once the camera is that far from his eyes
 const PHOTO_ABOVE := 0.1                 # the camera no lower than that over the ground
 const PHOTO_SHADOW_MAX := 330.0          # the shadows' reach added at most (units, _photo_update)
+# the camera tilted 75 degrees down (or up) at most: straight down the suits, drawn as the game's flat pictures, had
+# nothing left to show but their tops (+/-89 degrees before)
+const PHOTO_PITCH_MAX := 75.0 * PI / 180.0
 var photo_key := _photo_key()            # [physical key, modifiers]
 var photo_key_held := false              # (its release is the photo mode's too)
 var photo_on := false
@@ -6359,7 +6466,7 @@ func _photo_input(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			photo_yaw = wrapf(photo_yaw - event.relative.x * PHOTO_LOOK, -PI, PI)
-			photo_pitch = clampf(photo_pitch - event.relative.y * PHOTO_LOOK, -1.55, 1.55)
+			photo_pitch = clampf(photo_pitch - event.relative.y * PHOTO_LOOK, -PHOTO_PITCH_MAX, PHOTO_PITCH_MAX)
 	elif event is InputEventMouseButton:
 		if event.pressed and event.button_index == MOUSE_BUTTON_WHEEL_UP:
 			photo_speed = minf(photo_speed * 1.25, 400.0)
@@ -6389,7 +6496,7 @@ func _photo_input(event: InputEvent) -> bool:
 				KEY_R:
 					photo_pos = cam_to[0]
 					photo_yaw = cam_to[1]
-					photo_pitch = cam_to[2]
+					photo_pitch = clampf(cam_to[2], -PHOTO_PITCH_MAX, PHOTO_PITCH_MAX)
 					photo_roll = 0.0
 					photo_fov = photo_game_fov
 	return true
@@ -6441,9 +6548,11 @@ func _photo_set(on: bool) -> void:
 		photo_freeze = not guest_win
 		photo_pos = camera.position
 		photo_yaw = camera.rotation.y
-		photo_pitch = camera.rotation.x
+		photo_pitch = clampf(camera.rotation.x, -PHOTO_PITCH_MAX, PHOTO_PITCH_MAX)   # (the film's camera: its own, _fly_path)
 		photo_roll = 0.0
 		photo_fov = camera.fov
+		photo_eye = camera.global_position               # (which suits the game drew small, _photo_repose)
+		photo_posed.clear()
 		photo_game_fov = camera.fov
 		photo_hud = false
 		photo_still = true
@@ -6476,6 +6585,7 @@ func _photo_set(on: bool) -> void:
 		if hud or hud_win.size.y > 0:
 			_hud_camera(camera.fov)
 		_live_smooth()                                    # the camera in the player's eyes again, where the game has them
+		_photo_unpose()                                   # (the suits as the game and their steps had them)
 		if oldschool_rect != null and oldschool_key != "" and oldschool_rect.visible != bool(photo_was["old"]):
 			_oldschool_toggle()
 		# the mouse as it was: the look mode's, or the cursor's (shown by _play_cursor), or free (the window was left);
@@ -8056,7 +8166,7 @@ func _live_units(pk: PackedByteArray) -> void:
 					node.set_meta("jt0", now_ms)            # its poses again after a while without (GAIT_BACK; after a
 					# shorter gap, GAIT_STALE_MOVING, the game never stopped posing it: back on its pose at once)
 				node.set_meta("jt", now_ms)
-				if not _gait_wanted(node, now_ms):
+				if not _gait_wanted(node, now_ms) and not node.has_meta("photo_pose"):   # (its photo pose: _photo_repose)
 					if live_refs.has(idx):
 						node.set_meta("refs", live_refs[idx])
 						node.set_meta("refs_eased", live_refs[idx])   # (for its eased poses, _unit_smooth)
@@ -8909,7 +9019,7 @@ func _unit_smooth(node: Node3D, now: int) -> void:
 		p.y += _y_ease(node, now)
 	node.position = p
 	node.quaternion = d[1]
-	if d[2] != null:
+	if d[2] != null and not node.has_meta("photo_pose"):   # (its photo pose kept: _photo_repose)
 		if node.has_meta("mech"):
 			_pose_mech(node, d[2])
 		else:
@@ -11137,6 +11247,7 @@ func _process(delta: float) -> void:
 		_own_body_rigid(0.0 if still else delta)      # (co-op guest: his body under his eye)
 		_own_body_follow()
 		if photo_on and not bench_fly:               # (the film's scene runs: its suits are posed from its camera)
+			_photo_repose()                          # (once paused: every suit as the game draws one up close)
 			_photo_views()                           # (every pose of this frame given: their views from the photo camera)
 		_own_shadow_fit()
 		_waypoint_update(0.0 if still else delta)

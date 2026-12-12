@@ -518,6 +518,9 @@ func _update() -> void:
 			lobby.out.put_packet("SPM".to_ascii_buffer() + PackedByteArray([1]))
 	else:
 		spec_t = -1.0
+		if spec_marks_t > -100.0:                     # (no longer watching: the host's bridge leaves his marks in
+			spec_marks_t = -100.0                     # again at once, not 5 s later: SUIT DESTROYED, EVAC MODE)
+			lobby.out.put_packet("SPM".to_ascii_buffer() + PackedByteArray([0]))
 	if state != 0:
 		return
 	var f := clampf(float(armour) / float(armour_max), 0.0, 1.0)

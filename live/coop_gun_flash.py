@@ -7,7 +7,8 @@
 # 1 unit ahead, 0.12 aside: a short line near the middle of his view ("my laser is in the middle", the owner).
 # For his window only, the missing piece is added to the beams of that moment: from the gun to the nearest end of his
 # chain, on the same line, in its colour, entity GUN_ID + n (no entity of the game: his window draws it for one view as
-# the game's own gun beam, viewer.gd _beam_flashes). The host's window gets the game's beams as they are.
+# the game's own gun beam, viewer.gd _beam_flashes). Since 12/12/2026 the host's window gets the same packet and
+# draws the piece too (live_bridge.py, guest.beams' return; its near-eye filter lifted for these entities).
 import math, os, struct, time
 
 ON = os.environ.get('TN_COOP_GUN_FLASH') != '0'   # TN_COOP_GUN_FLASH=0: off (his beams as the game has them)

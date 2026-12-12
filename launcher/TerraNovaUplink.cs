@@ -5181,7 +5181,7 @@ static partial class Uplink
         // co-op changes of 12/12/2026 not yet proven in a real game, each on by default; "= 0" in this launcher's
         // settings ([launcher] in viewer.cfg) turns one off (live/coop_zones.py, coop_guest.py, scripts/coop_feel.gd...)
         foreach (string[] sw in new[] {
-            new[] { "coop_zones_fine", "TN_COOP_ZONES_FINE" }, new[] { "coop_walk_lead", "TN_COOP_WALK_LEAD" },
+            new[] { "coop_zones", "TN_COOP_ZONES" }, new[] { "coop_zones_fine", "TN_COOP_ZONES_FINE" }, new[] { "coop_walk_lead", "TN_COOP_WALK_LEAD" },
             new[] { "coop_beams_missed", "TN_COOP_BEAMS_MISSED" }, new[] { "coop_host_look_down", "TN_COOP_HOST_LOOK_DOWN" },
             new[] { "coop_spec_subv", "TN_COOP_SPEC_SUBV" }, new[] { "coop_spec_marks", "TN_COOP_SPEC_MARKS" } })
             if (Cfg(sw[0]) == "0") env[sw[1]] = "0";

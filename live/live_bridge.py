@@ -2520,7 +2520,8 @@ def send_hud():
         a2 = hud_last[1].copy()                                # spec_marks_on): hidden from what he gets of our screen
         a2[alpha == 0] = 0
         hud_last = (hud_last[0], a2) + hud_last[2:]
-        guest.spec_lock = (time.time(), struct.unpack_from('<H', lock)[0] if len(lock) == 12 else 0)
+        lk_s = struct.unpack_from('<H', lock)[0] if len(lock) == 12 else 0
+        guest.spec_lock = (time.time(), lk_s if 0 < lk_s < NENT else 0)   # (a word out of the table: no lock)
     # The game's marks on what it sees (its brackets, the lock's box, bar and lines) are drawn where its own picture
     # has the units: a picture behind the player's view, which turns at his window's rate (own_look.gd). They are
     # told apart here (alpha 253) and the camera of this picture goes with it ('HCM': heading, pitch as the game

@@ -446,6 +446,7 @@ class Guest:
         self.fx_pk, self.fx_sent, self.fx_t = b'', b'', 0.0
         self.beam_pk, self.beam_sent, self.part_pk, self.part_sent, self.part_t = None, None, None, None, 0.0
         self.beam_seen = {}                                    # online: beams of the game since his last view (extras)
+        self.beam_drawn = set()                                # ... and those his last view's 'BMS' had
         self.host_look_down = (0.0, 0.0)                       # the host's look past the game's limit, when it came
         self.subv_pk = None                                    # (when, 'SUBV') the host's side views while he watches
         self.spec_marks_t = 0.0                                # his window draws the host's marks (spec_marks_on)
@@ -2626,15 +2627,15 @@ class Guest:
         """online, with each view: the beams and the dust of that moment (an empty one once they are over), and the
         effects' frames, the lightning and the ground tiles due (coop_fx_relay.py)"""
         pk = self.beam_pk
-        cur = ()
+        cur = set()                                            # (the beams that go in this view's 'BMS')
         if pk is not None and len(pk) == 6 + 29 * struct.unpack_from('<H', pk, 4)[0]:
             rows = [pk[o:o + 29] for o in range(6, len(pk), 29)]
-            cur = set(r[:28] for r in rows)
             if len(pk) > 6 or pk != self.beam_sent:
                 self.beam_sent = pk
                 # (40 beams fit an unreliable packet: his gun's pieces first, coop_gun_flash.py puts them at the end)
                 rows.sort(key=lambda r: struct.unpack_from('<i', r)[0] < coop_gun_flash.GUN_ID)
                 n = min(40, len(rows))
+                cur = set(r[:28] for r in rows[:n])
                 self.s.sendto(b'BMS' + struct.pack('<H', n) + b''.join(rows[:n]), ('127.0.0.1', REMOTE_VIEW))
         # the beams that came and went since his last view (75 % of a laser's pieces live one picture of the game,
         # 12-14 ms; his views come every 25 ms: he got two thirds of them, a laser's chain with holes and shots with
@@ -2642,9 +2643,10 @@ class Guest:
         # The newest first, at most 40. TN_COOP_BEAMS_MISSED=0: not sent
         if self.subv_pk is not None and self.state != OK and now - self.subv_pk[0] < 0.3:
             self.s.sendto(b'SBV' + self.subv_pk[1][4:], ('127.0.0.1', REMOTE_VIEW))   # (his side views: subv)
-        missed = [r for k, (t, r) in self.beam_seen.items() if k not in cur and now - t < 0.25]   # (none from before a
-                                                                                                   # gap in his views)
-        self.beam_seen = {}
+        # (none from before a gap in his views; none that his last view's 'BMS' already had: drawn then, a beam that
+        # lived on a picture past that view came back here and was drawn twice)
+        missed = [r for k, (t, r) in self.beam_seen.items() if k not in cur and k not in self.beam_drawn and now - t < 0.25]
+        self.beam_seen, self.beam_drawn = {}, cur
         if missed and BEAMS_MISSED:
             missed = missed[::-1][:40]
             self.s.sendto(b'BMX' + struct.pack('<H', len(missed)) + b''.join(missed), ('127.0.0.1', REMOTE_VIEW))

@@ -133,6 +133,10 @@ var spec_t := -1.0                     # (clock) when the line was last said in 
 var spec_said := ""
 const SPEC_FULL := 4.0
 const SPEC_SHORT := "WATCHING THE HOST"
+# watching: the host's lock and brackets drawn here from the host's views, every frame (coop_guest.py spec_marks_on).
+# TN_COOP_SPEC_MARKS=0: not asked, the game's own marks in the host's screen as before
+var spec_marks := OS.get_environment("TN_COOP_SPEC_MARKS") != "0"
+var spec_marks_t := -100.0
 var cockpit: TextureRect             # the game's cockpit (from the host's screen), over the whole window
 var cockpit_img: Image               # ... its picture and its palette (watching the host: _panels_live)
 var cockpit_idx_img: Image           # ... its palette indices and alpha (red, green: as the viewer's hud_img), for the
@@ -449,7 +453,7 @@ func _process(delta: float) -> void:
 				host_pos = Vector3(pk.decode_float(40), pk.decode_float(48) - 0.12, pk.decode_float(44))
 			if pk.size() >= 28:
 				lock = pk.decode_u16(14)
-				if lock != 0 and lock != lock_heard:
+				if lock != 0 and lock != lock_heard and state == 0:   # (watching: the host's lock, his game's sound)
 					if sound == null:
 						sound = preload("res://scripts/coop_sound.gd").new()
 						add_child(sound)
@@ -509,6 +513,9 @@ func _update() -> void:
 	spec_label.visible = state == 2
 	if state == 2:
 		_spec_place()
+		if spec_marks and clock - spec_marks_t > 2.0:  # (the host's bridge: we draw his marks, coop_guest.py SPM)
+			spec_marks_t = clock
+			lobby.out.put_packet("SPM".to_ascii_buffer() + PackedByteArray([1]))
 	else:
 		spec_t = -1.0
 	if state != 0:
@@ -1157,6 +1164,9 @@ func _draw_panel() -> void:
 		specv.draw(self)                                 # (the host's crosshair, target, full view: coop_spec_view.gd)
 	if state == 3 and cockpit.visible:
 		_draw_evac()
+	if state == 2 and spec_marks and not big_map:     # watching: the host's lock and brackets on this 3D (the bridge
+		_draw_iff()                                  # hides the game's from the host's screen it sends: spec_marks)
+		_draw_lock()
 	if state != 0:
 		return
 	var notice := _input_notice()

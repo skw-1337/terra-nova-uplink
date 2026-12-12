@@ -267,6 +267,7 @@ BEAMS_MISSED = os.environ.get('TN_COOP_BEAMS_MISSED') != '0'   # online: the bea
 BEAM_SEEN_MAX = 400
 SPEC_SUBV = os.environ.get('TN_COOP_SPEC_SUBV') != '0'   # the host's side views for a guest who watches (subv)
 SUBV_PANELS = (1, 3, 4, 5, 6, 7)
+SPEC_MARKS = os.environ.get('TN_COOP_SPEC_MARKS') != '0'   # the host's marks drawn by a watching guest (spec_marks_on)
 # His map panel and the small box over it (coop_hud.gd), as the game draws the host's. The box (the HUD's region at
 # 146, 226; 0x265094): the selected weapon's picture, washed through one of two colour tables when the weapon cannot
 # fire (0x28f024: 1 the slot is destroyed, 2 no ammunition, 5 not ready yet; pointers 0x389DD0 for 1 and 2, 0x389DC8
@@ -447,6 +448,8 @@ class Guest:
         self.beam_seen = {}                                    # online: beams of the game since his last view (extras)
         self.host_look_down = (0.0, 0.0)                       # the host's look past the game's limit, when it came
         self.subv_pk = None                                    # (when, 'SUBV') the host's side views while he watches
+        self.spec_marks_t = 0.0                                # his window draws the host's marks (spec_marks_on)
+        self.spec_lock = (0.0, 0)                              # (when, the host's target) the marks last hidden for him
         self.fxr = coop_fx_relay.FxRelay() if remote else None   # online: effects' frames, lightning, ground tiles
         self.joined = not remote                               # online: once his window speaks (coop_net.gd's 'R' / 'N')
         self.enc, self.resync_t = coop_view.Encoder() if remote else None, 0.0
@@ -737,27 +740,30 @@ class Guest:
         sx, sy = f * math.tan(side), 2 * f * math.tan(up)
         return '%.0f px, %.0f rows off' % (sx, sy) if sx < BOX_X and sy < rows else ''
 
-    def lock_info(self):
+    def lock_info(self, e=None, who=None):
         """the end of 'GHD' while he has a target, what the game writes beside its player's (0x26A7C8): 'LCK', the
         target's armour (% left, as its bar under the box; 100 for what has no armour record), 1 when it is beyond
         his weapon's range (the game's "Out of Range" instead of "LOCKED": its range, word +0x1E of the weapon's
-        record 0x395100, against the distance), the distance in the game's metres (6 a unit)"""
-        g, e = self.g, self.lock
+        record 0x395100, against the distance), the distance in the game's metres (6 a unit). e, who: another
+        target and whose (the host's, while the guest watches: spec_marks)"""
+        g = self.g
+        e = self.lock if e is None else e
+        who = self.gid if who is None else who
         b = g.read(self.master + 0x25 * e, 0x1B)
         t = [v / 65536 for v in struct.unpack_from('<3i', b, 0x0F)]
-        me = [v / 65536 for v in struct.unpack('<3i', g.read(self.master + 0x25 * self.gid + 0x0F, 12))]
+        me = [v / 65536 for v in struct.unpack('<3i', g.read(self.master + 0x25 * who + 0x0F, 12))]
         d = math.dist(t, me)
         arm = 100
         if b[1] == 1 and struct.unpack_from('<H', b, 3)[0] <= 200:
             arm = max(0, min(100, self.armour(e) * 100 // self.armour_max(e)))
-        p = self.suit(self.gid)
+        p = self.suit(who)
         wt = g.read(p + SLOTS + SLOT_N * (g.read(p + SEL, 1)[0] & 3), 1)[0]
         far = 1 if d >= self.u16(W_RANGE + W_N * wt) else 0
         return b'LCK' + struct.pack('<BBH', arm, far, min(65535, int(d * 6)))
 
-    def iff_colour(self, e, pilots, d):
+    def iff_colour(self, e, pilots, d, lock=None):
         """the game's colour of a unit (0x2769E8) for his screen: his target green (0x84)"""
-        if e == self.lock:
+        if e == (self.lock if lock is None else lock):
             return 0x84
         b = self.g.read(self.master + 0x25 * e + 1, 2)
         if b[0] == 1:
@@ -772,10 +778,12 @@ class Guest:
             return 0x63 if b[1] < 7 else 0x50 if b[1] == 7 else 0x6E
         return 0
 
-    def iff_block(self):
+    def iff_block(self, who=None, lock=None):
         """the end of 'GHD': the units his window marks with the game's coloured brackets (see SQUAD_COL), entity
-        (u16) and palette colour (u8) each, then 'IFF' and their count"""
+        (u16) and palette colour (u8) each, then 'IFF' and their count. who, lock: as seen by another suit, with its
+        target (the host's, while the guest watches: spec_marks)"""
         g, d = self.g, self.master - 0x3C3240
+        who = self.gid if who is None else who
         out = {}
         all_c = g.read(IFF_ALL + d, 1)[0]
         pilots = {}
@@ -785,18 +793,18 @@ class Guest:
             if (r[0] | r[1]) and e:
                 pilots[e] = r[7]
         for e in pilots:
-            if e != self.gid and 0 < e < self.nent and g.read(self.master + 0x25 * e + 1, 1)[0] == 1:
-                out[e] = 0x36 if all_c else self.iff_colour(e, pilots, d)
-        n, lst = struct.unpack('<2I', g.read(self.suit(self.gid) + CONTACTS + 8, 8))
+            if e != who and 0 < e < self.nent and g.read(self.master + 0x25 * e + 1, 1)[0] == 1:
+                out[e] = 0x36 if all_c else self.iff_colour(e, pilots, d, lock)
+        n, lst = struct.unpack('<2I', g.read(self.suit(who) + CONTACTS + 8, 8))
         if 0x100000 < lst < 0x2000000 and 0 < n <= 300:
             c = g.read(lst, 6 * n)
             for k in range(n):
                 e = struct.unpack_from('<H', c, 6 * k)[0]
                 if not e:
                     break
-                if e != self.gid and e not in out and 0 < e < self.nent and \
+                if e != who and e not in out and 0 < e < self.nent and \
                         g.read(self.master + 0x25 * e + 1, 1)[0] in (1, 2, 3):
-                    out[e] = 0x36 if all_c else self.iff_colour(e, pilots, d)
+                    out[e] = 0x36 if all_c else self.iff_colour(e, pilots, d, lock)
         recs = [(e, c) for e, c in out.items() if c][:IFF_MAX]
         return b''.join(struct.pack('<HB', e, c) for e, c in recs) + b'IFF' + bytes([len(recs)])
 
@@ -1802,13 +1810,16 @@ class Guest:
             sel = self.g.read(p + SEL, 1)[0] & 3
             wtype = self.g.read(p + SLOTS + SLOT_N * sel, 1)[0]
         head = self.u16(self.master + 0x25 * self.gid + 0x1B) if self.gid else 0
-        # then: his lock (entity, middle; 0 = none), his suit's and the host's positions (the name markers)
-        lt = self.target_pos(self.lock) if self.lock else None
+        # then: his lock (entity, middle; 0 = none), his suit's and the host's positions (the name markers). Watching
+        # the host with the host's marks hidden from the host's screen he gets (spec_marks): the host's lock instead
+        spec_hid = self.state != OK and time.time() - self.spec_lock[0] < 0.5
+        lk = self.lock if self.state == OK else (self.spec_lock[1] if spec_hid else 0)
+        lt = self.target_pos(lk) if lk else None
         mine = self.target_pos(self.gid) if self.gid else None
         me = host_entity(self.g, self.pid_addr)
         host = tuple(self.i32(self.master + 0x25 * me + o) / 65536 for o in (0x0F, 0x13, 0x17))
         pk = b'GHD' + struct.pack('<BhhHBBH', self.state, max(0, a), self.amax, self.gid, sel, wtype, head) + \
-            struct.pack('<H3f', self.lock if lt else 0, *(lt or (0, 0, 0))) + struct.pack('<3f', *(mine or (0, 0, 0))) + \
+            struct.pack('<H3f', lk if lt else 0, *(lt or (0, 0, 0))) + struct.pack('<3f', *(mine or (0, 0, 0))) + \
             struct.pack('<3f', *host) + self.squad_info(me) + struct.pack('<H', me) + self.hud_more()   # (me: the host's
         # entity, his name follows his drawn suit)
         mb, block, head = 0, b'', pk
@@ -1832,6 +1843,13 @@ class Guest:
                 pass
             if self.oeil:                                      # the height the game's target camera adds (0x275260)
                 pk += struct.pack('<f', self.i32(self.oeil) / 65536 + 0.1875) + b'TCM'
+        elif spec_hid:                                         # the host's lock and brackets, drawn by his window
+            try:
+                if lt:
+                    pk += self.lock_info(lk, me)
+                pk += self.iff_block(me, lk)
+            except (OSError, struct.error, IndexError):
+                pass
         whole = len(pk)
         if block:                                              # (online, over 1200 bytes it goes reliable: late; the
             self.gmk_seq = (getattr(self, 'gmk_seq', 0) + 1) & 63   # growing map goes to 'GMK', coop_map_split.py)
@@ -2423,6 +2441,8 @@ class Guest:
                     self.lobby_msgs.append(json.loads(pk[1:].decode('utf-8')))
                 except ValueError:
                     pass
+            elif pk[:3] == b'SPM' and len(pk) >= 4:              # his window draws the host's marks (coop_hud.gd)
+                self.spec_marks_t = time.time() if pk[3] else 0.0
             elif pk[:4] == RUN_TAG:                              # his launcher's run choice (scripts/coop_run.gd)
                 self.run.message(pk)
             elif pk[:1] == b'P' and len(pk) >= 6 and self.remote:   # online gamepad (coop_net.gd)
@@ -2542,6 +2562,14 @@ class Guest:
         else:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
         return pk
+
+    def spec_marks_on(self):
+        """Watching the host, his window draws the host's lock and brackets on its own 3D every frame (coop_hud.gd,
+        asked by 'SPM' every 2 s): the host's bridge then hides them from the host's screen it sends him (GPW), as it
+        does for the host's own window (hud_drawn_marks). They were the game's pixels, 4 updates a second and behind
+        the view as the host turned (12/12/2026). An older window never asks: the game's marks as before.
+        TN_COOP_SPEC_MARKS=0: not done."""
+        return SPEC_MARKS and self.state != OK and time.time() - self.spec_marks_t < 5.0
 
     def subv(self, pk):
         """The host's side views ('SUBV', live_bridge.py: the drone's camera, the VIEW page's squadmate, his own view in

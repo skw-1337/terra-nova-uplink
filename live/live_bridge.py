@@ -1577,7 +1577,8 @@ if ordres is not None and os.environ.get('TN_STRICT_ORDERS', '1') != '0':
     try:
         import strict as strict_orders
         strict = strict_orders.Strict(ordres, log=lambda *a: print(*a, flush=True),
-                                      human=lambda: guest.gid if guest and guest.state == 0 else 0)   # (co-op's guest)
+                                      human=lambda: guest.gid if guest and guest.state == 0 else 0,   # (co-op's guest)
+                                      straight=os.environ.get('TN_ROUTES', '1') != '0')   # (far points: strict.py's top)
     except Exception as ex:
         print('strict orders: %r' % (ex,), flush=True)
 strict_t = [0.0, -1, False]               # its last look, the game's clock then, an error already told

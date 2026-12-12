@@ -631,7 +631,8 @@ static partial class Uplink
         // on unless turned off; greyed while the wheel is off, see StrictUi)
         strictTick = Row(c, "Strict orders", X + 296 + 26, 32, MW - 36 - 13 - (X + 296 + 26), CBlue, save);
         // units called back walk over a gentle slope instead of going round the hill (the bridge's slope prices for the
-        // game's route finder, the enemy's routes too: TN_ROUTES, on unless turned off)
+        // game's route finder, the enemy's routes too; and far points walked to on a straight way, strict.py: TN_ROUTES,
+        // on unless turned off)
         routesTick = Row(c, "Shorter squad routes", X, 32 + RH, 296, CBlue, save);
 
         // the squadmates' radio lines, under the crosshair (TN_SUBTITLES), and their size (see BuildAccessibility)

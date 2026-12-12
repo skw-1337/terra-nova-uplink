@@ -36,11 +36,27 @@
 #   way back, then stands for good, deaf to "follow me" (seen 30/11/2026, three sessions).
 #   A group holding a point with squadmates left standing far from it (a leg still out when the point changed
 #   can stay out for good) is told "follow me" for a moment (written, nothing typed), which sets them walking
-#   again, then the point; twice an order at most.
+#   again, then the point; twice an order at most. Not with the player far from the point (more than KICK_NEAR):
+#   following him walks them back to him (mission 5, 12/12/2026: 11 units from the point, back 135 to him); the
+#   game's own "go to nav point" is typed instead (AGAIN times at most, as above).
 # - attack my target: the game's own way (state 1, a task "attack that group") while the target lives; once it is down
 #   the order kept before it comes back (the squad returns to the player, to its point...). A target with no AI of its
 #   own (a building, locked with the game's keys: the wheel takes none) cannot be told dead from alive here: that
 #   attack is the game's own way to the end, and nothing comes back after it.
+#   A far point (more than LEAP_MIN squares, |dx| + |dy|): the game's own way there is an L, its route finder's
+#   coarse grid knowing four directions only (mission 5, 135 units: 200 to 214 walked, up to 37 to 50 off the straight
+#   line; one time in three stuck 50 to 60 short). So, on the way, the group's own place (+0x12) is put LEAP squares
+#   ahead of its squadmates on the straight line, again as they come within LEAP_AGAIN of it: they then walk to
+#   their places in it by their own route finder (a place 20 squares or more away: its coarse grid, an L again but
+#   a short one), at their full pace (the group moves its place by itself only when every squadmate has nearly
+#   reached his: 0.7 unit/s). The game measures from that place too: which enemy squads count the squad within 30
+#   of theirs (aiperc_25607C) is then reckoned from up to 40 squares ahead of it. A lead of 16 (near the game's own,
+#   some 9) was tried: it fails, the squad stopping short (mission 5, 2 of 2, 18 and 33 short). The game's
+#   destination (+0x91) stays the point: no "arrived" short of it. Nothing while they fight (the order slot not
+#   "go to", +0x24 0x20) nor a second after; then on again from where they are. Measured 12/12/2026, hidden, the
+#   real bridge: mission 5, 135 units: arrived in 170 s, 8 to 9 off the line (the game's own: 152 to 162 s, 36 to
+#   50 off, one time in three stuck 50 to 60 short); mission 30, 105 units: 105 s and 5 to 8 off (the game's own:
+#   126 s, 12 to 18 off). Off with the launcher's "Shorter squad routes" (TN_ROUTES=0).
 # Take cover and retreat are left as the game carries them out (they end the order kept before).
 # No order is typed for a squadmate who lags or wanders (the rule of 29/11: "his order again after 10 seconds far"):
 # the squad sets off one after the other, the last one 10 seconds and more after the order, and an order that reaches
@@ -85,6 +101,9 @@ AGAIN = 2                          # "go to nav point" is typed again that many 
 FAR = 6.0                          # units from the point held: not there yet
 STAND_S, FIRST_S = 8.0, 12.0       # standing that long while FAR, the order that old: left behind (see tick)
 KICK_S, KICKS, KICK_GAP = 2.5, 2, 15.0   # ... then "follow me" for that long, that many times an order, that far apart
+KICK_NEAR = 20.0                   # ... only with the player that near the point (else "follow me" walks them to him)
+LEAP_MIN, LEAP, LEAP_AGAIN, LEAP_END = 24, 40, 30, 3   # a straight way (see the top): squares |dx| + |dy|
+LEAP_CALM = 1.0                    # seconds of "go to" (no fight) before the group's place is moved again
 NAMES = {HOLD: 'the point held', FOLLOW: 'follow me'}
 # the game's order codes (its COMM menu; the tactics and the rules of engagement are one code, 0x0A, and a parameter)
 KEEP = -1                                                    # (an order that leaves the one kept as it is)
@@ -99,7 +118,7 @@ ONE, ALL = 0x0400, 0x0200                                    # the block's flags
 
 
 class Strict:
-    def __init__(self, o, log=print, human=lambda: 0, quiet=QUIET):
+    def __init__(self, o, log=print, human=lambda: 0, quiet=QUIET, straight=True):
         self.o, self.log = o, log
         self.human = human         # the squadmate a person plays (co-op's guest; 0: none): his entity, never held
         self.want = {}             # squadmate's entity -> the order kept (follow: [FOLLOW, ..]; a point: see _point)
@@ -112,6 +131,8 @@ class Strict:
         self.told = {}             # group -> (when a write in it was last put in the log, those since)
         self.stand = {}            # squadmate's entity -> (since when he stands, where)
         self.kick = {}             # group -> until when it is told "follow me" to set it going again
+        self.straight = straight   # far points walked to in a straight way (see the top)
+        self.leaps = {}            # group -> the straight way it is on (see _straight)
         # the game's groups: their table ends where its AI records begin (32 of them, 0x170 bytes each)
         n = (o.ai - o.groups) // 0x170 if getattr(o, 'ai', None) and getattr(o, 'groups', None) else 0
         self.ngroups = n if 0 < n <= 64 else 32
@@ -124,6 +145,7 @@ class Strict:
         self.want.clear()
         self.stand.clear()
         self.kick.clear()
+        self.leaps.clear()
         self.block, self.to, self.fresh = None, None, False
         self.sent_n = getattr(self.o, 'sent_n', 0)
 
@@ -354,6 +376,8 @@ class Strict:
                     if sum(1 for p in at if math.hypot(p[0] - pt[0], p[1] - pt[1]) < ARRIVE) * 2 >= len(at):
                         self.log('strict orders: arrived at the point (%d, %d), held from here' % pt)
                     elif st != 5:
+                        if self.straight:
+                            self._straight(gi, a, pt, w[3], cx, cy, now)
                         if math.hypot(cx - w[9], cy - w[10]) > 1.0:
                             for e in ents:
                                 self.want[e][8:11] = [max(w[8], now), cx, cy]
@@ -363,6 +387,7 @@ class Strict:
                     for e in ents:
                         self.want[e][4] = False
                         self.stand.pop(e, None)
+                    self.leaps.pop(gi, None)
                 # Left behind (see the top): "follow me" for a moment, then the point again
                 if self.kick.get(gi, 0.0) > now:
                     if st != FORMATION or fol != me:
@@ -387,6 +412,13 @@ class Strict:
                     for e in ents:
                         self.want[e][4] = True
                     self._go(ents, w, hm, now, 'at rest far from the point (%d, %d)' % pt)
+                elif left and now - w[3] > FIRST_S and w[5] < KICKS and now - w[6] > KICK_GAP and not self._near(me, pt):
+                    # (the player far from the point: following him would walk them away from it)
+                    if w[7] < AGAIN and now - self.quiet > AFTER:
+                        for e in ents:
+                            self.stand.pop(e, None)
+                        self._go(ents, w, hm, now, '%d of group %d left standing short of the point (%d, %d), the player far from it' % (
+                            left, gi, pt[0], pt[1]))
                 elif left and now - w[3] > FIRST_S and w[5] < KICKS and now - w[6] > KICK_GAP:
                     times = w[5] + 1
                     for e in ents:
@@ -395,6 +427,76 @@ class Strict:
                     self.kick[gi] = now + KICK_S
                     self.log('strict orders: %d of group %d left standing short of the point (%d, %d): "follow me" for a moment, then the point again' % (
                         left, gi, pt[0], pt[1]))
+
+    def _near(self, me, pt):
+        """the player within KICK_NEAR of the point: "follow me" for a moment sets the squad going towards it, not
+        back to him far away (mission 5, 12/12/2026: the squad 11 units from its point walked back 135 to the player)"""
+        try:
+            x, y = struct.unpack('<2i', self.o.g.read(self.o.master + 0x25 * me + 0xF, 8))
+        except Exception:
+            return False
+        return math.hypot(x / 65536.0 - pt[0], y / 65536.0 - pt[1]) <= KICK_NEAR
+
+    def _straight(self, gi, a, pt, given, cx, cy, now):
+        """A far point walked to on the game's own "go to nav point" (state 1): the group's place put LEAP squares
+        ahead of its squadmates (cx, cy: their middle) on the straight line from where they set off, again as they
+        come within LEAP_AGAIN of it; the last time LEAP_END short of the point (see the top). Only while the
+        group's order is that "go to" (slot 0 kind 0x20, moving to a point +0x37 2), its destination the point
+        (+0x91: our order, not a fight's), its route found (+0x99 0) and no region holds it (+0x120)."""
+        o, g = self.o, self.o.g
+        lp = self.leaps.get(gi)
+        if lp is None or lp['pt'] != pt or lp['given'] != given:
+            if abs(pt[0] - cx) + abs(pt[1] - cy) < LEAP_MIN:
+                self.leaps[gi] = {'pt': pt, 'given': given, 'off': True}
+                return
+            lp = self.leaps[gi] = {'pt': pt, 'given': given, 'off': False, 'from': (cx, cy), 'calm': None,
+                                   'last': None, 'end': False, 'n': 0}
+        if lp['off']:
+            return
+        rec = g.read(a, 0x124)
+        gx, gy = struct.unpack_from('<2H', rec, 0x12)
+        if lp['end']:
+            # (the last place given: done, unless a fight put the group's place back on them meanwhile, far from it)
+            if (abs(gx - lp['last'][0]) + abs(gy - lp['last'][1]) <= 4 or abs(pt[0] - cx) + abs(pt[1] - cy) < LEAP_MIN):
+                return
+            lp['end'], lp['last'] = False, None
+        if not (rec[0x24] == 0x20 and rec[0x37] == 2 and rec[0xCB] == 1 and rec[0x99] == 0 and rec[0x120] == 0
+                and struct.unpack_from('<2H', rec, 0x91) == tuple(pt)):
+            lp['calm'] = None
+            return
+        if lp['calm'] is None:
+            lp['calm'] = now
+        if now - lp['calm'] < LEAP_CALM:
+            return
+        if lp['last'] is not None and abs(cx - gx) + abs(cy - gy) > LEAP_AGAIN:
+            return
+        bx, by = lp['from']
+        dx, dy = pt[0] - bx, pt[1] - by
+        n = math.hypot(dx, dy)
+        if n < 1.0:
+            return
+        ux, uy = dx / n, dy / n
+        along = max(0.0, min(n, (cx - bx) * ux + (cy - by) * uy))
+        px, py = bx + ux * along, by + uy * along
+        per = abs(ux) + abs(uy)                         # squares |dx| + |dy| per unit along the line
+        if abs(pt[0] - px) + abs(pt[1] - py) <= LEAP + LEAP_END:
+            k, lp['end'] = max(0.0, (n - along) - LEAP_END / per), True
+        else:
+            k = LEAP / per
+        tx, ty = int(round(px + ux * k)), int(round(py + uy * k))
+        path = struct.unpack_from('<I', rec, 0x95)[0]
+        if not path:
+            return
+        g.write(path, bytes(1))                         # (its route found again from the new place, to the point)
+        g.write(a + 0x16, struct.pack('<2i', tx << 16, ty << 16))
+        g.write(a + 0x12, struct.pack('<2H', tx, ty))
+        g.write(path, bytes(1))
+        g.write(a + 0x9A, bytes([max(0, rec[0x11] - rec[0x9B])]))   # (one step at once: the squadmates told their places)
+        lp['last'] = (tx, ty)
+        lp['n'] += 1
+        if lp['n'] == 1 or lp['end']:
+            self.log('strict orders: group %d on a straight way to (%d, %d): its place put at (%d, %d)%s' % (
+                gi, pt[0], pt[1], tx, ty, ', the last time (%d before)' % (lp['n'] - 1) if lp['end'] else ''))
 
     def _go(self, ents, w, hm, now, why):
         """the game's own "go to nav point" typed for a point to walk to (to the entire squad when all of them have

@@ -348,6 +348,15 @@ VOICE0, HOST_VOICE, VOICE_KEEP = 2650, range(2650, 2789), {2650 + 0x69}
 # window, and no subtitle is made for them (live_bridge.py). The host's own game still plays them: that needs TN+
 # coop (a piece at the game's 0x2CE188). TN_COOP_MUTE_OWN_SUIT=0: as before.
 MUTE_OWN_SUIT = os.environ.get('TN_COOP_MUTE_OWN_SUIT') != '0'
+# The guest's cockpit picture ('GCK') is the host's screen, taken every 15 s. Once the host is badly hurt the game
+# draws its HUD's damage over it (0x27A6C0: noise dots, rectangles moved, rows shifted 2 pixels): taken then, that
+# broken HUD stayed on the guest's cockpit while his own suit was whole (12/12/2026). With a suit of his own, while
+# the host is not whole (health or armour down), his cockpit is the last one taken while the host was whole, for that
+# 3D window and those panels (ck_clean); with none yet (he came while the host was hurt), each pixel as two of the
+# host's last three screens a fifth of a second apart have it (ck_majority: the game's damage moves from one moment to
+# the next). Watching the host: his live screen, as before. TN_COOP_CLEAN_COCKPIT=0: as before.
+CLEAN_COCKPIT = os.environ.get('TN_COOP_CLEAN_COCKPIT') != '0'
+CK_SAMPLE_GAP = 0.2
 # A map marker for each player. The host's is the game's own nav marker. The guest's is Uplink's: his window asks for
 # it ('W' + world x, y, floats; x = 0: none), the bridge keeps it (the game is not told: it has one marker only) and
 # says it back to both windows: to his in the marks of his map (M_MATE), to the host's as 'GNAV' + x, y (floats; x = 0:
@@ -514,6 +523,8 @@ class Guest:
         self.lobby, self.lobby_t, self.lobby_msgs = coop_lobby.Lobby(g, self.data_dir), 0.0, []
         self.lobby_in = None                                   # (in a mission when the lobby state was last sent)
         self.frames = {}                                       # 3D window -> its cockpit frame (mask, pixels), the host whole
+        self.ck_clean = {}                                     # (3D window, panels) -> (scr, alpha) taken while the host was whole
+        self.ck_samples, self.ck_sample_t = [], 0.0            # the host's last screens while he is hurt (ck_majority)
         self.tint_t, self.map_said = 0.0, False                 # his weapon box's colour tables: when last sent
         self.plant_top = {}                                    # suit record -> the most energy max seen (status_marks)
         self.comm, self.ind, self.ind_at = [], None, None      # his COMM rows' entities; the armour indicator's picture
@@ -1894,6 +1905,7 @@ class Guest:
         # and at once when the host's palette is still again after a fade (pal_watch)
         self.pal_watch()
         now = time.time()
+        self.ck_sample(now)                                    # (the host hurt: his screens for a cockpit without his damage)
         again = GCK_SLOW if now - self.hz_low_t < GCK_SLOW else 15.0   # (online, his link full: GCK_SLOW)
         if self.remote:                                           # (online: once more GCK_AGAIN s later)
             gap = GCK_AGAIN if now - self.taken_t < GCK_AGAIN + 1.0 else again
@@ -1995,12 +2007,28 @@ class Guest:
         pix = scr[fy0:fy0 + fh, fx0:fx0 + fw]
         me = host_entity(self.g, self.pid_addr)
         cur, mx = self.health(me)
-        if cur >= mx and self.armour(me) >= self.armour_max(me):
+        host_whole = cur >= mx and self.armour(me) >= self.armour_max(me)
+        if host_whole:
             self.frames[(fx0, fy0, fw, fh)] = (edge.copy(), pix.copy())
         elif (fx0, fy0, fw, fh) in self.frames:
             edge, whole = self.frames[(fx0, fy0, fw, fh)]
             pix[edge] = whole[edge]
         win[:] = np.where(edge, 255, 0)
+        ck_key = (fx0, fy0, fw, fh, tuple(tuple(int(v) for v in r[:4]) for r in reg))
+        if CLEAN_COCKPIT and not spec:                         # (his own suit: not the host's damage, CLEAN_COCKPIT)
+            if host_whole:
+                self.ck_clean[ck_key] = (scr.copy(), alpha.copy())
+                self.ck_samples = []
+            elif ck_key in self.ck_clean:
+                scr, alpha = (a.copy() for a in self.ck_clean[ck_key])
+                if not getattr(self, 'ck_said', False):
+                    self.ck_said = True
+                    print("coop: %s the host is hurt: the guest's cockpit from the last one taken while he was whole" % (
+                        time.strftime('%H:%M:%S')), flush=True)
+            else:                                              # (the 3D window's frame: as above)
+                m = self.ck_majority(scr)
+                m[fy0:fy0 + fh, fx0:fx0 + fw] = scr[fy0:fy0 + fh, fx0:fx0 + fw]
+                scr = m
         # where the game draws the host's armour indicator: its dark outline, whole, in the window
         ind = self.indicator()
         if ind is not None and ind.shape[0] <= fh and ind.shape[1] <= fw:
@@ -2027,6 +2055,38 @@ class Guest:
             self.gck_lvl = sum(pal)
         if spec != self.gck_spec:                              # (sent or too big: not tried again each HUD tick; the
             self.gck_spec, self.gpn_last = spec, {}            # host's panels then come with 'GPN' alone)
+
+    def ck_sample(self, now):
+        """each HUD tick: while the host is hurt and the guest has a suit, the host's screen every CK_SAMPLE_GAP s
+        (the last three, for ck_majority)"""
+        if not CLEAN_COCKPIT or self.state != OK or now - self.ck_sample_t < CK_SAMPLE_GAP or not self.hud_src:
+            return
+        self.ck_sample_t = now
+        try:
+            me = host_entity(self.g, self.pid_addr)
+            cur, mx = self.health(me)
+            if cur >= mx and self.armour(me) >= self.armour_max(me):
+                self.ck_samples = []
+                return
+        except (OSError, struct.error):
+            return
+        src = self.hud_src()
+        if src and src[0].shape == (400, 320):
+            self.ck_samples = (self.ck_samples + [src[0].copy()])[-3:]
+
+    def ck_majority(self, scr):
+        """scr with each pixel as at least two of the host's last three screens have it (where none agree: scr's)"""
+        import numpy as np
+        s = [a for a in self.ck_samples if a.shape == scr.shape]
+        if len(s) < 3:
+            return scr
+        a, b, c = s[-3:]
+        out = scr.copy()
+        ab, ac, bc = a == b, a == c, b == c
+        out[bc] = b[bc]
+        out[ac] = a[ac]
+        out[ab] = a[ab]
+        return out
 
     @staticmethod
     def clear_boxes(reg):

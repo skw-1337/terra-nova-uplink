@@ -176,7 +176,9 @@ func _process(dt: float) -> void:
 		_sweep()
 	if extra < 0.0 and (v.menu_mode or v.current.is_empty()):
 		extra = 0.0                              # one of the game's screens: the view as the game's
-	var on := extra < -0.001
+	# (the photo mode flies its own camera: no solid legs and belly over his flat suit, no aim mark in its pictures, the eye
+	# left alone; extra is kept, the view comes back looking down when it is left)
+	var on: bool = extra < -0.001 and not v.photo_on
 	if not on:
 		eye_fwd = 0.0
 		hip_known = false

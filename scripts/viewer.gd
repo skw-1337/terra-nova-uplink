@@ -1897,10 +1897,12 @@ func _steep_suits() -> void:
 		var on := false
 		var mid := Vector3.ZERO
 		var own_cam: Camera3D = _own_body_cam(n) if n.has_meta("player_body") else null   # (his own: seen from a side view)
-		if n.is_visible_in_tree() and not n.has_meta("corpse") and (not n.has_meta("player_body") or own_cam != null):
+		# (the photo mode: the main camera draws his own suit too, and flies high over suits far away: all of them, at any
+		# distance. The shader still checks each camera's own angle)
+		if n.is_visible_in_tree() and not n.has_meta("corpse") and (not n.has_meta("player_body") or own_cam != null or photo_on):
 			mid = n.global_position + Vector3(0.0, STEEP_MID, 0.0)
 			var e: Vector3 = (own_cam.global_position if own_cam != null else eye) - mid
-			on = e.length() < STEEP_NEAR and e.y > 0.0 and asin(clampf(e.y / maxf(e.length(), 1e-5), -1.0, 1.0)) > STEEP_FROM
+			on = (photo_on or e.length() < STEEP_NEAR) and e.y > 0.0 and asin(clampf(e.y / maxf(e.length(), 1e-5), -1.0, 1.0)) > STEEP_FROM
 		var was: bool = n.get_meta("steep", false)
 		if not on and not was:
 			continue
@@ -2045,6 +2047,48 @@ func _own_body_cam(holder: Node3D) -> Camera3D:
 	return best
 
 
+# The photo mode holds the scene still: the suits' own steps and the game's poses stop with it, and each limb kept the
+# view picked when it was last posed, from the camera of that moment: the player's eye. Seen from behind or from a side
+# his own suit showed its front pictures (chest, toe caps), turned about; the others the same, as seen from where he
+# stood. While it is on, every suit's views are picked again each frame from the photo camera, its pose kept; for a
+# suit laid out as from a lower eye (its pivot, _steep_suits) from that eye, as limb.gdshader lays it out.
+const STEEP_LAY := Vector2(0.87, 1.05)  # limb.gdshader STEEP
+
+
+func _photo_views() -> void:
+	_steep_suits()                                   # (the camera has just moved: _photo_update)
+	var cp := camera.global_position
+	var fw := -camera.global_transform.basis.z
+	for n in steep_nodes:
+		if n == null or not is_instance_valid(n) or not n.is_visible_in_tree() or not n.has_meta("pose_at"):
+			continue
+		var pa: Array = n.get_meta("pose_at")
+		if (pa[1] as Array).size() != 6:
+			continue                                 # (no reference vectors: the shader picks its views per camera)
+		var at := cp
+		if n.get_meta("steep", false):
+			at = _steep_eye(n.global_position + Vector3(0.0, STEEP_MID, 0.0), cp, fw)
+		var e := _node_axes(n.global_transform.affine_inverse() * at)
+		e.y /= SUIT_SQUASH
+		_pose_apply(n, pa[0], pa[1], e)
+
+
+# the lower eye limb.gdshader lays a steeply seen suit out from (its vertex(): cv), once past the middle of its blend
+func _steep_eye(mid: Vector3, cp: Vector3, fw: Vector3) -> Vector3:
+	var e := cp - mid
+	var d := e.length()
+	if d <= 0.05:
+		return cp
+	var el := asin(clampf(e.y / d, -1.0, 1.0))
+	if el <= STEEP_LAY.x + 0.06:
+		return cp
+	var elv := STEEP_LAY.x + (STEEP_LAY.y - STEEP_LAY.x) * tanh((el - STEEP_LAY.x) / (STEEP_LAY.y - STEEP_LAY.x))
+	var fh := Vector2(fw.x, fw.z)
+	fh = fh.normalized() if fh.length() > 1e-4 else Vector2(0.0, -1.0)
+	var hd := (Vector2(e.x, e.z) - fh * 0.05 * d).normalized()
+	return mid + Vector3(hd.x * cos(elv), sin(elv), hd.y * cos(elv)) * d
+
+
 # A pose without the game's reference vectors (live: the co-op host's suit in the guest's window, a rest pose): the
 # ones the game's walk gives a suit standing straight, its side vector for every chain (suit_gait.gd refs), so that
 # its limbs take their views by the game's rule too (the feet above all: by the shader's own rule a foot pointing
@@ -2116,6 +2160,7 @@ func _pose_flush_all() -> void:
 
 func _pose_apply(holder: Node3D, p: Array, refs: Array, eye) -> float:
 	var sp: SuitParts = holder.get_meta("sp")
+	holder.set_meta("pose_at", [p, refs])           # (the photo mode picks its views again from it, _photo_views)
 	var segs := sp.segs
 	var ja := sp.ja
 	var jb := sp.jb
@@ -6232,6 +6277,8 @@ func look_key_name() -> String:
 # guest's window (he cannot pause the host's game).
 const PHOTO_LOOK := 0.003                # radians a pixel of mouse (the map viewer's camera)
 const PHOTO_BODY := 0.35                 # the player's own suit is drawn once the camera is that far from his eyes
+const PHOTO_ABOVE := 0.1                 # the camera no lower than that over the ground
+const PHOTO_SHADOW_MAX := 330.0          # the shadows' reach added at most (units, _photo_update)
 var photo_key := _photo_key()            # [physical key, modifiers]
 var photo_key_held := false              # (its release is the photo mode's too)
 var photo_on := false
@@ -6419,6 +6466,7 @@ func _photo_set(on: bool) -> void:
 		photo_end_t = real
 		photo_again = 3
 		camera.cull_mask = int(photo_was["mask"])
+		sun.directional_shadow_max_distance = LIVE_SHADOW
 		camera.projection = int(photo_was["proj"]) as Camera3D.ProjectionType
 		camera.near = float(photo_was["near"])
 		camera.size = float(photo_was["size"])
@@ -6482,8 +6530,16 @@ func _photo_update() -> void:
 		move += Vector3.UP
 	if photo_held.has(KEY_CTRL):
 		move -= Vector3.UP
+	var ground: float = TNData.height_at(current["map"], photo_pos.x, photo_pos.z)
 	if move != Vector3.ZERO:
 		photo_pos += move.normalized() * photo_speed * (4.0 if photo_held.has(KEY_SHIFT) else 1.0) * dt
+		# (not under the ground: the terrain is drawn from above only, under it the scene showed from below on the sky)
+		ground = TNData.height_at(current["map"], photo_pos.x, photo_pos.z)
+		photo_pos.y = maxf(photo_pos.y, ground + PHOTO_ABOVE)
+	# the objects' shadows as far again as the camera is above the ground (LIVE_SHADOW is the eye's: a picture from
+	# high above had none past 70 units from the camera). Not in the film benchmark: its figures as before
+	if not bench_fly:
+		sun.directional_shadow_max_distance = LIVE_SHADOW + clampf(photo_pos.y - ground, 0.0, PHOTO_SHADOW_MAX)
 	photo_roll = wrapf(photo_roll + (float(photo_held.has(KEY_Q)) - float(photo_held.has(KEY_E))) * 0.9 * dt, -PI, PI)
 	photo_fov = clampf(photo_fov + (float(photo_held.has(KEY_C)) - float(photo_held.has(KEY_Z))) * 40.0 * dt, 8.0, 150.0)
 	camera.position = photo_pos
@@ -6589,7 +6645,7 @@ func _photo_shot() -> void:
 	photo_busy = true
 	var hidden := []
 	photo_help.visible = false
-	var marks: Array = [note_label, fps_label, host_btn, versus_btn]
+	var marks: Array = [note_label, fps_label, host_btn, versus_btn, demo_bench, demo_player]   # (and the demo's badge)
 	for n in get_children():                              # (the coop's own panels and chat)
 		if n is CanvasLayer and n.has_method("wants_keys"):
 			marks.append(n)
@@ -6673,6 +6729,7 @@ func _play_key(sc: int, down: bool) -> void:
 
 func _play_release_all() -> void:
 	guest_turn.clear()
+	photo_held.clear()                                   # (F5 in the photo mode: its key let go in the menu, it flew on)
 	if guest_keys != null:
 		guest_keys.release()
 	for bt in play_buttons.keys():                       # a button held in the look, let go elsewhere (the window left,
@@ -11062,7 +11119,7 @@ func _process(delta: float) -> void:
 		(weather_node.material_override as ShaderMaterial).set_shader_parameter("now", weather_t)
 	_sync_sun_half()
 	_clouds_update(delta)
-	_cloud_shadows_drift(delta)
+	_cloud_shadows_drift(0.0 if still else delta)   # (the photo mode's pause: the scene still, its shadows too)
 	_sky_items_place()
 	_steep_suits()
 	sky_root.position = camera.position
@@ -11079,6 +11136,8 @@ func _process(delta: float) -> void:
 		_gait_update(0.0 if still else delta)
 		_own_body_rigid(0.0 if still else delta)      # (co-op guest: his body under his eye)
 		_own_body_follow()
+		if photo_on and not bench_fly:               # (the film's scene runs: its suits are posed from its camera)
+			_photo_views()                           # (every pose of this frame given: their views from the photo camera)
 		_own_shadow_fit()
 		_waypoint_update(0.0 if still else delta)
 		if hud and not _photo_hides():

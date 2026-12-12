@@ -5183,8 +5183,19 @@ static partial class Uplink
         foreach (string[] sw in new[] {
             new[] { "coop_zones", "TN_COOP_ZONES" }, new[] { "coop_zones_fine", "TN_COOP_ZONES_FINE" }, new[] { "coop_walk_lead", "TN_COOP_WALK_LEAD" },
             new[] { "coop_beams_missed", "TN_COOP_BEAMS_MISSED" }, new[] { "coop_host_look_down", "TN_COOP_HOST_LOOK_DOWN" },
-            new[] { "coop_spec_subv", "TN_COOP_SPEC_SUBV" }, new[] { "coop_spec_marks", "TN_COOP_SPEC_MARKS" } })
+            new[] { "coop_spec_subv", "TN_COOP_SPEC_SUBV" }, new[] { "coop_spec_marks", "TN_COOP_SPEC_MARKS" },
+            // (the second session's list, 12/12/2026 evening: coop_spec_view.py, coop_hud.gd, viewer.gd, coop_zones.py,
+            // subtitles.py, coop_guest.py, coop_motion.gd, coop_gun_flash.py)
+            new[] { "coop_spec_box", "TN_COOP_SPEC_BOX" }, new[] { "coop_marks_steady", "TN_COOP_MARKS_STEADY" },
+            new[] { "coop_pause_rebase", "TN_COOP_PAUSE_REBASE" }, new[] { "coop_brain_square", "TN_COOP_BRAIN_SQUARE" },
+            new[] { "coop_mute_own_suit", "TN_COOP_MUTE_OWN_SUIT" }, new[] { "coop_clean_cockpit", "TN_COOP_CLEAN_COCKPIT" },
+            new[] { "coop_beam_follow", "TN_COOP_BEAM_FOLLOW" }, new[] { "coop_gun_flash_air", "TN_COOP_GUN_FLASH_AIR" },
+            new[] { "coop_host_face", "TN_COOP_HOST_FACE" }, new[] { "coop_gck_thread", "TN_COOP_GCK_THREAD" } })
             if (Cfg(sw[0]) == "0") env[sw[1]] = "0";
+        // online, views a second to the guest at most: 40 unless coop_view_hz says 41 to 120 (a fast link; off unless
+        // set, unproven in a real session: live_bridge.py COOP_VIEW_HZ, scripts/coop_rate.gd)
+        int viewHz;
+        if (int.TryParse(Cfg("coop_view_hz"), out viewHz) && viewHz > 40 && viewHz <= 120) env["TN_COOP_VIEW_HZ"] = viewHz.ToString();
         return env;
     }
 

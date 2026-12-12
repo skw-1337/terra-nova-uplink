@@ -28,8 +28,9 @@
 # it differs (only if that brain is his suit's: its entity at +0x0B). Unproven in a game (read from the code).
 # TN_COOP_BRAIN_SQUARE=0: not.
 import os, struct, time
+from game_addr import ga
 
-GROUPS, GROUP_N, BRAINS, BRAIN_N, AI_MAX = 0x3804F0, 0x170, 0x3832F0, 0x14E, 0x3C
+GROUPS, GROUP_N, BRAINS, BRAIN_N, AI_MAX = ga(0x3804F0), 0x170, ga(0x3832F0), 0x14E, 0x3C
 G_USED, G_COUNT, G_PLACE, G_FINE, G_STATE = 0x00, 0x10, 0x12, 0x16, 0x37
 ON = os.environ.get('TN_COOP_ZONES') != '0'
 B_SQUARE, B_ENT = 0x0E, 0x0B              # a brain's map square (2 words), its entity (word)
@@ -57,11 +58,11 @@ class ZonePlace:
         gu = self.guest
         if not gu.gid:
             return
-        g, d = gu.g, gu.master - 0x3C3240
+        g = gu.g
         b = g.read(gu.master + 0x25 * gu.gid + 0x21, 1)[0]     # his suit's brain
         if not 0 < b < AI_MAX:
             return
-        ba = BRAINS + d + BRAIN_N * b
+        ba = BRAINS + BRAIN_N * b
         if self.square:
             br = g.read(ba + B_ENT, 7)                         # (+0x0B entity, +0x0E / +0x10 its square)
             if struct.unpack_from('<H', br)[0] == gu.gid:
@@ -77,7 +78,7 @@ class ZonePlace:
         grp = g.read(ba + 6, 1)[0]
         if not 0 < grp < 32:
             return
-        a = GROUPS + d + GROUP_N * grp
+        a = GROUPS + GROUP_N * grp
         r = g.read(a, G_STATE + 1)
         if not r[G_USED]:
             return

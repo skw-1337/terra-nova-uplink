@@ -22,22 +22,23 @@
 #                   up) offset for his pilot pointed at a raw 64 x 64 picture written over two portraits no
 #                   campaign pilot has (31, 32). Both put back when he leaves, the mission starts or the bridge ends.
 import atexit, base64, json, os, struct, time
+from game_addr import ga
 
-SQUAD, SQUAD_N = 0x391E50, 0x32
-ROWS, ROW_N, ID2ROW = 0x390348, 494, 0x391F4D
-LIST, LIST_COUNT, STATUS = 0x43D2FC, 0x43D468, 0x43E61D
-SUITS, WEAPONS, ASFS = 0x4412BC, 0x4412BF, 0x4412B0
-N_SUITS, N_WEAPONS, N_ASF = 0x35D0F2, 0x35D0F0, 0x35D0F1
-TWO_SLOT, ASF_DEFAULT, ASF_OVERRIDE = 0x395111, 0x390328, 0x43D2F8
-W_TABLE, W_N = 0x395110, 0x24
-SUIT_SENSE, SUIT_N = 0x395BE7, 70
-MISSION_NO, NOTE = 0x359708, 0x428BF0
-RSB_FLAG, RSB_INDEX, RSB_FIRST = 0x35CD9C, 0x442F18, 0x21
-TASK, WAKE, REDRAW = 0x36F4B4, 0x101, 0x0B
-HOST_COL = 0x35CF20
+SQUAD, SQUAD_N = ga(0x391E50), 0x32
+ROWS, ROW_N, ID2ROW = ga(0x390348), 494, ga(0x391F4D)
+LIST, LIST_COUNT, STATUS = ga(0x43D2FC), ga(0x43D468), ga(0x43E61D)
+SUITS, WEAPONS, ASFS = ga(0x4412BC), ga(0x4412BF), ga(0x4412B0)
+N_SUITS, N_WEAPONS, N_ASF = ga(0x35D0F2), ga(0x35D0F0), ga(0x35D0F1)
+TWO_SLOT, ASF_DEFAULT, ASF_OVERRIDE = ga(0x395111), ga(0x390328), ga(0x43D2F8)
+W_TABLE, W_N = ga(0x395110), 0x24
+SUIT_SENSE, SUIT_N = ga(0x395BE7), 70
+MISSION_NO, NOTE = ga(0x359708), ga(0x428BF0)
+RSB_FLAG, RSB_INDEX, RSB_FIRST = ga(0x35CD9C), ga(0x442F18), 0x21
+TASK, WAKE, REDRAW = ga(0x36F4B4), 0x101, 0x0B
+HOST_COL = ga(0x35CF20)
 OUTFIT_SIG = bytes.fromhex('9b1a14')   # the task's script position (+0x10) while the outfitting screen waits
 LASER = 4
-PALETTE = 0x44AE90                 # the game's 256 colours (8 bits each): the portraits' on the outfitting screen
+PALETTE = ga(0x44AE90)                 # the game's 256 colours (8 bits each): the portraits' on the outfitting screen
 NAME_AT = 0x46C400                 # the coop data page (TN+ Coop exe): the guest's name for the host's screen
 SPARE_FACES = (31, 32)             # RESBASE 215 portraits no campaign pilot has: room for his face
 SPECS = {1: 'Recon', 2: 'Weapons', 3: 'Demolitions', 4: 'Electronics', 5: 'Repair'}
@@ -55,7 +56,7 @@ IDLE, REDRAW_GAP = 0.8, 1.0
 # same place (OUTFIT_SIG) whether a list is open or not, but this dword is 0 while one is open (a pointer otherwise).
 # A redraw posted then wiped the list off the screen while the game still waited for a pick in it: the host's next
 # clicks went into a list he could no longer see ("the host could not choose"). No redraw while it is 0.
-POPUP = 0x447090
+POPUP = ga(0x447090)
 # the game's mouse library (as mission_play.py / live_bridge.py find it): movzx esi, word [read index] / shl esi, 4 /
 # lea esi, [esi + queue]; the write index is the word before the read index
 MOUSE_SIG = rb'\x0f\xbf\x35(....)\xc1\xe6\x04\x8d\xb6(....)'

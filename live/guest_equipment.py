@@ -43,6 +43,7 @@
 #   1 launch the drone  2 recall it  3 send it to x, y (2 x f32, game units)  4 view through it on / off (u8)
 #   5 the A.S.F. (as the button / key 5)  6 select destination on / off (u8)
 import math, os, struct, time
+from game_addr import ga
 
 ENABLED = os.environ.get('TN_COOP_EQUIP') == '1'
 G_ON, G_ID = 0x46C000, 0x46C002
@@ -50,15 +51,15 @@ G_CALL = 0x46C300                     # +0 1 = call, +1 as the player, +4 routin
                                       # +0x18 eax back, +0x1C calls done (u8)
 CAVE_CALL_SIG = bytes.fromhex('803d00c3460000')   # "cmp byte ptr [0x46C300], 0" in the cave: the build has the mailbox
 CAVE, CAVE_END = 0x46B040, 0x46C000
-M, ENT = 0x3C3240, 0x25
-PBA, PBA_N = 0x3A5608, 0x582
-PILOTS, PILOT_N = 0x391E50, 0x32
-DRONES, DRONE_TGT = 0x396868, 0x397C90
-BRAINS, BRAIN_N, BRAIN_GO, BRAIN_ID = 0x3832F0, 0x14E, 0x14D, 6
-ONE_SHOT, NO_CLICK = 0x35BF60, 0x35BF64
-BIG_PANELS, ASF_FULL = 0x35A540, 0x442870
-CLOCK = 0x446AE8
-LAUNCH, MOVE, PUT_AWAY, ASF_USE, ASF_SWITCH = 0x2837B4, 0x266618, 0x2894A0, 0x292248, 0x292970
+M, ENT = ga(0x3C3240), 0x25
+PBA, PBA_N = ga(0x3A5608), 0x582
+PILOTS, PILOT_N = ga(0x391E50), 0x32
+DRONES, DRONE_TGT = ga(0x396868), ga(0x397C90)
+BRAINS, BRAIN_N, BRAIN_GO, BRAIN_ID = ga(0x3832F0), 0x14E, 0x14D, 6
+ONE_SHOT, NO_CLICK = ga(0x35BF60), ga(0x35BF64)
+BIG_PANELS, ASF_FULL = ga(0x35A540), ga(0x442870)
+CLOCK = ga(0x446AE8)
+LAUNCH, MOVE, PUT_AWAY, ASF_USE, ASF_SWITCH = ga(0x2837B4), ga(0x266618), ga(0x2894A0), ga(0x292248), ga(0x292970)
 DRONES_LEFT, ASF_N, ASF_TYPE, ASF_ON, ASF_OK = 0xDC, 0x09, 0x0D, 0x11, 0x12
 ASF_WAIT = 750                        # ms (the game's 0x2EE for its player)
 EXPLODO = 10

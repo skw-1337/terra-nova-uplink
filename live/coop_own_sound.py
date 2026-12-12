@@ -21,13 +21,14 @@
 # coop6 (coop_target.py), as the suit's voice (kind 4) at the game's 0x4C.
 import random
 import struct
+from game_addr import ga
 
-W_SOUNDS, W_REC, W_TYPES = 0x395128, 0x24, 18          # weapon types 1-17: +0 selection sound, +2 shot sound
+W_SOUNDS, W_REC, W_TYPES = ga(0x395128), 0x24, 18          # weapon types 1-17: +0 selection sound, +2 shot sound
 MATE = 13                                               # the squadmates' variant of a shot sound (0x290694)
 JET_SOUND, SELECT_SOUND = 1940, 2023
 OWN_VOICE0, OWN_VOICES = 20, 4
 OWN_VOL = 255
-HIT_SOUNDS, HIT_KINDS = 0x359858, 34                    # the damaging projectile's type -> the hit's sound (0: none)
+HIT_SOUNDS, HIT_KINDS = ga(0x359858), 34                    # the damaging projectile's type -> the hit's sound (0: none)
 HIT_SIDE = {0: (64, 120), 1: (0, 120), 2: (64, 100), 3: (127, 120)}   # armour part (front, left, back, right): pan, volume
 PAN_LEFT = 1                    # the game's left (0) sent as 1, as far left in his window: an x of 0 there means no side
 HURT, HURT_VOL = 40, 127                                # pilot's health under this %: base + 3, 127, the middle

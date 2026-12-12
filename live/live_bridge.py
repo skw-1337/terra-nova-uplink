@@ -62,8 +62,12 @@ _s = [v for v in _s if all(0x300000 <= a < 0x500000 for a in v) and v[0] == v[1]
 A_VEC = _s[0][1] if len(_s) == 1 else None
 if A_VEC is None: A_DEATH = None
 print('vue finale : cap %s, tangage %s ; camera de mort %s, vitesse %s' % tuple('%#x' % a if a else 'introuvable' for a in (A_SAVH, A_SAVP, A_DEATH, A_VEC)))
-# exe francais (GOG francise) ou anglais (Steam / GOG anglais) : memes routines, donnees decalees de 0xB0
+# exe francais (GOG francise) ou anglais (Steam / GOG anglais) : memes routines, donnees decalees de 0xB0 (pas
+# toutes : game_addr.py)
 FR = A_MASTER == 0x3C32F0
+# the co-op modules (all imported after this line) take their addresses for this exe from game_addr.py
+import game_addr
+game_addr.use_french(FR)
 SOLDATS = 0x3A56B8 if FR else 0x3A5608   # fiches soldats, 0x582 octets
 # The game's keyboard library: the pointer to its structure is read by its handler ("mov bx, 0x188 / mov ds, bx /
 # mov ebx, [ptr]": EN 0x45D62C, FR 0x45D6DC). In the structure: the state of each key, a byte at +0x410 + scancode
@@ -474,7 +478,8 @@ VUE_ENT = 0x38FC90 if FR else 0x38FBE0
 VUEPT = 0x41EC18 if FR else 0x41EB68
 MODES = 0x38FCC2 if FR else 0x38FC12     # mode des panneaux du cockpit (octet, pas de 32) : 4 VUE, 0x15 camera de cible
 CAMS = 0x3900C0 if FR else 0x390010      # cameras des panneaux (pas de 0xBA) : zoom 16.16 en tete
-REGIONS = 0x389EA8 if FR else 0x389DF8   # table des cadres des panneaux du cockpit en cours (pointeurs ; x0, y0, x1, y1 a +8)
+REGIONS = game_addr.ga(0x389DF8)         # table des cadres des panneaux du cockpit en cours (pointeurs ; x0, y0, x1, y1 a +8)
+                                         # (French: 0x389EAC, +0xB4; 0x389EA8 read before is WIN3D's)
 # the cockpit's three panels (left, middle, right), 32 bytes apart: mode (+0x12: 8 = the HUD's own view, swapped with
 # what the panel showed; 13 to 15 = the 360 view's cameras, left, behind and right), the heading the panel adds to its
 # view (+0x28, a word). A panel in mode 8 while the main view is still the player's: the map is in the HUD (the
@@ -2037,7 +2042,7 @@ hud_slip = {}                             # (send_hud: what of the 3D window is 
 # the colours of the game's brackets on the units it drew (0x26A188, colour from 0x27D458: coop_guest.py SQUAD_COL): the
 # squadmates' (the table's entries 1-3; 0, the player's own, is the white of the HUD's dots), the hostiles', the
 # vehicles', the buildings', the mission's special one, all-units mode and the target's green
-SQUAD_COL = 0x35B3ED + (A_MASTER - 0x3C3240)
+SQUAD_COL = game_addr.ga(0x35B3ED)       # (French: +0x20, not the entity table's +0xB0)
 hud_cadres = None
 hud_last = None
 
@@ -2257,18 +2262,17 @@ def hud_drawn_marks(scr, alpha, rect, lock, targs, carte):
 
         def at(x, y):
             return int(win[y - fy0, x - fx0]) if 0 <= x - fx0 < fw and 0 <= y - fy0 < fh else -1
-        d = A_MASTER - 0x3C3240
         now = time.time()
         if st['info'] is None or now - st['info_t'] > 0.25:     # (who is whose, his suit's contacts: 4 times a second)
-            st['info'] = (game_marks.pilots(g, d), game_marks.contacts(g, game_marks.suit(g, A_MASTER, hud_me)),
-                          g.read(game_marks.IFF_ALL + d, 1)[0])
+            st['info'] = (game_marks.pilots(g), game_marks.contacts(g, game_marks.suit(g, A_MASTER, hud_me)),
+                          g.read(game_marks.IFF_ALL, 1)[0])
             st['info_t'] = now
         pil, cont, all_c = st['info']
         # 1. every listed unit's brackets but the lock's: around a point of it in its box
         for ent, x0, y0, x1, y1 in targs:
             if ent == lk or ent == hud_me:
                 continue
-            c = game_marks.bracket_colour(g, A_MASTER, d, ent, lk, pil, cont, all_c)
+            c = game_marks.bracket_colour(g, A_MASTER, ent, lk, pil, cont, all_c)
             if not c:
                 continue
             area(x0 - 6, y0 - 10, x1 + 6, y1 + 9, br)

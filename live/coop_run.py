@@ -21,8 +21,9 @@
 # With an older TN+ coop build (no such cave) nothing changes: the run is cut while a guest is there and both keep
 # the game's Bound.
 import struct, time
+from game_addr import ga
 
-SIG = bytes.fromhex('66a152134400' '66a306c04600')   # in the cave: mov ax, [0x441352] / mov [0x46C006], ax
+SIG = b'\x66\xa1' + struct.pack('<I', ga(0x441352)) + bytes.fromhex('66a306c04600')   # in the cave: mov ax, [0x441352] / mov [0x46C006], ax
 CAVE, CAVE_END = 0x46B040, 0x46C000                   # (coop_guest.py CAVE: TN+ coop puts it in at the main menu)
 TAG = b'GRUN'
 LOOK_EVERY = 1.0                                      # (s) the cave looked at again until it is in place

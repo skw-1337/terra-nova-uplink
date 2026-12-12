@@ -20,9 +20,10 @@
 # game's screen = the counter - 1 (or - 2, the screen caught a little later). It holds the first frame about half a
 # second (a briefing; its sound loading?) before it goes on.
 import re, struct, sys, time
+from game_addr import ga
 
-TASK, MISSION, RSB = 0x36F4B4, 0x359708, 0x35CD9C
-SUITS, SUIT_N, PILOT_HP = 0x3A5608, 0x582, 0x9C   # suit records (English exe); +0x9C: its pilot's record (+1 max, +3 now)
+TASK, MISSION, RSB = ga(0x36F4B4), ga(0x359708), ga(0x35CD9C)
+SUITS, SUIT_N, PILOT_HP = ga(0x3A5608), 0x582, 0x9C   # suit records; +0x9C: its pilot's record (+1 max, +3 now)
 NONE, INTRO, MENU, SAVES, LOADING, BASE, BRIEFING, OUTFIT, LAUNCH, MISSION_ON, PAUSED, AFTER = range(12)
 # the script's position where a screen waits -> the state (main menu, the saves list, a save loading, the base's
 # hall and its briefing room, Mission Outfitting)
@@ -40,7 +41,7 @@ DEATH_MENU = 0x1439
 # an aborted mission: the game's own dword (the script's variable 20: its table of variables at 0x35DBE8), set to 1
 # when the player confirms "Abort Mission?" (Ctrl+Esc or the options: 0x283DD5, 0x244B98, 0x2CCB1A) or walks off the
 # map (0x289D07), cleared as a mission begins (0x26180D); and the script's position on that way to the death menu
-ABORTED, SCRIPT_VAR20, ABORT_PATH = 0x35A95C, 0x35DBE8 + 20 * 4, 0x13C6
+ABORTED, SCRIPT_VAR20, ABORT_PATH = ga(0x35A95C), ga(0x35DBE8) + 20 * 4, 0x13C6
 SEND_EVERY = 0.5
 SEND_EVERY_VIDEO = 0.25                 # (while a video plays: the guest's window keeps its step from these)
 MEMSIZE = 29 * 1024 * 1024

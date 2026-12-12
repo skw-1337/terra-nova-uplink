@@ -451,6 +451,9 @@ static partial class Uplink
         try { SetWindowTheme(logBox.Handle, "DarkMode_Explorer", null); } catch { }
         toast = new Toast();
         form.Move += delegate { toast.Place(); };
+        uxTimer = new System.Windows.Forms.Timer { Interval = 250 };
+        uxTimer.Tick += delegate { UxTick(); };
+        uxTimer.Start();
         form.Activated += delegate {                          // (the pixel size, options or keys may have been changed in the game meanwhile)
             ReadSharp();
             AdoptNow();
@@ -481,15 +484,17 @@ static partial class Uplink
         gameBtn.Click += delegate { GamesMenu(gameLine); };
         pg.Controls.Add(gameBtn);
         playBtn = new Big { Text = "PLAY", Fill = COrange, Ink = Color.FromArgb(30, 14, 0), Arrow = true, F = F22b, Location = new Point(18, MH - 16 - 62), Size = new Size(187, 62) };
-        playBtn.Click += delegate { if (busy) StopNow(); else Start(Mode.Play); };
+        playBtn.Click += delegate { if (busy) BusyClick(); else Start(Mode.Play); };
         pg.Controls.Add(playBtn);
         missionBox = new Drop { Caption = "START AT", Location = new Point(18 + 187 + 14, MH - 16 - 51), Size = new Size(230, 51), Rows = 14 };
         missionBox.Changed += delegate { SaveOptions(); };
         pg.Controls.Add(missionBox);
         FillMissions();
+        playLine = new LedLine { F = F12, Location = new Point(18, MH - 16 - 62 - 24), Size = new Size(MW - 36, 18) };   // (what PLAY would do now, or what it is doing: UxTick)
+        pg.Controls.Add(playLine);
         BuildFail();                                          // (the failure card: moved to Co-op or Maps when one of theirs fails)
         pg.Controls.Add(failCard);
-        pg.Look = delegate(Graphics g) { Hero(g, heroes[0]); if (!playBtn.Stop) Glow(g, Rectangle.Round(Logical(playBtn)), COrange); };
+        pg.Look = delegate(Graphics g) { Hero(g, heroes[0]); if (!playBtn.Stop && !playBtn.Busy) Glow(g, Rectangle.Round(Logical(playBtn)), COrange); };
     }
 
     // ---- Co-op: host or join, the guest's gamepad; the session's line while one runs. (The 1v1 mode of Terra Nova
@@ -510,10 +515,10 @@ static partial class Uplink
         pg.Controls.Add(mode);
         Rectangle slot = new Rectangle(18 + 122 + 12, ry, 128, 30);
         hostBtn = new CoopTile { Text = "HOST A GAME", Desc = "Your campaign, your saves. Invite a friend.", Accent = COrange, Location = new Point(18, ty), Size = new Size(tw, 77) };
-        hostBtn.Click += delegate { if (busy) StopNow(); else if (CoopWarned()) Start(Mode.Host); };
+        hostBtn.Click += delegate { if (busy) BusyClick(); else if (CoopWarned()) Start(Mode.Host); };
         pg.Controls.Add(hostBtn);
         joinBtn = new CoopTile { Text = "JOIN A FRIEND", Desc = "Take a seat in their squad.", Accent = CBlue, Location = new Point(18 + tw + 12, ty), Size = new Size(tw, 77) };
-        joinBtn.Click += delegate { if (busy) StopNow(); else if (CoopWarned()) Start(Mode.Join); };
+        joinBtn.Click += delegate { if (busy) BusyClick(); else if (CoopWarned()) Start(Mode.Join); };
         pg.Controls.Add(joinBtn);
         pg.Look = delegate(Graphics g) { Hero(g, heroes[1]); Tape(g, slot); };
     }
@@ -527,7 +532,7 @@ static partial class Uplink
     {
         pg.Controls.Add(new Txt { Text = "Every map of the game in 3D, without starting the game.", F = F12, Location = new Point(18, 14), Size = new Size(MW - 36, 20) });
         mapBtn = new Big { Text = "MAP VIEWER", Fill = CBlue, Ink = Color.FromArgb(2, 20, 46), F = F19b, Location = new Point(18, MH - 16 - 58), Size = new Size(239, 58) };
-        mapBtn.Click += delegate { if (busy) StopNow(); else Start(Mode.Maps); };
+        mapBtn.Click += delegate { if (busy) BusyClick(); else Start(Mode.Maps); };
         pg.Controls.Add(mapBtn);
         legacyBox = GhostBox(18, MH - 16 - 86 - 10 - 46, MW - 36, 46, Color.FromArgb(160, CAmber), delegate(Graphics g) {
             using (Brush y = new SolidBrush(CAmber)) g.FillPolygon(y, new[] { new PointF(22, 13), new PointF(31, 30), new PointF(13, 30) });
@@ -559,7 +564,7 @@ static partial class Uplink
         Link resetCopy = new Link { Text = "Reset the copy...", Ink = CDim, Location = new Point(42 + 84 + 12, 62), Size = new Size(96, 18) };
         resetCopy.Click += delegate { ResetSandbox(); };
         ed.Controls.Add(resetCopy);
-        pg.Look = delegate(Graphics g) { Hero(g, heroes[2]); if (!mapBtn.Stop) Glow(g, Rectangle.Round(Logical(mapBtn)), CBlue); };
+        pg.Look = delegate(Graphics g) { Hero(g, heroes[2]); if (!mapBtn.Stop && !mapBtn.Busy) Glow(g, Rectangle.Round(Logical(mapBtn)), CBlue); };
     }
 
     // ---- Display: the window and what shows over the view; the old school look's key and pixel size; the preset in
@@ -2158,29 +2163,46 @@ static partial class Uplink
         }
     }
 
-    // PLAY, MAP VIEWER; STOP while something of theirs runs
+    // PLAY, MAP VIEWER; PREPARING while their run gets ready (Busy), STOP once its window is up
     class Big : Drawn
     {
         public Color Fill, Ink;
-        public bool Arrow, Stop;
+        public bool Arrow, Stop, Busy;
         public Big() : base(true) { }
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = Begin(e);
-            Color f = Stop ? Color.FromArgb(236, 14, 26, 24) : Fill, ink = Stop ? Color.White : Ink;
-            if (over) f = Mix(f, Color.White, Stop ? 0.06f : 0.12f);
+            bool prep = Busy && !Stop;
+            Color f = Stop ? Color.FromArgb(236, 14, 26, 24) : prep ? Mix(Fill, CBack, 0.45f) : Fill, ink = Stop ? Color.White : prep ? CText : Ink;
+            if (over) f = Mix(f, Color.White, Stop || prep ? 0.06f : 0.12f);
             using (GraphicsPath p = Round(new RectangleF(0.5f, 0.5f, W - 1, H - 1), 6))
             {
                 using (Brush b = new SolidBrush(f)) g.FillPath(b, p);
-                if (Stop) using (Pen l = new Pen(Fill, 1.5f)) g.DrawPath(l, p);
+                if (Stop || prep) using (Pen l = new Pen(Fill, 1.5f)) g.DrawPath(l, p);
                 else if (Cue) using (Pen l = new Pen(Color.White, 1.5f)) g.DrawPath(l, p);
             }
-            string t = Stop ? "STOP" : Text;
-            float tw = Spaced(g, t, F, Color.Empty, 0, 0, 1.6f), icon = Stop || Arrow ? 34 : 0, x = (W - tw - icon) / 2f - (Arrow && !Stop ? 4 : 0), cy = H / 2f;
+            string t = Stop ? "STOP" : prep ? "PREPARING" : Text;
+            bool arrow = Arrow && !Stop && !prep;
+            // the label's font: its own, else a smaller one when it does not fit ("UPDATE + PLAY"); then the same
+            // without the arrow. Measured here, so at every scale
+            Font fn = F;
+            float icon = Stop || arrow ? 34 : 0, tw = 0;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                foreach (Font o in new[] { F, F19b, F16b })
+                {
+                    if (o != F && o.Height > F.Height) continue;
+                    fn = o; tw = Spaced(g, t, fn, Color.Empty, 0, 0, 1.6f);
+                    if (tw + icon <= W - 20) break;
+                }
+                if (tw + icon <= W - 20 || !arrow) break;
+                arrow = false; icon = 0;
+            }
+            float x = (W - tw - icon) / 2f - (arrow ? 4 : 0), cy = H / 2f;
             using (Brush b = new SolidBrush(Stop ? Fill : ink))
                 if (Stop) g.FillRectangle(b, x + 2, cy - 7, 14, 14);
-                else if (Arrow) g.FillPolygon(b, new[] { new PointF(x + 4, cy - 8), new PointF(x + 17, cy), new PointF(x + 4, cy + 8) });
-            Spaced(g, t, F, ink, x + icon, cy - F.Height / K / 2f, 1.6f);
+                else if (arrow) g.FillPolygon(b, new[] { new PointF(x + 4, cy - 8), new PointF(x + 17, cy), new PointF(x + 4, cy + 8) });
+            Spaced(g, t, fn, ink, x + icon, cy - fn.Height / K / 2f, 1.6f);
         }
     }
 
@@ -2189,7 +2211,7 @@ static partial class Uplink
     {
         public Color Accent;
         public string Desc;
-        public bool Stop;
+        public bool Stop, Busy;
         public CoopTile() : base(true) { }
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -2204,9 +2226,10 @@ static partial class Uplink
                 g.Restore(st);
                 using (Pen l = new Pen(Cue ? Color.White : a)) g.DrawPath(l, p);
             }
-            Spaced(g, Stop ? "STOP" : Text, F16b, Enabled ? Color.White : CDim, 19, 17, 1.2f);
-            Str(g, Stop ? "Close this session." : Desc, F115, Enabled ? CSoft : Mix(CSoft, CBack, 0.5f), 19, 44);
-            if (!Stop)
+            bool prep = Busy && !Stop;
+            Spaced(g, Stop ? "STOP" : prep ? "PREPARING" : Text, F16b, Enabled ? Color.White : CDim, 19, 17, 1.2f);
+            Str(g, Stop ? "Close this session." : prep ? "Getting things ready." : Desc, F115, Enabled ? CSoft : Mix(CSoft, CBack, 0.5f), 19, 44);
+            if (!Stop && !prep)
             {   // the co-op is experimental: said on both tiles, always (and once in words: CoopWarned)
                 float tw = Spaced(g, "EXPERIMENTAL", F95b, Color.Empty, 0, 0, 1.2f);
                 Spaced(g, "EXPERIMENTAL", F95b, Enabled ? COrange : Mix(COrange, CBack, 0.6f), W - tw - 14, 12, 1.2f);
@@ -3033,13 +3056,18 @@ static partial class Uplink
     {
         statusRed = c.ToArgb() == CRed.ToArgb();
         if (s.StartsWith("Downloading ")) stepSaid = StepOf(s);   // (what a failed download names: see FailOf)
+        UxStatus(s);                                          // (what PLAY and the line under it show)
         Ui(delegate { if (toast != null) toast.Say(s, c); });
         Log("== " + s);
         int m = playing;
         if (m > 0) PlayStatus(m, s, c);                       // (a mission played on the copy: the map viewer is told too)
     }
     static bool statusRed;                                     // (the last line said why something did not happen)
-    static void Progress(int pct) { Ui(delegate { barFill.Size = new Size(bar.Width * Math.Max(0, Math.Min(100, pct)) / 100, bar.Height); bar.Visible = pct > 0; }); }
+    static void Progress(int pct)
+    {
+        if (pct > 0 && busy && phase == Phase.Preparing) SetPhase(Phase.Downloading);   // (a download said nothing first: PLAY waiting for Update now's)
+        Ui(delegate { barFill.Size = new Size(bar.Width * Math.Max(0, Math.Min(100, pct)) / 100, bar.Height); bar.Visible = pct > 0; });
+    }
 
     // the session line (co-op only), at the top of the Co-op page while a session runs
     static void Session(string s, Color c)
@@ -3068,20 +3096,35 @@ static partial class Uplink
             leds[i].Text = (string)leds[i].Tag + (i == 0 && have[0] && Cfg("uplink_sha").Length >= 7 ? " " + Cfg("uplink_sha").Substring(0, 7) : "");
             leds[i].Invalidate();
         }
-        // while something runs, the button that started it stops it (PLAY and MAP VIEWER: whatever runs)
-        bool b = busy, glow = playBtn.Stop != b;
-        playBtn.Stop = mapBtn.Stop = b;
-        hostBtn.Stop = b && running == Mode.Host;
-        joinBtn.Stop = b && running == Mode.Join;
-        hostBtn.Enabled = !b || hostBtn.Stop;
-        joinBtn.Enabled = !b || joinBtn.Stop;
+        noUpd = NoUpdate;
+        needInstall = !noUpd && (!have[0] || !have[1] || !have[2] || !have[4]);   // (what PLAY installs: INSTALL)
+        uplinkMissing = !have[0];
+        ButtonsUi();
+        bool b = busy;
         gameBtn.Enabled = gameBtn2.Enabled = gameLine.Enabled = gameLine2.Enabled = toolsBtn.Enabled = checkBtn.Enabled = !b;
         BenchUi(b);
-        if (glow) { pages[0].Dirty(); pages[2].Dirty(); }
-        foreach (Control c in new Control[] { playBtn, mapBtn, hostBtn, joinBtn }) c.Invalidate();
         UpdNowUi();                                           // (Update now: greyed while something runs)
         LoadHeroes();                                         // (a first installation: the pictures have just come)
         LegacyUi();                                           // (the map viewer may have put the game's files back)
+    }
+
+    // while something runs, the button that started it shows PREPARING, then STOP once the window of the run is up
+    // (PLAY and MAP VIEWER: whatever runs); a click on either stops it (BusyClick)
+    static void ButtonsUi()
+    {
+        if (playBtn == null) return;
+        bool b = busy, up = b && phase == Phase.GameUp, glow = (playBtn.Stop || playBtn.Busy) != b;
+        playBtn.Stop = mapBtn.Stop = up;
+        playBtn.Busy = mapBtn.Busy = b && !up;
+        hostBtn.Stop = up && running == Mode.Host;
+        hostBtn.Busy = b && !up && running == Mode.Host;
+        joinBtn.Stop = up && running == Mode.Join;
+        joinBtn.Busy = b && !up && running == Mode.Join;
+        hostBtn.Enabled = !b || running == Mode.Host;
+        joinBtn.Enabled = !b || running == Mode.Join;
+        playBtn.Text = PlayLabel();
+        if (glow) { pages[0].Dirty(); pages[2].Dirty(); }
+        foreach (Control c in new Control[] { playBtn, mapBtn, hostBtn, joinBtn }) c.Invalidate();
     }
 
     // ------------------------------------------------------------------ settings
@@ -3590,10 +3633,113 @@ static partial class Uplink
         return yes;
     }
 
+    // ---- what a run is doing, for PLAY (PREPARING, then STOP once a window of its own is up), the co-op tiles, MAP
+    // VIEWER and the line under PLAY. Changed by SetPhase only (Background sets Preparing and Idle itself). Display
+    // only: nothing decides on it but BusyClick's question
+    enum Phase { Idle, Preparing, Downloading, Building, Starting, GameUp }
+    static volatile Phase phase;
+    static volatile int stepNow = -1;                         // the part being installed: 0 Uplink, 1 Godot, 2 TN+, 3 Python (-1: none)
+    static DateTime startClick;                               // (when the run began: a double click's second click is not a STOP)
+    static bool needInstall, uplinkMissing, noUpd;            // (read by RefreshUi: the timer does not touch the disk)
+    static LedLine playLine;
+    static System.Windows.Forms.Timer uxTimer;
+
+    static void SetPhase(Phase p)
+    {
+        if (phase == p) return;
+        phase = p;
+        Ui(ButtonsUi);
+    }
+
+    // the lines said while a run gets ready tell what it does: "Downloading Godot..." (Install, the release path's
+    // StageTree, UpdPrepWait), "Building Terra Nova Plus..." (UpdBuildTnp), "Building the new launcher..."
+    static void UxStatus(string s)
+    {
+        Phase p = phase;
+        if (!busy || (p != Phase.Preparing && p != Phase.Downloading && p != Phase.Building)) return;
+        if (s.StartsWith("Downloading ")) { stepNow = StepNo(s, stepNow); SetPhase(Phase.Downloading); }
+        else if (s.StartsWith("Building ")) { stepNow = StepNo(s, stepNow); SetPhase(Phase.Building); }
+    }
+
+    static int StepNo(string s, int keep)
+    {
+        if (s.Contains("Godot")) return 1;
+        if (s.Contains("Terra Nova Plus")) return 2;
+        if (s.Contains("Python")) return 3;
+        if (s.Contains("Uplink") || s.Contains("launcher")) return 0;
+        return keep;
+    }
+
+    // PLAY, HOST, JOIN or MAP VIEWER clicked while something runs: STOP, as before. Not the second click of a double
+    // click, and asked first while a download or a build would be thrown away
+    static void BusyClick()
+    {
+        if ((DateTime.Now - startClick).TotalMilliseconds < 800) return;
+        Phase p = phase;
+        if (p == Phase.Downloading && !Ask("Stop the download? It will start again next time.")) return;
+        if (p == Phase.Building && !Ask(stepNow == 2 ? "Stop building Terra Nova Plus? It will start again next time." : "Stop the install? It will start again next time.")) return;
+        if (!busy) return;                                    // (it ended while the question was open)
+        StopNow();
+    }
+
+    static string PlayLabel()
+    {
+        return needInstall ? "INSTALL" : updOffered != null && !noUpd ? "UPDATE + PLAY" : "PLAY";
+    }
+
+    // the line under PLAY: what it is doing, else what a click would do
+    static string PlayLineText(out Color led)
+    {
+        Mode? r = running;
+        led = CAmber;
+        if (busy)
+            switch (phase)
+            {
+                case Phase.Downloading:
+                case Phase.Building:
+                    int of = r == Mode.Play || r == Mode.Host ? 4 : r == null ? 0 : 2, n = stepNow + 1;
+                    return n >= 1 && n <= of ? "Installing: step " + n + " of " + of + "." : "Installing...";
+                case Phase.Starting:
+                    return r == Mode.Maps ? "Opening the map viewer..." : r == Mode.Join ? "Opening Uplink..." : "Starting the game...";
+                case Phase.GameUp:
+                    led = CGreen;
+                    return r == Mode.Join ? "Uplink is open." : r == Mode.Maps ? "Map viewer open." : "In game. STOP closes the game and Uplink.";
+                default:
+                    return "Getting things ready...";
+            }
+        if (gameLine.Dir == null)
+        {
+            led = CRed;
+            return gameLine.GogOld ? "Switch GOG's game to its Beta branch first (see the top line)." : "No Terra Nova found: pick its folder with Change.";
+        }
+        if (noUpd) { led = CLedOff; return "Updates are off in this folder."; }
+        if (uplinkMissing) return "First start: downloads about 300 MB once.";
+        if (needInstall) return "A few parts are missing: INSTALL downloads them.";
+        RelChan t = updOffered;
+        if (t != null) return "Update ready: Uplink " + t.V.Full + ", installed before the game starts.";
+        led = CGreen;
+        return "Ready.";
+    }
+
+    // every 250 ms: the line under PLAY, and PLAY's label (an update found by a background check shows no other way)
+    static void UxTick()
+    {
+        if (loading || playBtn == null || playLine == null || form == null || !form.Visible) return;
+        string lab = PlayLabel();
+        if (playBtn.Text != lab) { playBtn.Text = lab; playBtn.Invalidate(); }
+        Color led;
+        string t = PlayLineText(out led);
+        if (playLine.Text != t || playLine.On != led) { playLine.Text = t; playLine.On = led; playLine.Invalidate(); }
+        bool show = !(failCard != null && failCard.Visible && failCard.Parent == pages[0]);   // (the card says it then)
+        if (playLine.Visible != show) playLine.Visible = show;
+    }
+
     static void Background(Action a)
     {
         if (busy) return;
         busy = true; stopping = false;
+        phase = Phase.Preparing; stepNow = -1;
+        startClick = DateTime.Now;
         Mode? m = running;                                    // (what was started: the card's page; Retry only after a Start)
         bool again = fromStart;
         fromStart = false;
@@ -3607,6 +3753,7 @@ static partial class Uplink
                 if (stopping) { Status("Stopped.", CText); Log("start cut by STOP (" + e.Message + ")"); }
                 else { Log(e.ToString()); FailShow(FailOf(e, m), m, again); }
             }
+            phase = Phase.Idle;
             busy = false;
             running = null;
             Progress(0);
@@ -3834,6 +3981,7 @@ static partial class Uplink
     {
         Status("Getting things ready...", CAmber);
         Install(host ? Mode.Host : Mode.Play);
+        if (phase != Phase.GameUp) SetPhase(Phase.Starting);  // (the map viewer's Play this mission: its window stays up)
         bool running;
         if (!Preflight(host, out running) || (host && !SteamUp())) return;
         if (sandbox == null && !host && Procs("Name = 'dosbox-staging.exe'").Exists(p => Mine(p) && p.Cmd.IndexOf("uplink_sandbox.conf", StringComparison.OrdinalIgnoreCase) >= 0))
@@ -3928,6 +4076,7 @@ static partial class Uplink
             try { Log("closing the bridge started during STOP (" + bridge.Id + ")"); bridge.Kill(); bridge.WaitForExit(3000); } catch { }
         }
         if (stopping || bridge == null) return;
+        SetPhase(Phase.GameUp);
         Process starter = null;
         if (playMission > 0)
         {   // a save of ours set on the mission, then the game's menus driven into it (live\mission_play.py)
@@ -4089,6 +4238,7 @@ static partial class Uplink
     {
         Status("Getting things ready...", CAmber);
         Install(Mode.Join);
+        SetPhase(Phase.Starting);
         bool running;
         if (!Preflight(false, out running, true) || !SteamUp()) return;
         Status("Opening Uplink...", CAmber);
@@ -4101,6 +4251,7 @@ static partial class Uplink
         env["TN_KEYS"] = string.Join(",", km.ToArray());
         Process g = Run(GodotExe, "--path \"" + UplinkDir + "\" " + win + "-- --live --coop-guest --live-port 47831 --play --play-port 47834" +
             (size == "native" ? " --native" : ""), UplinkDir, env, true);
+        SetPhase(Phase.GameUp);
         Status("Uplink is open: click JOIN next to your friend (he must have clicked HOST A GAME).", CGreen);
         while (!stopping && !g.HasExited) Thread.Sleep(500);
         if (!stopping) { Status("Uplink was closed.", CText); Session("No session.", CDim); }
@@ -4110,6 +4261,7 @@ static partial class Uplink
     {
         Status("Getting things ready...", CAmber);
         Install(Mode.Maps);
+        SetPhase(Phase.Starting);
         bool editor = Cfg("mission_editor") == "1";
         Status("Opening the map viewer...", CAmber);
         string size = Cfg("window");
@@ -4124,6 +4276,7 @@ static partial class Uplink
         env["TN_OLDSCHOOL"] = "0";                             // ("Old school look" is the live game's: here its key turns it on)
         Process g = Run(GodotExe, "--path \"" + UplinkDir + "\" " + win + (size == "native" ? "-- --native" : ""), UplinkDir, env, true);
         viewerNow = g;                                         // (STOP asks it first: ViewerAnswer)
+        SetPhase(Phase.GameUp);
         string open = "Map viewer open: right mouse button to look, WASD to move, Tab for the mission list." + (editor ? " F6: the mission editor." : "");
         Status(open, CGreen);
         while (!stopping && !g.HasExited)
@@ -4808,6 +4961,7 @@ static partial class Uplink
             Status("Opening the demo's film...", CAmber);
             Process p = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "demo_tape.py") + "\" play --tape \"" + gz + "\" --res " + Cfg("window") +
                 " --mission MISS" + d.Mission + ".RES", UplinkDir, env, true);
+            SetPhase(Phase.GameUp);
             Status("The demo's film is open in Uplink: Space pauses, the bar at the bottom moves in time. No sound: the game is not running.", CGreen);
             while (!stopping && !p.HasExited) Thread.Sleep(300);
             if (!stopping) Status("Closed.", CText);
@@ -4878,6 +5032,7 @@ static partial class Uplink
             Status("Starting the benchmark (Uplink alone, the recorded fight)...", CAmber);
             Process p = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "demo_tape.py") + "\" play --bench --tape \"" + BenchTape + "\" --res " + Cfg("window") +
                 " --mission MISS" + mission + ".RES", UplinkDir, env, true);
+            SetPhase(Phase.GameUp);
             Status("Benchmark running: hands off until it ends (about 2 minutes). Esc stops it.", CGreen);
             bool said = false;
             while (!stopping && !p.HasExited)
@@ -7698,6 +7853,7 @@ static partial class Uplink
         string cmd = File.ReadAllText(Path.Combine(src, "src", "build.bat"));
         Match m = Regex.Match(cmd, "(?m)^\"%CSC%\"([^\\r\\n]+)");   // build.bat's compiler line, without its pause
         if (!m.Success) throw new Exception("TN+ build.bat not understood");
+        if (busy && phase != Phase.GameUp) { stepNow = 2; SetPhase(Phase.Building); }
         Process p = Run(Csc(), m.Groups[1].Value.Trim(), Path.Combine(src, "src"), null, true);
         p.WaitForExit();
         string built = Path.Combine(src, "src", "TNPlus.exe");

@@ -2066,6 +2066,7 @@ class Guest:
         # host, or his drone); alarm: the mission's alarm byte; clock: the game's clock when body was read. The views
         # end as the host's: the entity whose body the view hides, then the alarm (the type-57 lamps); then the stamp
         g, M = self.g, self.master
+        self.walking = False
         host_state.tick(self)                                  # where the host's game is, for his window (host_state.py)
         coop_music.tick(self)                                  # the game's music, for his window (coop_music.py)
         coop_build.tick(self)                                  # an older TN+ coop build said to both windows (coop_build.py)
@@ -2171,6 +2172,7 @@ class Guest:
             fire = fire or pf
             pad_jets = pj
         self.crouch.tick(bool(fwd or side))                    # (he walks: up, coop_crouch.py)
+        self.walking = bool(fwd or side)                       # (coop_perf.py: walking or standing)
         if turn:
             g.write(eg + 0x1B, struct.pack('<H', (self.u16(eg + 0x1B) + int(turn)) & 0xffff))
         c = bytearray(0x28)

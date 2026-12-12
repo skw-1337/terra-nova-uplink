@@ -3455,7 +3455,10 @@ def camera_mort():
 # start the game's loader is still in text mode). The bridge stops then, and the launcher closes the game's window.
 fin_t, fin_graph, fin_texte = 0.0, False, 0.0
 n = 0
+import coop_perf                          # (co-op: the host's game pictures a second and the loop's cost, coop_perf.py)
+perf = coop_perf.CoopPerf(lambda *a: print(*a, flush=True))
 while True:
+    perf_t = time.perf_counter()
     if time.time() - fin_t > 0.25:
         fin_t = time.time()
         md = g.read(0x449, 1)
@@ -3884,8 +3887,10 @@ while True:
     s.sendto(struct.pack('<6f2i', *cam, fov_now(), len(body), pid) + b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
              struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<i', vue if sonde else pid) +
              struct.pack('<i', alarm) + struct.pack('<i', len(refs)) + b''.join(refs) + (regard_cam or b''), ('127.0.0.1', 47821))
+    perf_s = time.perf_counter()
     if guest: guest.step(body, joints, arts, cam if sonde or CAM else cam_jeu, vue if sonde else pid, alarm, clk_tab)   # (cam: what he sees with no
                                               # suit; clk_tab: the game's clock of tab, his view's stamp)
+    if guest: perf.step(time.perf_counter() - perf_s, guest.state == 0 and getattr(guest, 'walking', False))
     if guest and PLAY:                        # his suit in an AI group of its own: coop_squad.py
         import coop_squad
         coop_squad.keep_apart(guest.gid if guest.state == 0 else 0, lambda: ordres or __import__('orders').Orders(
@@ -4042,6 +4047,9 @@ while True:
             s.sendto(b'VEGM' + vg, ('127.0.0.1', 47821))
             veg_prev, veg_sent = vg, veg_t
     n += 1
+    if guest:
+        perf.loop(time.perf_counter() - perf_t)
+        perf.tick(d32(COPIES), clk)
     if viewer is not None and viewer.poll() is not None:
         break
     if viewer is not None and time.time() - devant_t > 0.5:

@@ -7480,6 +7480,8 @@ func _notification(what: int) -> void:
 
 func _live_update() -> void:
 	_smoke_linger()
+	if play and not guest_win and look_dn != null:
+		_look_dn_send()
 	for sc in guest_turn:                                 # coop guest: his turn keys held
 		play_dx += float(guest_turn[sc]) * GUEST_TURN_RATE * get_process_delta_time()
 	if guest_win and guest_keys != null:
@@ -7633,6 +7635,9 @@ func _live_update() -> void:
 		elif q.size() == 6 and q.slice(0, 4).get_string_from_ascii() == "HPIT":
 			if look_dn != null:
 				look_dn.head_is(q.decode_s16(4))            # the game's head pitch (look_down.gd)
+		elif q.size() == 8 and q.slice(0, 4).get_string_from_ascii() == "HLDN":
+			if look_dn != null and guest_win:
+				look_dn.host_extra(q.decode_float(4))       # (co-op guest watching: the host's look past the limit)
 		elif q.size() == 8 and q.slice(0, 4).get_string_from_ascii() == "HAZE":
 			_haze_fog(q.decode_float(4))                   # the haze the game draws with (live_bridge.py, hazing.py)
 		elif (q.size() == 12 or q.size() == 16) and q.slice(0, 4).get_string_from_ascii() == "WAYP":
@@ -9040,6 +9045,33 @@ func _unit_smooth(node: Node3D, now: int) -> void:
 # drone, the body the view gives stays.
 var coop_hud_node: Node
 var coop_guard_said := false
+
+# The host's look past the game's limit (look_down.gd extra) to his bridge ('LDWN'), which gives it to a guest who
+# watches through his eyes (coop_guest.py, 'HLDN'): the guest then sees the host's legs as the host does (12/12/2026:
+# his view stopped at the game's 45 degrees). Sent as it changes, every 0.25 s while it is past the limit, and once
+# back at 0. TN_COOP_HOST_LOOK_DOWN=0: not sent.
+var look_dn_sent := 0.0
+var look_dn_sent_t := -100.0
+var look_dn_send_on := OS.get_environment("TN_COOP_HOST_LOOK_DOWN") != "0"
+
+
+func _look_dn_send() -> void:
+	if not look_dn_send_on:
+		return
+	var x: float = look_dn.extra
+	var now := Time.get_ticks_msec() / 1000.0
+	var moved := absf(x - look_dn_sent) > 0.002
+	if not (moved and now - look_dn_sent_t > 0.03) and not (x < 0.0 and now - look_dn_sent_t > 0.25):
+		return
+	if x == 0.0 and look_dn_sent == 0.0:
+		return
+	look_dn_sent = x
+	look_dn_sent_t = now
+	var b := "LDWN".to_ascii_buffer()
+	b.resize(8)
+	b.encode_float(4, x)
+	_play_send(b)
+
 
 func coop_own_suit() -> Vector2i:                 # (his suit or -1, the host's suit or -1)
 	if not guest_win:

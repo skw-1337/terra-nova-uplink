@@ -42,7 +42,7 @@ const HUD_OUT := 47832               # guest: its coop_hud.gd
 const PAD_DEAD := 0.2
 # host -> guest 'LIV' + one of the bridge's own live packets about the picture (coop_guest.py relay): only these
 # reach the guest's viewer (an older guest drops 'LIV': no version change)
-const LIV_TAGS := ["SKYO", "WAYP", "HAZE", "SLEN", "ARMS", "GAIT", "SUBT", "DEBR"]   # (SUBT: the squad's subtitles, viewer.gd;
+const LIV_TAGS := ["SKYO", "WAYP", "HAZE", "SLEN", "ARMS", "GAIT", "SUBT", "DEBR", "HLDN"]   # (SUBT: the squad's subtitles, viewer.gd;
 # DEBR: a blown-up building's pieces)
 # host -> guest 'ANM', 'BLT' (unreliable) and 'TXL' (reliable): the effects' frames, the SIR's lightning and the ground
 # tiles made small for Steam (live/coop_fx_relay.py), turned back for his viewer by scripts/coop_fx_relay.gd; sent only

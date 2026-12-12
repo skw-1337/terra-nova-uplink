@@ -143,7 +143,8 @@ PTS_FAST = 1100               # online: the shots' dust with each view while its
 GCK_AGAIN, GCK_SLOW = 5.0, 60.0
 # online: the bridge's packets about the picture relayed to the guest (relay), and their least gap (s): the sky's
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
-RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1}
+RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1,
+             b'HLDN': 0.05}
 KEYS = {0x11, 0x1F, 0x1E, 0x20, 0x39}   # the only keys a guest can hold: W S A D, Space (network input is filtered)
 if STOP_ON:
     KEYS.add(STOP_KEY)                  # ... and his Stop (half speed forward)
@@ -442,6 +443,7 @@ class Guest:
         self.fx_pk, self.fx_sent, self.fx_t = b'', b'', 0.0
         self.beam_pk, self.beam_sent, self.part_pk, self.part_sent, self.part_t = None, None, None, None, 0.0
         self.beam_seen = {}                                    # online: beams of the game since his last view (extras)
+        self.host_look_down = (0.0, 0.0)                       # the host's look past the game's limit, when it came
         self.fxr = coop_fx_relay.FxRelay() if remote else None   # online: effects' frames, lightning, ground tiles
         self.joined = not remote                               # online: once his window speaks (coop_net.gd's 'R' / 'N')
         self.enc, self.resync_t = coop_view.Encoder() if remote else None, 0.0
@@ -2145,6 +2147,11 @@ class Guest:
         turn = self.read_input(self.state == OK)
         self.equip.tick(self.state == OK)
         if self.state != OK:                                   # the guest watches through the host's eyes
+            x, t = self.host_look_down
+            if time.time() - t < 0.5 or x:                     # (his look past the game's limit: 'HLDN', look_down.gd;
+                self.relay(b'HLDN' + struct.pack('<f', x if time.time() - t < 0.5 else 0.0))   # 0 once it stops)
+                if time.time() - t >= 0.5:
+                    self.host_look_down = (0.0, 0.0)
             self.send(struct.pack('<6f2i', *(cam or self.host_cam(me)), self.fov_now(), len(body), me) +
                       b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
                       struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<2i', seen or me, 1 if alarm else 0) +

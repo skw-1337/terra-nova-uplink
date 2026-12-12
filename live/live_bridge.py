@@ -1867,6 +1867,9 @@ def handle_input():
             quitter()
         elif pk[:4] == b'GMKV' and len(pk) == 5:          # the viewer draws the game's marks itself (game_marks.gd)
             gm_viewer['t'], gm_viewer['v'] = time.time(), pk[4]
+        elif pk[:4] == b'LDWN' and len(pk) == 8:          # the host's look past the game's limit (viewer.gd _look_dn_send)
+            if guest is not None:                         # for a guest who watches through his eyes (coop_guest.py)
+                guest.host_look_down = (struct.unpack('<f', pk[4:8])[0], time.time())
         elif pk[:4] == b'TREC' and len(pk) == 5:          # Uplink's Record on/off key: a clip (clip_start)
             clip_start() if pk[4] else clip_stop()
         elif pk[:4] == b'SUBS' and len(pk) >= 5:         # Uplink's menu: the subtitles on / off

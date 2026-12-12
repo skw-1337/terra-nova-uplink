@@ -89,6 +89,25 @@ var unit := UNIT                             # its units a mouse count
 var rad := RAD                               # radians a mouse count
 var max_extra := MAX
 const GUEST_LIM := 0.9                       # (coop_guest.py PITCH_LIM)
+# the co-op guest watching through the host's eyes (his HUD's state not 0): his view's look past the limit is the host's
+# ('HLDN' from the host's bridge, host_extra), eased in, his own mouse leaving it alone; none come for HOST_FRESH s
+# (an older host, or he looks up again): back to the game's limit. His own legs switch (body_on) stays his.
+const HOST_FRESH := 0.6
+var host_x := 0.0
+var host_t := -100.0
+var spec := false
+
+
+func host_extra(x: float) -> void:
+	host_x = clampf(x, -MAX, 0.0)
+	host_t = Time.get_ticks_msec() / 1000.0
+
+
+func _watching() -> bool:
+	if not guest or v == null:
+		return false
+	var h = v.get("coop_hud_node")
+	return h != null and is_instance_valid(h) and int(h.get("state")) != 0
 
 
 func setup_guest() -> void:
@@ -138,7 +157,7 @@ func head_is(units: int) -> void:
 # The mouse moved dy counts down (< 0: up) in the look mode. Returns what goes to the game; the rest turns the
 # camera past the limit.
 func take(dy: float) -> float:
-	if not known or v.menu_mode:
+	if not known or v.menu_mode or spec:
 		return dy
 	moved = Time.get_ticks_msec() / 1000.0
 	if dy > 0.0:
@@ -168,6 +187,15 @@ func _process(dt: float) -> void:
 		_trace()
 	if guest and v.coop_feel != null and v.coop_feel.stamped:
 		guest_rad(float(v.coop_feel.k.y))          # (his bridge's: coop_guest.py stamp)
+	var was_spec := spec
+	spec = _watching()
+	if spec:
+		var want := host_x if Time.get_ticks_msec() / 1000.0 - host_t < HOST_FRESH else 0.0
+		extra = lerpf(extra, want, 1.0 - exp(-dt * 25.0))
+		if extra > -0.0005 and want == 0.0:
+			extra = 0.0
+	elif was_spec:
+		extra = 0.0                              # (his own suit again: his own look, from the game's limit)
 	if guest and Time.get_ticks_msec() / 1000.0 - moved > 0.2:
 		head = clampi(int(round(-float(v.cam_to[2]) / rad)), -lim, lim)
 	if OS.has_environment(TEST) and known:

@@ -888,6 +888,104 @@ static func _bitmap_idx(f: PackedByteArray, data_at: int = 0x1c) -> PackedByteAr
 	return idx
 
 
+# The faces in the key colour get a texture (Uplink's own, asked by the owner 12/12/2026: the game leaves them plain
+# black, they looked like a missing texture): the model's most used texture, laid on each one as it lies on the
+# textured face most like it (nearest in direction), stretched over its own width and height
+static func _key_texture(polys: Array) -> void:
+	var count := {}
+	for p in polys:
+		if int(p[2]) >= 0:
+			count[int(p[2])] = int(count.get(int(p[2]), 0)) + 1
+	if count.is_empty():
+		return
+	var slot := -1
+	for k in count:
+		if slot < 0 or int(count[k]) > int(count[slot]):
+			slot = k
+	for p in polys:
+		if int(p[2]) >= 0 or int(p[3]) < 0 or (int(p[3]) & 0xFF) != KEY_INDEX or (p[0] as PackedVector3Array).size() < 3:
+			continue
+		var n := _face_normal(p[0])
+		var best = null
+		var best_dot := -2.0
+		for q in polys:                              # the donor: a face with that texture, the nearest in direction
+			if int(q[2]) != slot or (q[0] as PackedVector3Array).size() < 3 or (q[1] as PackedVector2Array).size() != (q[0] as PackedVector3Array).size():
+				continue
+			var dn := absf(n.dot(_face_normal(q[0])))
+			var side := 1.0 - absf(_face_normal(q[0]).y)      # (a side for a side: the game's y is up and down)
+			if dn + side > best_dot:
+				best_dot = dn + side
+				best = q
+		if best == null:
+			continue
+		var fit := _uv_fit(best[0], best[1])
+		if fit.is_empty():
+			continue
+		var uv := PackedVector2Array()
+		var pq := _plane_coords(p[0])
+		for c in pq:
+			uv.append(Vector2(fit[0] * c.x + fit[1] * c.y + fit[2], fit[3] * c.x + fit[4] * c.y + fit[5]))
+		p[1] = uv
+		p[2] = slot
+
+
+static func _face_normal(v: PackedVector3Array) -> Vector3:
+	var n := Vector3.ZERO
+	for i in v.size():                               # (Newell: any polygon)
+		var a := v[i]
+		var b := v[(i + 1) % v.size()]
+		n += Vector3((a.y - b.y) * (a.z + b.z), (a.z - b.z) * (a.x + b.x), (a.x - b.x) * (a.y + b.y))
+	return n.normalized() if n.length() > 1e-9 else Vector3.UP
+
+
+# a face's points in its own plane, each axis 0 to 1 over its extent: across (level, along the face) and down (the
+# game's y grows downwards); a level face: across its x, down its z
+static func _plane_coords(v: PackedVector3Array) -> PackedVector2Array:
+	var n := _face_normal(v)
+	var down := Vector3(0, 1, 0)
+	var across := down.cross(n)
+	if across.length() < 0.3:
+		across = Vector3(1, 0, 0)
+		down = n.cross(across).normalized()
+		across = down.cross(n)
+	across = across.normalized()
+	down = (down - n * down.dot(n)).normalized()
+	var pts := PackedVector2Array()
+	var lo := Vector2(INF, INF)
+	var hi := Vector2(-INF, -INF)
+	for q in v:
+		var c := Vector2(q.dot(across), q.dot(down))
+		pts.append(c)
+		lo = lo.min(c)
+		hi = hi.max(c)
+	var span := (hi - lo).max(Vector2(1e-6, 1e-6))
+	for i in pts.size():
+		pts[i] = (pts[i] - lo) / span
+	return pts
+
+
+# the texture's place on a textured face, as u, v = a x + b y + c of its plane coordinates (least squares): [a, b, c
+# for u, then for v]; none if the face gives no answer
+static func _uv_fit(v: PackedVector3Array, uv: PackedVector2Array) -> Array:
+	var pq := _plane_coords(v)
+	var m := Basis()                                 # (the normal equations, 3 x 3)
+	var bu := Vector3.ZERO
+	var bv := Vector3.ZERO
+	var sxx := 0.0; var sxy := 0.0; var sx := 0.0; var syy := 0.0; var sy := 0.0; var s1 := 0.0
+	for i in pq.size():
+		var c := pq[i]
+		sxx += c.x * c.x; sxy += c.x * c.y; sx += c.x; syy += c.y * c.y; sy += c.y; s1 += 1.0
+		bu += Vector3(c.x, c.y, 1.0) * uv[i].x
+		bv += Vector3(c.x, c.y, 1.0) * uv[i].y
+	m = Basis(Vector3(sxx, sxy, sx), Vector3(sxy, syy, sy), Vector3(sx, sy, s1))
+	if absf(m.determinant()) < 1e-9:
+		return []
+	var mi := m.inverse()
+	var u := mi * bu
+	var w := mi * bv
+	return [u.x, u.y, u.z, w.x, w.y, w.z]
+
+
 # a flat polygon's (or a wire's) palette index as the map viewer colours it: the key colour as the game shows it
 static func flat_index(ci: int) -> int:
 	return 0 if ci == KEY_INDEX else ci
@@ -910,6 +1008,7 @@ func _build(f: PackedByteArray, pal: PackedColorArray, pal_key: String, params :
 	d.run(code, Transform3D.IDENTITY, 0)
 	if d.polys.is_empty():
 		return {}
+	_key_texture(d.polys)
 	d.separate()
 	# parts that are rigid pieces (every model of the game's files): one bone each
 	var joints := []

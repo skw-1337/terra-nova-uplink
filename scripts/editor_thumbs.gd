@@ -9,7 +9,7 @@ signal made(key: int, tex: Texture2D)
 
 const SIZE := 128
 const DIR := "user://editor_thumbs"
-const VERSION := 2                # bumped when the models' colours change (2: the key colour 255 drawn black)
+const VERSION := 3                # bumped when the models' looks change (3: the key colour's faces textured)
 const AtomicFile = preload("res://scripts/atomic_file.gd")
 const LOADS_PER_FRAME := 8
 

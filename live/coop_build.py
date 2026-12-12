@@ -19,10 +19,15 @@
 # new code can ask has() of the guest's tnp_build.
 #   'TNB' + JSON {"v": 1, "want": WANT, "ok": bool, "missing": [names], "host": text, "guest": text} ("" texts when ok)
 import json, struct, time
+from game_addr import ga
 
 CAVE = 0x46B040
 CAVE_END = 0x46C000
 WANT = 7
+# The French exe (GOG francised): this Uplink's co-op takes its addresses (game_addr.py), and a TN+ coop build that
+# has the French row of its pieces (1.2.3-coop9.1 and later) carries this site, its control pass call there (the
+# English one: 0x2D390B). The launcher (TnpCoopFrench) hosts on the French exe only with both. Keep its form.
+FRENCH_SITE = 0x2D399B
 SEND_EVERY = 5.0                  # s between two looks at the game (and two 'TNB') once it is judged
 SETTLE = 1.0                      # s the cave has been in place before its pieces are judged (it is written first)
 HOST_LINE = "Older TN+ coop build: {what}. Fix: put this Uplink's TN+ coop in components\\tnplus_coop and host again."
@@ -35,7 +40,7 @@ def into_cave(g, site):
     return len(r) == 5 and r[0] == 0xE8 and CAVE <= site + 5 + struct.unpack_from('<i', r, 1)[0] < CAVE_END
 
 
-PACE_SIG = bytes.fromhex('66a152134400' '66a306c04600')    # coop7's cave: mov ax, [0x441352] / mov [0x46C006], ax
+PACE_SIG = b'\x66\xa1' + struct.pack('<I', ga(0x441352)) + bytes.fromhex('66a306c04600')    # coop7's cave: mov ax, [0x441352] / mov [0x46C006], ax
 
 
 def cave_pace(g, site):

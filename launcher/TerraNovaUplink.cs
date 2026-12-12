@@ -1200,7 +1200,7 @@ static partial class Uplink
         c.Controls.Add(new Txt { Text = "Questions, co-op partners, bug reports.", F = F115, Ink = CDim, Location = new Point(X, 32), Size = new Size(260, RH) });
         Key(c, MW - 36 - 13 - 3 * 88 + 9, 33, 79, 28, "Discord").Click += delegate { Open(DISCORD); };
         Key(c, MW - 36 - 13 - 2 * 88 + 9, 33, 79, 28, "GitHub").Click += delegate { Open("https://github.com/" + UPLINK_REPO); };
-        Key(c, MW - 36 - 13 - 88 + 9, 33, 79, 28, "Report a bug").Click += delegate { Report(); };
+        Key(c, MW - 36 - 13 - 88 + 9, 33, 79, 28, "Report a bug").Click += delegate { ReportAsk(); };
         ScrollPage(pg);
     }
 
@@ -2952,7 +2952,8 @@ static partial class Uplink
         m.Items.Add("What's new", null, delegate { WhatsNew(); });
         m.Items.Add("Co-op guide", null, delegate { Open(CoopGuideUrl()); });
         m.Items.Add(logBox.Visible ? "Hide the log" : "Show the log", null, delegate { ToggleLog(); });
-        m.Items.Add("Report a bug (a zip of the logs, without your name or folders)", null, delegate { Report(); });
+        m.Items.Add("Report a bug...", null, delegate { ReportAsk(); });
+        m.Items.Add("Copy system info", null, delegate { CopySystemInfo(); });
         m.Items.Add("Discord", null, delegate { Open(DISCORD); });
         m.Items.Add("Credits", null, delegate { Credits(); });
         return m;
@@ -3961,6 +3962,7 @@ static partial class Uplink
         busy = true; stopping = false;
         phase = Phase.Preparing; stepNow = -1;
         installSeen = false; panelNote = null; fetchState = 0;
+        gameCrashed = uplinkCrashed = viewerCrashed = false;
         startClick = DateTime.Now;
         Mode? m = running;                                    // (what was started: the card's page; Retry only after a Start)
         stepHave = new[] { File.Exists(Path.Combine(UplinkDir, "project.godot")), File.Exists(GodotExe),
@@ -4113,7 +4115,7 @@ static partial class Uplink
         failLog = Key(failCard, 16, 68, 108, 26, "Show the log");
         failLog.Click += delegate { if (!logBox.Visible) ToggleLog(); else { logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret(); } };
         failReport = Key(failCard, 16, 68, 108, 26, "Report a bug");
-        failReport.Click += delegate { Report(); };
+        failReport.Click += delegate { ReportAsk(); };
         failRepair = Key(failCard, 16, 68, 88, 26, "Repair...");
         failRepair.Click += delegate { Repair(); };
     }
@@ -4124,6 +4126,8 @@ static partial class Uplink
         bool repair = f.Kind == "antivirus" || f.Kind == "missing" || f.Kind == "build" || f.Kind == "python";
         Btn[] all = { failRetry, failLog, failReport, failRepair };
         bool[] on = { failMode != null, true, true, repair };  // (not read back from Visible: false while the card is hidden)
+        bool crash = f.Kind == "crash" || f.Kind == "crashstart" || f.Kind == "uplinkcrash" || f.Kind == "viewercrash";
+        failRetry.Text = !crash ? "Retry" : failMode == Mode.Play ? "Play again" : failMode == Mode.Host ? "Host again" : "Start again";
         int x = 16;
         for (int i = 0; i < all.Length; i++)
         {
@@ -4164,6 +4168,76 @@ static partial class Uplink
 
     static void FailHide() { Ui(delegate { if (failCard != null) failCard.Visible = false; }); }
 
+    // ---- the game or Uplink closed by itself: said only on evidence, never guessed. The bridge's lines when the game
+    // went (live\tnre.py: DOSBox's own "ABORT" line, or its exit code 0x3 / 0xc0000409 / 0xc0000005: an error of the
+    // game, a crash; 0 is its own exit, 1 killed), Godot's crash handler ("Program crashed", on stderr), or DOSBox's
+    // stderr.txt in the game's _DOSBOX folder written during this start with an ABORT in it. No evidence: the old
+    // words ("The game was closed.", "Uplink was closed..."). An "Illegal read" alone is not taken: DOSBox can say it
+    // and go on
+    static volatile bool gameCrashed, uplinkCrashed, viewerCrashed;   // (viewer: the map viewer's own Godot)
+    static volatile int lastLineAt;                           // (Environment.TickCount of the last line read from a program)
+    static readonly Regex GAME_END = new Regex(@"the game was closed \(DOSBox pid \d+ ended, exit code (0x[0-9a-fA-F]+)\)");
+
+    static void CrashScan(string tag, string l)
+    {
+        if (l == null) return;
+        if (l.Contains("DOSBox said: ") && l.Contains("ABORT")) gameCrashed = true;
+        Match m = GAME_END.Match(l);
+        if (m.Success)
+        {
+            string c = m.Groups[1].Value.ToLowerInvariant();
+            if (c == "0x3" || c == "0xc0000409" || c == "0xc0000005") gameCrashed = true;
+        }
+        if (l.Contains("Program crashed"))
+        {   // (the map viewer's Godot is started from here: tag Godot; Uplink in a game is the bridge's: tag python)
+            if (tag == "Godot") viewerCrashed = true; else uplinkCrashed = true;
+        }
+    }
+
+    // the last lines of a program that just ended may still be on their way (read on another thread): a moment for them
+    static void LinesSettle()
+    {
+        int t0 = Environment.TickCount;
+        while (Environment.TickCount - lastLineAt < 300 && Environment.TickCount - t0 < 1500) Thread.Sleep(50);
+    }
+
+    // DOSBox's stderr.txt (Terra Nova Plus starts it with -noconsole from the game's _DOSBOX folder, a file written anew at
+    // each start): written since this start and in the last 120 s, with an ABORT line in its last 4 KB
+    static bool DosboxAborted(DateTime since)
+    {
+        try
+        {
+            string g = Game();
+            if (g == null) return false;
+            string f = Path.Combine(g, "_DOSBOX", "stderr.txt");
+            if (!File.Exists(f)) return false;
+            DateTime w = File.GetLastWriteTime(f);
+            if (w < since.AddSeconds(-2) || (DateTime.Now - w).TotalSeconds > 120) return false;
+            using (FileStream s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                int n = (int)Math.Min(4096, s.Length), got = 0;
+                s.Seek(-n, SeekOrigin.End);
+                byte[] b = new byte[n];
+                while (got < n) { int r = s.Read(b, got, n - got); if (r <= 0) break; got += r; }
+                return Encoding.UTF8.GetString(b, 0, got).Contains("ABORT");
+            }
+        }
+        catch { return false; }
+    }
+
+    static FailInfo CrashInfo(string kind)
+    {
+        const string GAME = "DOSBox stopped on an error. Report a bug makes a zip with its last lines.",
+                     OWN = "It stopped on an error. Report a bug makes a zip with its log.";
+        if (kind == "crashstart") return Fail(kind, "The game closed during start-up", GAME);
+        if (kind == "uplinkcrash") return Fail(kind, "Uplink closed by itself", OWN);
+        if (kind == "viewercrash") return Fail(kind, "The map viewer closed by itself", OWN);
+        return Fail("crash", "The game closed by itself", GAME);
+    }
+
+    // a crash card's "Play again": only for what PLAY or HOST started themselves (not a demo, not the editor's play)
+    static bool CrashAgain(string sandbox) { return sandbox == null && demoRun == null && (running == Mode.Play || running == Mode.Host); }
+
     // ------------------------------------------------------------------ play / host / join / map viewer
     static void Start(Mode m)
     {
@@ -4203,6 +4277,7 @@ static partial class Uplink
     // on the editor's sandbox copy laid over the game (sandbox: its folder, see SandboxPlay)
     static void Live(bool host, int playMission, string sandbox = null)
     {
+        gameCrashed = uplinkCrashed = false;                  // (the map viewer's plays: each its own)
         Status("Getting things ready...", CAmber);
         Install(host ? Mode.Host : Mode.Play);
         if (phase != Phase.GameUp) SetPhase(Phase.Starting);  // (the map viewer's Play this mission: its window stays up)
@@ -4248,6 +4323,7 @@ static partial class Uplink
             if (load == null) return;
         }
         Process tnp = null;
+        DateTime gameFrom = DateTime.Now;                     // (DOSBox's stderr.txt: only one written since then counts)
         if (!running)
         {
             WriteTnpIni(dir, Game());
@@ -4271,6 +4347,7 @@ static partial class Uplink
             // SDL reads this from the environment, which TN+ hands down to DOSBox)
             Dictionary<string, string> genv = new Dictionary<string, string>();
             genv["SDL_WINDOWS_NO_CLOSE_ON_ALT_F4"] = "1";
+            gameFrom = DateTime.Now;
             tnp = Run(exe, "--launch --conf \"" + conf + "\"", dir, genv, false);
         }
         else Log("the game is already running: Uplink attaches to it (it needs TN+ Display HD 848x480)");
@@ -4281,7 +4358,12 @@ static partial class Uplink
         while (!stopping)
         {
             if ((tnp == null || tnp.HasExited) && !GameOpen())
-            { Status("The game was closed.", CText); Session("No session.", CDim); return; }
+            {
+                LinesSettle();
+                if (gameCrashed || DosboxAborted(gameFrom)) FailShow(CrashInfo("crashstart"), Uplink.running, CrashAgain(sandbox));
+                else Status("The game was closed.", CText);
+                Session("No session.", CDim); return;
+            }
             if ((DateTime.Now - t0).TotalMinutes > 5)
             {   // (a game on the sandbox copy is not left behind: a later PLAY would attach to it)
                 if (sandbox != null && tnp != null) CloseOurGame();
@@ -4354,7 +4436,13 @@ static partial class Uplink
         if (!stopping)
         {
             bool closed = tnp != null && CloseOurGame();
-            Status(bench ? "Closed: starting the benchmark..." : closed ? "Closed." :
+            LinesSettle();
+            // (the bridge's evidence came before this launcher closed anything: it ends when the game goes. The file's,
+            // only when the game is gone without being closed from here)
+            bool crash = !bench && (gameCrashed || (!closed && !GameOpen() && DosboxAborted(gameFrom)));
+            bool upCrash = !bench && !crash && uplinkCrashed;
+            if (crash || upCrash) FailShow(CrashInfo(crash ? "crash" : "uplinkcrash"), Uplink.running, CrashAgain(sandbox));
+            else Status(bench ? "Closed: starting the benchmark..." : closed ? "Closed." :
                 !GameOpen() ? "The game was closed." :
                 "Uplink was closed. Click " + (host ? "HOST A GAME" : "PLAY") + " to open it again.", bench ? CAmber : CText);
             Session("No session.", CDim);
@@ -4520,7 +4608,12 @@ static partial class Uplink
             }
             if (!stopping && !g.HasExited && !statusRed) Status(open, CGreen);    // (a refusal stays said)
         }
-        if (!stopping) Status("Uplink was closed.", CText);
+        if (!stopping)
+        {
+            LinesSettle();
+            if (viewerCrashed) FailShow(CrashInfo("viewercrash"), Mode.Maps, true);
+            else Status("Uplink was closed.", CText);
+        }
     }
 
     // the mission the map viewer asked to play (first line of the request file, which is taken away unless only looked
@@ -6120,7 +6213,7 @@ static partial class Uplink
         {
             string tag = Path.GetFileNameWithoutExtension(exe).Split('_')[0];
             p.OutputDataReceived += (s, e) => { if (e.Data != null) Line(tag, e.Data); };
-            p.ErrorDataReceived += (s, e) => { if (e.Data != null && e.Data.Trim() != "") Log(tag + "! " + e.Data); };
+            p.ErrorDataReceived += (s, e) => { if (e.Data != null && e.Data.Trim() != "") { lastLineAt = Environment.TickCount; Log(tag + "! " + e.Data); CrashScan(tag, e.Data); } };
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
         }
@@ -6135,8 +6228,10 @@ static partial class Uplink
 
     static void Line(string tag, string l)
     {
+        lastLineAt = Environment.TickCount;
         if (l.StartsWith("x ") || l.Trim() == "" || l.StartsWith("Godot Engine") || l.StartsWith("Vulkan")) return;
         Log(tag + ": " + l);
+        CrashScan(tag, l);                                                 // (the game or Uplink closed by itself: see CrashScan)
         if (l.StartsWith("ERROR: ")) playError = l.Substring(7);          // (live\mission_play.py: why the mission did not start)
         if (!coopRun) return;                                              // PLAY, MAP VIEWER: no session to show
         Match m = COOP.Match(l);
@@ -6555,14 +6650,18 @@ static partial class Uplink
         "WHAT IS IN THIS REPORT\r\n\r\n" +
         "- the launcher's log, Uplink's own logs (co-op, Godot) and the bridge's\r\n" +
         "- the settings of Uplink and of Terra Nova Plus (options, keys)\r\n" +
-        "- the versions installed, Windows' version, and in Godot's log the name of the graphics card\r\n\r\n" +
+        "- the versions installed, Windows' version\r\n" +
+        "- the graphics card and its driver, the screens and their scale (system.txt)\r\n" +
+        "- what you wrote under What happened? (if anything)\r\n\r\n" +
         "Taken out before the zip was made: the Windows user name and the folders of the PC (written as\r\n" +
         "%USERPROFILE%, <game STEAM>, <folder>...), the PC's name, Steam names (written as me, friend1...),\r\n" +
         "Steam and lobby numbers, e-mail addresses. No save and no file of the game is in it.\r\n";
 
     static void Report() { Report(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)); }
 
-    static void Report(string folder)
+    static void Report(string folder) { Report(folder, null); }
+
+    static void Report(string folder, string note)
     {
         string zip = Path.Combine(folder, "TerraNovaUplink_report_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm") + ".zip");
         try
@@ -6570,6 +6669,8 @@ static partial class Uplink
             List<string[]> files = new List<string[]>();              // [its name in the zip, its text]
             files.Add(new[] { "info.txt", ReportInfo() });
             files.Add(new[] { "WHAT IS IN THIS REPORT.txt", REPORT_NOTE });
+            files.Add(new[] { "system.txt", SystemInfo() });
+            if (!string.IsNullOrEmpty(note)) files.Add(new[] { "what_happened.txt", note + "\r\n" });
             Add(files, LogPath, "launcher.log");
             Add(files, Path.Combine(TnpDir, "TNPlus.ini"), "TNPlus.ini");
             Add(files, Path.Combine(TnpCoopDir, "TNPlus.ini"), "TNPlus_coop.ini");
@@ -6585,6 +6686,137 @@ static partial class Uplink
             else Console.WriteLine(zip);
         }
         catch (Exception e) { Status("Report failed: " + e.Message, CRed); }
+    }
+
+    // Help > Report a bug..., the failure card's Report a bug, Settings > COMMUNITY: first a box for what happened
+    // (optional, into the zip as what_happened.txt, cleaned as the rest). The command line's --report asks nothing
+    static void ReportAsk()
+    {
+        using (ReportForm f = new ReportForm())
+            if (f.ShowDialog(form) == DialogResult.OK) Report(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), f.Note);
+    }
+
+    class ReportForm : Form
+    {
+        TextBox box;
+        public string Note { get { return box.Text.Trim(); } }
+        public ReportForm()
+        {
+            Text = "Report a bug"; ClientSize = new Size(460, 300); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterParent; BackColor = CBack; ForeColor = CText; Font = form.Font; ShowInTaskbar = false;
+            try { Icon = form.Icon; } catch { }
+            Controls.Add(new Label { Text = "REPORT A BUG", Font = Px(24f, 600), ForeColor = CAmber, AutoSize = true, Location = new Point(22, 16) });
+            Controls.Add(new Panel { BackColor = CAmber, Location = new Point(24, 54), Size = new Size(90, 2) });
+            Controls.Add(new Label { Text = "A zip of the logs and settings goes on your desktop. Your name and folders are taken out.",
+                Font = Px(13f, 400), ForeColor = CText, Location = new Point(22, 68), Size = new Size(416, 40) });
+            Controls.Add(new Label { Text = "What happened? (optional)", Font = Px(13f, 400), ForeColor = CDim, Location = new Point(22, 114), Size = new Size(416, 20) });
+            box = new TextBox { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, MaxLength = 2000, BackColor = CButton, ForeColor = CText,
+                BorderStyle = BorderStyle.FixedSingle, Font = FBody, Location = new Point(22, 138), Size = new Size(416, 88) };
+            Controls.Add(box);
+            Tile ok = new Tile("Make the zip", null, COrange, COrange, Color.FromArgb(30, 14, 0)) { Location = new Point(460 - 22 - 100 - 8 - 140, 246), Size = new Size(140, 32), Small = true };
+            ok.Click += delegate { DialogResult = DialogResult.OK; };
+            Controls.Add(ok);
+            Tile no = new Tile("Cancel", null, CButton, CButtonLine, CText) { Location = new Point(460 - 22 - 100, 246), Size = new Size(100, 32), Small = true };
+            no.Click += delegate { DialogResult = DialogResult.Cancel; };
+            Controls.Add(no);
+            Shown += delegate { box.Focus(); };
+        }
+        protected override void OnLoad(EventArgs e)
+        {
+            Dpi(this);
+            try { SetWindowTheme(box.Handle, "DarkMode_Explorer", null); } catch { }   // (its scrollbar: dark)
+            base.OnLoad(e);
+        }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {   // (Enter is a new line in the box)
+            if (keyData == Keys.Escape) { DialogResult = DialogResult.Cancel; return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+    }
+
+    // Help > Copy system info: what a bug report needs about this PC, to paste on Discord or GitHub, and system.txt in
+    // the report's zip. No name, no folder (where a folder is matters, its kind only: Program Files, OneDrive...), no
+    // frame rate; the whole text goes through Scrub as the zip's files do. The settings: Uplink's TN_ values (what it is
+    // started with), those that are a folder left out. There is no table of defaults: all of them
+    static string SystemInfo()
+    {
+        StringBuilder s = new StringBuilder();
+        Version v = Environment.OSVersion.Version;
+        s.AppendLine("Launcher: " + TITLE + " " + VERSION);
+        s.AppendLine("Windows " + (v.Major == 10 ? (v.Build >= 22000 ? "11" : "10") : v.Major + "." + v.Minor) + " (build " + v.Build + ")" +
+            (Environment.Is64BitOperatingSystem ? ", 64-bit" : ""));
+        try
+        {
+            using (ManagementObjectSearcher q = new ManagementObjectSearcher("SELECT Name, DriverVersion FROM Win32_VideoController"))
+                foreach (ManagementObject o in q.Get())
+                    s.AppendLine("GPU: " + (o["Name"] ?? "?") + ", driver " + (o["DriverVersion"] ?? "?"));
+        }
+        catch (Exception e) { s.AppendLine("GPU: unreadable (" + e.GetType().Name + ")"); }
+        try
+        {
+            List<string> sc = new List<string>();
+            foreach (Screen m in Screen.AllScreens) sc.Add(m.Bounds.Width + " x " + m.Bounds.Height + (m.Primary ? " (main)" : ""));
+            s.AppendLine("Screens: " + string.Join(", ", sc.ToArray()));
+        }
+        catch (Exception e) { s.AppendLine("Screens: unreadable (" + e.GetType().Name + ")"); }
+        int dpi = 0;
+        try { IntPtr dc = GetDC(IntPtr.Zero); if (dc != IntPtr.Zero) { dpi = GetDeviceCaps(dc, 88); ReleaseDC(IntPtr.Zero, dc); } } catch { }
+        s.AppendLine("Windows scale: " + (dpi > 0 ? Math.Round(dpi * 100 / 96f) + " % (" + dpi + " dpi)" : "unreadable") +
+            (form != null ? ", launcher drawn at " + K.ToString("0.##", CultureInfo.InvariantCulture) : ""));
+        string g = null;
+        try { g = Game(); } catch { }
+        s.AppendLine("Game: " + (g == null ? "none found" : Edition(g) + ", " + (IsEnglish(g) ? "English" : "not English") + ", " + FolderKind(g)));
+        s.AppendLine("Launcher folder: " + FolderKind(Root) + (NoUpdate ? ", updates off (no_update.txt)" : ""));
+        s.AppendLine("Uplink " + VerFull(Installed) + ", files " + UplinkFilesVersion());
+        s.AppendLine("Terra Nova Plus: " + TnpExeInfo(TnpExe));
+        s.AppendLine("Terra Nova Plus co-op build: " + TnpExeInfo(TnpCoopExe));
+        Match py = Regex.Match(PY_URL, @"python-([0-9.]+)-embed");
+        s.AppendLine("Godot " + GODOT_VER + ", Python " + (py.Success ? py.Groups[1].Value : "-"));
+        s.AppendLine("Beta updates: " + (Cfg("beta_updates") == "1" ? "on" : "off") + (Cfg("upd_channel") != "" ? " (channel " + Cfg("upd_channel") + ")" : ""));
+        s.AppendLine("Graphics preset: " + PresetNow());
+        try
+        {
+            List<string> o = new List<string>();
+            foreach (KeyValuePair<string, string> kv in new SortedDictionary<string, string>(Env(), StringComparer.Ordinal))
+            {
+                if (!kv.Key.StartsWith("TN_") || kv.Value == null) continue;
+                if (kv.Value.IndexOf('\\') >= 0 || kv.Value.IndexOf('/') >= 0 || Regex.IsMatch(kv.Value, "^[A-Za-z]:")) continue;   // (a folder)
+                o.Add(kv.Key.Substring(3).ToLowerInvariant() + "=" + kv.Value);
+            }
+            s.AppendLine("Settings: " + string.Join(", ", o.ToArray()));
+        }
+        catch (Exception e) { s.AppendLine("Settings: unreadable (" + e.GetType().Name + ")"); }
+        return Scrub(s.ToString(), new List<string[]>());
+    }
+
+    // where a folder is, in a few words (never its path)
+    static string FolderKind(string d)
+    {
+        try
+        {
+            d = Path.GetFullPath(d).TrimEnd('\\') + "\\";
+            Func<string, bool> under = e => { string r = Environment.GetEnvironmentVariable(e); return !string.IsNullOrEmpty(r) && d.StartsWith(r.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase); };
+            if (d.IndexOf("\\steamapps\\common\\", StringComparison.OrdinalIgnoreCase) >= 0) return "in a Steam library" + (under("ProgramFiles(x86)") || under("ProgramFiles") ? " (Program Files)" : "");
+            if (under("ProgramFiles(x86)") || under("ProgramFiles")) return "in Program Files";
+            if (under("OneDrive")) return "in OneDrive";
+            if (under("USERPROFILE")) return "in %USERPROFILE%";
+            return "on drive " + Path.GetPathRoot(d).TrimEnd('\\');
+        }
+        catch { return "unknown"; }
+    }
+
+    static void CopySystemInfo()
+    {
+        new Thread(delegate () {
+            string t = null;
+            try { t = SystemInfo(); } catch (Exception e) { Log("system info: " + e.Message); }
+            Ui(delegate {
+                bool ok = false;
+                if (t != null) try { Clipboard.SetDataObject(t, true, 5, 100); ok = true; } catch (Exception e) { Log("clipboard: " + e.Message); }
+                if (ok) Status("System info copied: paste it with your bug report.", CGreen);
+                else Status("Couldn't copy to the clipboard: try again.", CAmber);
+            });
+        }) { IsBackground = true }.Start();
     }
 
     // The report's info.txt. The versions are read from the files themselves too (Uplink's project, each TNPlus.exe):

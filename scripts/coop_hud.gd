@@ -1575,11 +1575,11 @@ func _draw_lock() -> void:
 	if cam.is_position_behind(at):
 		return
 	var c := _pixel(cam, at)
-	var box := _screen_box(cam, n)                    # (the game: the middle of the unit's box on its screen)
+	var box := _marks_box(cam, n)                     # (the game: the middle of the unit's box on its screen)
 	if box.size != Vector2.ZERO:
 		c = box.get_center()
-	var cx := floorf(c.x * 320.0 / root.size.x)
-	var cy := floorf(c.y * 400.0 / root.size.y)
+	var cx := _mark_x(c.x)
+	var cy := _mark_y(c.y)
 	var green: Color = ColourVision.idx(hud_pal, 0x84)
 	var red: Color = ColourVision.idx(hud_pal, 0x44)
 	var white: Color = hud_pal[0x1D]
@@ -1635,12 +1635,12 @@ func _draw_iff() -> void:
 		var e: int = r[0]
 		if e == lock or e == entity:
 			continue
-		var box := _screen_box(cam, _drawn(e))
+		var box := _marks_box(cam, _drawn(e))
 		if box.size == Vector2.ZERO:
 			continue
 		var c := box.get_center()
-		var cx := floorf(c.x * 320.0 / root.size.x)
-		var cy := floorf(c.y * 400.0 / root.size.y)
+		var cx := _mark_x(c.x)
+		var cy := _mark_y(c.y)
 		if win.size != Vector2.ZERO and not win.has_point(Vector2(cx, cy)):
 			continue
 		_brackets(cx, cy, ColourVision.idx(hud_pal, r[1]))
@@ -1707,6 +1707,55 @@ func _draw_tcam_text() -> void:
 	panel = tcam_text                                 # (_glyphs draws on panel)
 	_glyphs("TARGET CAMERA", at.x, at.y, hud_pal[0x44])
 	panel = saved
+
+
+# Where the host's marks go (_draw_lock, _draw_iff), steady while the 3D slides under them at the window's rate
+# (12/12/2026: "the locks are shaky" while watching): not snapped to the game's 320 x 400 pixels (steps of 6 to 8
+# window pixels across), only to the window's own; and the unit's box a rigid one, its meshes' box in the unit's
+# own frame taken once (MARKS_BOX_META), turned and moved with it, not the live box of its swinging limbs.
+# TN_COOP_MARKS_STEADY=0: as before (game pixels, live boxes).
+const MARKS_BOX_META := "coop_marks_box"
+var marks_steady := OS.get_environment("TN_COOP_MARKS_STEADY") != "0"
+
+
+func _mark_x(x: float) -> float:
+	return roundf(x) * 320.0 / root.size.x if marks_steady else floorf(x * 320.0 / root.size.x)
+
+
+func _mark_y(y: float) -> float:
+	return roundf(y) * 400.0 / root.size.y if marks_steady else floorf(y * 400.0 / root.size.y)
+
+
+func _marks_box(cam: Camera3D, n: Node3D) -> Rect2:
+	if not marks_steady or n == null:
+		return _screen_box(cam, n)
+	var meshes: Array = []
+	var todo: Array = [n]
+	while not todo.is_empty():
+		var x = todo.pop_back()
+		todo.append_array(x.get_children())
+		if x is MeshInstance3D and (x as MeshInstance3D).visible and (x as MeshInstance3D).mesh != null:
+			meshes.append(x)
+	if meshes.is_empty():
+		return Rect2()
+	var known: Array = n.get_meta(MARKS_BOX_META, [])
+	if known.size() != 2 or known[0] != meshes.size():   # (the first time, a new model, a part shown or hidden)
+		var inv := n.global_transform.affine_inverse()
+		var ab := AABB()
+		for i in meshes.size():
+			var m := meshes[i] as MeshInstance3D
+			var b: AABB = (inv * m.global_transform) * m.get_aabb()
+			ab = b if i == 0 else ab.merge(b)
+		known = [meshes.size(), ab]
+		n.set_meta(MARKS_BOX_META, known)
+	var box: AABB = n.global_transform * (known[1] as AABB)
+	var r := Rect2()
+	for k in 8:
+		var pt := box.get_endpoint(k)
+		if cam.is_position_behind(pt):
+			return Rect2()
+		r = Rect2(_pixel(cam, pt), Vector2.ZERO) if k == 0 else r.expand(_pixel(cam, pt))
+	return r
 
 
 # a unit's box on the window, as the game keeps each drawn unit's (its list 0x397CA0): its meshes' corners seen

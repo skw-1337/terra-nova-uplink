@@ -44,6 +44,7 @@ static partial class Uplink
     const string GOG_ID = "1434984562";
     const string GAME_SUB = "Terra Nova Strike Force Centauri";
     const long EN_EXE = 1856641;      // __FF.EXE v1.09 English (Steam, GOG); the French one is 1856813
+    const long FR_EXE = 1856813;      // __FF.EXE v1.09 French (GOG francised): hosts with a co-op that knows it (CanHost)
     static readonly string[] SIZES = { "1280x720", "1696x960", "1920x1080", "native" };
     static readonly string[] CROSSHAIRS = { "", "dot", "none" };          // the look mode's: the game's, a dot, nothing
     // campaign order (mission 1..37) -> MISSn.RES (as Uplink's tn_data.gd)
@@ -171,6 +172,13 @@ static partial class Uplink
         }
         if (args.Length > 1 && args[1] == "--games")       // checks: every Terra Nova found
         { foreach (string d in Installs()) Console.WriteLine(Edition(d) + (IsEnglish(d) ? " EN  " : "     ") + d); Environment.Exit(0); }
+        if (args.Length > 2 && args[1] == "--can-host")    // checks: HOST A GAME on that game folder (exit 0 = it hosts there)
+        {
+            string d = args[2], fr = FrenchHostHow(d);
+            Console.WriteLine("exe=" + (IsEnglish(d) ? "English" : IsFrench(d) ? "French" : "other") + "\ncanhost=" + (CanHost(d) ? "1" : "0") +
+                "\nmayhost=" + (FrenchMayHost(d) ? "1" : "0") + (fr != null ? "\nsays=" + fr : ""));
+            Environment.Exit(CanHost(d) ? 0 : 1);
+        }
         if (args.Length > 3 && args[1] == "--roundtrip")   // checks: an LG Res file read and written back
         { Res.Load(args[2]).Save(args[3]); Environment.Exit(0); }
         try { File.Delete(Path.Combine(Root, "update.bat")); } catch { }
@@ -3373,14 +3381,50 @@ static partial class Uplink
         return null;
     }
 
-    static bool IsEnglish(string d)
-    {   // the co-op code only knows the English exe; TN+ keeps the original next to its patched copy
+    static bool IsEnglish(string d) { return ExeSize(d) == EN_EXE; }
+    static bool IsFrench(string d) { return ExeSize(d) == FR_EXE; }
+
+    // the game's own __FF.EXE (TN+ keeps the original next to its patched copy); 0: none
+    static long ExeSize(string d)
+    {
         foreach (string f in new[] { "__FF.EXE.tnplus-original", "__FF.EXE" })
         {
-            string p = Path.Combine(d, "TNOVA", f);
-            if (File.Exists(p)) return new FileInfo(p).Length == EN_EXE;
+            string p = Path.Combine(d ?? "", "TNOVA", f);
+            if (File.Exists(p)) return new FileInfo(p).Length;
         }
-        return false;
+        return 0;
+    }
+
+    // Hosting: the co-op code knew the English exe only up to Uplink 2.8 beta 5 and TN+ 1.2.3-coop9. The French one
+    // (GOG francised) hosts when both know it: this Uplink's live\coop_build.py names the French site of TN+'s co-op
+    // pieces (FRENCH_SITE, its game_addr.py has the French addresses), and components\tnplus_coop\TNPlus.exe carries
+    // that site (its French row: coop9.1 and later). Else the English one, as before.
+    static bool CanHost(string d) { return IsEnglish(d) || (IsFrench(d) && TnpCoopFrench()); }
+
+    static bool TnpCoopFrench()
+    {
+        string t;
+        byte[] b;
+        try { t = File.ReadAllText(Path.Combine(UplinkDir, "live", "coop_build.py")); b = File.ReadAllBytes(TnpCoopExe); }
+        catch { return false; }
+        Match s = Regex.Match(t, @"(?m)^FRENCH_SITE\s*=\s*0x([0-9A-Fa-f]+)");
+        return s.Success && HasU32(b, Convert.ToUInt32(s.Groups[1].Value, 16));
+    }
+
+    // with updates on, the French game alone on the PC: HOST goes on, the updates may bring a co-op build that knows it
+    // (Live looks again once they are done). With an English install too, HOST takes that one as before.
+    static bool FrenchMayHost(string d)
+    {
+        return !NoUpdate && FrenchHostHow(d) != null && Installs().Find(IsEnglish) == null;
+    }
+
+    // what HOST says when the French game cannot host (null: not the French game, or this Uplink does not know it)
+    static string FrenchHostHow(string d)
+    {
+        string t;
+        try { t = File.ReadAllText(Path.Combine(UplinkDir, "live", "coop_build.py")); } catch { return null; }
+        if (d == null || !IsFrench(d) || !Regex.IsMatch(t, @"(?m)^FRENCH_SITE\s*=")) return null;
+        return "Your game is the French one: it can host with the co-op build of Terra Nova Plus 1.2.3-coop9.1 or later in " + TnpCoopDir + ".";
     }
 
     static string Game()
@@ -3623,18 +3667,18 @@ static partial class Uplink
         SaveOptions();
         if (!EnsureGame()) return;
         if (gameLine.Dir == null) { FillMissions(); ShowGame(); RefreshUi(); }   // (found meanwhile: GOG switched to Beta)
-        if (m == Mode.Host && !IsEnglish(Game()))
-        {   // the co-op code only knows the English exe: another install of the PC that has it
-            string en = Installs().Find(IsEnglish);
+        if (m == Mode.Host && !CanHost(Game()) && !FrenchMayHost(Game()))
+        {   // a game the co-op code does not know (see CanHost): another install of the PC that it knows
+            string en = Installs().Find(CanHost);
             if (en == null)
             {
-                string old = OldGog();
+                string old = OldGog(), fr = FrenchHostHow(Game());
                 MessageBox.Show(form, "Hosting needs the English version of the game (Steam's, or GOG's in English), and none was found. Add one with Change." +
-                    (old != null ? "\r\n\r\n" + "GOG's build in " + old + " is the old 1.08. " + OLD_GOG_HOW : ""), TITLE);
+                    (old != null ? "\r\n\r\n" + "GOG's build in " + old + " is the old 1.08. " + OLD_GOG_HOW : "") + (fr != null ? "\r\n\r\n" + fr : ""), TITLE);
                 return;
             }
             Set("game_dir", en); SaveCfg(); ShowGame(); FillMissions(); RefreshUi();
-            Log("hosting: the English game, " + en);
+            Log("hosting: the " + (IsEnglish(en) ? "English" : "French") + " game, " + en);
         }
         if (m == Mode.Host && NoUpdate && !TnpCoopReady()) return;   // (updates off: the TN+ co-op build that is there)
         sessionName = sessionPing = "";
@@ -3654,6 +3698,13 @@ static partial class Uplink
     {
         Status("Getting things ready...", CAmber);
         Install(host ? Mode.Host : Mode.Play);
+        if (host && !CanHost(Game()))
+        {   // (the French game, and the co-op build just put in place by the updates does not know it)
+            string fr = FrenchHostHow(Game());
+            Log("HOST: not started, " + (fr ?? "the game is not one the co-op code knows"));
+            Status("Not started: " + (fr ?? "hosting needs the English version of the game."), CRed);
+            return;
+        }
         bool running;
         if (!Preflight(host, out running) || (host && !SteamUp())) return;
         if (sandbox == null && !host && Procs("Name = 'dosbox-staging.exe'").Exists(p => Mine(p) && p.Cmd.IndexOf("uplink_sandbox.conf", StringComparison.OrdinalIgnoreCase) >= 0))
@@ -6047,7 +6098,7 @@ static partial class Uplink
         Version v = Environment.OSVersion.Version;
         info.AppendLine(TITLE + " " + VERSION + ", Windows " + (v.Major == 10 ? (v.Build >= 22000 ? "11" : "10") : v.Major + "." + v.Minor) +
             " (build " + v.Build + ")" + (Environment.Is64BitOperatingSystem ? ", 64-bit" : ""));
-        info.AppendLine("game: " + (g == null ? "none" : Edition(g) + (IsEnglish(g) ? " (English)" : " (not English)")));
+        info.AppendLine("game: " + (g == null ? "none" : Edition(g) + (IsEnglish(g) ? " (English)" : IsFrench(g) ? " (French" + (CanHost(g) ? ", can host)" : ", cannot host)") : " (not English)")));
         info.AppendLine("uplink " + (Cfg("uplink_sha") != "" ? Cfg("uplink_sha") : "-") + ", files " + UplinkFilesVersion() +
             (Cfg("upd_version") != "" ? ", release " + Cfg("upd_version") + " (" + (Cfg("upd_channel") != "" ? Cfg("upd_channel") : "no channel") + ")" : ", no release recorded") +
             (NoUpdate ? ", updates off (no_update.txt)" : ""));

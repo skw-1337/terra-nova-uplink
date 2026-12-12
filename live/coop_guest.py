@@ -117,6 +117,12 @@ BOX_X, BOX_ROWS, BOX_ROWS_FLAG = 20, 20, 0x38FBFE
 TARGET_KEYS = {0x14: 1, 0x15: -1}   # the game's next / previous target keys (T, Y; his own keys turned into them)
 LIVE_PORT, PLAY_PORT = 47831, 47834
 HOST_LIVE = 47821             # the host's own window (the guest's map marker for it: 'GNAV')
+# The guest's Steam face on the host's COMM panel is the game's 21 x 27 portrait (coop_name.py), blown up in blocks of
+# 8 x 4 window pixels at 2560 x 1440 ("too pixelated", 12/12/2026). The host's window draws his avatar itself, smooth,
+# over that portrait wherever the host's screen shows it: 'GFAC' + x, y (<2h; -1, -1: not shown), on each change and
+# every second (viewer.gd). TN_COOP_HOST_FACE=0: not sent (the game's portrait only, as before).
+HOST_FACE = os.environ.get('TN_COOP_HOST_FACE') != '0'
+FACE_AREA = (0, 240, 140, 400)                     # x0, y0, x1, y1 of the game's screen where it is looked for
 # Each view ends with a stamp (coop_view.py carries it online; an older window stops reading before it, after an
 # empty list of limb references): 'GSTP', the game's clock of the picture the view was read from (ms), the last of
 # his mouse moves ('M' + dx, dy + u16 number, newer windows) that is in it, flags (1: the view is his suit's own, 2:
@@ -478,6 +484,7 @@ class Guest:
         self.rx.bind(('127.0.0.1', PLAY_PORT)); self.rx.setblocking(False)
         self.keys, self.gid, self.pitch, self.fire = set(), 0, 0.0, False
         self.gnav, self.gnav_t, self.gnav_told, self.gnav_mis = None, 0.0, False, None   # his map marker (world x, y)
+        self.gfac_at, self.gfac_t = None, 0.0                  # his face on the host's screen, told (face_on_screen)
         self.fired_t, self.laser_said = 0.0, None             # when he last held the fire (his laser's sound: laser_off)
         self.snd_piece = None                                  # (the TN+ build's sound piece: None not looked yet)
         self.looped = None                                     # (voice, driver sample) of his laser held looping (laser_off)
@@ -1393,6 +1400,32 @@ class Guest:
             maps = []
         self.s.sendto(b'GNAV' + struct.pack('<2fB', *(self.gnav or (0.0, 0.0)), len(maps)) + b''.join(maps),
                       ('127.0.0.1', HOST_LIVE))
+        if HOST_FACE:
+            try:
+                at = self.face_on_screen() if on else None
+            except (OSError, struct.error, ValueError):
+                at = None
+            at = at or (-1, -1)
+            if at != self.gfac_at or time.time() - self.gfac_t > 1.0:
+                self.gfac_at, self.gfac_t = at, time.time()
+                self.s.sendto(b'GFAC' + struct.pack('<2h', *at), ('127.0.0.1', HOST_LIVE))
+
+    def face_on_screen(self):
+        """(x, y) of the guest's face (the game's 21 x 27 portrait coop_name.py wrote) on the host's screen now, in
+        the bottom left quarter where the COMM panel shows its pilots; None: not shown"""
+        import numpy as np
+        px = self.tag.face_px if self.tag else None
+        src = self.hud_src() if self.hud_src and px else None
+        if not src or len(px) != 21 * 27 or src[0].shape != (400, 320):
+            return None
+        face = np.frombuffer(px, np.uint8).reshape(27, 21)
+        area = src[0][FACE_AREA[1]:FACE_AREA[3], FACE_AREA[0]:FACE_AREA[2]]
+        win = np.lib.stride_tricks.sliding_window_view(area[:area.shape[0] - 26], 21, axis=1)
+        hit = (win == face[0]).mean(axis=2) > 0.9           # (its first row, then the whole of it)
+        for y, x in zip(*np.nonzero(hit)):
+            if (area[y:y + 27, x:x + 21] == face).mean() > 0.97:
+                return (FACE_AREA[0] + int(x), FACE_AREA[1] + int(y))
+        return None
 
     def status_marks(self):
         """M_SYS: his suit's systems as the game's STATUS pages list them (each %: record [suit +0x9C], 5 bytes a

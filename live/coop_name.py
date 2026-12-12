@@ -37,6 +37,7 @@ class NameTag:
     def __init__(self, g):
         self.g, self.strings, self.saved, self.faces = g, None, None, None
         self.want, self.want_t = None, 0.0     # a face not placed yet (the portraits load after the suit is taken)
+        self.face_px = None                    # the face as written in the game's portrait (its colours), while it is
         self._undo_old_run()
 
     def _table(self):
@@ -176,6 +177,7 @@ class NameTag:
         if fa:                                               # his avatar in place of that pilot's portrait
             pa = fa + k * P_STEP + P_DATA
             keep.append((pa, self.g.read(pa, PW * PH), self._face(face)))
+            self.face_px = keep[-1][2]                       # (the host's window finds it on the screen: coop_guest.py)
         for a, old, new in keep:
             self.g.write(a, new)
         if k != own:
@@ -193,6 +195,7 @@ class NameTag:
 
     def restore(self):
         self.want = None
+        self.face_px = None
         if not self.saved:
             return
         rec, own, k, keep = self.saved

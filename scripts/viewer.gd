@@ -7659,6 +7659,13 @@ func _live_update() -> void:
 			_live_waypoint(Vector2(q.decode_float(4), q.decode_float(8)))
 		elif q.size() >= 13 and q.slice(0, 4).get_string_from_ascii() == "GNAV":
 			_mate_nav(q)                                    # co-op: the guest's map marker (coop_guest.py host_marker)
+		elif q.size() == 8 and q.slice(0, 4).get_string_from_ascii() == "GFAC":
+			var fa := Vector2i(q.decode_s16(4), q.decode_s16(6))   # co-op: where the guest's face is on our screen
+			guest_face_t = _ticks()
+			if fa != guest_face_at:
+				guest_face_at = fa
+				if mate_view != null:
+					mate_view.queue_redraw()
 		elif q.size() >= 12 and q.slice(0, 4).get_string_from_ascii() == "SKYO":
 			cloud_base = Vector2(q.decode_float(4), q.decode_float(8))   # the game's wind offset of its clouds
 			if q.size() >= 16:
@@ -7759,6 +7766,21 @@ var mate_maps := []                              # host: [the map on the game's 
 # and a row's length, where the game draws its own marker on it (x < 0: nowhere), as one pixel]
 var mate_news := -100000                         # host: when the bridge last said it
 var mate_view: Control
+# host: the guest's Steam avatar (coop_net.gd, the largest that came), drawn smooth over the game's 21 x 27 portrait of
+# him where the bridge finds it on our screen ('GFAC', coop_guest.py face_on_screen; -1: not shown)
+var guest_face_tex: ImageTexture
+var guest_face_at := Vector2i(-1, -1)
+var guest_face_t := -100000
+
+
+func set_guest_face(img: Image) -> void:
+	if img == null or img.is_empty() or (guest_face_tex != null and guest_face_tex.get_width() >= img.get_width()):
+		return
+	img.convert(Image.FORMAT_RGBA8)
+	img.generate_mipmaps()
+	guest_face_tex = ImageTexture.create_from_image(img)
+	if mate_view != null:
+		mate_view.queue_redraw()
 
 
 # the guest's marker put at a place of the world (x = 0: none)
@@ -7794,6 +7816,7 @@ func _mate_nav(q: PackedByteArray) -> void:
 		mate_view.set_anchors_preset(Control.PRESET_FULL_RECT)
 		mate_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		mate_view.draw.connect(_mate_draw)
+		mate_view.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS   # (the guest's face)
 		ml.add_child(mate_view)
 	mate_view.queue_redraw()
 
@@ -7810,6 +7833,11 @@ func _mate_draw() -> void:
 	if menu_mode or _photo_hides() or _ticks() - mate_news > 2000:
 		return
 	var k := get_viewport().get_visible_rect().size / Vector2(320.0, 400.0)
+	if guest_face_tex != null and guest_face_at.x >= 0 and _ticks() - guest_face_t < 2000:
+		var r := Rect2(Vector2(guest_face_at) * k, Vector2(21, 27) * k)
+		var sz := Vector2(guest_face_tex.get_size())        # (cut to the portrait's shape: its band a little above
+		var h := minf(sz.y, sz.x * r.size.y / r.size.x)     # the middle, as coop_net.gd cuts the game's)
+		mate_view.draw_texture_rect_region(guest_face_tex, r, Rect2(0.0, (sz.y - h) * 0.4, sz.x, h))
 	for m in mate_maps:
 		var box: Rect2 = m[0]
 		var own: Vector2 = m[3]

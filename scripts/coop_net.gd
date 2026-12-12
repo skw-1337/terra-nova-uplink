@@ -484,6 +484,7 @@ func _read(ch: int) -> void:
 							udp_out.put_packet(("N" + steam.getFriendPersonaName(peer)).to_utf8_buffer())   # his name on our HUD
 							if steam.has_method("getPlayerAvatar"):
 								steam.getPlayerAvatar(2, peer)          # and his avatar as the portrait (avatar_loaded)
+								steam.getPlayerAvatar(3, peer)          # (and large: our window draws it over the portrait)
 							if back:                          # (the keys he still holds: again, his window says them)
 								steam.sendP2PPacket(peer, "HLD".to_ascii_buffer(), SEND_RELIABLE, CH_VIEW)
 						_refresh()
@@ -1037,6 +1038,8 @@ func _on_avatar(id: int, size: int, data: PackedByteArray) -> void:
 	if id != peer:
 		return
 	var img := Image.create_from_data(size, size, false, Image.FORMAT_RGBA8, data)
+	if host_mode and get_parent() != null and get_parent().has_method("set_guest_face"):
+		get_parent().set_guest_face(img.duplicate())        # (smooth, over the game's portrait: viewer.gd)
 	if host_mode:                                           # the menus have square pixels: 64 x 64 for the lobby's
 		var sq := img.duplicate()                           # portrait on our outfitting screen (coop_lobby.py)
 		sq.resize(64, 64, Image.INTERPOLATE_LANCZOS)

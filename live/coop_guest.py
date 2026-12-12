@@ -262,6 +262,8 @@ BAR_LEDS = [x for x in range(73, 149) if (x - 75) % 5] + [x for x in range(165, 
 # PANEL_FAST s, the rest every PANEL_SLOW s (on a full link, PANEL_FULL). An older window: the host's panels as each
 # cockpit picture has them
 PANEL_FAST, PANEL_SLOW, PANEL_FULL, PANEL_TILE, PANEL_TOP = 0.25, 0.5, 2.0, 16, 48
+BEAMS_MISSED = os.environ.get('TN_COOP_BEAMS_MISSED') != '0'   # online: the beams between two views (extras)
+BEAM_SEEN_MAX = 400
 # His map panel and the small box over it (coop_hud.gd), as the game draws the host's. The box (the HUD's region at
 # 146, 226; 0x265094): the selected weapon's picture, washed through one of two colour tables when the weapon cannot
 # fire (0x28f024: 1 the slot is destroyed, 2 no ammunition, 5 not ready yet; pointers 0x389DD0 for 1 and 2, 0x389DC8
@@ -439,6 +441,7 @@ class Guest:
         self.relayed = {}                                     # online: per tag, the last packet relayed and when
         self.fx_pk, self.fx_sent, self.fx_t = b'', b'', 0.0
         self.beam_pk, self.beam_sent, self.part_pk, self.part_sent, self.part_t = None, None, None, None, 0.0
+        self.beam_seen = {}                                    # online: beams of the game since his last view (extras)
         self.fxr = coop_fx_relay.FxRelay() if remote else None   # online: effects' frames, lightning, ground tiles
         self.joined = not remote                               # online: once his window speaks (coop_net.gd's 'R' / 'N')
         self.enc, self.resync_t = coop_view.Encoder() if remote else None, 0.0
@@ -2508,7 +2511,9 @@ class Guest:
     def beams(self, pk):
         """The game's beams ('BEAM', live_bridge.py rayons: the two ends and the colour of each 6/28) for the guest's
         window: local as they are; online 'BMS' with his next view (extras): a beam lives one to three pictures of
-        the game, he gets those of the moment his view is made."""
+        the game, he gets those of the moment his view is made, and 'BMX' the ones that came and went between two
+        of his views (extras). Returns the packet with his gun's piece added (coop_gun_flash.py), which the host's
+        window draws too."""
         coop_shot_log.beams(pk)
         if self.gid and self.state == OK and coop_gun_flash.ON:   # his own beam from his gun (coop_gun_flash.py)
             try:
@@ -2519,8 +2524,14 @@ class Guest:
                 pass
         if self.remote:
             self.beam_pk = pk
+            if len(pk) >= 6 and len(pk) == 6 + 29 * struct.unpack_from('<H', pk, 4)[0] and len(self.beam_seen) < BEAM_SEEN_MAX:
+                now = time.time()
+                for o in range(6, len(pk), 29):
+                    if struct.unpack_from('<i', pk, o)[0] < coop_gun_flash.GUN_ID:   # (his gun's piece: sent again
+                        self.beam_seen[pk[o:o + 28]] = (now, pk[o:o + 29])            # with each packet while it lasts)
         else:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
+        return pk
 
     def dust(self, pk):
         """The shots' dust ('PART', live_bridge.py poussieres: each particle's place and colour) for the guest's
@@ -2557,10 +2568,26 @@ class Guest:
         """online, with each view: the beams and the dust of that moment (an empty one once they are over), and the
         effects' frames, the lightning and the ground tiles due (coop_fx_relay.py)"""
         pk = self.beam_pk
-        if pk is not None and (len(pk) > 6 or pk != self.beam_sent):
-            self.beam_sent = pk
-            n = min(40, struct.unpack_from('<H', pk, 4)[0])                            # (40 beams fit an unreliable packet)
-            self.s.sendto(b'BMS' + struct.pack('<H', n) + pk[6:6 + 29 * n], ('127.0.0.1', REMOTE_VIEW))
+        cur = ()
+        if pk is not None and len(pk) == 6 + 29 * struct.unpack_from('<H', pk, 4)[0]:
+            rows = [pk[o:o + 29] for o in range(6, len(pk), 29)]
+            cur = set(r[:28] for r in rows)
+            if len(pk) > 6 or pk != self.beam_sent:
+                self.beam_sent = pk
+                # (40 beams fit an unreliable packet: his gun's pieces first, coop_gun_flash.py puts them at the end)
+                rows.sort(key=lambda r: struct.unpack_from('<i', r)[0] < coop_gun_flash.GUN_ID)
+                n = min(40, len(rows))
+                self.s.sendto(b'BMS' + struct.pack('<H', n) + b''.join(rows[:n]), ('127.0.0.1', REMOTE_VIEW))
+        # the beams that came and went since his last view (75 % of a laser's pieces live one picture of the game,
+        # 12-14 ms; his views come every 25 ms: he got two thirds of them, a laser's chain with holes and shots with
+        # no line at the gun, 12/12/2026): drawn once by his window (viewer.gd 'BEAX'; an older window drops 'BMX').
+        # The newest first, at most 40. TN_COOP_BEAMS_MISSED=0: not sent
+        missed = [r for k, (t, r) in self.beam_seen.items() if k not in cur and now - t < 0.25]   # (none from before a
+                                                                                                   # gap in his views)
+        self.beam_seen = {}
+        if missed and BEAMS_MISSED:
+            missed = missed[::-1][:40]
+            self.s.sendto(b'BMX' + struct.pack('<H', len(missed)) + b''.join(missed), ('127.0.0.1', REMOTE_VIEW))
         pk = self.part_pk
         if pk is not None and (len(pk) > 6 or pk != self.part_sent) and pk is not self.part_sent:
             # with each view while it fits Steam's fast path (PTS_FAST): a shot's dust is 8 to 32 particles (under 500

@@ -3502,8 +3502,8 @@ while True:
     if bm or beam_prev or time.time() - beam_t > 1.0:   # and every second (the viewer then knows the bridge sends them)
         beam_t = time.time()
         pk = b'BEAM' + struct.pack('<H', len(bm)) + b''.join(bm)
-        s.sendto(pk, ('127.0.0.1', 47821))
-        if guest: guest.beams(pk)              # (the coop guest's window too)
+        if guest: pk = guest.beams(pk) or pk   # (the coop guest's window too; back with his gun's piece, which the
+        s.sendto(pk, ('127.0.0.1', 47821))     # host's window draws as his does: coop_gun_flash.py)
     beam_prev = bool(bm)
     ec = eclairs(tab)                         # the SIR's lightning, and an empty packet at its end
     if ec or bolt_prev:

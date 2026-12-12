@@ -7603,6 +7603,8 @@ func _live_update() -> void:
 				beams[q.decode_s32(o)] = [Vector3(q.decode_float(o + 4), q.decode_float(o + 12), q.decode_float(o + 8)),
 						Vector3(q.decode_float(o + 16), q.decode_float(o + 24), q.decode_float(o + 20)), q[o + 28]]
 				_beam_flash_note(q.decode_s32(o))
+		elif q.size() >= 6 and q.slice(0, 4).get_string_from_ascii() == "BEAX" and q.size() == 6 + 29 * q.decode_u16(4):
+			_beam_missed(q)                                 # (co-op guest: the beams between two of his views)
 		elif q.size() >= 5 and q.slice(0, 4).get_string_from_ascii() == "SMKC" and _smoke_packet_ok(q):
 			_live_smoke(q)                                  # smoke grenades' clouds (live_bridge.py, fumees)
 		elif q.size() == 9 and q.slice(0, 4).get_string_from_ascii() == "DEMO":
@@ -10119,13 +10121,27 @@ var beam_hold := maxi(0, int(OS.get_environment("TN_BEAM_HOLD")))
 var beam_flash := []                            # [6/28 entity, beam, msec it came, drawn]
 const GUN_FLASH_ID := 0x10000                   # co-op guest: his gun's beam the bridge adds (coop_gun_flash.py), no
                                                 # entity of the game: drawn once as it comes, like the gun beam above
+const BEAM_MISSED_ID := 0x20000                 # co-op guest: a beam of the host's game that came and went between two
+												# of his views ('BEAX', coop_guest.py extras): drawn once, wherever
+
+
+# 'BEAX': those beams, noted to be drawn once with the next view (_beam_flashes: never the game's state, never his gun)
+func _beam_missed(q: PackedByteArray) -> void:
+	var now := _ticks()
+	for k in q.decode_u16(4):
+		if beam_flash.size() >= 128:
+			break
+		var o := 6 + 29 * k
+		beam_flash.append([BEAM_MISSED_ID, [Vector3(q.decode_float(o + 4), q.decode_float(o + 12), q.decode_float(o + 8)),
+				Vector3(q.decode_float(o + 16), q.decode_float(o + 24), q.decode_float(o + 20)), q[o + 28]], now, false])
 
 
 func _beam_flash_note(idx: int) -> void:
 	var b: Array = beams[idx]
 	var eye := camera.global_position
-	if (b[0] as Vector3).distance_to(b[1]) < BEAM_FLASH_LONG or 			minf((b[0] as Vector3).distance_to(eye), (b[1] as Vector3).distance_to(eye)) > BEAM_FLASH_NEAR:
-		return
+	if (b[0] as Vector3).distance_to(b[1]) < BEAM_FLASH_LONG or (idx < GUN_FLASH_ID and 			minf((b[0] as Vector3).distance_to(eye), (b[1] as Vector3).distance_to(eye)) > BEAM_FLASH_NEAR):
+		return                                          # (the co-op guest's gun piece wherever it is: the host's
+														# window draws it too, far from its own eye)
 	for f in beam_flash:                                # (the same state, sent again while the game holds it)
 		if f[0] == idx and (f[1][0] as Vector3) == (b[0] as Vector3) and (f[1][1] as Vector3) == (b[1] as Vector3):
 			return
@@ -10143,7 +10159,7 @@ func _beam_flashes() -> void:
 		var b: Array = f[1]
 		var cur = beams.get(f[0])
 		var same: bool = cur != null and (cur[0] as Vector3) == (b[0] as Vector3) and (cur[1] as Vector3) == (b[1] as Vector3)
-		if same and int(f[0]) >= GUN_FLASH_ID:
+		if same and int(f[0]) >= GUN_FLASH_ID and int(f[0]) < BEAM_MISSED_ID:
 			if not f[3] or now - int(f[2]) < beam_hold:   # (sent again while it lasts: drawn once, or held)
 				f[3] = true
 				_live_beam(-1 - keep.size(), b)

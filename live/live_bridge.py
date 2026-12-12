@@ -3938,7 +3938,9 @@ while True:
         subs_switch(host_on)
     if sous_titres_faits is not None and (sous_titres is not None or guest):
         try:
-            for pk in sous_titres_faits.poll(time.time(), x + y > 0):
+            if guest:                                 # (his suit's AI lines: not for him, coop_guest.py talkers)
+                guest.talkers = sous_titres_faits
+            for pk in sous_titres_faits.poll(time.time(), x + y > 0, guest.mute_gid() if guest else 0):
                 if sous_titres is not None:
                     s.sendto(pk, ('127.0.0.1', 47821))
                 if guest:                             # the coop guest's window too (online: 'LIV', see coop_net.gd)

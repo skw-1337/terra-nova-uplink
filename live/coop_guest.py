@@ -342,6 +342,12 @@ SPEECH0, SPEECH_END = 3050, 3050 + 275 * 18          # the squad's radio (SPEECH
 # while TN+ coop's cave fires his weapon as its player's (voice_mine). The squad's radio (3050 and up) and the
 # dropship's and command's (2800-3001), kind 4 too, go to both. TN_COOP_HOST_COCKPIT=1: all of them sent, as before
 VOICE0, HOST_VOICE, VOICE_KEEP = 2650, range(2650, 2789), {2650 + 0x69}
+# A squadmate's suit the guest drives keeps its place in the host's squad (its pilot, its talker slot: the radio
+# voice), and the game's squad radio does not ask who drives it: "Enemy detected!", "All clear." in Sara's voice while
+# he was Sara (12/12/2026). That suit's clips (its talker slot's channel, subtitles.py handle_of) are not sent to his
+# window, and no subtitle is made for them (live_bridge.py). The host's own game still plays them: that needs TN+
+# coop (a piece at the game's 0x2CE188). TN_COOP_MUTE_OWN_SUIT=0: as before.
+MUTE_OWN_SUIT = os.environ.get('TN_COOP_MUTE_OWN_SUIT') != '0'
 # A map marker for each player. The host's is the game's own nav marker. The guest's is Uplink's: his window asks for
 # it ('W' + world x, y, floats; x = 0: none), the bridge keeps it (the game is not told: it has one marker only) and
 # says it back to both windows: to his in the marks of his map (M_MATE), to the host's as 'GNAV' + x, y (floats; x = 0:
@@ -452,6 +458,7 @@ class Guest:
         self.spec_marks_t = 0.0                                # his window draws the host's marks (spec_marks_on)
         self.spec_lock = (0.0, 0)                              # (when, the host's target) the marks last hidden for him
         self.host_cross = 0                                    # the host window's own crosshair (live_bridge.py 'F')
+        self.talkers = None                                    # the bridge's subtitles.Subtitles (MUTE_OWN_SUIT)
         self.fxr = coop_fx_relay.FxRelay() if remote else None   # online: effects' frames, lightning, ground tiles
         self.joined = not remote                               # online: once his window speaks (coop_net.gd's 'R' / 'N')
         self.enc, self.resync_t = coop_view.Encoder() if remote else None, 0.0
@@ -1631,12 +1638,24 @@ class Guest:
                 owners.setdefault(self.i32(self.suit(e) + SOUND), e)
         out, now, vs_now = [], {}, {}
         started, raw_now = [], {}                              # (the game's new starts, for the world sounds)
+        mute = -1                                              # the channel of his suit's AI line, if one plays
+        if MUTE_OWN_SUIT and self.gid and self.talkers is not None:
+            try:
+                mute = self.talkers.handle_of(self.gid)
+            except (OSError, struct.error):
+                mute = -1
         for k in range(n):
             r = t[VOICE_N * k:VOICE_N * (k + 1)]
             drv = struct.unpack_from('<b', r, 0)[0]
             if drv < 0:
                 continue
             sound, kind = struct.unpack_from('<H', r, 0x18)[0], struct.unpack_from('<I', r, 1)[0]
+            if k == mute and SPEECH0 <= sound < SPEECH_END:   # (his own suit's AI line: MUTE_OWN_SUIT)
+                if ('m', sound) not in self.private_said:
+                    self.private_said.add(('m', sound))
+                    print("coop: sound %d is suit %d's AI radio line, not sent to the guest who drives it" % (
+                        sound, self.gid), flush=True)
+                continue
             ent, at = 0, (0.0, 0.0, 0.0)
             if kind in (2, 5):
                 ent = struct.unpack_from('<H', r, 0x1A)[0]
@@ -2564,6 +2583,10 @@ class Guest:
         else:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
         return pk
+
+    def mute_gid(self):
+        """the suit whose squadmate lines are not his to hear nor read (MUTE_OWN_SUIT): the one he drives, or 0"""
+        return (self.gid or 0) if MUTE_OWN_SUIT else 0
 
     def spec_marks_on(self):
         """Watching the host, his window draws the host's lock and brackets on its own 3D every frame (coop_hud.gd,

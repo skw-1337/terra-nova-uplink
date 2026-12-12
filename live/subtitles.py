@@ -177,9 +177,21 @@ class Subtitles:
         log('subtitles: pilots %s, talkers %s, sound channels %s, %d clip lengths' % (tuple(
             '%#x' % a if a else 'not found' for a in (self.pilots, self.slots, self.channels)) + (len(self.lengths),)))
 
-    def poll(self, now, in_mission=True):
+    def handle_of(self, entity):
+        """the channel of the clip the squadmate in that entity's suit plays now (-1: none, not a squadmate's)"""
+        if not self.ok or not entity: return -1
+        rec = self.g.read(self.pilots, 0x32 * 4)
+        for k in (1, 2, 3):
+            r = rec[0x32 * k:0x32 * k + 8]
+            if r[0] and struct.unpack_from('<H', r, 2)[0] == entity and 1 <= r[7] <= 3:
+                h = struct.unpack('<i', self.g.read(self.slots + SLOT * r[7] + 1, 4))[0]
+                return h if 0 <= h <= 63 else -1
+        return -1
+
+    def poll(self, now, in_mission=True, mute=0):
         """the 'SUBT' packets to send now: one when a squadmate starts a clip, again every fifth of a second while it
-        plays (its last one says it is over).
+        plays (its last one says it is over). mute: the entity of a suit a co-op guest drives (its pilot's AI lines,
+        which the game still plays: no line for them; TN_COOP_MUTE_OWN_SUIT=0 in the bridge: 0).
         'SUBT' + number (u8), squadmate 1-3 (u8), pilot (u8), event (u8), bit 0 playing / bit 1 a line of ours (u8),
         the clip (u16), its length in ms (u16, 0: not known), the text (UTF-8)"""
         if not self.ok: return []
@@ -192,7 +204,7 @@ class Subtitles:
             s = r[7]
             was = self.said.get(k)
             handle = -1
-            if in_mission and r[0] and 1 <= s <= 3:
+            if in_mission and r[0] and 1 <= s <= 3 and not (mute and struct.unpack_from('<H', r, 2)[0] == mute):
                 handle, start = struct.unpack_from('<iI', slots, SLOT * s + 1)[0], struct.unpack_from('<I', slots, SLOT * s + 6)[0]
             if handle < 0 or handle > 63:
                 if was:                       # over: said once more, not playing

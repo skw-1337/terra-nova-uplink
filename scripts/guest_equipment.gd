@@ -339,6 +339,7 @@ func _camera_follow() -> void:
 		cam.keep_aspect = Camera3D.KEEP_WIDTH
 		cam.near = 0.05
 		cam.far = 400.0
+		cam.add_to_group("own_body_views")              # (his suit's limbs take their views from it: viewer.gd OWN_VIEWS)
 		cam_vp.add_child(cam)
 	cam_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	var pos: Vector3

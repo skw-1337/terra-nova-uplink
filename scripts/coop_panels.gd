@@ -229,6 +229,7 @@ func update() -> void:
 		view_cam.keep_aspect = Camera3D.KEEP_WIDTH
 		view_cam.fov = 84.55
 		view_cam.near = 0.05
+		view_cam.add_to_group("own_body_views")         # (his suit's limbs take their views from it: viewer.gd OWN_VIEWS)
 		view_port.add_child(view_cam)
 		add_child(view_port)
 	view_port.render_target_update_mode = SubViewport.UPDATE_ALWAYS

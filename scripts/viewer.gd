@@ -1896,9 +1896,10 @@ func _steep_suits() -> void:
 			continue
 		var on := false
 		var mid := Vector3.ZERO
-		if n.is_visible_in_tree() and not n.has_meta("corpse") and not n.has_meta("player_body"):
+		var own_cam: Camera3D = _own_body_cam(n) if n.has_meta("player_body") else null   # (his own: seen from a side view)
+		if n.is_visible_in_tree() and not n.has_meta("corpse") and (not n.has_meta("player_body") or own_cam != null):
 			mid = n.global_position + Vector3(0.0, STEEP_MID, 0.0)
-			var e: Vector3 = eye - mid
+			var e: Vector3 = (own_cam.global_position if own_cam != null else eye) - mid
 			on = e.length() < STEEP_NEAR and e.y > 0.0 and asin(clampf(e.y / maxf(e.length(), 1e-5), -1.0, 1.0)) > STEEP_FROM
 		var was: bool = n.get_meta("steep", false)
 		if not on and not was:
@@ -1996,12 +1997,52 @@ func _facing(left: Vector3, right: Vector3) -> Vector3:
 func _pose_eye(holder: Node3D, refs: Array) -> Variant:
 	if refs.size() != 6 or not holder.is_inside_tree():
 		return null
-	var cam := get_viewport().get_camera_3d()
+	var cam: Camera3D = _own_body_cam(holder)
+	if cam == null:
+		cam = get_viewport().get_camera_3d()
 	if cam == null:
 		return null
 	var e := _node_axes(holder.global_transform.affine_inverse() * cam.global_position)
 	e.y /= SUIT_SQUASH
 	return e
+
+
+# The camera the player's own body is seen by. Its layer (PLAYER_LAYER) is drawn by the side views only (the drone's
+# panel, a squadmate's view looking back at him), but its limbs' views (game_view, shared by every viewport) and its
+# steep layout were picked from the main camera: his eye, inside his own suit, the torso seen from its own neck (from
+# its side), each leg and arm another way. Seen from the drone his suit came out turned about (skw, 12/12/2026). The
+# nearest side view that draws it now; null when the main camera draws it (the photo mode, the film's flying camera)
+# or no side view shows it (the views as before). The co-op guest's own panels (his drone's camera, the VIEW page:
+# guest_equipment.gd, coop_panels.gd) are not side views here: their cameras are in the group OWN_VIEWS, counted
+# while their picture is drawn.
+const OWN_VIEWS := "own_body_views"
+
+
+func _own_body_cam(holder: Node3D) -> Camera3D:
+	if photo_on or not holder.has_meta("player_body") or (camera.cull_mask & PLAYER_LAYER) != 0:
+		return null
+	var cams := []
+	for panel in sub_views:
+		var sv: Dictionary = sub_views[panel]
+		if (sv["rect"] as TextureRect).is_visible_in_tree():
+			cams.append(sv["cam"])
+	for c in get_tree().get_nodes_in_group(OWN_VIEWS):
+		var svp := (c as Node).get_viewport() as SubViewport
+		if svp != null and svp.render_target_update_mode != SubViewport.UPDATE_DISABLED:
+			cams.append(c)
+	var best: Camera3D = null
+	var bd := INF
+	for c in cams:
+		var cam := c as Camera3D
+		if cam == null or not cam.is_inside_tree() or (cam.cull_mask & PLAYER_LAYER) == 0:
+			continue
+		var d := cam.global_position.distance_squared_to(holder.global_position)
+		if cam.is_position_behind(holder.global_position + Vector3(0.0, STEEP_MID, 0.0)):
+			d += 1.0e6                                   # (one that has him in front of it first: two views up at once)
+		if d < bd:
+			bd = d
+			best = cam
+	return best
 
 
 # A pose without the game's reference vectors (live: the co-op host's suit in the guest's window, a rest pose): the

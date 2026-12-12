@@ -21,7 +21,7 @@ ERRORS_MAX = 5
 PAUSE_S, PAUSE_MAX = 10.0, 60.0
 SAY_AGAIN = 60.0                        # the same error: counted, said again once a minute
 # the Guest methods the bridge calls (live_bridge.py), and what one gives back when it fails (None: nothing)
-CALLED = ('step', 'fx29', 'beams', 'bolts', 'anims', 'dust', 'relay', 'smoke', 'weather', 'tiles', 'host_id')
+CALLED = ('step', 'fx29', 'beams', 'bolts', 'anims', 'dust', 'relay', 'smoke', 'weather', 'tiles', 'host_id', 'subv')
 
 
 def _say(msg):

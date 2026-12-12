@@ -265,6 +265,8 @@ BAR_LEDS = [x for x in range(73, 149) if (x - 75) % 5] + [x for x in range(165, 
 PANEL_FAST, PANEL_SLOW, PANEL_FULL, PANEL_TILE, PANEL_TOP = 0.25, 0.5, 2.0, 16, 48
 BEAMS_MISSED = os.environ.get('TN_COOP_BEAMS_MISSED') != '0'   # online: the beams between two views (extras)
 BEAM_SEEN_MAX = 400
+SPEC_SUBV = os.environ.get('TN_COOP_SPEC_SUBV') != '0'   # the host's side views for a guest who watches (subv)
+SUBV_PANELS = (1, 3, 4, 5, 6, 7)
 # His map panel and the small box over it (coop_hud.gd), as the game draws the host's. The box (the HUD's region at
 # 146, 226; 0x265094): the selected weapon's picture, washed through one of two colour tables when the weapon cannot
 # fire (0x28f024: 1 the slot is destroyed, 2 no ammunition, 5 not ready yet; pointers 0x389DD0 for 1 and 2, 0x389DC8
@@ -444,6 +446,7 @@ class Guest:
         self.beam_pk, self.beam_sent, self.part_pk, self.part_sent, self.part_t = None, None, None, None, 0.0
         self.beam_seen = {}                                    # online: beams of the game since his last view (extras)
         self.host_look_down = (0.0, 0.0)                       # the host's look past the game's limit, when it came
+        self.subv_pk = None                                    # (when, 'SUBV') the host's side views while he watches
         self.fxr = coop_fx_relay.FxRelay() if remote else None   # online: effects' frames, lightning, ground tiles
         self.joined = not remote                               # online: once his window speaks (coop_net.gd's 'R' / 'N')
         self.enc, self.resync_t = coop_view.Encoder() if remote else None, 0.0
@@ -2540,6 +2543,26 @@ class Guest:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
         return pk
 
+    def subv(self, pk):
+        """The host's side views ('SUBV', live_bridge.py: the drone's camera, the VIEW page's squadmate, his own view in
+        the drone's panel, the 360 view's mirrors) for a guest who watches through his eyes (no suit of his). He had
+        the game's own small picture of them, sent as tiles of the host's screen twice a second (spec_panels): blocky
+        and jerky (12/12/2026). His window draws them itself as the host's does (viewer.gd _sub_views over his
+        cockpit). Not the target camera (2: its own rules) nor the map's own view (8). Local: as it comes; online
+        'SBV' with each view (extras). TN_COOP_SPEC_SUBV=0: not sent."""
+        if self.state == OK or not SPEC_SUBV or len(pk) < 5:
+            self.subv_pk = None
+            return
+        n = pk[4]
+        if len(pk) < 5 + 37 * n:
+            return
+        keep = [pk[5 + 37 * j:5 + 37 * j + 37] for j in range(n) if pk[5 + 37 * j] & 0x7F in SUBV_PANELS]
+        out = b'SUBV' + bytes([len(keep)]) + b''.join(keep) + b'\0\0'   # (no target camera: no locked target)
+        if not self.remote:
+            self.s.sendto(out, ('127.0.0.1', LIVE_PORT))
+            return
+        self.subv_pk = (time.time(), out)
+
     def dust(self, pk):
         """The shots' dust ('PART', live_bridge.py poussieres: each particle's place and colour) for the guest's
         window: local as it is; online 'PTS' + zlib with his views (extras), at most 10 a second and 300 particles."""
@@ -2589,6 +2612,8 @@ class Guest:
         # 12-14 ms; his views come every 25 ms: he got two thirds of them, a laser's chain with holes and shots with
         # no line at the gun, 12/12/2026): drawn once by his window (viewer.gd 'BEAX'; an older window drops 'BMX').
         # The newest first, at most 40. TN_COOP_BEAMS_MISSED=0: not sent
+        if self.subv_pk is not None and self.state != OK and now - self.subv_pk[0] < 0.3:
+            self.s.sendto(b'SBV' + self.subv_pk[1][4:], ('127.0.0.1', REMOTE_VIEW))   # (his side views: subv)
         missed = [r for k, (t, r) in self.beam_seen.items() if k not in cur and now - t < 0.25]   # (none from before a
                                                                                                    # gap in his views)
         self.beam_seen = {}

@@ -3844,8 +3844,10 @@ while True:
     rappel = any(k == 3 for k, v, c in sv) and g.read(RAPPEL, 1)[0] != 0
     sv = [(k | 0x80 if k == 3 and rappel else k, v, c) for k, v, c in sv]
     sv = [(k, v, c) for k, v, c in sv if c is not None]
-    s.sendto(b'SUBV' + bytes([len(sv)]) + b''.join(struct.pack('<Bi6f4h', k, v[1], *v[2:], *c) for k, v, c in sv)
-             + struct.pack('<H', tlk if any(k == 2 for k, v, c in sv) else 0), ('127.0.0.1', 47821))
+    pk_sv = (b'SUBV' + bytes([len(sv)]) + b''.join(struct.pack('<Bi6f4h', k, v[1], *v[2:], *c) for k, v, c in sv)
+             + struct.pack('<H', tlk if any(k == 2 for k, v, c in sv) else 0))
+    s.sendto(pk_sv, ('127.0.0.1', 47821))
+    if guest: guest.subv(pk_sv)               # (a guest who watches through his eyes: coop_guest.py subv)
     cam_h, cam_p = head, pitch
     # the main view's heading and pitch as the game drew them (its saved final camera: with the shake of a hit), when
     # the view is the player's own and not the death camera; a value off by more than the largest shake (0x800) is

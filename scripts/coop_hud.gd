@@ -135,6 +135,8 @@ const SPEC_FULL := 4.0
 const SPEC_SHORT := "WATCHING THE HOST"
 var cockpit: TextureRect             # the game's cockpit (from the host's screen), over the whole window
 var cockpit_img: Image               # ... its picture and its palette (watching the host: _panels_live)
+var cockpit_idx_img: Image           # ... its palette indices and alpha (red, green: as the viewer's hud_img), for the
+var cockpit_idx: ImageTexture        # host's side views drawn over it while he watches (viewer.gd _sub_views)
 var cockpit_pal := PackedByteArray()
 var panel: Control                   # what is drawn on it, in the game's 320 x 400 screen units (_draw_panel)
 var ground: Image                    # the map: the game's picture of the whole ground (513 x 513, a pixel a unit)
@@ -556,6 +558,12 @@ func _cockpit(pk: PackedByteArray) -> void:
 	var raw := pk.slice(11 + 768).decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE)
 	if raw.size() < 320 * 400 * 2:
 		return
+	var idx_img := Image.create_from_data(320, 400, false, Image.FORMAT_RG8, raw.slice(0, 320 * 400 * 2))
+	cockpit_idx_img = idx_img
+	if cockpit_idx == null:
+		cockpit_idx = ImageTexture.create_from_image(idx_img)
+	else:
+		cockpit_idx.update(idx_img)
 	var t := 320 * 400 * 2                                   # (after the picture: the panels' corners, 'RGN')
 	if raw.size() >= t + 3 + 16 and raw.slice(t, t + 3).get_string_from_ascii() == "RGN":
 		for k in 4:
@@ -615,9 +623,18 @@ func _panels_live(pk: PackedByteArray) -> void:
 			rgba[4 * i + 1] = cockpit_pal[c + 1]
 			rgba[4 * i + 2] = cockpit_pal[c + 2]
 			rgba[4 * i + 3] = 255
+		if cockpit_idx_img != null:
+			var rg := PackedByteArray()
+			rg.resize(w * h * 2)
+			for i in w * h:
+				rg[2 * i] = raw[o + i]
+				rg[2 * i + 1] = 255
+			cockpit_idx_img.blit_rect(Image.create_from_data(w, h, false, Image.FORMAT_RG8, rg), Rect2i(0, 0, w, h), Vector2i(x0, y0))
 		o += w * h
 		cockpit_img.blit_rect(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, rgba), Rect2i(0, 0, w, h), Vector2i(x0, y0))
 	(cockpit.texture as ImageTexture).update(cockpit_img)
+	if cockpit_idx != null and cockpit_idx_img != null:
+		cockpit_idx.update(cockpit_idx_img)
 
 
 func _preview() -> void:

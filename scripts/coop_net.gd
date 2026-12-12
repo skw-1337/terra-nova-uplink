@@ -365,7 +365,7 @@ func _process(delta: float) -> void:
 				# (PTS: the shots' dust, with each view: the next replaces a lost one; ANM, BLT: effects' frames, lightning)
 				if not peer_fx and tag in FX_TAGS:
 					continue                                   # (an older guest: he drops them)
-				var fast := (tag == "VDL" or tag == "VDP" or tag == "BMS" or tag == "BMX" or tag == "PTS" or tag == "GHD" or tag == "GMK" or tag == "SND" or tag == "MUS"
+				var fast := (tag == "VDL" or tag == "VDP" or tag == "BMS" or tag == "BMX" or tag == "SBV" or tag == "PTS" or tag == "GHD" or tag == "GMK" or tag == "SND" or tag == "MUS"
 						or tag == "ANM" or tag == "BLT") and pk.size() <= UNRELIABLE_MAX   # (not GPW: its tiles are changes, a lost one stayed on his screen)
 				if tag == "GHD" and pk.size() >= 40:
 					guest_pos = Vector3(pk.decode_float(28), pk.decode_float(36) - 0.12, pk.decode_float(32))
@@ -530,6 +530,10 @@ func _read(ch: int) -> void:
 				var bf := "BEAM".to_ascii_buffer()
 				bf.append_array(data.slice(3))
 				udp_out.put_packet(bf)
+			elif tag == "SBV" and data.size() >= 6:           # the host's side views while he watches (coop_guest.py subv)
+				var sb2 := "SUBV".to_ascii_buffer()
+				sb2.append_array(data.slice(3))
+				udp_out.put_packet(sb2)
 			elif tag == "BMX" and data.size() >= 5:           # the beams between two views (coop_guest.py extras)
 				var bx := "BEAX".to_ascii_buffer()
 				bx.append_array(data.slice(3))

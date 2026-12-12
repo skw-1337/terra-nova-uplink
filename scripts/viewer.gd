@@ -7482,6 +7482,9 @@ func _live_update() -> void:
 	_smoke_linger()
 	if play and not guest_win and look_dn != null:
 		_look_dn_send()
+	if guest_win and sub_last > 0 and _ticks() - sub_last > 300:
+		sub_last = 0                                       # (co-op guest: the host's side views stopped coming, he
+		_sub_views(PackedByteArray([0x53, 0x55, 0x42, 0x56, 0, 0, 0]))   # has a suit again: off, _sub_views)
 	for sc in guest_turn:                                 # coop guest: his turn keys held
 		play_dx += float(guest_turn[sc]) * GUEST_TURN_RATE * get_process_delta_time()
 	if guest_win and guest_keys != null:
@@ -7578,6 +7581,7 @@ func _live_update() -> void:
 		elif q.size() == 5 and q.slice(0, 4).get_string_from_ascii() == "IRVW":
 			_ir_set(q[4] == 1)                              # the game's infrared view (key I)
 		elif q.size() >= 5 and q.slice(0, 4).get_string_from_ascii() == "SUBV":
+			sub_last = _ticks()
 			_sub_views(q)
 		elif q.size() >= 6 and q.slice(0, 4).get_string_from_ascii() == "FX29" and q.size() == 6 + 5 * q.decode_u16(4):
 			fx29.clear()                                    # the 6/29 that are not a shot's dust (live_bridge.py)
@@ -8270,6 +8274,15 @@ func _sub_views(q: PackedByteArray) -> void:
 		sub_layer = CanvasLayer.new()
 		sub_layer.layer = 2                          # over the HUD, under the game's screens
 		add_child(sub_layer)
+	# (the co-op guest watching through the host's eyes: the host's side views, coop_guest.py subv, over his cockpit
+	# picture, coop_hud.gd's layer 9, with its palette indices for the game's labels let through)
+	var hud_src: Texture2D = hud_tex
+	if guest_win:
+		coop_own_suit()
+		var watching: bool = coop_hud_node != null and int(coop_hud_node.state) != 0
+		sub_layer.layer = 10 if watching else 2
+		if coop_hud_node != null and "cockpit_idx" in coop_hud_node and coop_hud_node.cockpit_idx != null:
+			hud_src = coop_hud_node.cockpit_idx
 	var n := q[4]
 	sub_lock = q.decode_u16(5 + 37 * n) if q.size() >= 7 + 37 * n else 0    # (older bridges and films: none)
 	for j in n:
@@ -8332,7 +8345,7 @@ func _sub_views(q: PackedByteArray) -> void:
 		if (sv["vp"] as SubViewport).size != px:
 			(sv["vp"] as SubViewport).size = px
 		(tr.material as ShaderMaterial).set_shader_parameter("ir", ir_on)
-		(tr.material as ShaderMaterial).set_shader_parameter("hud", hud_tex)
+		(tr.material as ShaderMaterial).set_shader_parameter("hud", hud_src)
 		(tr.material as ShaderMaterial).set_shader_parameter("frame", Vector4(r.position.x, r.position.y, r.size.x, r.size.y))
 		# the game's labels over its small view: the probe's compass (lavender, dark blue outline), the target camera's
 		# name (red), and its red messages anywhere in the panel (an ID lock: "SENDING" under the name while the
@@ -9051,6 +9064,7 @@ var coop_guard_said := false
 # his view stopped at the game's 45 degrees). Sent as it changes, every 0.25 s while it is past the limit, and once
 # back at 0. TN_COOP_HOST_LOOK_DOWN=0: not sent.
 var look_dn_sent := 0.0
+var sub_last := 0                                 # (msec) the last 'SUBV' (the co-op guest: they stop coming)
 var look_dn_sent_t := -100.0
 var look_dn_send_on := OS.get_environment("TN_COOP_HOST_LOOK_DOWN") != "0"
 

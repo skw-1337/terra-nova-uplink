@@ -2073,6 +2073,8 @@ class Guest:
         ck_key = (fx0, fy0, fw, fh, tuple(tuple(int(v) for v in r[:4]) for r in reg))
         if CLEAN_COCKPIT and not spec:                         # (his own suit: not the host's damage, CLEAN_COCKPIT)
             if host_whole:
+                if ck_key not in self.ck_clean and len(self.ck_clean) >= 8:
+                    self.ck_clean.clear()                          # (a few cockpit layouts at most: never a growing pile)
                 self.ck_clean[ck_key] = (scr.copy(), alpha.copy())
                 self.ck_samples = []
             elif ck_key in self.ck_clean:

@@ -92,6 +92,12 @@ var live_ents := {}               # coop guest's map: the last live entities (in
 var live_player := -1             # the entity whose body is hidden (the view's own suit)
 var live_player_node: Node3D        # its node (an extra, or one of the mission's units)
 var sub_views := {}               # panel -> {"vp", "cam", "rect", "seen", "node"}
+# The target camera (panel 2) turned every frame towards the target as it is drawn (on unless TN_TCAM_AIM=0): the
+# bridge aims it at the target's place in the game's table, once a packet, while the target is drawn eased a little
+# behind and the packets do not come in step with the frames: through a field of a few degrees the target shook in
+# the panel (owner, 12/12/2026). The locked target comes after the packet's records (the bridge's 'SUBV')
+var tcam_aim := OS.get_environment("TN_TCAM_AIM") != "0"
+var sub_lock := 0
 var sub_layer: CanvasLayer
 var oldschool_key := ""
 var panel: PanelContainer
@@ -8034,6 +8040,7 @@ func _sub_views(q: PackedByteArray) -> void:
 		sub_layer.layer = 2                          # over the HUD, under the game's screens
 		add_child(sub_layer)
 	var n := q[4]
+	sub_lock = q.decode_u16(5 + 37 * n) if q.size() >= 7 + 37 * n else 0    # (older bridges and films: none)
 	for j in n:
 		var o := 5 + 37 * j
 		if o + 37 > q.size():
@@ -8587,6 +8594,7 @@ func _live_smooth() -> void:
 		coop_feel.apply()                            # (co-op guest: his look, coop_feel.gd)
 	if own_look != null:
 		own_look.apply()                             # (the host, solo: his look, own_look.gd)
+	_tcam_aim()
 	_hud_slip()
 	_gm_frame()
 
@@ -8829,6 +8837,35 @@ func _coop_body_guard(body: int) -> int:
 			print("coop: the view's own body was the host's suit (entity %d): his own (%d) instead" % [body, own.x])
 		return own.x
 	return body
+
+
+# the target camera's turn and zoom towards the target as drawn this frame (tcam_aim): its feet, as the game aims it
+# (the entity's z: the drawn height plus its draw offset); the camera where the last packet put it
+func _tcam_aim() -> void:
+	if not tcam_aim or sub_lock <= 0 or not sub_views.has(2):
+		return
+	var sv: Dictionary = sub_views[2]
+	if not (sv["rect"] as TextureRect).visible:
+		return
+	var node := _live_node(sub_lock)
+	if node == null or not is_instance_valid(node) or not node.visible or node.has_meta("player_body"):
+		return
+	var ez: float
+	if node.has_meta("gait") and node.has_meta("ez_s"):
+		ez = float(node.get_meta("ez_s"))            # (a suit on its own steps: the game's height, eased)
+	elif node.has_meta("sm"):
+		ez = float(_unit_drawn(node.get_meta("sm"), _ticks())[3])
+	else:
+		ez = float(node.get_meta("ez", node.position.y))
+	var cam: Camera3D = sv["cam"]
+	var d := Vector3(node.position.x, ez + float(node.get_meta("ez_f", 0.0)), node.position.z) - cam.position
+	var dist := d.length()
+	if dist < 0.05 or dist > 900.0:
+		return
+	var h := atan2(d.z, d.x)                          # (Godot x, z: the game's x, y)
+	cam.rotation = Vector3(atan2(d.y, dist), atan2(-cos(h), -sin(h)), 0.0)
+	cam.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(SUB_FOV) / 2.0) / clampf(dist, 1.0, 16.0)))
+	sv["rot"] = cam.rotation
 
 
 func _live_node(idx: int) -> Node3D:
@@ -10663,6 +10700,7 @@ func _live_place(node: Node3D, e, m: Dictionary) -> void:
 		if node.has_meta("foot"):
 			y += _ship_lift(node, m, e[3], e[4], e[6])
 		node.set_meta("ez", y)
+		node.set_meta("ez_f", e[5] - y)                  # (the entity's own z less this: the target camera aims at it)
 		node.set_meta("pkt", Vector2(e[3], e[4]))
 		if e[0] == 1 and node.has_meta("soldier"):
 			_note_move(node, Vector2(e[3], e[4]))

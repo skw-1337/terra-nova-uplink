@@ -470,7 +470,7 @@ VUE_ENT = 0x38FC90 if FR else 0x38FBE0
 #   5 to 7 the 360 view's left, back and right cameras, 8 the player's own view in the map's panel; + 0x80: the
 #   drone is coming back, its panel shows "DRONE / RECALLED" and no buttons, see RAPPEL),
 #   entite (i32), x, y, z, cap, tangage, zoom (f32),
-#   cadre x0, y0, x1, y1 (i16)]
+#   cadre x0, y0, x1, y1 (i16)] + the locked target's entity (u16; 0: none, or no target camera sent)
 VUEPT = 0x41EC18 if FR else 0x41EB68
 MODES = 0x38FCC2 if FR else 0x38FC12     # mode des panneaux du cockpit (octet, pas de 32) : 4 VUE, 0x15 camera de cible
 CAMS = 0x3900C0 if FR else 0x390010      # cameras des panneaux (pas de 0xBA) : zoom 16.16 en tete
@@ -3341,6 +3341,7 @@ atexit.register(photo_fin)                # (a mission paused for the photo mode
 ROUTE_OLD = struct.pack('<40H', *([4] * 6 + [8, 12, 16, 20] + list(range(60, 102, 2)) + list(range(101, 110))))
 ROUTE_NEW = ROUTE_OLD[:20] + struct.pack('<30H', *[24 + 3 * i for i in range(30)])
 route = {'adr': 0}
+TCAM_TABLE = os.environ.get('TN_TCAM_TABLE', '1') != '0'     # (the target camera aimed from the table: see 'SUBV')
 def routes_set(on):
     """the slope prices of the route finder: softened (on) or the game's own; found by their content, any edition"""
     try:
@@ -3761,7 +3762,8 @@ while True:
             ecart = lambda a: abs(((struct.unpack_from('<H', vp, 0xC)[0] - a + 0x8000) & 0xffff) - 0x8000)
             tete = min(ecart(u16(e + 0x1B)), ecart(u16(e + 0x1B) + u16(A_HEADYAW))) < 0x100
         if cible and not tete and g.read(MODES, 1)[0] != 0x15: continue
-        if cible and abs(vz - (z + d32(OEIL) / 65536 + 0.1875)) > 0.03: continue   # (une autre ecriture du joueur, a son
+        if cible and abs(vz - (z + d32(OEIL) / 65536 + 0.1875)) > 0.03 and not (TCAM_TABLE and
+                abs(vz - (i32(e + 0x17) / 65536 + d32(OEIL) / 65536 + 0.1875)) <= 0.03): continue   # (une autre ecriture du joueur, a son
                                               # cap et 0,4 au-dessus de lui, se glisse entre : pas la camera de cible)
         if not 0 <= vi < NENT or not tab[0x25 * vi] or tab[0x25 * vi + 1] not in (1, 2, 3): continue
         # le jeu y ecrit lui-meme cap (+0xC) et tangage (+0x16, positif = vers le bas) de la vue (routine 0x275260 de
@@ -3783,8 +3785,27 @@ while True:
     # each view's panel: 0 left, 1 middle, 2 right (the player's own view, 4: in the panel that swapped with the HUD)
     ou = {1: 0, 2: 0, 3: 2, 4: 2 if echange is None else echange, 5: 0, 6: 1, 7: 2}
     sv = []
+    # The target camera (2), on unless TN_TCAM_TABLE=0: aimed every tour from the table, as the game's routine 0x275260
+    # aims it, from the player's x, y and z + its eye height to the locked target's x, y, z (its feet), the zoom its
+    # distance kept within 1 to 16. Its viewpoint is caught only now and then, while the game draws the panel, and in
+    # the air most catches failed the height test above: its heading and pitch, kept up to 0.4 s while the player rose
+    # or fell, put the target off the middle and back again through a field of a few degrees, the panel shook (owner,
+    # 12/12/2026). The catch now only says the panel shows it; kept 1.5 s while the panel is in that mode
+    tlk = u16(LOCK_WORD) if 2 in vues else 0     # (sent with the panel either way: the viewer turns it, tcam_aim)
+    if not (0 < tlk < NENT and tlk != pid and tab[0x25 * tlk]): tlk = 0
+    tmode = TCAM_TABLE and tlk and g.read(MODES, 1)[0] == 0x15
     for k, v in vues.items():
-        if time.time() - v[0] > 0.4 or not tab[0x25 * v[1]]: continue
+        age = time.time() - v[0]
+        if not tab[0x25 * v[1]]: continue
+        if k == 2 and tmode and age <= 1.5:
+            px_, py_, pz_ = (c / 65536 for c in struct.unpack_from('<3i', tab, 0x25 * v[1] + 0x0F))
+            tx_, ty_, tz_ = (c / 65536 for c in struct.unpack_from('<3i', tab, 0x25 * tlk + 0x0F))
+            dx_, dy_, dz_ = tx_ - px_, ty_ - py_, tz_ - (pz_ + v[4])
+            dist = math.sqrt(dx_ * dx_ + dy_ * dy_ + dz_ * dz_)
+            sv.append((k, (v[0], v[1], px_, py_, pz_ + v[4], math.atan2(dy_, dx_), math.atan2(dz_, max(dist, 0.001)),
+                           min(max(dist, 1.0), 16.0))))
+            continue
+        if age > 0.4: continue
         if pmode[ou[k]] in (13, 14, 15): continue     # (its panel is one of the 360 view's now)
         # the drone's camera only while its panel shows it (mode 17; 16: LAUNCH DRONE, 18: its map, SELECT DESTINATION,
         # which came a second late: the camera was kept over it until its last capture was 0.4 s old and the viewer let go)
@@ -3795,6 +3816,11 @@ while True:
     autour = [k for k in range(3) if pmode[k] in (13, 14, 15)]
     cd = cadres() if sv or autour else []     # VUE : le panneau du bas le plus a gauche ; la sonde : le plus a droite
     cadre = lambda i: None if not cd else cd[0] if i == 0 else cd[-1] if i == 2 else (cd[1] if len(cd) >= 3 else None)
+    if any(k == 2 and time.time() - v[0] > 0.4 for k, v in sv):
+        c = cadre(0)
+        fx0, fy0, fw, fh = struct.unpack('<4i', g.read(FX, 16))
+        if c is None or (fx0 <= (c[0] + c[2]) // 2 < fx0 + fw and fy0 <= (c[1] + c[3]) // 2 < fy0 + fh):
+            sv = [(k, v) for k, v in sv if not (k == 2 and time.time() - v[0] > 0.4)]
     # the 360 view: the player's view turned by each panel's heading (left, behind, right), his head with them
     # (the game's routine 0x275260 again: the unit's heading + the panel's + the head's, and the main view's pitch;
     # its height is every panel's, z + [0x38FB1C] + 0.1875, not the main view's eye;
@@ -3812,8 +3838,8 @@ while True:
     rappel = any(k == 3 for k, v, c in sv) and g.read(RAPPEL, 1)[0] != 0
     sv = [(k | 0x80 if k == 3 and rappel else k, v, c) for k, v, c in sv]
     sv = [(k, v, c) for k, v, c in sv if c is not None]
-    s.sendto(b'SUBV' + bytes([len(sv)]) + b''.join(struct.pack('<Bi6f4h', k, v[1], *v[2:], *c) for k, v, c in sv),
-             ('127.0.0.1', 47821))
+    s.sendto(b'SUBV' + bytes([len(sv)]) + b''.join(struct.pack('<Bi6f4h', k, v[1], *v[2:], *c) for k, v, c in sv)
+             + struct.pack('<H', tlk if any(k == 2 for k, v, c in sv) else 0), ('127.0.0.1', 47821))
     cam_h, cam_p = head, pitch
     # the main view's heading and pitch as the game drew them (its saved final camera: with the shake of a hit), when
     # the view is the player's own and not the death camera; a value off by more than the largest shake (0x800) is

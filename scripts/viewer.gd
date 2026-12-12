@@ -336,6 +336,26 @@ func _ticks_usec() -> int:
 	return (clock_stop * 1000 if clock_stop >= 0 else Time.get_ticks_usec()) - clock_lag * 1000
 
 
+# The window's name. Uplink runs on Godot's editor build, which writes " (DEBUG)" after the project's name: each mode
+# names its window itself (the mission editor changes it while it is open).
+const APP_TITLE := "Terra Nova Uplink"
+var base_title := APP_TITLE
+
+func _window_title(args: PackedStringArray) -> void:
+	if OS.get_environment("TN_BENCH") != "" or OS.get_environment("TN_BENCH_FILM") != "":
+		base_title = APP_TITLE + " - Benchmark"
+	elif OS.get_environment("TN_DEMO") != "":
+		base_title = APP_TITLE + " - Demo"
+	elif "--coop-host" in args:
+		base_title = APP_TITLE + " - Co-op (host)"
+	elif "--coop-guest" in args or "--coop-hud" in args:
+		base_title = APP_TITLE + " - Co-op"
+	elif not "--live" in args:
+		base_title = APP_TITLE + " - Map viewer"
+	if OS.get_environment("TN_LAB") != "":
+		base_title += " (lab)"
+	get_window().title = base_title
+
 func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_sky_rows)
 	_build_scene()
@@ -345,6 +365,7 @@ func _ready() -> void:
 	var given := OS.get_environment("TN_GAME_DIR").replace("\\", "/")   # the launcher (Uplink or Coop): its game
 	var root := TNData.find_root(given if given != "" else cfg.get_value("game", "root", ""))
 	var args := OS.get_cmdline_user_args()
+	_window_title(args)
 	_use_sandbox(root, args)
 	if root == "" or not data.setup(root):
 		_ask_path("Terra Nova folder not found. Paste the game folder (the one containing TNOVA):")

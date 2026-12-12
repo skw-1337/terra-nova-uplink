@@ -427,6 +427,7 @@ func enter() -> void:
 	if not _can_edit() or lg == null:
 		return
 	active = true
+	viewer.get_window().title = "Terra Nova Uplink - Mission editor"
 	if catalog.is_empty():
 		_build_catalog()
 		var items := []
@@ -464,6 +465,7 @@ func leave() -> void:
 		return
 	_drop()
 	active = false                                   # (first: closing the menu must not take the mouse again)
+	viewer.get_window().title = viewer.base_title
 	_close_menu()
 	cursor = false
 	rotating = false

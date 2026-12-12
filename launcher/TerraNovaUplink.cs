@@ -487,6 +487,8 @@ static partial class Uplink
         missionBox.Changed += delegate { SaveOptions(); };
         pg.Controls.Add(missionBox);
         FillMissions();
+        BuildFail();                                          // (the failure card: moved to Co-op or Maps when one of theirs fails)
+        pg.Controls.Add(failCard);
         pg.Look = delegate(Graphics g) { Hero(g, heroes[0]); if (!playBtn.Stop) Glow(g, Rectangle.Round(Logical(playBtn)), COrange); };
     }
 
@@ -2790,6 +2792,7 @@ static partial class Uplink
             get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; return p; }      // never the active window, no button of its own
         }
         public string Now { get { return Visible ? msg : ""; } }
+        public void Drop() { timer.Stop(); Hide(); }
         public void Say(string s, Color c)
         {
             if (form == null || form.IsDisposed || !form.Visible) return;
@@ -3029,6 +3032,7 @@ static partial class Uplink
     static void Status(string s, Color c)
     {
         statusRed = c.ToArgb() == CRed.ToArgb();
+        if (s.StartsWith("Downloading ")) stepSaid = StepOf(s);   // (what a failed download names: see FailOf)
         Ui(delegate { if (toast != null) toast.Say(s, c); });
         Log("== " + s);
         int m = playing;
@@ -3590,14 +3594,18 @@ static partial class Uplink
     {
         if (busy) return;
         busy = true; stopping = false;
+        Mode? m = running;                                    // (what was started: the card's page; Retry only after a Start)
+        bool again = fromStart;
+        fromStart = false;
+        stepSaid = null;
+        FailHide();
         RefreshUi();
         new Thread(delegate () {
             try { a(); }
             catch (Exception e)
             {
-                string why = FailText(e, stopping);
-                if (why == "Stopped.") { Status(why, CText); Log("start cut by STOP (" + e.Message + ")"); }
-                else { Status(why, CRed); Log(e.ToString()); }
+                if (stopping) { Status("Stopped.", CText); Log("start cut by STOP (" + e.Message + ")"); }
+                else { Log(e.ToString()); FailShow(FailOf(e, m), m, again); }
             }
             busy = false;
             running = null;
@@ -3607,12 +3615,183 @@ static partial class Uplink
         }) { IsBackground = true }.Start();
     }
 
-    // what a failed start says. Windows refuses to start a program that STOP closed while it was being started
-    // ("access denied"): that is STOP's doing, not a failure
+    // what a failed start says, in one line (the map viewer's mission line). After STOP any failure is STOP's doing
+    // (Windows refuses to start a program that STOP closed while it was being started: "access denied")
     static string FailText(Exception e, bool byStop)
     {
-        return byStop && e is System.ComponentModel.Win32Exception ? "Stopped." : "Stopped: " + e.Message;
+        if (byStop) return "Stopped.";
+        FailInfo f = FailOf(e, running);
+        return f.Title + ". " + f.Cause;
     }
+
+    // ---- a failed start (or install, repair, update) said in plain words on a card: what failed, the likely cause,
+    // and what to do (Retry, Show the log, Report a bug, Repair...). The exception itself goes to the log only.
+    // The card lies on the page of what was started (Play, Co-op, Maps), above its buttons
+    class FailInfo { public string Kind, Title, Cause; }
+    static Surface failCard;
+    static Link failX;
+    static Btn failRetry, failLog, failReport, failRepair;
+    static string failTitle = "", failCause = "";
+    static Mode? failMode;                                    // what Retry starts again (null: no Retry)
+    static bool fromStart;                                    // (set by Start just before its Background)
+    static volatile string stepSaid;                          // what the last "Downloading ..." line named
+
+    // "Downloading Godot 4.7 (about 90 MB, once)..." -> "Godot 4.7"
+    static string StepOf(string s)
+    {
+        s = s.Substring(12);
+        if (s.StartsWith("and building ")) s = s.Substring(13);
+        int i = s.IndexOf(" ("); if (i > 0) s = s.Substring(0, i);
+        i = s.IndexOf("..."); if (i > 0) s = s.Substring(0, i);
+        return s.Trim();
+    }
+
+    // a message written for the player, as a sentence: its first letter up, a full stop at its end
+    static string Sentence(string s)
+    {
+        s = (s ?? "").Trim();
+        if (s == "") return s;
+        s = char.ToUpperInvariant(s[0]) + s.Substring(1);
+        return s.EndsWith(".") || s.EndsWith("!") || s.EndsWith("?") ? s : s + ".";
+    }
+
+    static FailInfo Fail(string kind, string title, string cause) { return new FailInfo { Kind = kind, Title = title, Cause = cause }; }
+
+    static FailInfo FailOf(Exception e, Mode? mode)
+    {
+        string m = e.Message ?? "", l = m.ToLowerInvariant();
+        System.ComponentModel.Win32Exception w = e as System.ComponentModel.Win32Exception;
+        int wc = w != null ? w.NativeErrorCode : 0, h = e.HResult & 0xFFFF;
+        WebException we = e as WebException;
+        HttpWebResponse wr = we != null ? we.Response as HttpWebResponse : null;
+        int code = wr != null ? (int)wr.StatusCode : 0;
+        bool first = !File.Exists(Path.Combine(UplinkDir, "project.godot"));
+        string go = mode == Mode.Host ? "HOST A GAME" : mode == Mode.Join ? "JOIN A FRIEND" : mode == Mode.Maps ? "MAP VIEWER" : "PLAY";
+        if (e is UnauthorizedAccessException || m == ReadOnlyText() || l.Contains("read-only for you"))
+            return Fail("readonly", "Uplink can't write to its folder", "Move the Terra Nova Uplink folder to one of yours (Documents, for example) and start it from there.");
+        if (DiskFull(e) || m == DiskText())
+            return Fail("disk", "Not enough disk space", "Free some space on the drive of the Terra Nova Uplink folder, then try again.");
+        if (e is IOException && (h == 0x20 || h == 0x21))   // (sharing / lock violation)
+            return Fail("inuse", "A file of Uplink is in use", "Close the game and Uplink, wait a moment (an antivirus scan can hold files), then try again.");
+        if (e is PathTooLongException || l.Contains("path is too long"))
+            return Fail("path", "The folder's path is too long", "Move the Terra Nova Uplink folder higher up (C:\\Games, for example), then try again.");
+        if (l.Contains("github's limit") || code == 403 || code == 429)
+            return Fail("limit", "GitHub is limiting downloads for now", "Wait a few minutes, then try again.");
+        if (l.Contains("antivirus") || wc == 5 || wc == 225 || wc == 226)
+            return Fail("antivirus", l.Contains("antivirus") ? "An antivirus took a part of Uplink away" : "Windows refused to start a part of Uplink",
+                "Often the antivirus: allow the Terra Nova Uplink folder in it, then try again. Repair downloads that part again.");
+        if (e is FileNotFoundException || e is DirectoryNotFoundException || wc == 2 || wc == 3)
+            return Fail("missing", "A part of Uplink is missing", "Maybe the antivirus removed it. Repair downloads it again.");
+        if (l.Contains("updates are off here"))
+        {
+            int i = m.IndexOf(" ("), j = m.IndexOf(" is not in this folder");
+            string what = j > 0 ? m.Substring(0, i > 0 && i < j ? i : j) : "A part of Uplink";
+            return Fail("updoff", what + " is missing", "Updates are off in this folder (no_update.txt), so it can't be downloaded.");
+        }
+        if (l.Contains("didn't build") || l.Contains("build.bat"))
+            return Fail("build", l.Contains("launcher") ? "The new launcher could not be built" : "Terra Nova Plus could not be built",
+                "Windows' C# compiler stopped on an error. Repair tries again; the log has the details.");
+        if (l.Contains("embedded python") || l.Contains("no wheel"))
+            return Fail("python", "Python could not be set up", "Repair downloads it again. If that fails too, report a bug.");
+        if (l.Contains("sha-256") || l.Contains("is damaged") || e is InvalidDataException)
+            return Fail("damaged", "A download was damaged", "Nothing was installed. Try again: it will be downloaded again.");
+        if (l.Contains("another uplink launcher is installing"))
+            return Fail("locked", "Another Uplink launcher is installing", "Wait until it is done, or close it, then try again.");
+        if (we != null || e is UpdNetError || e is System.Net.Sockets.SocketException || (e is IOException && e.InnerException is System.Net.Sockets.SocketException) ||
+            l.Contains("can't be checked") || l.Contains("the download failed") || l.Contains("not reachable") || l.Contains("timeout") ||
+            l.Contains("timed out") || l.Contains("the download was cut") || l.Contains("remote name"))
+        {
+            if (first) return Fail("offline", "No internet, and Uplink is not installed yet", "Uplink needs the internet once, to download about 300 MB. Connect, then press " + go + ".");
+            string step = stepSaid;
+            if (string.IsNullOrEmpty(step)) step = l.Contains("terra nova plus") ? "Terra Nova Plus" : "A part of Uplink";
+            return Fail("net", step + " could not be downloaded", "The connection dropped or the server did not answer. Check your connection, then try again.");
+        }
+        if (playError != "" && m == playError)                 // (live\mission_play.py's own words: why the mission did not start)
+            return Fail("mission", "The mission could not be started", Sentence(m));
+        if (mode == null)                                      // (an update, a roll back: their messages are written for the player)
+            return Fail("other", "That didn't work", Sentence(m));
+        return Fail("other", "Uplink could not start", "The log says what went wrong (Show the log). Report a bug makes a zip to send on Discord.");
+    }
+
+    static int PageOf(Mode? m) { return m == Mode.Host || m == Mode.Join ? 1 : m == Mode.Maps ? 2 : 0; }
+    static readonly int[] FAIL_Y = { 286, 250, 222 };          // the card's top on Play, Co-op, Maps (above their buttons)
+
+    static void BuildFail()
+    {
+        const int W = 574, H = 104;
+        failCard = new Surface { Location = new Point(18, FAIL_Y[0]), Size = new Size(W, H), Visible = false };
+        failCard.Look = delegate(Graphics g) {
+            using (GraphicsPath p = Round(new RectangleF(0.5f, 0.5f, W - 1, H - 1), 6))
+            {
+                using (Brush b = new SolidBrush(Color.FromArgb(232, 8, 17, 15))) g.FillPath(b, p);
+                GraphicsState st = g.Save();
+                g.SetClip(p);
+                using (Brush b = new SolidBrush(CRed)) g.FillRectangle(b, 0, 0, 3, H);
+                g.Restore(st);
+                using (Pen l = new Pen(Color.FromArgb(200, CRed))) g.DrawPath(l, p);
+            }
+            StrIn(g, failTitle, F14s, Color.White, new RectangleF(16, 9, W - 16 - 34, 22), TFLeft);
+            StrIn(g, failCause, F12, CSoft, new RectangleF(16, 33, W - 32, 34), TFWrap | TextFormatFlags.TextBoxControl | TextFormatFlags.EndEllipsis);
+        };
+        failX = new Link { Text = "×", F = F12, Ink = CDim, Location = new Point(W - 28, 8), Size = new Size(18, 18) };
+        failX.Click += delegate { FailHide(); };
+        failCard.Controls.Add(failX);
+        failRetry = Key(failCard, 16, 68, 96, 26, "Retry");
+        failRetry.Fill = COrange; failRetry.Line = COrange; failRetry.Ink = Color.FromArgb(30, 14, 0);
+        failRetry.Click += delegate { if (busy || failMode == null) return; Mode r = failMode.Value; FailHide(); Start(r); };
+        failLog = Key(failCard, 16, 68, 108, 26, "Show the log");
+        failLog.Click += delegate { if (!logBox.Visible) ToggleLog(); else { logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret(); } };
+        failReport = Key(failCard, 16, 68, 108, 26, "Report a bug");
+        failReport.Click += delegate { Report(); };
+        failRepair = Key(failCard, 16, 68, 88, 26, "Repair...");
+        failRepair.Click += delegate { Repair(); };
+    }
+
+    // the buttons this failure needs, side by side from the left
+    static void LayFail(FailInfo f)
+    {
+        bool repair = f.Kind == "antivirus" || f.Kind == "missing" || f.Kind == "build" || f.Kind == "python";
+        Btn[] all = { failRetry, failLog, failReport, failRepair };
+        bool[] on = { failMode != null, true, true, repair };  // (not read back from Visible: false while the card is hidden)
+        int x = 16;
+        for (int i = 0; i < all.Length; i++)
+        {
+            all[i].Visible = on[i];
+            if (!on[i]) continue;
+            all[i].Left = S(x);
+            x += (int)Math.Round(all[i].Width / K) + 8;
+        }
+    }
+
+    // said: in the log, as the last red line (statusRed), to the map viewer's mission line; then the card, on the page
+    // of what failed. A toast only when another page is shown (on that page the card says it)
+    static void FailShow(FailInfo f, Mode? m, bool again)
+    {
+        string line = f.Title + ". " + f.Cause;
+        statusRed = true;
+        Log("== " + line);
+        int pm = playing;
+        if (pm > 0) PlayStatus(pm, line, CRed);
+        Ui(delegate {
+            if (failCard == null) return;
+            failTitle = f.Title; failCause = f.Cause;
+            failMode = again ? m : null;
+            Surface pg = pages[PageOf(m)];
+            if (failCard.Parent != pg)
+            {
+                if (failCard.Parent != null) failCard.Parent.Controls.Remove(failCard);
+                pg.Controls.Add(failCard);
+            }
+            failCard.Bounds = new Rectangle(S(18), S(FAIL_Y[PageOf(m)]), S(574), S(104));
+            LayFail(f);
+            failCard.Dirty();
+            failCard.Visible = true;
+            failCard.BringToFront();
+            if (toast != null) { if (pageNow != PageOf(m)) toast.Say(line, CRed); else toast.Drop(); }
+        });
+    }
+
+    static void FailHide() { Ui(delegate { if (failCard != null) failCard.Visible = false; }); }
 
     // ------------------------------------------------------------------ play / host / join / map viewer
     static void Start(Mode m)
@@ -3640,6 +3819,7 @@ static partial class Uplink
         sessionName = sessionPing = "";
         coopRun = m == Mode.Host || m == Mode.Join;
         running = m;
+        fromStart = true;
         Background(delegate {
             if (m == Mode.Play || m == Mode.Host) Live(m == Mode.Host, 0);
             else if (m == Mode.Join) Join();
@@ -3958,7 +4138,7 @@ static partial class Uplink
             {
                 playing = play;
                 try { Live(false, play, sandbox); }
-                catch (Exception e) { PlayStatus(play, "Stopped: " + e.Message, CRed); throw; }
+                catch (Exception e) { PlayStatus(play, FailText(e, stopping), CRed); throw; }
                 finally { playing = 0; }
             }
             if (!stopping && !g.HasExited && !statusRed) Status(open, CGreen);    // (a refusal stays said)

@@ -85,6 +85,8 @@ var weapon_type := 0
 var heading := 0
 var lock_info := PackedByteArray()     # what the host's bridge says of his target: armour %, beyond range, metres
 var host_gone_t := -100.0              # (the last log line saying the host's suit is not drawn)
+var mate_seen := 0                     # the viewer's views counted (live_seen) and when it last grew (_draw_mate)
+var mate_seen_t := -100.0
 var iff := []                          # the units the game marks with coloured brackets: [entity, palette colour]
 # the lock light (the button beside the COMM panel, 0x264520: RESHLMH?.RES 752, frame 19 with a target, 29 without, at
 # 5, 312 of the screen in the standard cockpit) and his target camera (coop_tcam.gd), which that button turns on
@@ -1476,9 +1478,16 @@ func _draw_mate() -> void:
 	if host_pos == Vector3.ZERO or cam == null:
 		return
 	var n := _drawn(host_ent)                  # the suit as drawn (20 views a second); these packets come ~twice a second
-	if (n == null or n.has_meta("player_body")) and host_ent > 0 and clock - host_gone_t > 10.0:
+	var vp := get_parent()
+	var seen: int = int(vp.get("live_seen")) if vp != null and "live_seen" in vp else 0
+	if seen != mate_seen:
+		mate_seen = seen
+		mate_seen_t = clock
+	# (only while views come: between two missions the new map has emptied the viewer's nodes and no view has come
+	# yet, and this line said "no node" there, a false alarm, 12/12/2026)
+	var viewing := clock - mate_seen_t < 1.0 and vp != null and "live_off" in vp and int(vp.get("live_off")) >= 0
+	if (n == null or n.has_meta("player_body")) and host_ent > 0 and viewing and clock - host_gone_t > 10.0:
 		host_gone_t = clock                    # (why the host's suit is not drawn, for the logs: once in 10 s)
-		var vp := get_parent()
 		var raw: Node3D = vp._live_node(host_ent) if vp and vp.has_method("_live_node") else null
 		print("coop: the host's suit (entity %d) is not drawn: %s, in the view %s, own body %s" % [host_ent,
 				"no node" if raw == null else "node visible %s, corpse %s, hidden as his own body %s" % [raw.visible, raw.has_meta("corpse"), raw.has_meta("player_body")],

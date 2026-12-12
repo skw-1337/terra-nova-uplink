@@ -4,9 +4,10 @@
 # the host's shots leave and land in his view with where the guest's do in his (coop item "his own beam starts in the
 # middle", 18/11/2026).
 import json, math, os, struct, time
+from game_addr import ga
 
 PATH = os.environ.get('TN_COOP_SHOTLOG', '')
-PROJ, PROJ_N = 0x39BDF0, 0x1E
+PROJ, PROJ_N = ga(0x39BDF0), 0x1E
 _seen = {}                         # entity -> [key, samples]
 _f = None
 _views = {}

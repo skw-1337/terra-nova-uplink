@@ -15,6 +15,7 @@
 # stereo code wrote outside its tables and the host's game closed. TN_COOP_NAME_BORROW=1 = a spare pilot's index
 # again, for tests only.
 import json, os, struct, time
+from game_addr import ga
 
 # what put() changed, kept on disk until restore(): a bridge closed hard (console closed, killed) leaves the game with
 # the guest's name and face; the next bridge puts the originals back (only where memory still holds what we wrote)
@@ -22,9 +23,9 @@ UNDO = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'logs', 'coop_na
 
 PORTRAIT = bytes.fromhex('02000000' '15001b00' '1500')   # 33 pilot portraits, 21 x 27, one after the other
 PW, PH, P_STEP, P_DATA = 21, 27, 0x253, 0x18         # record step; pixels from the header's type word
-PAL = 0x44AE90                                        # the game screen's palette (English exe)
+PAL = ga(0x44AE90)                                    # the game screen's palette
 
-PILOTS, PILOT_N, PILOT_END = 0x391e50, 0x32, 0x391f18
+PILOTS, PILOT_N, PILOT_END = ga(0x391e50), 0x32, ga(0x391f18)
 FIRST = b'N. ap Io\x00B. ap Io\x00'          # the first strings of resource 364
 STR0 = 0x3a2                                 # where they start: a count word and 232 offsets before them
 NAMES = 32                                   # pilots with every form of their name

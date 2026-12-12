@@ -20,8 +20,9 @@
 # lag: the host's pictures a second are now logged, coop_perf.py). TN_COOP_ZONES_FINE=0: the whole units only, as
 # before. The state changes are summed in one line every 10 s instead of one line each.
 import os, struct, time
+from game_addr import ga
 
-GROUPS, GROUP_N, BRAINS, BRAIN_N, AI_MAX = 0x3804F0, 0x170, 0x3832F0, 0x14E, 0x3C
+GROUPS, GROUP_N, BRAINS, BRAIN_N, AI_MAX = ga(0x3804F0), 0x170, ga(0x3832F0), 0x14E, 0x3C
 G_USED, G_COUNT, G_PLACE, G_FINE, G_STATE = 0x00, 0x10, 0x12, 0x16, 0x37
 ON = os.environ.get('TN_COOP_ZONES') != '0'
 FINE = os.environ.get('TN_COOP_ZONES_FINE') != '0'
@@ -44,14 +45,14 @@ class ZonePlace:
         gu = self.guest
         if not gu.gid:
             return
-        g, d = gu.g, gu.master - 0x3C3240
+        g = gu.g
         b = g.read(gu.master + 0x25 * gu.gid + 0x21, 1)[0]     # his suit's brain
         if not 0 < b < AI_MAX:
             return
-        grp = g.read(BRAINS + d + BRAIN_N * b + 6, 1)[0]
+        grp = g.read(BRAINS + BRAIN_N * b + 6, 1)[0]
         if not 0 < grp < 32:
             return
-        a = GROUPS + d + GROUP_N * grp
+        a = GROUPS + GROUP_N * grp
         r = g.read(a, G_STATE + 1)
         if not r[G_USED]:
             return

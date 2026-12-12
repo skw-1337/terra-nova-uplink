@@ -17,9 +17,10 @@
 # Sent when what plays changes (a sequence starting, ending, its volume), and twice a second (the guest keeps its
 # place on them: an older guest drops the packet, an older host sends none).
 import struct, time, os
+from game_addr import ga
 
-SLOTS, SLOT_N, SLOT_LEN, HANDLES = 0x44B800, 0x44B950, 0x1D, 0x44B8E8
-DRIVER, MUSIC_VOL = 0x35982E, 0x359832
+SLOTS, SLOT_N, SLOT_LEN, HANDLES = ga(0x44B800), ga(0x44B950), 0x1D, ga(0x44B8E8)
+DRIVER, MUSIC_VOL = ga(0x35982E), ga(0x359832)
 CUES = 2222
 EVERY = 0.5
 POLL = 0.05

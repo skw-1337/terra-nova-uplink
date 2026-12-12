@@ -7,6 +7,8 @@
 # fire 0 / 1), used only while fresh (0.3 s). The guest window's HUD gets 'GHD' packets (coop_hud.gd). Online the
 # view goes as coop_view.py messages (keyframes, deltas, decor), view_hz a second; 'R' from the guest: decor again.
 import builtins, ctypes, json, math, os, random, socket, struct, time, zlib
+from game_addr import ga
+import game_addr
 import host_state
 import coop_voice
 from coop_voice import SuitVoice
@@ -44,7 +46,7 @@ G_HIT = 0x46C200                  # 1v1 hit mailbox (TN+ Coop coop3): 1, +2 enti
 # 0x39BDF0 + n*0x1E, +6 the shooter, +0x16 range left) and sends the game a hit for one that crosses the host's body; the
 # game then does the rest (damage by weapon, side hit, shield, armour, death). Spent ones (range 0) are retired (range -1)
 # or they pile up and the guest cannot fire any more
-PROJ, PROJ_N = 0x39BDF0, 0x1E
+PROJ, PROJ_N = ga(0x39BDF0), 0x1E
 HIT_R, HIT_Z = 0.9, (-0.2, 2.6)    # the host's body: radius, height from his feet
 G_JUMP, G_JV = 0x46C004, 0x46C120  # jump mailbox (TN+ Coop 1.2.2-coop2 and later): 1 = add G_JV (16.16) to the body's
                                   # speed (0x2F0CA5); one slot: written only once the cave has taken the last one
@@ -103,7 +105,7 @@ LOCK_PICK_V, LOCK_KEEP_V = math.radians(32), math.radians(60)   # (the view's he
 # to right on its screen (the left edge of each one's box). Its aim at a target (0x298730): a unit's entity height
 # (classes 1-3: their middle, here + 0.35 as before), a building's (class 4, flagged class 0) from its base up half the
 # height of its model (its class's table CLASS_TABLE, the type's record, by the model's kind)
-LOCK_FLAG, CLASS_TABLE = 0x3960C4, 0x3C5DD0
+LOCK_FLAG, CLASS_TABLE = ga(0x3960C4), ga(0x3C5DD0)
 CYCLE_SKIP, CYCLE_BUILDINGS = {1: (0, 1, 2, 13), 2: (2,), 3: (0, 1, 7)}, (0x45, 0x46, 0x47)
 SENSOR = 0xB6
 PICK_HALF, PICK_GROW, PICK_SIZE, PICK_NEAR = 149.0, 20.0, 0.8, math.radians(8)   # (the game's 3D window's half width, its click margin, a unit's half size, the nearest's cone)
@@ -113,7 +115,7 @@ PICK_HALF, PICK_GROW, PICK_SIZE, PICK_NEAR = 149.0, 20.0, 0.8, math.radians(8)  
 # round his crosshair (the game's 3D window as above: PICK_HALF pixels for LOCK_PICK each side, rows half a pixel
 # high), or his window's pick on that unit (what his crosshair is on as he sees it). It was within LOCK_KEEP (30
 # degrees across, 60 up or down) of his view: a wider help than the host has.
-BOX_X, BOX_ROWS, BOX_ROWS_FLAG = 20, 20, 0x38FBFE
+BOX_X, BOX_ROWS, BOX_ROWS_FLAG = 20, 20, ga(0x38FBFE)
 TARGET_KEYS = {0x14: 1, 0x15: -1}   # the game's next / previous target keys (T, Y; his own keys turned into them)
 LIVE_PORT, PLAY_PORT = 47831, 47834
 HOST_LIVE = 47821             # the host's own window (the guest's map marker for it: 'GNAV')
@@ -171,7 +173,7 @@ JET_BLIPS = os.environ.get('TN_COOP_JET_BLIPS') != '0'
 # bytes (CONTACT) are no help: the game keeps them for the player's suit only (in flight the host's +0xE2 reads 2,
 # the guest's stays 0 even 100 units up), so both the Bound's "on the ground" and the jets' band are his height over
 # this, as the game's 0x28927C measures it
-HMAP, HMAP_N = 0x36F50A, 513
+HMAP, HMAP_N = ga(0x36F50A), 513
 # The ceiling: the game keeps the player's suit within 30 units of the ground. After each physics step (0x2D3D29),
 # for the entity of word 0x441350 only, a body higher than the ground (0x2949C4) + 0x1E0000 is put back at that
 # height, its vertical speed at 0, the rest of its motion kept (0x2F09E3, 0x2F0BC8). His suit is not the player's:
@@ -181,8 +183,8 @@ HMAP, HMAP_N = 0x36F50A, 513
 # 0x44E0DD + 0x30 x slot: for x, y, z (0x10 apart) the position (6 x the entity's, 16.16), the speed, the
 # acceleration
 CEILING = 0x1E0000
-BODY, BODY_SLOT, BODY_STATE, BODY_N, BODY_Z = 0x22, 0x44B9E4, 0x44E0DD, 0x30, 0x20
-MISSION, NO_JETS, NO_FUEL, ENERGY_F = 0x359708, 0x2E, 0x2F, 0x442439
+BODY, BODY_SLOT, BODY_STATE, BODY_N, BODY_Z = 0x22, ga(0x44B9E4), ga(0x44E0DD), 0x30, 0x20
+MISSION, NO_JETS, NO_FUEL, ENERGY_F = ga(0x359708), 0x2E, 0x2F, ga(0x442439)
 J_RATING, J_FUEL, J_HALF = 0xA6, 0xAA, 0x0D   # suit record: jets' rating (word), fuel (word), dword 4 = half the fuel
 F8 = 0x42                     # next teammate
 DROPSHIP = 0x1C               # Enter: the game's "Call dropship" key, pressed in the host's game (the mission's end;
@@ -191,11 +193,11 @@ WEAPON_KEYS = {0x02: 0, 0x03: 1, 0x04: 2, 0x05: 3}   # 1-4: weapon slot (suit re
 SEL, SLOTS, SLOT_N = 0xCE, 0x45, 0xF                # selected slot, 4 weapon slots (+0 type: weapon names 1-17)
 # a weapon key as the game's cockpit handles it (0x2760d1, then 0x28ab1c): slot +0xA = its ready time (game clock
 # 0x446AE8), suit byte +7, per weapon type t (0x24 bytes at 0x395100): 0x395111 its two-slot flag, 0x395124 its switch delay
-SLOT_READY, SUIT_B7, CLOCK = 0x0A, 0x07, 0x446AE8
-W_TWO, W_DELAY, W_N = 0x395111, 0x395124, 0x24
-W_RANGE = 0x39511E               # (a weapon's range, units: the game's lock text 0x26AA49)
+SLOT_READY, SUIT_B7, CLOCK = 0x0A, 0x07, ga(0x446AE8)
+W_TWO, W_DELAY, W_N = ga(0x395111), ga(0x395124), 0x24
+W_RANGE = ga(0x39511E)              # (a weapon's range, units: the game's lock text 0x26AA49)
 HUD_PORT = 47832              # the guest window's coop_hud.gd: 'GHD' state, armour, max, entity (online: via 47841)
-PBA, PBA_N = 0x3A5608, 0x582     # English exe: suit records
+PBA, PBA_N = ga(0x3A5608), 0x582   # suit records
 # the suit's power plant, 16.16 dwords: +0x86 the energy (shots draw from it), +0x8A its maximum (a hit on the
 # plant lowers it, 0x28b938); the game's panel bar is the one over the other (0x26d944)
 EN_CUR, EN_MAX = 0x86, 0x8A
@@ -207,17 +209,17 @@ HEALTH_PTR, HEALTH_MAX, HEALTH_CUR = 0x9C, 0x32, 0x34
 # the armour indicator (RESHLMHI.RES 506, drawn by 0x2635c8): a level 0-6 for each part (0x26350c: (12 - 11 x lost /
 # max) / 2), in the picture's order front, left, right, back = the suit's parts 0, 1, 3, 2, then the pilot's (0x26355c)
 IND_RES, IND_PARTS, IND_EDGE = 506, (0, 1, 3, 2), 0x2A
-PILOTS, PILOT_N = 0x391E50, 0x32   # pilot records (English exe), 4: +0 in use, +2 entity (record 0: the player, then his squad)
+PILOTS, PILOT_N = ga(0x391E50), 0x32   # pilot records, 4: +0 in use, +2 entity (record 0: the player, then his squad)
 # a unit's side: entity byte +0x21 = its AI record (0: none), 0x3832F0 + 0x14E * a (French exe: +0xB0, as the master
-# table), byte +5 = 1 the player's side, 2 the enemy (0x24a6c7, 0x24a90c). The in-use byte +0 is not a test: 0 for the player
-AI_SIDE, AI_N, AI_MAX = 0x3832F5, 0x14E, 0x3C
+# table: game_addr.py), byte +5 = 1 the player's side, 2 the enemy (0x24a6c7, 0x24a90c). The in-use byte +0 is not a test: 0 for the player
+AI_SIDE, AI_N, AI_MAX = ga(0x3832F5), 0x14E, 0x3C
 # the coloured brackets the game draws on the units on its screen (0x26A188, after the 3D: every unit of its list of
 # drawn boxes but the target, 0x26A380 at the box's middle) in the colour 0x27D458 gives: none for decor (class 0 / 4);
 # a soldier with a pilot record (his squad) the squadmate's colour (0x2769E8: SQUAD_COL + the record's byte +7); any
 # other unit only once it is among his suit's contacts (suit +0xB2, its list at +0xC: 6 bytes each, 0 ends it), then
 # its colour: a soldier 0x44 (type 0xD: 0x6E), class 2 0x22 (type > 3: 0x44), class 3 0x63 (type 7: 0x50, more:
 # 0x6E; the mission's special one, word OBJ_SPECIAL, 0x4B). All 0x36 while byte IFF_ALL is set
-SQUAD_COL, IFF_ALL, OBJ_SPECIAL, CONTACTS, IFF_MAX = 0x35B3ED, 0x42015A, 0x396868, 0xB2, 48
+SQUAD_COL, IFF_ALL, OBJ_SPECIAL, CONTACTS, IFF_MAX = ga(0x35B3ED), ga(0x42015A), ga(0x396868), 0xB2, 48
 OK, DOWN, SPECTATE, EVAC = 0, 1, 2, 3
 # EVAC: his suit's pilot record went to state 2 (the COMM panel's "EVAC MODE"): the game's unit-destroyed routine
 # (0x28A2E8 -> 0x26645C, English exe) flies a destroyed squadmate's suit out instead of leaving a wreck; its entity
@@ -230,7 +232,7 @@ REJOIN_S = 120.0                  # back this soon after he left or stopped answ
 # + k x (neck - joint 8, +0x20F), k by the suit's kind (+0xDE, jump table 0x27ec64); then the camera's own height
 # (the bridge's OEIL, 0x38FB1C). Measured in mission 30: 0.35-0.40 above the entity for suits 2 and 7, 0.47 suit 8, 0.8 mechs
 EYE_K, EYE_K_ELSE, J9, J8, SUIT_KIND = {0: 0x4D65, 1: 0x5D17, 2: 0x4771, 10: 0x50D7}, 0x5174, 0x21B, 0x20F, 0xDE
-HEADYAW, HEADPITCH, SLOPE, SLOPE_OFF = 0x441355, 0x441357, 0x35AEB4, 0x35F544   # English exe: the main view's terms
+HEADYAW, HEADPITCH, SLOPE, SLOPE_OFF = ga(0x441355), ga(0x441357), ga(0x35AEB4), ga(0x35F544)   # the main view's terms
 # The guest's cockpit (coop_hud.gd) is the host's game screen (320 x 400, palette indices + alpha, see live_bridge.py
 # send_hud) with what is the host's own emptied: his panels' contents, compass, bars, rear view, and anything drawn in
 # the 3D window that is not its frame (crosshair, armour indicator, target box). 'GCK' + palette + zlib(index, alpha).
@@ -250,7 +252,7 @@ CLEAR = [((17, 277, 99, 380), 60, 255),      # COMM panel, ENTIRE SQUAD box incl
 # usual cockpit (COMM 17, 276; map 118, 264; WEAPON 217, 264; compass 33, 6); each is moved by its region's corner
 # from there, and the corners are sent after the picture ('RGN' + 4 x <2h: COMM, map, WEAPON, compass) for the
 # guest's window to draw where they are (coop_hud.gd)
-REGIONS = 0x389DF8
+REGIONS = ga(0x389DF8)
 REG_HOME = ((17, 276), (118, 264), (217, 264), (33, 6))
 BAR_ROWS = (30, 34)
 BAR_LEDS = [x for x in range(73, 149) if (x - 75) % 5] + [x for x in range(165, 248) if (x - 165) % 4 != 3]
@@ -275,12 +277,12 @@ SPEC_MARKS = os.environ.get('TN_COOP_SPEC_MARKS') != '0'   # the host's marks dr
 # 0x39A510, those of its zoom and of the panel), the contacts of the whole squad (each suit's list, 0x27d158: 6 bytes
 # a contact, the entity first; merged, in the entities' order), his locked target, himself, the squad's waypoints
 # (0x392170, 4 x 10 x 12 bytes), the nav marker (0x38FFF0, x and y 16.16). A unit's colour: 0x2769e8.
-TINT_BAD, TINT_WAIT = 0x389DD0, 0x389DC8
-W_AMMO = 0x39511A                         # per weapon type (W_N bytes): over 1 = it counts its ammunition (slot +4)
-NAV = 0x38FFF0
-NOTES, NOTES_END, NOTE_ZOOM = 0x39A510, 0x39A518, 4   # (the panel's zoom 4: bit 2 of a note's byte +0xD; its panel: bit 0 of +0xE)
-CONTACTS_AT = {1: (PBA, PBA_N, 0xB2), 2: (0x3A19E8, 0x128, 0x4D), 3: (0x39E590, 0x14F, 0x62)}
-SQUAD_COLOURS, DRONE, FOOTPRINTS, WAYPOINTS = 0x35B3ED, 0x396868, 0x3C5DD0, 0x392170
+TINT_BAD, TINT_WAIT = ga(0x389DD0), ga(0x389DC8)
+W_AMMO = ga(0x39511A)                        # per weapon type (W_N bytes): over 1 = it counts its ammunition (slot +4)
+NAV = ga(0x38FFF0)
+NOTES, NOTES_END, NOTE_ZOOM = ga(0x39A510), ga(0x39A518), 4   # (the panel's zoom 4: bit 2 of a note's byte +0xD; its panel: bit 0 of +0xE)
+CONTACTS_AT = {1: (PBA, PBA_N, 0xB2), 2: (ga(0x3A19E8), 0x128, 0x4D), 3: (ga(0x39E590), 0x14F, 0x62)}
+SQUAD_COLOURS, DRONE, FOOTPRINTS, WAYPOINTS = ga(0x35B3ED), ga(0x396868), ga(0x3C5DD0), ga(0x392170)
 WAYPOINT_COLOURS = (0x38, 0x3F, 0x7E, 0x84)
 M_CROSS, M_SELF, M_SHAPE, M_WAYPOINT, M_NAV, M_RECT, M_ROUND, M_TEXT, M_MATE, M_NOTEZ, M_SYS, M_ROW, M_WPN = range(13)
 # his objectives and map options (F8, F9-F11: coop_info.gd; an older window draws neither kind). M_RANGE, a squad
@@ -289,7 +291,7 @@ M_CROSS, M_SELF, M_SHAPE, M_WAYPOINT, M_NAV, M_RECT, M_ROUND, M_TEXT, M_MATE, M_
 # M_OBJ: the mission, its three objectives' states ([OBJ_PTR] + 0x809: 1 complete, 2 incomplete, 3 failed, 4
 # aborted) and the game's clock (a mission started again: it goes back)
 M_RANGE, M_OBJ = 13, 14
-PROX, ENERGY_RANGE, OBJ_PTR, OBJ_STATES = 0xB2, 0xB6, 0x440978, 0x809
+PROX, ENERGY_RANGE, OBJ_PTR, OBJ_STATES = 0xB2, 0xB6, ga(0x440978), 0x809
 # The cockpit's palette: the host's game fades it to black and back (a mission's start and end, its screens), and a
 # cockpit picture sent in a fading palette stayed dark on the guest's screen until the next one, up to 15 s (his
 # HUD's own pictures, made in the first one's palette, for the whole mission). Sent in the last still palette only
@@ -298,8 +300,8 @@ PAL_MOVE, PAL_STILL, PAL_DARK, PAL_RESEND, PAL_LATE = 0.01, 0.3, 4000, 0.03, 3.0
 # ... nor while the host's map is in his HUD (the full-screen map's view, 0 when it is closed: 0x26aee0, 0x26af6a):
 # its picture filled the 3D window, joined to its edges, and was taken for the cockpit's frame: the host's map stayed
 # over the guest's view until the next picture, up to 15 s (seen in a hidden co-op test on 01/12/2026)
-BIG_MAP = 0x38FB20
-AI_REC, GROUPS, SPECIALTY, PILOT_REC, W_HEALTH = 0x3832F0, 0x380599, 0x39034D, 0x391F4D, 0x39511C   # (English exe)
+BIG_MAP = ga(0x38FB20)
+AI_REC, GROUPS, SPECIALTY, PILOT_REC, W_HEALTH = ga(0x3832F0), ga(0x380599), ga(0x39034D), ga(0x391F4D), ga(0x39511C)
 # M_NOTEZ: a map note of any zoom (the game draws a note on a map of zoom z when bit (word 0x35B3DC + 2 z) of its byte
 # +0xD is set: zooms 0-7 -> bits 4 3 3 2 2 1 1 0, 0x2784ae); an older guest window ignores the kind
 # The guest's laser on the host's speakers. The cave fires for him as the game does for its player (the player's
@@ -310,7 +312,7 @@ AI_REC, GROUPS, SPECIALTY, PILOT_REC, W_HEALTH = 0x3832F0, 0x380599, 0x39034D, 0
 # Nothing of the bridge can call the game's stop; the driver's sample (Miles: pointers at 0x44B600; +4 status, 4 =
 # playing; +0x10 length, +0x18 position, +0x30 loops left, 0 = for ever) is told instead that this pass is its last:
 # it ends by itself, the game frees the voice and empties the suit's.
-SOUND, VOICES, VOICE_N, SAMPLES = 0x82, 0x370738, 0x4F, 0x44B600
+SOUND, VOICES, VOICE_N, SAMPLES = 0x82, ga(0x370738), 0x4F, ga(0x44B600)
 SND_PIECE = 0x29055D              # TN+ coop's sound piece there (a call): his shots already sound like a squadmate's
 LASER_SOUNDS = {2046}             # the one weapon sound the player's path plays until stopped (weapon 4, table 0x39512A)
 # With TN+ coop's sound piece his shots take the squadmates' path (0x29079C): their own variant of the sound (+13 for
@@ -329,7 +331,7 @@ LOOP_MARGIN = 4096                # bytes before its end (0.18 s of the 22 kHz s
 # guest. The game's sound volume: 0x35982F. A voice started again (the driver's sample back near its start, or
 # another sound) is a new sound. 'SND' + master volume + count, then 'S' starts (voice, sound, kind, once, volume,
 # entity, x, y, z) and 'E' ends (voice); sent when something happened, reliable online.
-VOICE_MAX, SFX_VOLUME = 0x35982D, 0x35982F
+VOICE_MAX, SFX_VOLUME = ga(0x35982D), ga(0x35982F)
 STEP_SPEED = 0.5                                      # own_steps: none slower than this (units a second)
 STEP0 = 1941                                          # the player's footsteps: 1941 + 5 x ground + 0..3 (0x248EBC)
 SPEECH0, SPEECH_END = 3050, 3050 + 275 * 18          # the squad's radio (SPEECH\RESBRKnn.RES, coop_sound.gd): heard by both
@@ -351,7 +353,7 @@ VOICE0, HOST_VOICE, VOICE_KEEP = 2650, range(2650, 2789), {2650 + 0x69}
 # game draws its own marker on that map (screen x, y, words; -1: none) and whether as one pixel (zoom levels 0 to 3)
 # or as its small cross (0x277424): the host's window draws it again there in his co-op colour. 'GNAV' goes on as
 # long as a guest plays (10 a second): it also tells the host's window that this is co-op.
-PANELS, PANEL_N, PANEL_MODE, PANEL_VIEW, FULL_MAP, MAP_ROWS = 0x38FC00, 32, 0x12, 0x20, 0x38FB20, 0x35A544
+PANELS, PANEL_N, PANEL_MODE, PANEL_VIEW, FULL_MAP, MAP_ROWS = ga(0x38FC00), 32, 0x12, 0x20, ga(0x38FB20), ga(0x35A544)
 
 
 _HOST = [0]                                           # the host's entity last read outside the guest's pass
@@ -553,7 +555,7 @@ class Guest:
     def pilots(self):
         """entities with a pilot record (0x391e50, 4 x 0x32: the player and his squad): the player's side"""
         out = set()
-        for a in range(0x391e50, 0x391f18, 0x32):
+        for a in range(PILOTS, PILOTS + 4 * PILOT_N, PILOT_N):
             r = self.g.read(a, 4)
             if r[0] | r[1]:
                 out.add(struct.unpack_from('<H', r, 2)[0])
@@ -564,7 +566,7 @@ class Guest:
         a = self.g.read(self.master + 0x25 * e + 0x21, 1)[0]
         if a == 0 or a >= AI_MAX:
             return 0
-        return self.g.read(AI_SIDE + (self.master - 0x3C3240) + AI_N * a, 1)[0]
+        return self.g.read(AI_SIDE + AI_N * a, 1)[0]
 
     def dist(self, me, e):
         """2D distance between two entities"""
@@ -616,7 +618,7 @@ class Guest:
                 continue
             full = self.armour_max(e)                          # current / max in its record (+0x15 / +0x17)
             pilot = 255
-            for a in range(0x391e50, 0x391f18, 0x32):
+            for a in range(PILOTS, PILOTS + 4 * PILOT_N, PILOT_N):
                 r = self.g.read(a, 8)
                 if r[0] | r[1] and struct.unpack_from('<H', r, 2)[0] == e:
                     pilot = r[6]
@@ -688,7 +690,7 @@ class Guest:
         x, y, z = (v / 65536 for v in struct.unpack_from('<3i', b, 0x0F))
         if 1 <= b[1] <= 3:
             return (x, y, z + 0.35)
-        if b[1] == 4 or (b[1] == 0 and self.g.read(LOCK_FLAG + (self.master - 0x3C3240) + 3 * b[2], 1)[0]):
+        if b[1] == 4 or (b[1] == 0 and self.g.read(LOCK_FLAG + 3 * b[2], 1)[0]):
             return (x, y, z + self.model_height(b[1], b[2]) / 2)
         return None
 
@@ -703,7 +705,7 @@ class Guest:
         if h is None:
             h = 0.0
             try:
-                t = struct.unpack('<I', self.g.read(CLASS_TABLE + (self.master - 0x3C3240) + 4 * cls, 4))[0]
+                t = struct.unpack('<I', self.g.read(CLASS_TABLE + 4 * cls, 4))[0]
                 if 0x100000 <= t < 0x2000000:
                     rec = t + struct.unpack('<i', self.g.read(t + 4 * typ + 2, 4))[0]
                     kind, k = struct.unpack('<Hh', self.g.read(rec, 4))
@@ -762,19 +764,19 @@ class Guest:
         far = 1 if d >= self.u16(W_RANGE + W_N * wt) else 0
         return b'LCK' + struct.pack('<BBH', arm, far, min(65535, int(d * 6)))
 
-    def iff_colour(self, e, pilots, d, lock=None):
+    def iff_colour(self, e, pilots, lock=None):
         """the game's colour of a unit (0x2769E8) for his screen: his target green (0x84)"""
         if e == (self.lock if lock is None else lock):
             return 0x84
         b = self.g.read(self.master + 0x25 * e + 1, 2)
         if b[0] == 1:
             if e in pilots:
-                return self.g.read(SQUAD_COL + d + pilots[e], 1)[0]
+                return self.g.read(SQUAD_COL + pilots[e], 1)[0]
             return 0x6E if b[1] == 0xD else 0x44
         if b[0] == 2:
             return 0x44 if b[1] > 3 else 0x22
         if b[0] == 3:
-            if e == self.u16(OBJ_SPECIAL + d):
+            if e == self.u16(OBJ_SPECIAL):
                 return 0x4B
             return 0x63 if b[1] < 7 else 0x50 if b[1] == 7 else 0x6E
         return 0
@@ -783,19 +785,19 @@ class Guest:
         """the end of 'GHD': the units his window marks with the game's coloured brackets (see SQUAD_COL), entity
         (u16) and palette colour (u8) each, then 'IFF' and their count. who, lock: as seen by another suit, with its
         target (the host's, while the guest watches: spec_marks)"""
-        g, d = self.g, self.master - 0x3C3240
+        g = self.g
         who = self.gid if who is None else who
         out = {}
-        all_c = g.read(IFF_ALL + d, 1)[0]
+        all_c = g.read(IFF_ALL, 1)[0]
         pilots = {}
         for k in range(4):
-            r = g.read(PILOTS + d + PILOT_N * k, 8)
+            r = g.read(PILOTS + PILOT_N * k, 8)
             e = struct.unpack_from('<H', r, 2)[0]
             if (r[0] | r[1]) and e:
                 pilots[e] = r[7]
         for e in pilots:
             if e != who and 0 < e < self.nent and g.read(self.master + 0x25 * e + 1, 1)[0] == 1:
-                out[e] = 0x36 if all_c else self.iff_colour(e, pilots, d, lock)
+                out[e] = 0x36 if all_c else self.iff_colour(e, pilots, lock)
         n, lst = struct.unpack('<2I', g.read(self.suit(who) + CONTACTS + 8, 8))
         if 0x100000 < lst < 0x2000000 and 0 < n <= 300:
             c = g.read(lst, 6 * n)
@@ -805,7 +807,7 @@ class Guest:
                     break
                 if e != who and e not in out and 0 < e < self.nent and \
                         g.read(self.master + 0x25 * e + 1, 1)[0] in (1, 2, 3):
-                    out[e] = 0x36 if all_c else self.iff_colour(e, pilots, d, lock)
+                    out[e] = 0x36 if all_c else self.iff_colour(e, pilots, lock)
         recs = [(e, c) for e, c in out.items() if c][:IFF_MAX]
         return b''.join(struct.pack('<HB', e, c) for e, c in recs) + b'IFF' + bytes([len(recs)])
 
@@ -1468,7 +1470,7 @@ class Guest:
         a = self.g.read(self.master + 0x25 * e + 0x21, 1)[0]
         if not 0 < a < AI_MAX:
             return 0, 0
-        ai = self.g.read(AI_REC + (self.master - 0x3C3240) + AI_N * a, 0xCC)
+        ai = self.g.read(AI_REC + AI_N * a, 0xCC)
         gr = self.g.read(GROUPS + 0x170 * ai[6], 0xC0)
         if gr[0xAE] not in (0, 2, 4):
             o = gr[0xB9]
@@ -1582,7 +1584,7 @@ class Guest:
         if held and not self.snd_piece:
             return                                             # (the player's path loops it until stopped)
         v = self.i32(self.suit(e) + SOUND)
-        if not 0 <= v < g.read(0x35982D, 1)[0]:
+        if not 0 <= v < g.read(VOICE_MAX, 1)[0]:
             self.looped = None
             return
         r = g.read(VOICES + VOICE_N * v, 0x1A)
@@ -2103,7 +2105,8 @@ class Guest:
                 print('coop : code in place', flush=True)
             elif not self.ready_said and time.time() - self.ready_t > CAVE_WAIT:
                 self.ready_said = True
-                print('coop : NOT in place after %d s (start the game with TN+ Coop, English game)' % CAVE_WAIT, flush=True)
+                print('coop : NOT in place after %d s (start the game with TN+ Coop, %s)' % (CAVE_WAIT, 'French game: TN+ coop9.1 or later'
+                      if game_addr.french() else 'English game'), flush=True)
             if not self.ready:
                 return
         me = host_entity(self.g, self.pid_addr)

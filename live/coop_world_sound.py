@@ -25,18 +25,19 @@
 import math, os, random, struct, time
 
 import lgres
+from game_addr import ga
 
-PROJ, PROJ_N, SHOOTER = 0x39BDF0, 0x1E, 6
-W_SOUNDS, W_REC = 0x395128, 0x24                       # weapon type t: +0 selection, +2 shot, +4 flight sounds
-BRAIN_SIDE, BRAIN_N = 0x3832F5, 0x14E
+PROJ, PROJ_N, SHOOTER = ga(0x39BDF0), 0x1E, 6
+W_SOUNDS, W_REC = ga(0x395128), 0x24                       # weapon type t: +0 selection, +2 shot, +4 flight sounds
+BRAIN_SIDE, BRAIN_N = ga(0x3832F5), 0x14E
 MATE = 13                                              # a player's side shooter's variant of a shot sound (0x290694)
 VEHICLE_SHOT = {2: 0x830, 3: 0x82F}                    # weapons 25-27 of a vehicle of class 2 / 3 (0x290626)
-ON_UNIT, ON_GROUND, ON_WATER, CLASS_SOUND = 0x35BC68, 0x35BA8C, 0x35B8B0, 0x35BE60
+ON_UNIT, ON_GROUND, ON_WATER, CLASS_SOUND = ga(0x35BC68), ga(0x35BA8C), ga(0x35B8B0), ga(0x35BE60)
 IMPACT_N, IMPACT_REC = 34, 14
-DESTROY, DESTROY_N, DESTROY_MAX = 0x35BE7A, 0x35BE84, 2
+DESTROY, DESTROY_N, DESTROY_MAX = ga(0x35BE7A), ga(0x35BE84), 2
 NO_BLAST, LOST_MAX = 0x3D, 3                          # a building of type 0x3D: none (0x28C42B); more gone at once: none
-PILOTS, PILOT_N = 0x391E50, 0x32                       # the squad's pilot records (+2 the entity)
-TILES, TILE_ROWS, TILE_KIND, TILE_MAP, TILE_WET = 0x35BFB4, 0x84E, 0x41DA28, 0x41DD58, 0x41DD84   # 0x28BA34
+PILOTS, PILOT_N = ga(0x391E50), 0x32                       # the squad's pilot records (+2 the entity)
+TILES, TILE_ROWS, TILE_KIND, TILE_MAP, TILE_WET = ga(0x35BFB4), 0x84E, ga(0x41DA28), ga(0x41DD58), ga(0x41DD84)   # 0x28BA34
 DIST = (100, 80, 64, 54, 46, 40, 34, 30, 26, 23, 21, 18, 16, 14, 13, 12, 11, 10, 9, 8, 7, 6, 6, 5, 5, 4, 3, 3, 2, 2, 1, 1)
 SIDE = (128, 128, 128, 128, 128, 128, 127, 127, 127, 127, 126, 126, 126, 125, 125, 125, 124, 124, 123, 122, 122, 121,
         121, 120, 120, 120, 119, 118, 117, 116, 116, 115, 115, 114, 113, 112, 111, 111, 110, 109, 109, 108, 107, 106,

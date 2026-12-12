@@ -18,14 +18,15 @@
 # where the game is: mission 0x27, after the mission's end (0x35B77C), voices off or no voice slot (coop_target.py).
 # TN_COOP_VOICE=0: none of these (the "depleted" alone, as before).
 import os, struct, time
+from game_addr import ga
 
 ON = os.environ.get('TN_COOP_VOICE') != '0'
 VOICE0 = 2650
 FUEL, FUEL_FULL = 0xAA, 0xAC
 SYSTEMS, SYS_N, SYS_REC = 0x31, 4, 5
-WEAPONS, WPN_N, WPN_REC, WPN_FULL, WPN_TREC = 0x45, 4, 15, 0x39511C, 0x24
-MISSION, NO_VOICE_MISSION, VOICE_HUSH, VOICE_SLOTS, SPEECH = 0x359708, 0x27, 0x35B77C, 0x35982D, 0x35DA84
-CLOCK = 0x446AE8                        # the game's clock: back to its start when a mission is played again (coop_guest.py)
+WEAPONS, WPN_N, WPN_REC, WPN_FULL, WPN_TREC = 0x45, 4, 15, ga(0x39511C), 0x24
+MISSION, NO_VOICE_MISSION, VOICE_HUSH, VOICE_SLOTS, SPEECH = ga(0x359708), 0x27, ga(0x35B77C), ga(0x35982D), ga(0x35DA84)
+CLOCK = ga(0x446AE8)                        # the game's clock: back to its start when a mission is played again (coop_guest.py)
 QUEUE_MAX, GAP = 6, 2.6                 # (no length of the sample here: the longest of these lines is about 2.4 s)
 
 

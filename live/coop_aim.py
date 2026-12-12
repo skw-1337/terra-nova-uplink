@@ -8,11 +8,12 @@
 # the mount converges there, at any distance.
 import math, struct
 import numpy as np
+from game_addr import ga
 
 UNIT_BODY = {1: (0.35, -0.1, 0.8), 2: (0.55, -0.1, 0.65)}   # class: radius, bottom, top (units, from the entity's z)
 STEP = 0.25                                                  # the ground: a test every this many units along the line
 FAR = 150.0                                                  # no weapon range known: this far
-HMAP, HMAP_N = 0x36F50A, 513                                 # the game's height map (as coop_guest.py)
+HMAP, HMAP_N = ga(0x36F50A), 513                                 # the game's height map (as coop_guest.py)
 PICK_CONE = math.radians(20)                                  # his window's pick: at most this far aside from his view
 PICK_DOWN, PICK_UP = 0.8, 0.35                               # ... and this much under / over it (rad: his camera looks
                                                              # down past the game's limit, 0.9 rad, to 76 degrees)

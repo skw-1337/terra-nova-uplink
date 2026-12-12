@@ -18,11 +18,12 @@
 # Sent once a second while the host's game is past the mission (host_state AFTER), to the same port as 'HST'. An older
 # guest window drops it; an older host sends none (the window then keeps its one line).
 import os, struct, time
+from game_addr import ga
 
 ON = os.environ.get('TN_COOP_DEBRIEF') != '0'      # (0: none sent, as before)
 
-STATS, BLOCK, ROW = 0x440978, 0x846, 0x128
-SQUAD, SQUAD_N, SQUAD_SZ = 0x391E50, 4, 0x32
+STATS, BLOCK, ROW = ga(0x440978), 0x846, 0x128
+SQUAD, SQUAD_N, SQUAD_SZ = ga(0x391E50), 4, 0x32
 EVERY = 1.0
 
 

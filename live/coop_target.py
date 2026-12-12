@@ -18,14 +18,15 @@
 # while 0x35B77C is set (0x2CEC20), nor with the game's voices or speech off (0x35982D, bit 0 of 0x35DA84). With an
 # older TN+ coop build the game still plays it as the host's and coop_guest.voice_mine passes it on, as before.
 import os, struct
+from game_addr import ga
 
 G_TENT = 0x46C05C                  # the target entity of his shot (word; 0: none)
 G_VOICE, G_VOICE_N = 0x46C05E, 0x46C05F
 VOICE_PIECE = 0x28F7CA             # coop6: a call into the cave (the game's own: E8 51 F4 03 00, call 0x2CEC20)
 CAVE, CAVE_END = 0x46B040, 0x46C000
 VOICE0, VOICE_VOL = 2650, 0x4C
-MISSION, NO_VOICE_MISSION, VOICE_HUSH = 0x359708, 0x27, 0x35B77C
-VOICE_SLOTS, SPEECH = 0x35982D, 0x35DA84
+MISSION, NO_VOICE_MISSION, VOICE_HUSH = ga(0x359708), 0x27, ga(0x35B77C)
+VOICE_SLOTS, SPEECH = ga(0x35982D), ga(0x35DA84)
 ON = os.environ.get('TN_COOP_TARGET') != '0'
 
 

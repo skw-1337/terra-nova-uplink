@@ -9,10 +9,11 @@
 # game's own shots, his pass through the others. TN_COOP_UNIT_HITS=0: off (the shots as before).
 import os, struct, time
 from coop_aim import UNIT_BODY
+from game_addr import ga
 
 ON = os.environ.get('TN_COOP_UNIT_HITS') != '0'
 G_HIT = 0x46C200                  # (coop_guest.py) 1 = a hit to take, +2 the entity hit, +6 the projectile
-PROJ, PROJ_N = 0x39BDF0, 0x1E      # projectile records: +6 the shooter, +0x16 range left
+PROJ, PROJ_N = ga(0x39BDF0), 0x1E      # projectile records: +6 the shooter, +0x16 range left
 FRESH = 0.4                        # a projectile of his that appears this long after his fire is that shot's (s)
 SLACK = 0.05                       # (the body a little wider than the cast's: the projectile's steps are long)
 

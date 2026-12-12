@@ -11,11 +11,21 @@
 # alone in its group, its place is kept on his suit here each tick, as 0x2571D8 keeps a standing group's (the same
 # whole units). Nothing else of the group is written; a group he shares with others is left to the game (keep_apart,
 # coop_squad.py, soon gives him one of his own). TN_COOP_ZONES=0: not done (as before).
-import os, struct
+# 12/12/2026 (a session where the host's game lagged while the guest walked): only the whole units were written, and
+# the game keeps the place in two forms, +0x16 / +0x1A in 16.16 and +0x12 / +0x14 taken from them (0x2571D8 for a
+# standing group: the member's +0x0F / +0x13 into +0x16 / +0x1A, then sar 16 into the words; read in the dump). While
+# his group walked a path (state 2, 0x2570E3) the game stepped the place on from its stale 16.16 copy and the bridge
+# put the words back each tick: 90 state changes in 3 minutes of mission 38, up to 8 a second, each new destination a
+# new route for the game to find. Now the place is written whole, both forms, as 0x2571D8 would (unproven to cure the
+# lag: the host's pictures a second are now logged, coop_perf.py). TN_COOP_ZONES_FINE=0: the whole units only, as
+# before. The state changes are summed in one line every 10 s instead of one line each.
+import os, struct, time
 
 GROUPS, GROUP_N, BRAINS, BRAIN_N, AI_MAX = 0x3804F0, 0x170, 0x3832F0, 0x14E, 0x3C
-G_USED, G_COUNT, G_PLACE, G_STATE = 0x00, 0x10, 0x12, 0x37
+G_USED, G_COUNT, G_PLACE, G_FINE, G_STATE = 0x00, 0x10, 0x12, 0x16, 0x37
 ON = os.environ.get('TN_COOP_ZONES') != '0'
+FINE = os.environ.get('TN_COOP_ZONES_FINE') != '0'
+SUM_EVERY = 10.0
 
 
 class ZonePlace:
@@ -25,6 +35,9 @@ class ZonePlace:
         self.said = None                  # (suit, group, its state) last told
         self.stale = False                # the group's place was off his suit by more than a unit (told once a time)
         self.writes = 0
+        self.fine = FINE
+        self.flips = 0                    # state changes of his group since the last summary
+        self.sum_t, self.sum_w = time.time(), 0
 
     def tick(self):
         """each tick while he drives a suit (coop_guest.py step, state OK)"""
@@ -42,20 +55,37 @@ class ZonePlace:
         r = g.read(a, G_STATE + 1)
         if not r[G_USED]:
             return
-        x, y = (v >> 16 for v in struct.unpack('<2i', g.read(gu.master + 0x25 * gu.gid + 0x0F, 8)))
+        fx, fy = struct.unpack('<2i', g.read(gu.master + 0x25 * gu.gid + 0x0F, 8))
+        x, y = fx >> 16, fy >> 16
         place = struct.unpack_from('<2h', r, G_PLACE)
+        fine = struct.unpack_from('<2i', r, G_FINE)
         alone = r[G_COUNT] == 1
         key = (gu.gid, grp, r[G_STATE], alone)
         if key != self.said:
+            first = self.said is None or self.said[:2] != key[:2] or self.said[3] != alone
+            if not first:
+                self.flips += 1
             self.said = key
-            self.log('coop zones: suit %d in AI group %d (state %d, %d brain%s), its place (%d, %d), the suit at (%d, %d)%s' % (
-                gu.gid, grp, r[G_STATE], r[G_COUNT], '' if alone else 's', place[0], place[1], x, y,
-                '' if self.on else ' [kept by the game only: TN_COOP_ZONES=0]'))
+            if first:                     # (a new suit or group: told at once; its state changes summed below)
+                self.log('coop zones: suit %d in AI group %d (state %d, %d brain%s), its place (%d, %d), the suit at (%d, %d)%s' % (
+                    gu.gid, grp, r[G_STATE], r[G_COUNT], '' if alone else 's', place[0], place[1], x, y,
+                    '' if self.on else ' [kept by the game only: TN_COOP_ZONES=0]'))
         off = abs(place[0] - x) > 1 or abs(place[1] - y) > 1
         if off and not self.stale:
             self.log('coop zones: group %d\'s place (%d, %d) is off the guest\'s suit (%d, %d), group state %d%s' % (
                 grp, place[0], place[1], x, y, r[G_STATE], ': kept on his suit' if self.on and alone else ''))
         self.stale = off
-        if self.on and alone and place != (x, y):
-            g.write(a + G_PLACE, struct.pack('<2h', x, y))
-            self.writes += 1
+        if self.on and alone:
+            if self.fine and (place != (x, y) or fine != (fx, fy)):
+                g.write(a + G_PLACE, struct.pack('<2h2i', x, y, fx, fy))   # (+0x12 .. +0x1D in one write)
+                self.writes += 1
+            elif not self.fine and place != (x, y):
+                g.write(a + G_PLACE, struct.pack('<2h', x, y))
+                self.writes += 1
+        now = time.time()
+        if now - self.sum_t >= SUM_EVERY:
+            if self.flips:
+                self.log('coop zones: group %d: %d state changes, %d place writes in %.0f s (now state %d)%s' % (
+                    grp, self.flips, self.writes - self.sum_w, now - self.sum_t, r[G_STATE],
+                    '' if self.fine else ' [whole units only: TN_COOP_ZONES_FINE=0]'))
+            self.flips, self.sum_t, self.sum_w = 0, now, self.writes

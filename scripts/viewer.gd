@@ -2040,7 +2040,8 @@ func _own_body_cam(holder: Node3D) -> Camera3D:
 			continue
 		var d := cam.global_position.distance_squared_to(holder.global_position)
 		if cam.is_position_behind(holder.global_position + Vector3(0.0, STEEP_MID, 0.0)):
-			d += 1.0e6                                   # (one that has him in front of it first: two views up at once)
+			continue                                     # (one that cannot see him at all never poses his limbs: a far
+														# VIEW page camera, his suit behind it, 12/12/2026)
 		if d < bd:
 			bd = d
 			best = cam

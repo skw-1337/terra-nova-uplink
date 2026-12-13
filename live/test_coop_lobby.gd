@@ -8,6 +8,9 @@
 # 13/12/2026 session: a pilot the mission placed (the column's "fixed") can't be changed and shows red; items outside
 # the mission's lists by the names the host sends; a one-man mission hides the loadout and READY (his banner says so,
 # host_state.gd); the host's briefing text goes in the briefing panel, under the columns; the host's lines (coop_net.gd).
+# 13/12/2026 evening (RAPPORT_VIDEOS_1213): LEAVE right after TAKE THIS COLUMN (a double click) sends nothing; no key
+# reaches the lobby's buttons; no column on yet: no "take a column", no placeholder loadout; the host's line in its own
+# row; his debriefing after the end's video; the host's panel hidden over his videos; the guest's move keys by his map.
 #   godot --headless --path . --script res://live/test_coop_lobby.gd
 extends SceneTree
 
@@ -109,6 +112,17 @@ func _run() -> void:
 	_check(editing, "the column the host is on is marked")
 	b = _buttons(lobby.cols_box, [])
 	_check(b.size() == 3 and b.any(func(x): return x.text == "LEAVE"), "a Leave button on his column")
+	var leave_btn: Button = b.filter(func(x): return x.text == "LEAVE")[0]
+	leave_btn.pressed.emit()                         # (the second click of a double click on TAKE THIS COLUMN)
+	await _wait()
+	_check(_sent().is_empty(), "LEAVE right after TAKE THIS COLUMN (its card built again under the mouse): nothing sent")
+	lobby.join_t = -100.0
+	leave_btn.pressed.emit()
+	await _wait()
+	s = _sent()
+	_check(s.size() == 1 and s[0]["act"] == "leave", "LEAVE later: sent (%s)" % [s])
+	_check(b.all(func(x): return x.focus_mode == Control.FOCUS_NONE) and lobby.ready_btn.focus_mode == Control.FOCUS_NONE
+		and lobby.pilots_list.focus_mode == Control.FOCUS_NONE, "no key reaches READY, LEAVE, TAKE or the pilots (Space or Enter meant for a video)")
 	_check(_sent().is_empty(), "showing the state sends nothing")
 	_feed(_with({"col": 1, "cols": cols}))
 	await _wait()
@@ -318,6 +332,39 @@ func _run() -> void:
 	_check(hs._text().contains("take a column below"), "banner, a squad: take a column")
 	hs.free()
 	no_data.free()
+
+	# 13/12/2026 evening: the launch, the host's line, the columns not set yet (RAPPORT_VIDEOS_1213)
+	_check(CN.move_keys({}) == [0x11, 0x2D, 0x1E, 0x20], "guest's waiting screen: the game's move keys when none moved")
+	_check(CN.move_keys({0x2C: 0x11, 0x11: 0}) == [0x2C, 0x2D, 0x1E, 0x20], "guest's waiting screen: forward moved onto another key")
+	_check(CN.move_keys({0x11: 0}) == [0, 0x2D, 0x1E, 0x20], "guest's waiting screen: forward on no key")
+	var hst := "HST".to_ascii_buffer()
+	hst.append_array(PackedByteArray([1, 7, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF]))
+	_check(not CN.hst_video(hst), "host: the outfitting screen, no video: his panel shown")
+	hst[4] = 8
+	_check(CN.hst_video(hst), "host: the launch (LAUNCH): his panel hidden")
+	hst[4] = 5
+	hst.encode_u16(16, 12)
+	_check(CN.hst_video(hst), "host: a video's frame: his panel hidden")
+	_check(Lobby.cols_on({"cols": [{"on": 1}, {"on": 1}]}) and not Lobby.cols_on({"cols": [{"on": 1}, {"on": 0}, {"on": 0}]}), "cols_on: a teammate's column on")
+	var wait_line: String = Lobby.info_text({"outfit": false, "squad": 0, "cols": [{"on": 1}, {"on": 0}, {"on": 0}, {"on": 0}]}, 0, false)
+	_check(not wait_line.contains("already take a column") and wait_line.contains("come with it"), "no column on yet: no \"take a column\" (%s)" % wait_line)
+	_check(Lobby.info_text({"outfit": false, "squad": 0, "cols": [{"on": 1}, {"on": 1}]}, 0, false).contains("already take a column"), "columns on before the outfitting screen: he can take one")
+	_feed(_with({"col": 2, "outfit": false, "ready": true, "cols": [base["cols"][0], {"on": 0}, {"on": 0}, {"on": 0}]}))
+	await _wait()
+	_check(_buttons(lobby.cols_box, []).filter(func(x): return not x.is_queued_for_deletion()).is_empty() and not lobby.loadout_panel.visible,
+		"no column on yet: no teammate's column, no loadout of placeholder gear, no READY (%d buttons, loadout %s)" % [
+		_buttons(lobby.cols_box, []).filter(func(x): return not x.is_queued_for_deletion()).size(), lobby.loadout_panel.visible])
+	lobby.set_host_line("The host is in the base.")
+	await _wait()
+	_check(lobby.host_line.visible and lobby.host_line.get_global_rect().end.y <= lobby.info.get_global_rect().position.y + 0.5,
+		"the host's line in its own row, over the help line (%s / %s)" % [lobby.host_line.get_global_rect(), lobby.info.get_global_rect()])
+	lobby.set_host_line("")
+	_check(not lobby.host_line.visible, "the host's line gone")
+	_check(not HS.debrief_due(HS.AFTER, false, 0.5) and HS.debrief_due(HS.AFTER, true, 0.5) and HS.debrief_due(HS.AFTER, false, 3.5)
+		and not HS.debrief_due(HS.LOADING, true, 9.0), "his debriefing: after the end's video, or 3 s after the end without one")
+	_feed(_with({"col": 1, "cols": cols}))
+	await _wait()
+	_check(lobby.root.visible and not lobby.shield.visible, "the outfitting screen again: shown, not covered")
 
 	# in a mission: hidden
 	_feed(_with({"col": 1, "mission": true, "outfit": false}))

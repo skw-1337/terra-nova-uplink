@@ -176,6 +176,7 @@ const HELD_KEYS := [0x11, 0x1F, 0x1E, 0x20, 0x39, 0x2A, 0x36, 0x5F]   # W S A D,
 var held := {}                        # guest: the keys of HELD_KEYS he holds, as his window sent them
 var fire_held := false                # guest: his fire button, the same
 var host_game := -1                   # the state of the host's game ('HST', host_state.py): 9 in a mission, 10 paused
+var host_video := false               # host: our game plays one of its videos ('HST': its frame, or LAUNCH): the panel waits
 var over_mission := false             # host: the game shows its own screens over a mission's end ('HST' 11: its death
                                       # menu, the debriefing; and the loading the death goes through): the lobby's
                                       # controls hidden (they sat over the death menu's Replay Mission button)
@@ -383,7 +384,7 @@ func _process(delta: float) -> void:
 		while udp_in.get_available_packet_count() > 0:
 			var pk := udp_in.get_packet()
 			if pk.size() >= 5 and pk[0] == 72 and pk[1] == 83 and pk[2] == 84:   # 'HST': where our own game is
-				_host_game(pk[4])
+				_host_game(pk[4], hst_video(pk))
 			elif pk.size() > 3 and pk[0] == 84 and pk[1] == 78 and pk[2] == 66:   # 'TNB': our game's TN+ coop build
 				_tnp_build(pk)
 			if peer_ok and pk.size() >= 3:                 # only to a guest that said HELLO with our version
@@ -897,9 +898,15 @@ func _fill_friends() -> void:
 				steam.joinLobby(lobby))
 		h.add_child(b)
 		friends_box.add_child(h)
-	# as many rows as fit: the list scrolls past half the window's height
-	var lines := friends_box.get_child_count()
-	friends_scroll.custom_minimum_size = Vector2(0, minf(lines * 28.0 + 4.0, get_viewport().get_visible_rect().size.y * 0.55))
+	# as many rows as fit: the list scrolls past half the window's height. Measured on the rows just made (the old ones,
+	# freed at the end of the frame, still counted: the box was a row short, then grew and the screen jumped, 13/12/2026;
+	# the two lines of "Nobody yet" showed one, with a scroll bar)
+	var tall := 4.0
+	var sep := float(friends_box.get_theme_constant("separation"))
+	for c in friends_box.get_children():
+		if not c.is_queued_for_deletion():
+			tall += maxf(c.get_combined_minimum_size().y, 24.0) + sep
+	friends_scroll.custom_minimum_size = Vector2(0, minf(tall, get_viewport().get_visible_rect().size.y * 0.55))
 	friends_scroll.set_deferred("scroll_vertical", keep)
 
 
@@ -1337,6 +1344,7 @@ func _refresh() -> void:
 	if not steam:
 		return
 	if host_mode:
+		label.visible = not host_video or not peer_ok      # (as _lobby_controls: a link that went wrong meanwhile shows)
 		if not lobby_id:
 			return
 		if peer and peer_ok:
@@ -1389,9 +1397,9 @@ func _waiting() -> void:
 		wait_text.text = "The link with %s is lost: nothing from his PC for %d s.\nWaiting for it to come back%s  Retry, or Leave." % [
 			peer_name, int(clock - rx_t), dots]
 	else:
-		wait_text.text = "Connected to %s.\n%s%s\nYou will drive the teammate nearest to the host: W/X/A/D, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F6: next teammate, F8: objectives." % [
+		wait_text.text = "Connected to %s.\n%s%s\nYou will drive the teammate of your column (else the one nearest to the host): %s, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F6: next teammate, F8: objectives." % [
 			steam.getFriendPersonaName(peer), "The host is in a mission: his view is on its way" if host_game == 9 or host_game == 10
-			else "Waiting for the host to start a mission", dots]
+			else "Waiting for the host to start a mission", dots, _move_keys_text()]
 
 
 func _draw_marker() -> void:
@@ -1532,10 +1540,22 @@ func _host_in_mission() -> bool:
 	return host_game == 9 or host_game == 10              # MISSION_ON, PAUSED (host_state.py)
 
 
-# host: the state of our own game, from the bridge's 'HST' (it goes to the guest when one is connected)
-func _host_game(st: int) -> void:
+# an 'HST' says the host's game plays a video: its frame (a newer bridge: u16 at 16, 0xFFFF none, 0xFFFE not known),
+# or the launch (LAUNCH, 8: its video, then the mission loading)
+static func hst_video(pk: PackedByteArray) -> bool:
+	if pk.size() >= 5 and pk[4] == 8:
+		return true
+	return pk.size() >= 18 and pk.decode_u16(16) < 0xFFFE
+
+
+# host: the state of our own game, from the bridge's 'HST' (it goes to the guest when one is connected). Its videos:
+# the lobby's controls, the chat and the status hidden meanwhile (they sat over the launch's video, 13/12/2026)
+func _host_game(st: int, video := false) -> void:
 	var was := _host_in_mission()
 	host_game = st
+	if video != host_video:
+		host_video = video
+		_lobby_controls()
 	var over := over_mission
 	if st == 11:                                         # AFTER: the mission's end, its death menu, the debriefing
 		over_mission = true
@@ -1555,7 +1575,9 @@ func _host_game(st: int) -> void:
 # mission's end (HST): they sat over the death menu's Replay Mission button and owns_point() kept the clicks there;
 # the lock button also under Retry / Steam's buttons (same place)
 func _lobby_controls() -> void:
-	var show := not lobby_mission and not over_mission
+	var show := not lobby_mission and not over_mission and not host_video
+	if label and host_mode:
+		label.visible = not host_video or not peer_ok    # (the status: kept over a video when something is wrong)
 	if chat_edit:
 		if not show and chat_edit.has_focus():
 			chat_edit.release_focus()
@@ -1620,6 +1642,41 @@ func _below_status() -> void:
 		link_box.position.y = 64 + dy
 	if steam_box:
 		steam_box.position.y = 84 + dy
+
+
+# guest: his move keys as his keyboard prints them (the waiting screen said "W/X/A/D", the game's own keys on a QWERTY,
+# whatever his layout or his own keys): forward, back, turn left, turn right, from his key map (viewer.gd key_map, his
+# launcher's Game keys: the key pressed -> the game's key for that command)
+var move_keys_said := ""
+
+
+func _move_keys_text() -> String:
+	if move_keys_said == "":
+		var vp := get_parent()
+		var km: Dictionary = vp.key_map if vp and "key_map" in vp else {}
+		var ctl = load("res://scripts/controls.gd").new()
+		var names := []
+		for sc in move_keys(km):
+			names.append(ctl.name_of([sc, 0]) if sc else "-")
+		move_keys_said = "%s / %s forward / back, %s / %s turn" % names
+	return move_keys_said
+
+
+# the keys of forward, back, turn left, turn right (the game's 11, 2D, 1E, 20) in a key map (pressed -> the game's key;
+# 0: that key does nothing): the key moved onto each, else the game's own if it was not moved away (0: none)
+static func move_keys(km: Dictionary) -> Array:
+	var out := []
+	for cmd in [0x11, 0x2D, 0x1E, 0x20]:
+		var k: int = cmd if not km.has(cmd) or int(km[cmd]) == cmd else 0
+		if k == 0:
+			var ks := km.keys()
+			ks.sort()
+			for sc in ks:
+				if int(km[sc]) == cmd:
+					k = int(sc)
+					break
+		out.append(k)
+	return out
 
 
 # t's words in lines of at most w pixels in that font and size, joined by sep (host_state.gd's notice too)

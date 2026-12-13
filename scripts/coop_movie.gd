@@ -279,8 +279,24 @@ func _prune(dir: String, keep_name: String) -> void:
 
 
 # ---------------------------------------------------------------- playing
+# The mouse's arrow hidden while a video plays (the lobby, under it, shows it: it sat over RETBASEA, 13/12/2026); shown
+# again after, if nothing else took the mouse meanwhile (a mission: captured)
+var hid_mouse := false
+
+
+func _mouse_step() -> void:
+	if playing and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
+		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+		hid_mouse = true
+	elif not playing and hid_mouse:
+		hid_mouse = false
+		if Input.mouse_mode == Input.MOUSE_MODE_HIDDEN:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
 func _process(_delta: float) -> void:
 	_pump()
+	_mouse_step()
 	if not on or want == "" or (cur != "" and cur != want):
 		if playing or cur != "":
 			_stop()

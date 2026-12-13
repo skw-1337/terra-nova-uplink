@@ -12,6 +12,15 @@
 # While the host watches the briefing, its text (host_state.gd, set_briefing) goes in that panel, under the columns:
 # over the window it covered the columns and the loadout (13/12/2026). A pilot the mission placed itself (red on the
 # game's screen, the column's "fixed") can't be changed; a one-man mission has no loadout nor READY of his.
+# Covered (the host's video over the window, coop_movie.gd, which lets the clicks through) it takes no click nor key:
+# a click there to skip the video was a click on LEAVE or READY under it (13/12/2026: READY lost as mission 5 began,
+# column 3 left as mission 8 began, the guest then drove the squad's first suit). Hidden once the host's mission is
+# launching (host_state.gd LAUNCH): nothing of it is his to change any more (the host's bridge refuses it too,
+# coop_lobby.py launching), and it flashed for 4 frames between the launch's video and the loading screen.
+# The host's line (where his game is, host_state.gd) has its own row under the title while the lobby is up: floating
+# over the window it covered the orange help line and the READY badge (13/12/2026).
+# Before the host's outfitting screen, the squad table may have no column on (the mission before's, not set yet): no
+# columns then, nor a loadout of placeholder gear, but a line that the columns come with his outfitting screen.
 extends CanvasLayer
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -93,6 +102,14 @@ var busy := false                      # filling the controls: their signals are
 var refused_seen := -1                 # (-1: no state yet: a count already there is not a new try)
 var flash_until := -100.0
 const FLASH_S := 4.0
+var host_line: Label                   # where the host's game is (host_state.gd set_host_line), under the title
+var shield: Control                    # over the lobby while it is covered (_covered): its clicks stop there
+var covered := false
+var join_t := -100.0                   # our last TAKE THIS COLUMN: a LEAVE right after it is the same double click
+const LEAVE_AFTER_JOIN := 1.0          # (the column's card is built again with LEAVE where TAKE was)
+const HOST_LAUNCH := 8                 # host_state.gd LAUNCH
+const MAP_CAM_Y := 2000.0              # the briefing map's camera: over any ground (at 200 it showed a plain square)
+var map_ok := false                    # the map loaded is this mission's: the briefing's view of it shown
 
 
 func _ready() -> void:
@@ -133,7 +150,16 @@ func _ready() -> void:
 	var room := Control.new()
 	room.custom_minimum_size = Vector2(90, 0)       # the window's fps counter, top right
 	link.add_child(room)
+	host_line = _label("", 15, Color.WHITE)
+	var hsb := _box(Color(0.05, 0.10, 0.094, 0.88), Color8(61, 139, 240), 0, 4)
+	hsb.border_width_bottom = 2
+	host_line.add_theme_stylebox_override("normal", hsb)
+	host_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	host_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	host_line.visible = false
+	v.add_child(host_line)
 	info = _label("", 15, AMBER)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(info)
 	cols_box = HBoxContainer.new()
 	cols_box.add_theme_constant_override("separation", 10)
@@ -146,6 +172,10 @@ func _ready() -> void:
 	_build_personnel()
 	_build_loadout()
 	_build_briefing()
+	shield = Control.new()                          # (over everything of the lobby, in its own layer)
+	shield.mouse_filter = Control.MOUSE_FILTER_STOP
+	shield.visible = false
+	root.add_child(shield)
 	root.visible = false
 
 
@@ -172,6 +202,7 @@ func _build_personnel() -> void:
 	pilots_list.add_theme_color_override("font_disabled_color", DIM)
 	pilots_list.add_theme_font_size_override("font_size", 14)
 	pilots_list.item_selected.connect(_on_pilot)
+	pilots_list.focus_mode = Control.FOCUS_NONE      # (its arrow keys pick a pilot: never a key meant for a video)
 	pv.add_child(pilots_list)
 
 
@@ -239,7 +270,7 @@ func _build_briefing() -> void:
 	map_cam = Camera3D.new()
 	map_cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	map_cam.size = 360.0
-	map_cam.far = 4000.0
+	map_cam.far = MAP_CAM_Y + 2000.0
 	if _viewer() and _viewer().has_method("env_nofog"):
 		map_cam.environment = _viewer().env_nofog()     # (200 above the map: the live view's fog would cover it)
 	map_cam.cull_mask = 0xFFFFF & ~(1 << 16)         # nor the haze of the ground (the viewer's NO_HAZE_LAYER)
@@ -322,6 +353,7 @@ func _option() -> OptionButton:
 	o.add_theme_color_override("font_color", Color.WHITE)
 	o.add_theme_color_override("font_disabled_color", DIM)
 	o.pressed.connect(func(): _sound(SND_OPEN))
+	o.focus_mode = Control.FOCUS_NONE                # (Space or Enter meant for a video: never one of these)
 	return o
 
 
@@ -334,6 +366,7 @@ func _button(t: String, col: Color) -> Button:
 	b.add_theme_stylebox_override("disabled", _box(Color(0.1, 0.12, 0.13), FRAME, 2, 4))
 	b.add_theme_color_override("font_color", Color.WHITE)
 	b.add_theme_color_override("font_pressed_color", Color.WHITE)
+	b.focus_mode = Control.FOCUS_NONE                # (Space or Enter meant for a video: never READY nor LEAVE)
 	return b
 
 
@@ -468,12 +501,19 @@ func feed(pk: PackedByteArray) -> void:
 
 func _process(delta: float) -> void:
 	clock += delta
-	var want: bool = not st.is_empty() and clock - last < TIMEOUT and not bool(st.get("mission", false)) and not _host_playing()
+	var want: bool = not st.is_empty() and clock - last < TIMEOUT and not bool(st.get("mission", false)) and not _host_playing() \
+		and not _host_launching()
 	if want != shown:
 		shown = want
 		root.visible = want
 		if want:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var cover := shown and _covered()
+	if cover != covered:
+		covered = cover
+		shield.visible = cover
+		if cover:
+			_drop_focus()
 	if not shown:
 		return
 	var flash := clock < flash_until and str(st.get("hold", "")) != ""
@@ -505,6 +545,35 @@ func _host_playing() -> bool:
 	if hs == null:
 		return false
 	return int(hs.state) in HOST_IN_MISSION and float(hs.clock) - float(hs.last) < 6.0
+
+
+# the host's mission is launching (Outfit Complete went: its video, the mission loading)
+func _host_launching() -> bool:
+	var hs := _host_state()
+	return hs != null and int(hs.state) == HOST_LAUNCH and float(hs.clock) - float(hs.last) < 6.0
+
+
+# something of the host's over the lobby that lets the clicks through: his video (coop_movie.gd)
+func _covered() -> bool:
+	var hs := _host_state()
+	if hs == null:
+		return false
+	var mn = hs.get("movie_node")
+	return mn != null and is_instance_valid(mn) and mn.has_method("is_playing") and mn.is_playing()
+
+
+# a control of the lobby with the keys (the chat line): let go, as the lobby is covered or goes
+func _drop_focus() -> void:
+	var f := root.get_viewport().gui_get_focus_owner() if root.is_inside_tree() else null
+	if f and root.is_ancestor_of(f):
+		f.release_focus()
+
+
+# where the host's game is (host_state.gd, while the lobby is up): in its own row under the title ("" none)
+func set_host_line(t: String) -> void:
+	if host_line.text != t:
+		host_line.text = t
+	host_line.visible = t != ""
 
 
 # host_state.gd's node (null: none yet; looked for once a second meanwhile)
@@ -543,10 +612,12 @@ func _refresh() -> void:
 	title.text = "M I S S I O N   O U T F I T T I N G" + ("     " + op if op != "" else "")
 	brief_title.text = op
 	note_label.text = " ".join(str(st.get("note", "")).split("\n"))   # the game's line breaks: one paragraph
+	var cols: Array = st.get("cols", [])
+	if col > 0 and (col >= cols.size() or not int(cols[col].get("on", 1))):
+		col = 0                                       # (his column is none of the table's now: not set yet)
 	info.text = info_text(st, col, locked)
 	for c in cols_box.get_children():
 		c.queue_free()
-	var cols: Array = st.get("cols", [])
 	var host_col: int = int(st.get("host_col", -1)) if st.get("outfit", false) else -1
 	for i in cols.size():
 		if not int(cols[i].get("on", 1)):                # a slot this mission doesn't have (3-man squads)
@@ -555,7 +626,8 @@ func _refresh() -> void:
 		# (the host's last clicked column on his screen; his clicks on the guest's own column change nothing unless
 		# he locked it: coop_lobby.py guard, so no "editing" mark there)
 	picker.visible = true
-	loadout_panel.visible = not one_man(st)           # (nothing of his to outfit nor confirm: he follows the host)
+	# (nothing of his to outfit nor confirm: a one-man mission, he follows the host; or no column on yet)
+	loadout_panel.visible = not one_man(st) and (cols_on(st) or st.get("outfit", false))
 	_fill_picker(cols[col] if col > 0 and col < cols.size() else {}, locked, col > 0)
 	busy = false
 
@@ -567,6 +639,8 @@ static func info_text(st: Dictionary, col: int, locked: bool) -> String:
 	var t := ""
 	if one_man(st):
 		return "A one-man mission: no teammate's column to take.  You follow the host."
+	elif not st.get("outfit", false) and not cols_on(st):
+		return "Waiting for the host's Mission Outfitting screen: the columns of this mission come with it."
 	elif not st.get("outfit", false):
 		return "Waiting for the host's Mission Outfitting screen.  You can already take a column."
 	elif col and hold == "ready":
@@ -593,6 +667,15 @@ static func one_man(s: Dictionary) -> bool:
 
 static func cols_n(s: Dictionary) -> int:
 	return (s.get("cols", []) as Array).size()
+
+
+# a teammate's column on in the state (the host's bridge sends a column this mission has not as off)
+static func cols_on(s: Dictionary) -> bool:
+	var cols: Array = s.get("cols", [])
+	for i in range(1, cols.size()):
+		if int(cols[i].get("on", 1)):
+			return true
+	return false
 
 
 func _column_card(i: int, c: Dictionary, mine: int, locked: bool, editing: bool) -> Control:
@@ -660,11 +743,15 @@ func _column_card(i: int, c: Dictionary, mine: int, locked: bool, editing: bool)
 	v.add_child(_plate(_asf_name(asf), RED if asf < 2 else BLUE))
 	if i > 0 and i != mine and not (locked and mine > 0):
 		var b := _button("TAKE THIS COLUMN", BLUE)
-		b.pressed.connect(func(): _sound(SND_PICK); _send({"act": "join", "col": i}))
+		b.pressed.connect(func(): _sound(SND_PICK); join_t = clock; _send({"act": "join", "col": i}))
 		v.add_child(b)
 	elif i == mine and not locked:
 		var b := _button("LEAVE", RED)
-		b.pressed.connect(func(): _sound(SND_OPEN); _send({"act": "leave"}))
+		b.pressed.connect(func():
+			if clock - join_t < LEAVE_AFTER_JOIN:
+				return                                 # (the second click of a double click on TAKE THIS COLUMN)
+			_sound(SND_OPEN)
+			_send({"act": "leave"}))
 		v.add_child(b)
 	return p
 
@@ -779,11 +866,13 @@ func set_briefing(text: String) -> void:
 func _mission_map() -> void:
 	var f := str(st.get("msnfile", ""))
 	var vp := _viewer()
+	map_ok = false
 	if f == "" or vp == null or not vp.has_method("_load_by_label") or not ("current" in vp):
 		return
 	map_view.world_3d = vp.get_viewport().world_3d
 	var cur: Dictionary = vp.current
 	var loaded := not cur.is_empty() and str(cur["entry"]["file"]).get_file().to_upper() == f.to_upper()
+	map_ok = loaded                                    # (else the view shows the map before, or none yet)
 	if not loaded and msn_asked != f:
 		msn_asked = f                                  # once: loading takes a while
 		vp._load_by_label(f)
@@ -791,7 +880,8 @@ func _mission_map() -> void:
 
 func _map_aim() -> void:
 	var vp := _viewer()
-	if vp == null or not ("current" in vp) or vp.current.is_empty():
+	if vp == null or not ("current" in vp) or vp.current.is_empty() or not map_ok:
+		map_rect.texture = null                        # (black, its frame kept: no other mission's view)
 		return
 	var ents: Array = vp.current["mission"]["entities"]
 	var sum := Vector2.ZERO
@@ -801,9 +891,12 @@ func _map_aim() -> void:
 			sum += Vector2(e["x"], e["y"])
 			n += 1
 	if n == 0:
+		map_rect.texture = null
 		return
 	var c := sum / n
-	map_cam.global_transform = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.FORWARD), Vector3(c.x, 200.0, c.y))   # (its camera has no fog: env_nofog)
+	map_cam.global_transform = Transform3D(Basis.looking_at(Vector3.DOWN, Vector3.FORWARD), Vector3(c.x, MAP_CAM_Y, c.y))   # (its camera has no fog: env_nofog)
+	if map_rect.texture == null:
+		map_rect.texture = map_view.get_texture()
 
 
 func _chat_refresh() -> void:
@@ -830,6 +923,7 @@ func _on_ready(on: bool) -> void:
 		return
 	_sound(SND_PICK)
 	_send({"act": "ready", "on": on})
+	built_sig = ""                                     # (the host's answer sets the button again, refused or not)
 
 
 func _on_pilot(i: int) -> void:

@@ -31,11 +31,17 @@ var parts := {}
 # dropped (each view until the keyframe came, once a second at most); a part of the next delta in parts dropped the one
 # being rebuilt; and a delta that came after a newer one was shown, older, which made the viewer start its easing on the
 # game's clock afresh (viewer.gd _state_clock: a clock that goes back). Now the newest delta of the next keyframe waits
-# for it (held(): right after the keyframe's view), the parts of the last PART_KEEP deltas are kept apart, and a view
+# for it (held(); since the review below: in place of the keyframe's view), the parts of the last PART_KEEP deltas are kept apart, and a view
 # whose stamp's clock is older than the last one given (by less than STALE_MS: a mission begun again goes back further)
 # is dropped. Counted (counts(), the guest's log every 10 s). TN_COOP_VIEW_ORDER=0: as before.
+# Review of 13/12/2026: a late keyframe and the newer delta held for it were given one right after the other (two
+# views in one frame, the keyframe's older): now the delta's view only, in place of the keyframe's (n_held). A held
+# delta replaced by a newer one is no longer counted as one whose keyframe never came (n_early over-reported). And a
+# game clock that went back by less than STALE_MS (no keyframe to take it) dropped every delta until the next
+# keyframe: ROLLBACK_RUN older views in a row, each newer than the one before, are taken as the clock gone back.
 const PART_KEEP := 4
 const STALE_MS := 2000
+const ROLLBACK_RUN := 3
 var order_on := OS.get_environment("TN_COOP_VIEW_ORDER") != "0"
 var parts_by := {}                   # VDP id -> {part: bytes}, the last PART_KEEP ids
 var part_ids: Array[int] = []        # (their order)
@@ -43,6 +49,8 @@ var held_msg := PackedByteArray()    # a delta (VDL) of the keyframe after ours,
 var held_seq := -1
 var held_out := PackedByteArray()    # its view, once its keyframe came
 var last_clock := -1                 # the stamp's clock of the last view given (-1: none, or no stamp)
+var stale_n := 0                     # older views in a row, each newer than the one before (ROLLBACK_RUN)
+var stale_c := -1
 var n_stale := 0                     # counts since the last counts()
 var n_held := 0
 var n_early := 0                     # deltas of a keyframe not here, dropped (another came after, or it never came)
@@ -124,12 +132,13 @@ func feed(msg: PackedByteArray) -> PackedByteArray:
 			return none
 		var kv := _given(_build(b.slice(6, 38), kf_ents, kf_joints, b.slice(o)), true)   # (never older than a delta given: made after them)
 		if order_on and held_seq == kf_seq and not held_msg.is_empty():
-			var hm := held_msg                             # (its delta that came first: after it)
+			var hm := held_msg                             # (its delta that came first, newer: given in its place)
 			held_msg = PackedByteArray()
 			held_seq = -1
-			held_out = feed(hm)
-			if not held_out.is_empty():
+			var dv := feed(hm)
+			if not dv.is_empty():
 				n_held += 1
+				return dv
 		elif not held_msg.is_empty():
 			n_early += 1                                   # (one of another keyframe: never comes now)
 			held_msg = PackedByteArray()
@@ -138,9 +147,7 @@ func feed(msg: PackedByteArray) -> PackedByteArray:
 	if tag == "VDL":
 		var ks := b.decode_u16(0)
 		if order_on and kf_seq >= 0 and ks == ((kf_seq + 1) & 0xFFFF):
-			if not held_msg.is_empty():
-				n_early += 1                               # (the one held before: this one is newer)
-			held_msg = msg                                 # (made against the next keyframe, not here yet)
+			held_msg = msg                                 # (made against the next keyframe, not here yet; newer than one held)
 			held_seq = ks
 			return none
 		if ks != kf_seq or not decor_ok or kf_decor != decor_seq:
@@ -191,8 +198,13 @@ func _given(pk: PackedByteArray, key := false) -> PackedByteArray:
 	if last_clock >= 0 and not key:
 		var back := (last_clock - c) & 0xFFFFFFFF
 		if back > 0 and back < STALE_MS:
-			n_stale += 1
-			return PackedByteArray()
+			var up := (c - stale_c) & 0xFFFFFFFF
+			stale_n = stale_n + 1 if stale_n > 0 and up > 0 and up < STALE_MS else 1
+			stale_c = c
+			if stale_n < ROLLBACK_RUN:
+				n_stale += 1
+				return PackedByteArray()
+	stale_n = 0                                        # (ROLLBACK_RUN of them: the game's clock went back, taken)
 	last_clock = c
 	return pk
 

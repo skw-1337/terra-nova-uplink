@@ -322,7 +322,12 @@ def godot_check(messages, outputs):
         with open(os.path.join(d, 'messages.bin'), 'wb') as f:
             for msg in messages:                    # (empty: a new decoder)
                 f.write(struct.pack('<I', len(msg)) + msg)
-        p = subprocess.run([exe, '--headless', '--path', d, '--script', 'res://check.gd'], capture_output=True, text=True, timeout=300)
+        env = dict(os.environ)                      # (its user data and logs in the temporary folder, never the
+        for k in ('APPDATA', 'LOCALAPPDATA'):       # player's %APPDATA%\Godot: 13/12/2026 audit)
+            env[k] = os.path.join(d, k.lower())
+            os.makedirs(env[k], exist_ok=True)
+        p = subprocess.run([exe, '--headless', '--path', d, '--script', 'res://check.gd'], capture_output=True, text=True,
+                           timeout=300, env=env)
         path = os.path.join(d, 'outputs.bin')
         if not os.path.exists(path):
             return 'FAILED: Godot wrote nothing\n' + p.stdout[-2000:] + p.stderr[-2000:]
@@ -370,6 +375,56 @@ if __name__ == '__main__':
         and d._given(sv(1200)) is not None and d._given(sv(9000)) is not None and cv.Decoder(order=False)._given(sv(1)) is not None
     print('older views dropped, a keyframe after the clock went back given:', 'OK' if back_ok else 'FAILED')
     failed |= not back_ok
+    # (review of 13/12/2026) a late keyframe and the newer delta held for it: one view given, the delta's (not the
+    # keyframe's then the delta's, back to back); a held delta replaced by a newer one is not counted as one whose
+    # keyframe never came; a game clock gone back less than STALE_MS: given again after ROLLBACK_RUN views
+    m = Mission(5, *SMALL)
+    enc = cv.Encoder()
+    seq_msgs, t = [], 0.0
+    for k in range(400):
+        m.step(1 / 40)
+        t += 1 / 40
+        seq_msgs += enc.encode(m.view(m.suits[0], True), t)
+    kfs = [i for i, x in enumerate(seq_msgs) if x[:3] == b'VKF']
+    i = kfs[2]                                              # a keyframe with two deltas after it
+    j1, j2 = i + 1, i + 2
+    late_ok = seq_msgs[j1][:3] == b'VDL' and seq_msgs[j2][:3] == b'VDL'
+    if late_ok:
+        order = seq_msgs[:i] + [seq_msgs[j1], seq_msgs[j2], seq_msgs[i]] + seq_msgs[j2 + 1:j2 + 40]
+        d = cv.Decoder()
+        outs, pairs = [], []
+        for x in order:
+            v, h = d.feed(x), d.held()
+            pairs += [v or b'', h or b'']                   # (for the Godot twin below)
+            outs.append([y for y in (v, h) if y is not None])
+        at_kf = outs[i + 2]
+        clk = lambda v: struct.unpack_from('<I', v, len(v) - 16)[0]
+        want = None
+        d2 = cv.Decoder()
+        for x in seq_msgs[:j2 + 1]:
+            v = d2.feed(x)
+            want = v if v is not None else want
+        late_ok = len(at_kf) == 1 and want is not None and at_kf[0] == want
+        c = d.counts()
+        early_ok = c[2] == 0 and c[1] == 1
+        print('late keyframe with its newer delta held: %d view(s) given then, %s; counts %s' % (
+            len(at_kf), 'the newest delta\'s' if late_ok else 'NOT the newest delta\'s alone', c))
+        print('a held delta replaced by a newer one: not counted as one of a keyframe that never came:', 'OK' if early_ok else 'FAILED')
+        failed |= not early_ok
+    print('late keyframe and its delta: one view, the delta\'s:', 'OK' if late_ok else 'FAILED')
+    failed |= not late_ok
+    d = cv.Decoder()
+    roll = [d._given(sv(c)) is not None for c in (5000, 5025, 5050, 4000, 4025, 4050, 4075, 4100)]
+    roll_ok = roll == [True, True, True, False, False, True, True, True]
+    swap = cv.Decoder()
+    sw = [swap._given(sv(c)) is not None for c in (5000, 5050, 5025, 5100, 5075, 5150, 5125, 5200)]
+    swap_ok = sw == [True, True, False, True, False, True, False, True]
+    print('the game\'s clock gone back 1 s with no keyframe: views given again after %d: %s; swapped pairs still dropped: %s' % (
+        cv.ROLLBACK_RUN, 'OK' if roll_ok else 'FAILED %s' % roll, 'OK' if swap_ok else 'FAILED %s' % sw))
+    failed |= not (roll_ok and swap_ok)
+    if late_ok:
+        all_msgs += [b''] + order
+        all_outs += pairs
     for name, args, lk, sw in [('150 entities online order', SMALL, 0.3, 0.05), ('400 entities online order', LARGE, 0.5, 0.1)]:
         fl, msgs, outs = run_shuffled(name, args, late_kf=lk, swap=sw)
         all_msgs += [b''] + msgs

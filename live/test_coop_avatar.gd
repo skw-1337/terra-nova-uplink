@@ -5,6 +5,9 @@
 # 184 x 184 one reaches the window over the 64 x 64 one, no more asks once it came; without the signal (an older
 # GodotSteam) asked again every BIG_AVATAR_GAP s, at most BIG_AVATAR_TRIES times; another guest's 'avatar_image_loaded'
 # ignored; the next guest's face taken even when smaller; TN_COOP_AVATAR_RETRY off: asked once, as before.
+# Review of 13/12/2026: both ways (the guest asks for the host's large one, again when Steam has it or every gap, and
+# keeps it over a medium one that comes later); another guest's picture clears the last guest's face first, on any
+# path (not only the host's lobby-leave one).
 # No port, no window, no file written (the UDP "peer_addr" errors printed: nothing is sent, no port is set).
 #   godot --headless --path . --script res://live/test_coop_avatar.gd
 extends SceneTree
@@ -37,6 +40,9 @@ class Steamy:
 	func getSteamID() -> int:
 		return 1
 
+	func getFriendPersonaName(_id: int) -> String:
+		return "Mate"
+
 	func bigs() -> int:
 		var n := 0
 		for a in asks:
@@ -54,6 +60,14 @@ class Win:
 
 	func clear_guest_face() -> void:
 		cleared += 1
+
+
+class Hud:                                   # (the guest's coop_hud.gd: the host's face in his COMM panel)
+	extends Node
+	var mates := []
+
+	func set_mate(_mate: String, face: Image) -> void:
+		mates.append(face.get_width() if face else 0)
 
 
 func _check(ok: bool, what: String) -> void:
@@ -148,6 +162,45 @@ func _run() -> void:
 		net._big_avatar_tick()
 	_check(st.bigs() == 1 and w.faces.is_empty(), "switch off: one ask, the large one never came (as before)")
 	w.free()
+
+	# (review) another guest whose picture comes with no lobby-leave seen: the last guest's face cleared first
+	st = Steamy.new()
+	net = _net(st, true)
+	w = net.get_parent()
+	net._ask_big_avatar(42)
+	await process_frame
+	await process_frame
+	var c0: int = w.cleared
+	net.peer = 43
+	st.getPlayerAvatar(2, 43)
+	_check(w.cleared > c0 and w.faces[-1] == 64, "a new guest (no leave seen): the old face cleared, his 64 x 64 one shown (cleared %d)" % [w.cleared - c0])
+	st.getPlayerAvatar(2, 43)
+	_check(w.cleared == c0 + 1, "the same guest again: not cleared again")
+	w.free()
+
+	# (review) the guest's window: the host's large avatar, asked as the host asks his
+	for says in [true, false]:
+		st = Steamy.new()
+		st.fetch_says = says
+		net = _net(st, true)
+		net.host_mode = false
+		w = net.get_parent()
+		var hud := Hud.new()
+		w.add_child(hud)
+		st.getPlayerAvatar(2, 42)
+		net._ask_big_avatar(42)
+		await process_frame
+		await process_frame
+		if not says:
+			net.clock += net.BIG_AVATAR_GAP + 0.01
+			net._big_avatar_tick()
+		_check(hud.mates.size() >= 2 and net.big_avatar_got,
+				"guest (%s): the host's large avatar came (%s)" % ["Steam says when" if says else "no signal: asked again", hud.mates])
+		var big_w: int = hud.mates[-1] if not hud.mates.is_empty() else 0
+		_check(big_w == 184, "guest: his COMM panel's face from the 184 x 184 one (%d wide)" % big_w)
+		st.getPlayerAvatar(2, 42)
+		_check(hud.mates[-1] == 184, "guest: a medium one after it does not replace it (%s)" % [hud.mates])
+		w.free()
 	await process_frame
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)

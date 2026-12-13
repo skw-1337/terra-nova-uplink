@@ -60,6 +60,6 @@ void fragment() {
 	int frow = max(0, 15 - row);
 	int j = int(texelFetch(shade_idx, ivec2(idx, frow), 0).r * 255.0 + 0.5);
 	vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	ALBEDO = tn_haze_model(tn_game_colour(texelFetch(pal_tex, ivec2(j, 0), 0).rgb) * (1.0 + tn_shot_light(wp)), wp, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);
+	ALBEDO = tn_haze_model(tn_game_colour(texelFetch(pal_tex, ivec2(j, 0), 0).rgb) * (1.0 + tn_shot_light(wp)), wp, NODE_POSITION_WORLD, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);
 	}
 }

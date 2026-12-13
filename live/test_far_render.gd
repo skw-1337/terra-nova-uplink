@@ -11,6 +11,11 @@
 #  3. The camera rolled (TN_ROLL_HORIZON): the sky's haze rows (viewer.gd sky_row_axes) are level, the horizon at one
 #     row from end to end; water.gdshader compiles, and its mirror (horizon_line, to_horizon / from_horizon, ported)
 #     puts a far hill's reflection where the hill mirrored about the horizon's line is, rolled as well as level.
+#  Review of 13/12/2026: only the game's simplified walk is replaced (viewer.gd pose_far_walk read back from the game's
+#     walk at detail 14 and 99, a fall, a stagger), a far suit drawn in a pose of its own keeps it (_far_simple on a
+#     viewer), the guest's window decides as the host's (distance from the host's suit), the walks' cost measured and
+#     capped (FAR_OWN_HZ); rolled past 90 degrees ~87 down the sprites' across axis does not turn about; the sky's rows
+#     turn smoothly through straight down (no snap at |r| < 1e-3).
 # No port, no window, no file written.
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_far_render.gd
 extends SceneTree
@@ -31,9 +36,20 @@ func _check(ok: bool, what: String) -> void:
 		print("ok:   ", what)
 
 
-func _init() -> void:
+var done := false
+
+
+func _process(_delta: float) -> bool:
+	if done:
+		return false
+	done = true
 	_test_far_switch()
 	_test_far_pose()
+	_test_far_walk_read()
+	_test_far_keep()
+	_test_far_cost()
+	_test_steep_roll()
+	_test_sky_vertical()
 	_test_steep_compile()
 	_test_steep_sprite()
 	_test_steep_effect()
@@ -41,6 +57,7 @@ func _init() -> void:
 	_test_roll_water()
 	print("%d checks, %d failed" % [checks, fails])
 	quit(1 if fails > 0 else 0)
+	return false
 
 
 # 1a. the switch: lod 272 (TN+ 848 x 480), a suit 0.18 + 0.32 tall
@@ -109,11 +126,201 @@ func _test_far_pose() -> void:
 	_check(full["swing"] > far["swing"] + 0.01, "detail 99: the arms swing with the steps")
 
 
+# 1c. (13/12 review) only the game's simplified walk is replaced: read back from its poses (viewer.gd pose_far_walk).
+# The game's walk at detail 14 (its far pose: walking, standing, crouching) is that walk on every picture; at detail 99
+# (drawn in full) on none; a pose of its own (a fall: the suit tipped over; a stagger: its arms flung up) is not.
+static func _pose_of(sg) -> Array:
+	var p := []
+	for j in 16:
+		var w: Vector3 = sg.J[j]
+		p.append(Vector3(w.x, w.z, w.y))             # (the game's x, y, z up -> right, up, forward as the bridge's)
+	return p
+
+
+func _walk_poses(detail: int, speed: float, hf: float, stance: int) -> Array:
+	var sg := SuitGait.new()
+	sg.ground = func(_x: float, _y: float) -> float: return 0.0
+	sg.glances = false
+	sg.detail = detail
+	var out := []
+	var t := 0.0
+	var dt := 1.0 / 60.0
+	for i in 180:
+		t += dt
+		sg.step(t * speed, 0.0, sg.zoff, 0.3, dt, t, hf, 0.0, stance, Vector2(speed, 0.0))
+		sg.pose()
+		if i >= 30:
+			out.append(_pose_of(sg))
+	return out
+
+
+func _test_far_walk_read() -> void:
+	for c in [["walking", 1.0, 0.9, 0], ["standing", 0.0, 0.9, 0], ["crouching", 0.0, 0.6, 1], ["running", 3.0, 0.9, 0]]:
+		var far := 0
+		var full := 0
+		var a: Array = _walk_poses(14, c[1], c[2], c[3])
+		var b: Array = _walk_poses(99, c[1], c[2], c[3])
+		for p in a:
+			far += 1 if Viewer.pose_far_walk(p) else 0
+		for p in b:
+			full += 1 if Viewer.pose_far_walk(p) else 0
+		_check(far == a.size(), "%s, the game's far pose: read as its simplified walk on %d of %d pictures" % [c[0], far, a.size()])
+		_check(full == 0, "%s, drawn in full: never read as the simplified walk (%d of %d)" % [c[0], full, b.size()])
+	var p0: Array = _walk_poses(14, 1.0, 0.9, 0)[40]
+	var fall := []                                   # tipped 60 degrees forward about its feet
+	var pivot: Vector3 = ((p0[2] as Vector3) + (p0[3] as Vector3)) * 0.5
+	for w in p0:
+		fall.append(pivot + ((w as Vector3) - pivot).rotated(Vector3.RIGHT, deg_to_rad(60.0)))
+	_check(not Viewer.pose_far_walk(fall), "a fall (tipped over): not the simplified walk, the game's pose kept")
+	var stag := p0.duplicate()                       # its arms flung up and out
+	for arm in [[10, 12, 14], [11, 13, 15]]:
+		var sh: Vector3 = stag[arm[0]]
+		stag[arm[1]] = sh + ((stag[arm[1]] as Vector3) - sh).rotated(Vector3.FORWARD, 2.0)
+		stag[arm[2]] = (stag[arm[1]] as Vector3) + Vector3(0.0, 0.08, 0.05)
+	_check(not Viewer.pose_far_walk(stag), "a stagger (arms flung up): not the simplified walk")
+	var bent := p0.duplicate()                       # a knee off the middle (a crouch drawn its own way)
+	bent[4] = (bent[4] as Vector3) + Vector3(0.0, 0.0, 0.05)
+	_check(not Viewer.pose_far_walk(bent), "a knee bent off the hip-ankle middle: not the simplified walk")
+
+
+# 1d. (13/12 review) the viewer itself: a far suit the game draws in a pose of its own keeps it (_far_simple false for
+# FAR_KEEP_MS), back on its own steps after; and the co-op guest's window decides as the host's (the game's player:
+# the host's suit there).
+func _suit(at: Vector3) -> Node3D:
+	var n := Node3D.new()
+	root.add_child(n)
+	n.global_position = at
+	var gk := PackedFloat32Array()
+	gk.resize(20)
+	gk[0] = 0.18                                     # (torso + legs: 0.5 tall)
+	gk[18] = 0.32
+	n.set_meta("gk", [gk, 1, false, 0.9, 0.0, 0, PackedFloat32Array([0, 0, 0, 0, 0, 0]), Vector2(0.9, 0.0)])
+	return n
+
+
+func _viewer(guest: bool, own_at: Vector3, host_at: Vector3) -> Object:
+	var v = Viewer.new()
+	v.camera = Camera3D.new()
+	root.add_child(v.camera)
+	v.camera.global_position = own_at + Vector3(0.0, 0.5, 0.0)
+	v.live_lod = 272.0
+	v.guest_win = guest
+	var own := _suit(own_at)
+	own.set_meta("player_body", true)
+	v.live_player_node = own
+	if guest:
+		var hs := GDScript.new()
+		hs.source_code = "extends Node\nvar host_ent := 7\nvar entity := 9\nvar state := 0\n"
+		hs.reload()
+		var hud := Node.new()
+		hud.set_script(hs)
+		v.add_child(hud)
+		v.live_extra[7] = _suit(host_at)
+		v.live_extra[9] = own
+	return v
+
+
+func _test_far_keep() -> void:
+	var v = _viewer(false, Vector3.ZERO, Vector3.ZERO)
+	var far := _suit(Vector3(0.0, 0.0, 15.0))
+	_check(v._far_simple(far), "a suit 15 units from the game's player: on its own steps")
+	var p0: Array = _walk_poses(14, 1.0, 0.9, 0)[40]
+	var fall := []
+	var pivot: Vector3 = ((p0[2] as Vector3) + (p0[3] as Vector3)) * 0.5
+	for w in p0:
+		fall.append(pivot + ((w as Vector3) - pivot).rotated(Vector3.RIGHT, deg_to_rad(60.0)))
+	var now: int = v._ticks()
+	v._far_note_pose(far, p0, now)
+	_check(v._far_simple(far), "the game draws it in its simplified walk: still on its own steps")
+	v._far_note_pose(far, fall, now)
+	_check(not v._far_simple(far), "the game draws it falling: its pose kept (no walk over a death fall)")
+	far.set_meta("far_game", now - v.FAR_KEEP_MS - 10)
+	_check(v._far_simple(far), "FAR_KEEP_MS after its last own pose: on its own steps again")
+	v._far_note_pose(far, fall, now)
+	v.far_keep = false
+	_check(v._far_simple(far), "TN_FAR_POSE_KEEP=0: on its own steps whatever the game draws (as before)")
+	v.free()
+	# host and guest windows: the host at the origin, the guest 14 units off, a suit 15 units from the host and 1
+	# from the guest (the game poses it simplified: it is far from ITS player, the host)
+	var h = _viewer(false, Vector3.ZERO, Vector3.ZERO)
+	var g = _viewer(true, Vector3(0.0, 0.0, 14.0), Vector3.ZERO)
+	var s1 := _suit(Vector3(0.0, 0.0, 15.0))
+	var s2 := _suit(Vector3(0.0, 0.0, 15.0))
+	var s3 := _suit(Vector3(0.0, 0.0, 3.0))
+	var s4 := _suit(Vector3(0.0, 0.0, 3.0))
+	_check(h._far_simple(s1) and g._far_simple(s2), "a suit far from the host: on its own steps in both windows (host %s, guest %s)" % [
+			h._far_simple(s1), g._far_simple(s2)])
+	_check(not h._far_simple(s3) and not g._far_simple(s4), "a suit near the host, far from the guest: the game's pose in both windows")
+	h.free()
+	g.free()
+
+
+# 1e. the cost of a far suit's own steps in full (13/12 review: 60 a second each), and with the cap (FAR_OWN_HZ)
+func _test_far_cost() -> void:
+	var sgs := []
+	for k in 30:
+		var sg := SuitGait.new()
+		sg.ground = func(_x: float, _y: float) -> float: return 0.0
+		sg.glances = false
+		sg.detail = 99
+		sgs.append(sg)
+	var t0 := Time.get_ticks_usec()
+	var n := 0
+	for i in 120:
+		for k in sgs.size():
+			var sg = sgs[k]
+			var t := (i + 1) / 60.0
+			sg.step(t + k, float(k), sg.zoff, 0.0, 1.0 / 60.0, t, 0.9, 0.0, 0, Vector2(1.0, 0.0))
+			sg.pose()
+			n += 1
+	var us := float(Time.get_ticks_usec() - t0) / n
+	var at60 := us * 30.0 / 1000.0
+	var capped := at60 * Viewer.FAR_OWN_HZ / 60.0
+	print("      one far suit's walk in full: %.1f us; 30 such suits every frame (60 a second): %.2f ms a frame, capped at %d a second: %.2f ms" % [
+			us, at60, int(Viewer.FAR_OWN_HZ), capped])
+	_check(Viewer.FAR_OWN_HZ <= 30.0 and capped <= 0.5 * at60 + 1e-6, "far suits' steps capped to half the work or less")
+
+
+# 2b. (13/12 review) rolled past 90 degrees and looking ~87 degrees down, a sprite's across axis no longer turns about
+func _test_steep_roll() -> void:
+	var inc := FileAccess.get_file_as_string("res://steep_face.gdshaderinc")
+	_check(inc.contains("xl *= dot(xl, r) < -1e-5 ? -1.0 : 1.0;"), "steep_face.gdshaderinc: the right axis turned to the across's side")
+	for old in [false, true]:
+		steep_old_side = old
+		var worst := 1.0
+		for i in 600:
+			var p := deg_to_rad(84.0 + i * 0.01)
+			for roll in [deg_to_rad(155.0), deg_to_rad(170.0), deg_to_rad(-160.0)]:
+				var a := _steep_basis(_cam(p, 0.7, roll), true)
+				var o := _steep_basis(_cam(p, 0.7, 0.0), true)
+				worst = minf(worst, a.x.dot(o.x))
+		if old:
+			_check(worst < 0.0, "before: rolled 155 to 200 degrees it turned about (%.3f)" % worst)
+		else:
+			_check(worst > 0.9, "rolled 155 to 200 degrees, 84 to 90 down: across as unrolled (%.3f at worst)" % worst)
+	steep_old_side = false
+
+
+# 3b. (13/12 review) the sky's rows near straight up or down: no snap from level to the screen's
+func _test_sky_vertical() -> void:
+	var jump := 0.0
+	var prev := Basis()
+	for i in 4001:
+		var p := deg_to_rad(89.0 + i * 0.00025)
+		var b := Basis.from_euler(Vector3(-p, 0.6, deg_to_rad(40.0)))
+		var r := Viewer.sky_row_axes(b, true)
+		if i > 0:
+			jump = maxf(jump, r.x.distance_to(prev.x))
+		prev = r
+	_check(jump < 0.01, "looking down from 89 to 90 degrees, rolled 40: the rows turn smoothly (%.4f at most a step)" % jump)
+
+
 # 2. ---------------------------------------------------------------------------------------------------------------
 # steep_face.gdshaderinc, ported (keep in step with it)
 const STEEP_FROM := 0.8
 const STEEP_FULL := 1.2
 const STEEP_MAX := 1.31
+static var steep_old_side := false
 
 
 static func _cam(pitch_down: float, yaw: float, roll := 0.0) -> Transform3D:
@@ -130,7 +337,12 @@ static func _steep_basis(cam: Transform3D, on: bool) -> Basis:
 	if not on:
 		return Basis(r.normalized(), up, cam.basis.x.cross(up).normalized())
 	var k := 1.0 - smoothstep(0.0, 0.3, r.length())
-	r = (r + k * 0.05 * Vector3(cam.basis.x.x, 0.0, cam.basis.x.z) + Vector3(1e-7, 0.0, 0.0)).normalized()
+	var xl := Vector3(cam.basis.x.x, 0.0, cam.basis.x.z)
+	if steep_old_side:                             # (the include before the 13/12 review: to see the test catch it)
+		r = (r + k * 0.05 * xl + Vector3(1e-7, 0.0, 0.0)).normalized()
+	else:
+		xl *= -1.0 if xl.dot(r) < -1e-5 else 1.0
+		r = (r + k * 0.05 * xl + Vector3(1e-7, 0.0, 0.0)).normalized()
 	var f := up.cross(r)
 	var p := asin(clampf(cam.basis.z.y, -1.0, 1.0))
 	var t := minf(p, STEEP_MAX) * _steep_w(p, on)

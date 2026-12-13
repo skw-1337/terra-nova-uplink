@@ -14,7 +14,9 @@
 # Measured on his frames while he walks: frames with his view standing still (under 30 % of his suit's speed), the
 # spread of his view's speed frame to frame, steps back. And the bridge's ticks a second, the pictures it read, the
 # views' spacing. The bridge's part is the real code (bridge_beat.py); his window's is a copy (viewer.gd changes: here
-# too). What this does not have: the real Steam's delays (only the ping is known), the host's window's real frames.
+# too). Since the review of 13/12/2026, section 1 runs the loop's real beat (bridge_beat.Beat) with the host's mouse
+# waking it early (the replay below has no early ticks), and Feel's numbers are checked against the .gd files (its
+# lines are still a copy). What this does not have: the real Steam's delays (only the ping is known), the host's window's real frames.
 import bisect, math, os, random, statistics, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,6 +55,7 @@ def bridge(pics, perf, beat, seed, hitches=True):
     rnd = random.Random(seed)
     end = pics[-1][0]
     ticks, t, due, w_i = [], pics[0][0], pics[0][0], 0
+    bt = bridge_beat.Beat()
     win, hitch_at = -1, None
     while t < end:
         k = int((t - pics[0][0]) // 10000)
@@ -68,7 +71,8 @@ def bridge(pics, perf, beat, seed, hitches=True):
         over = rnd.uniform(0.0, 1.0)       # (the wait ends on the 1 ms timer's next tick)
         done = t + w
         if beat:
-            due = bridge_beat.next_due(due / 1000, done / 1000, 1 / HZ, True, beat=True) * 1000
+            bt.started(t / 1000)
+            due = bt.next(due / 1000, done / 1000, 1 / HZ, True, woke=t / 1000, beat=True) * 1000
             t = max(due, done) + over
         else:
             t = bridge_beat.next_due(0, done / 1000, 1 / HZ, True, beat=False) * 1000 + over
@@ -311,14 +315,80 @@ def check(cond, what):
         fails.append(what)
 
 
-# 1. the real session's ticks are the work plus a period: the drift the beat removes (ticks only grow with his own keys)
-perf = load_perf()
-pred = [10000 / (r[1] + 1000 / HZ + 0.5) for r in perf]
-near = sum(1 for p, r in zip(pred, perf) if 0.9 * p <= r[3] <= 1.6 * p)
-check(near >= 0.85 * len(perf), '12/12 session: ticks in 10 s = 10 s / (work + 8.3 ms) or more (his mouse), %d of %d rows' % (
-    near, len(perf)))
-check(sum(1 for r in perf if r[3] < 1000 and r[0] > 85) >= 10,
-      '12/12 session: the bridge read fewer times a second than the game drew (>85 pictures a second, <100 ticks)')
+# 1. (13/12 review) the bridge's real loop logic (bridge_beat.Beat, as live_bridge.py calls it) with the host aiming:
+# his window's mouse packets wake the loop early (144 a second), the game draws 95 pictures a second. Before, an early
+# tick always left the due one due: ~264 full ticks a second, the same picture read twice by one tick in two. Now one
+# woken within half a period of the due one is the due one. And a slow PC (7 ms of work a tick): the loop works at most
+# MAX_DUTY of the time (a quarter period's least wait left it 74 %; 1 / HZ after the work, before the beat, 42 %).
+def old_next_due(due, now, period, on_beat):
+    """bridge_beat.next_due before the review (for the report only: the checks are on the real code)"""
+    if not on_beat:
+        return due
+    return max(due + period, now + 0.25 * period)
+
+
+def aim_loop(work_ms, inputs_hz, span_ms=20000.0, game_hz=95.0, old=False, seed=7, adapt=True):
+    """the loop's ticks with his mouse packets: (ticks a second, share of ticks reading the picture the tick before
+    read, share of the time working)"""
+    rnd = random.Random(seed)
+    P = 1 / HZ
+    inputs = []
+    t = rnd.uniform(0, 1000 / inputs_hz) if inputs_hz else span_ms + 1
+    while t < span_ms:
+        inputs.append(t)
+        t += 1000 / inputs_hz * rnd.uniform(0.9, 1.1)
+    beat = bridge_beat.Beat(adapt=adapt)
+    t, due, on, k, ii, busy = 0.0, 0.0, True, 0, 0, 0.0
+    reads, last_pic = 0, -1
+    while t < span_ms:
+        w = work_ms * rnd.uniform(0.7, 1.3)
+        pic = int(t * game_hz / 1000)
+        reads += pic == last_pic
+        last_pic = pic
+        k += 1
+        busy += w
+        done = t + w
+        beat.started(t / 1000)
+        if old:
+            due = old_next_due(due / 1000, done / 1000, P, on) * 1000
+        else:
+            due = beat.next(due / 1000, done / 1000, P, on, woke=t / 1000, beat=True) * 1000
+        while ii < len(inputs) and inputs[ii] <= done:
+            ii += 1                         # (read by this tick)
+        nxt = inputs[ii] if ii < len(inputs) else math.inf
+        if nxt < due:
+            t, on = max(done, nxt) + 0.05, False
+        else:
+            t, on = max(due, done) + rnd.uniform(0.0, 1.0), True
+    return k / (span_ms / 1000), reads / k, busy / span_ms
+
+
+r_old = aim_loop(2.5, 144.0, old=True)
+r_new = aim_loop(2.5, 144.0)
+r_still = aim_loop(2.5, 0.0)
+print('      host aiming (144 mouse packets a second): ticks %.0f -> %.0f a second, the same picture read again by %.0f%% -> %.0f%% of them (still: %.0f ticks)' % (
+    r_old[0], r_new[0], 100 * r_old[1], 100 * r_new[1], r_still[0]))
+check(r_new[0] < 210 and r_new[0] < 0.85 * r_old[0], 'host aiming: an early tick near the due one is the due one (%.0f ticks a second, before %.0f)' % (r_new[0], r_old[0]))
+check(r_new[1] < r_old[1] - 0.08, 'host aiming: fewer ticks read the picture already read (%.0f%%, before %.0f%%)' % (100 * r_new[1], 100 * r_old[1]))
+check(abs(r_still[0] - HZ) < 3, 'nobody aiming: %.0f ticks a second, on the beat' % r_still[0])
+slow_fix = aim_loop(7.0, 0.0, adapt=False)
+slow_new = aim_loop(7.0, 0.0)
+fast_new = aim_loop(2.5, 0.0)
+print('      a slow PC (7 ms of work a tick): the loop works %.0f%% of the time (a quarter period\'s least wait: %.0f%%); 2.5 ms: %.0f ticks a second' % (
+    100 * slow_new[2], 100 * slow_fix[2], fast_new[0]))
+check(slow_new[2] <= bridge_beat.MAX_DUTY + 0.02 and slow_fix[2] > 0.7, 'a slow PC: the least wait grows with the work (%.0f%% of a core, before %.0f%%)' % (
+    100 * slow_new[2], 100 * slow_fix[2]))
+check(abs(fast_new[0] - HZ) < 3, 'a PC with room (2.5 ms a tick): still %.0f ticks a second' % fast_new[0])
+# Feel (below) is a copy of coop_feel.gd / viewer.gd: its numbers checked against theirs (its lines are not)
+_src = open(os.path.join(HERE, '..', 'scripts', 'coop_feel.gd'), encoding='utf-8').read() + \
+    open(os.path.join(HERE, '..', 'scripts', 'viewer.gd'), encoding='utf-8').read()
+
+
+def _const(name):
+    import re
+    m = re.search(r'^(?:const|var) %s := ([0-9.]+)' % name, _src, re.M)
+    return float(m.group(1)) if m else None
+
 
 # 2. next_due: the beat kept, woken early keeps the due tick, a slow tick or a hitch never bursts
 P = 1 / HZ
@@ -340,6 +410,12 @@ pace = bridge_beat.ViewPace(beat=False)
 sent = [k for k in range(1200) if pace.due(40.0, now=k / HZ + random.Random(k).uniform(-0.0006, 0.0006))]
 gaps = [b - a for a, b in zip(sent, sent[1:])]
 check(any(g == 4 for g in gaps), 'ViewPace: TN_COOP_VIEW_BEAT=0 as before (a jittered tick misses: 4 ticks apart now and then)')
+
+bad = [n for n, v in (('DELAY_WINDOW', 1500), ('DELAY_MARGIN', 3.0), ('DELAY_MIN', 6.0), ('DELAY_MAX', 120.0),
+                      ('DELAY_UP', 0.04), ('DELAY_DOWN', 0.02), ('LEAD_STEPS', 1.5), ('LEAD_MAX', 45.0),
+                      ('LEAD_WALK_STEPS', 1.0), ('LEAD_WALK_MAX', 20.0), ('CLOCK_DRIFT', 0.1), ('clock_pause_ms', 150.0),
+                      ('DELAY_PCT', 1.0)) if _const(n) != v]
+check(not bad and Feel.DELAY_WINDOW == 1500 and Feel.PAUSE_MS == 150.0, 'Feel: its numbers are coop_feel.gd\'s and viewer.gd\'s %s' % (bad or ''))
 
 # 4. the replay: the game of the rig (68 pictures a second), the same game at 95 (the real session's host) and at 200
 for label, scale, hfps in (('rig game 68/s, host 144 fps', 1.0, 144.0), ('game 95/s, host 144 fps', 68 / 95, 144.0),

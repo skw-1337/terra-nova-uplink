@@ -164,6 +164,7 @@ const JETS_PINGS := 4
 var pnh_unanswered := 0               # host: our pings sent since his last packet
 var pnr_got: Array = []               # host: the stamps of our pings answered in this frame (coop_rate.gd answers)
 var frame_ms := 0.0                   # how long the last frame took (ms, by the engine's clock)
+var ms_clock := -1                    # (tests only: our ms for the pings' stamps, test_coop_rate_held.gd; -1: the engine's)
 var frame_at := -1
 var held_log_t := -100.0
 const HELD_KEYS := [0x11, 0x1F, 0x1E, 0x20, 0x39, 0x2A, 0x36, 0x5F]   # W S A D, Space (jets), both Shifts (Bound), his Stop (guest_keys.gd)
@@ -459,7 +460,7 @@ func _process(delta: float) -> void:
 			if not host_mode and view.has_method("counts"):
 				var vc: Array[int] = view.counts()             # (coop_view.gd order_on: only when something came out of order)
 				if vc[0] + vc[1] + vc[2] + vc[3] > 0:
-					_log("views out of order, last 10 s: %d older ones dropped, %d deltas shown after their late keyframe, %d deltas of a keyframe that never came, %d deltas in parts never whole" % [vc[0], vc[1], vc[2], vc[3]])
+					_log("views out of order, last 10 s: %d older ones dropped, %d deltas shown in place of their late keyframe, %d deltas of a keyframe that never came, %d deltas in parts never whole" % [vc[0], vc[1], vc[2], vc[3]])
 
 
 func _read(ch: int) -> void:
@@ -596,7 +597,7 @@ func _read(ch: int) -> void:
 		n = steam.getAvailableP2PPacketSize(ch)
 	if not pnr_got.is_empty():
 		var hb: int = link.helds
-		link.answers(clock, Time.get_ticks_msec(), pnr_got, frame_ms)
+		link.answers(clock, _ms(), pnr_got, frame_ms)
 		if link.helds != hb and clock - held_log_t >= 10.0:
 			held_log_t = clock
 			_log("link: %d answers to our pings held by a window that stood still (%d ms frame here), not taken as a queue" % [
@@ -610,7 +611,7 @@ func _link_tick() -> void:
 	pnh_t = clock
 	var p := "PNH".to_ascii_buffer()
 	p.resize(11)
-	p.encode_u64(3, Time.get_ticks_msec())
+	p.encode_u64(3, _ms())
 	steam.sendP2PPacket(peer, p, SEND_UNRELIABLE_NO_DELAY, CH_VIEW)
 	pnh_unanswered += 1
 	var queued := 0
@@ -1010,6 +1011,8 @@ func _on_lobby_joined(id: int, _permissions: int, _locked: int, response: int) -
 	if steam.has_method("getPlayerAvatar"):
 		steam.getPlayerAvatar(2, peer)
 		steam.getPlayerAvatar(2, steam.getSteamID())          # ours too: the lobby shows both players
+		if AVATAR_RETRY:
+			_ask_big_avatar(peer)                             # (and the host's large one, as he asks ours)
 	_refresh()
 
 
@@ -1079,9 +1082,12 @@ func _on_avatar(id: int, size: int, data: PackedByteArray) -> void:
 	if id != peer:
 		return
 	var img := Image.create_from_data(size, size, false, Image.FORMAT_RGBA8, data)
-	if host_mode and size >= BIG_AVATAR and id == big_avatar_for:
+	if size >= BIG_AVATAR and id == big_avatar_for:
 		big_avatar_got = true                               # (no more asks: _big_avatar_tick)
 	if host_mode and get_parent() != null and get_parent().has_method("set_guest_face"):
+		if id != face_for and get_parent().has_method("clear_guest_face"):
+			get_parent().clear_guest_face()                 # (another guest: his face whatever its size, not the last one's)
+		face_for = id
 		get_parent().set_guest_face(img.duplicate())        # (smooth, over the game's portrait: viewer.gd)
 	if host_mode:                                           # the menus have square pixels: 64 x 64 for the lobby's
 		var sq := img.duplicate()                           # portrait on our outfitting screen (coop_lobby.py)
@@ -1093,6 +1099,10 @@ func _on_avatar(id: int, size: int, data: PackedByteArray) -> void:
 	var h := int(size / 1.73)
 	img = img.get_region(Rect2i(0, int((size - h) * 0.4), size, h))
 	if not host_mode:                                       # guest: the host's face in our cockpit's COMM panel
+		if id == face_for and size < face_size:
+			return                                          # (the medium one after the large one: the large one kept)
+		face_for = id
+		face_size = size
 		for n in get_parent().get_children():
 			if n.has_method("set_mate"):
 				n.set_mate(steam.getFriendPersonaName(peer), img)
@@ -1108,6 +1118,9 @@ func _on_avatar(id: int, size: int, data: PackedByteArray) -> void:
 # 'avatar_image_loaded'), which nothing here listened to. Only the medium one (64 x 64) came, blown up 2.6 times over
 # the portrait at 2560 x 1440 ("too pixelated", 12/12/2026). Now: asked again when Steam has it, and again a few
 # times meanwhile (an older GodotSteam without that signal). TN_COOP_AVATAR_RETRY=0: asked once, as before.
+# Both ways since the review of 13/12/2026: the guest asks for the host's large one too (his COMM panel's face), and
+# keeps it over a medium one that comes after. face_for: whose face we show (another guest or host: his, whatever its
+# size; set_guest_face keeps the widest it got, and a new guest kept the last one's face until then).
 var AVATAR_RETRY := OS.get_environment("TN_COOP_AVATAR_RETRY") != "0"
 const BIG_AVATAR := 128              # (a picture this wide or more: the large one; Steam's are 184)
 const BIG_AVATAR_TRIES := 4
@@ -1116,6 +1129,8 @@ var big_avatar_for := 0              # host: the guest whose large avatar is wan
 var big_avatar_got := false
 var big_avatar_tries := 0
 var big_avatar_next := 0.0
+var face_for := 0                    # whose face we show (host: the guest's over his portrait; guest: the host's)
+var face_size := 0                   # guest: the size of the host's face shown
 
 
 func _ask_big_avatar(id: int) -> void:
@@ -1135,14 +1150,14 @@ func _ask_big_avatar(id: int) -> void:
 
 # Steam has fetched an avatar (avatar_id, avatar_index, width, height): the guest's large one asked again, now there
 func _on_avatar_image(...args: Array) -> void:
-	if not host_mode or args.size() < 3 or int(args[0]) != peer or peer == 0 or big_avatar_got:
+	if args.size() < 3 or int(args[0]) != peer or peer == 0 or big_avatar_got:
 		return
 	if int(args[2]) >= BIG_AVATAR:
 		steam.getPlayerAvatar(3, peer)
 
 
 func _big_avatar_tick() -> void:
-	if not AVATAR_RETRY or not host_mode or peer == 0 or big_avatar_for != peer or big_avatar_got:
+	if not AVATAR_RETRY or peer == 0 or big_avatar_for != peer or big_avatar_got:
 		return
 	if clock >= big_avatar_next and big_avatar_tries < BIG_AVATAR_TRIES:
 		_ask_big_avatar(peer)
@@ -1166,6 +1181,7 @@ func _on_lobby_update(lobby: int, changed: int, _maker: int, change: int) -> voi
 		_log("the host %s (lobby change %d)" % ["left" if change & 2 else "was lost by Steam", change])
 		peer = 0
 		lobby_id = 0
+		big_avatar_for = 0
 		_link_reset()
 		view = preload("res://scripts/coop_view.gd").new()
 		_show("ONLINE", "the host left - waiting for an invite (or Join game from your friends list)", warn_col)
@@ -1416,6 +1432,11 @@ var link_was_lost := false            # guest: _link_lost() at the last look (sa
 
 
 # a packet from the other player: the link works (said again if it had been called failed)
+# our ms for our pings' stamps and their answers (coop_rate.gd)
+func _ms() -> int:
+	return ms_clock if ms_clock >= 0 else Time.get_ticks_msec()
+
+
 func _heard() -> void:
 	rx_t = clock
 	pnh_unanswered = 0

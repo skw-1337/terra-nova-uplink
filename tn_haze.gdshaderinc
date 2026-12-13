@@ -80,14 +80,15 @@ vec3 tn_haze(vec3 col, vec3 wpos, vec3 cam, uint layers) {
 // the way to the haze colour) where the ground goes on to 15 (0.70): far buildings and vehicles stand out of the haze
 // (seen on the owner's screenshots of 13/12/2026: Uplink's were greyer than the game's). Here the same steps, smooth:
 // l - 0.5 (the game's step value in the middle of each pair of rings), at most tn_haze_obj (6; 15 or more: hazed as
-// the ground, TN_OBJECT_HAZE=0).
+// the ground, TN_OBJECT_HAZE=0). One level for the whole object, as the game's: from its origin (opos, the model's
+// node), not from each pixel (a big building's far end came out hazier than its near one, 13/12/2026 review).
 global uniform float tn_haze_obj;
 
-vec3 tn_haze_model(vec3 col, vec3 wpos, vec3 cam, uint layers) {
+vec3 tn_haze_model(vec3 col, vec3 wpos, vec3 opos, vec3 cam, uint layers) {
 	if (tn_haze_obj >= 15.0 || tn_haze_range.w < 0.5 || tn_haze_range.w >= 1.5 || (layers & (1u << 16u)) == 0u) {
 		return tn_haze(col, wpos, cam, layers);
 	}
-	vec2 dd = abs(wpos.xz - cam.xz);
+	vec2 dd = abs(opos.xz - cam.xz);
 	float l = clamp(16.0 * (1.0 - exp(-max(max(dd.x, dd.y) - 20.0, 0.0) / tn_haze_range.x)) - 0.5, 0.0, 15.0);
 	float h = clamp(l - 0.5, 0.0, tn_haze_obj);
 	float a = (tn_haze_range.y + tn_haze_range.z * h) * h;

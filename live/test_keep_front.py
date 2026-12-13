@@ -168,5 +168,60 @@ k3 = keep_front.KeepFront(lambda m: None)
 check('DOSBox raised again and again but each move holds: never kept off', all(
     k3.step(300.0 + i, UP, DOS, False, i % 2 == 0) == ({'restack'} if i % 2 == 0 else set()) for i in range(40)))
 
+# ---- the log line says what the game was doing (ctx); a ctx that fails changes nothing
+said = []
+kc = keep_front.KeepFront(said.append, ctx=lambda: ', video mode 0x8a, the 3D, guest joined 1.0 s ago')
+kc.step(500.0, UP, DOS, True, False)
+check('the line with the game\'s state (%s)' % said[-1:], said and said[-1].endswith('(it had the focus, video mode 0x8a, '
+      'the 3D, guest joined 1.0 s ago)'))
+said = []
+kd = keep_front.KeepFront(said.append, ctx=lambda: 1 / 0)
+check('a ctx that fails: said all the same', kd.step(600.0, UP, DOS, True, False) == {'activate', 'restack'} and
+      said == ['DOSBox came in front: put Uplink back (it had the focus)'])
+
+
+# ---- Uplink taken off the top for another application (the launcher after an Alt+Tab): right under it, not over it
+class Z:
+    """user32 for a windows' order (top first) with "always on top" flags; SetWindowPos moves as Windows does"""
+    def __init__(self, order_, top):
+        self.z, self.top = list(order_), dict(top)
+
+    def GetWindowLongW(self, h, i):
+        return 8 if self.top.get(h) else 0
+
+    def SetWindowPos(self, h, after, x, y, w, hh, fl):
+        self.z.remove(h)
+        tops = [x_ for x_ in self.z if self.top.get(x_)]
+        if after == keep_front.HWND_TOPMOST:
+            self.top[h] = True
+            self.z.insert(0, h)
+        elif after == keep_front.HWND_NOTOPMOST:
+            self.top[h] = False
+            self.z.insert(len(tops), h)
+        else:
+            if self.top.get(after): self.top[h] = True
+            self.z.insert(self.z.index(after) + 1, h)
+        return 1
+
+
+LAUNCHER = 0x500
+z = Z([UP, LAUNCHER, DOS, OTHER], {UP: True})       # (the launcher just given the focus, under the topmost Uplink)
+keep_front.set_topmost(z, UP, False, fg=LAUNCHER)
+check('off the top, the launcher in front: Uplink right under it (%s)' % [hex(h) for h in z.z],
+      z.z[:2] == [LAUNCHER, UP] and not z.top[UP])
+z = Z([UP, LAUNCHER, DOS, OTHER], {UP: True})
+keep_front.set_topmost(z, UP, False)
+check('off the top, no other application named (as before e293e80): top of the ordinary windows', z.z[0] == UP)
+z = Z([BAR, UP, LAUNCHER, DOS], {BAR: True, UP: True})
+keep_front.set_topmost(z, UP, False, fg=BAR)
+check('off the top, an "always on top" window in front: Uplink not made "always on top" again', not z.top[UP])
+z = Z([LAUNCHER, UP, DOS], {})
+n0 = list(z.z)
+keep_front.set_topmost(z, UP, False, fg=LAUNCHER)
+check('already off the top: nothing moved', z.z == n0)
+z = Z([UP, DOS], {UP: True})
+keep_front.set_topmost(z, UP, False, fg=UP)
+check('Uplink itself in front: not after itself', z.z == [UP, DOS])
+
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

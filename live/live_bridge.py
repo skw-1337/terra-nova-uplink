@@ -3467,7 +3467,17 @@ def jeu_data():
 # program restoring windows): put right under it again, never activated (keep_front.py)
 devant_t, devant_hw, devant_dos, devant_err = 0.0, None, None, [0.0]
 import keep_front
-garde_devant = keep_front.KeepFront(lambda m: print(m, flush=True))
+def devant_ctx():
+    """what the game was doing as DOSBox came in front, for keep_front's log line"""
+    vm = g.read(0x449, 1) or b'?'
+    out = ', video mode %s, %s' % (('%#x' % vm[0]) if vm != b'?' else '?', 'a game screen' if curseur.get('menu') else 'the 3D')
+    jt = getattr(guest, 'join_t', None) if guest is not None else None
+    if jt:
+        out += ', guest %s %.1f s ago' % ('joined' if guest.joined else 'left', time.monotonic() - jt)
+    return out
+
+
+garde_devant = keep_front.KeepFront(lambda m: print(m, flush=True), ctx=devant_ctx)
 
 
 def fenetre_de(pid, titree=False, u=None):
@@ -3558,9 +3568,15 @@ def barre_loop():
             if not u.GetMonitorInfoW(u.MonitorFromWindow(hw, 2), ctypes.byref(mi)): continue
             m = mi.rcMonitor
             plein = r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
-            veut = plein and u.GetForegroundWindow() == hw
+            fg = u.GetForegroundWindow()
+            veut = plein and fg == hw
+            # (another application in front, the launcher after an Alt+Tab: Uplink put right under it, not over it.
+            # The game's window or Uplink's own: not, devant() deals with those)
+            q = wt.DWORD()
+            if fg: u.GetWindowThreadProcessId(fg, ctypes.byref(q))
+            autre = fg if fg and q.value not in (g.pid, viewer.pid) else None
             # (no move, no size, never activated; its flag read and set under devant's lock: keep_front.py)
-            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p)
+            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre)
         except Exception:
             pass
 

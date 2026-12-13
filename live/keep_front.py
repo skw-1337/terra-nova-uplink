@@ -9,13 +9,23 @@
 # Uplink in front is "always on top" (barre_loop), so DOSBox could not come over it there.
 #   Now: DOSBox above Uplink in the windows' order: put right under it again, never activated (the focus stays where
 # it is, another application's too); DOSBox with the focus: also Uplink brought back in front, as before. Said in the
-# log, at most once every LOG_EVERY s.
+# log, at most once every LOG_EVERY s, with what the game was doing then (ctx: its video mode, a game screen or the
+# 3D, the co-op guest's last join or leave). The fight seen as a guest rejoined (13/12/2026 20:34, laptop host) came
+# with the host's death a second after the join (20:34:36 joined, 20:34:37 dead: the death camera, then the death
+# menu, each a video mode change of DOSBox): the join itself moves no window (nothing in the bridge or the host's
+# Uplink touches a window on a join). The next log line says which it was.
 #   Its window: the largest visible top-level window of the process with no owner and not a tool window (main_window):
 # the first one Windows listed could be DOSBox's console or a popup of Godot's, and the wrong window was put back.
 #   Its order and barre_loop's "always on top" (Uplink's window, on another thread) are read and set under one lock
 # (ORDER_LOCK): Uplink's flag read here, then changed by barre_loop before DOSBox was put after it, put DOSBox over it
 # (or made it "always on top" itself). DOSBox's own move is posted to its thread (asynchronous): the next turn
 # (0.25 to 0.5 s) checks the order again.
+#   Another application brought in front (the player's Alt+Tab to the launcher, for its STOP): barre_loop takes
+# Uplink's "always on top" off, and HWND_NOTOPMOST puts it at the top of the ordinary windows, over the launcher that
+# had just been given the focus: the fullscreen host window stayed in front and STOP could not be reached (13/12/2026).
+# Now Uplink goes right under that window (set_topmost's fg), unless it is "always on top" itself (then it is over
+# Uplink anyway; after it Uplink would become "always on top" again) or one of the game's or Uplink's own (fg None:
+# devant() gives DOSBox's focus back to Uplink, and Uplink's own popups stay with it).
 #   A move Windows refuses (DOSBox run as administrator: a program can't move a more privileged one's windows) or
 # that never holds: after TRIES turns in a row with DOSBox still over Uplink, the moves stop for BACKOFF s (doubled
 # each time, to BACKOFF_MAX), said once each time; the 'activate' (Uplink given the focus back) goes on.
@@ -51,11 +61,15 @@ def restack(u, dos, up, ptr=lambda v: v, lock=ORDER_LOCK):
     return ok
 
 
-def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK):
-    """Uplink's window "always on top" or not (barre_loop), its flag read and set under the lock"""
+def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK, fg=None):
+    """Uplink's window "always on top" or not (barre_loop), its flag read and set under the lock. fg: the window in
+    front, another application's (None: none, or the game's or Uplink's own): Uplink taken off the top goes right
+    under it, not over it"""
     with lock:
         if bool(u.GetWindowLongW(hw, -20) & 8) != want:
             u.SetWindowPos(hw, ptr(HWND_TOPMOST if want else HWND_NOTOPMOST), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+            if not want and fg and fg != hw and not u.GetWindowLongW(fg, -20) & 8:
+                u.SetWindowPos(hw, ptr(fg), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
 
 def over(up, dos, prev, limit=4000):
@@ -77,8 +91,9 @@ def insert_after(up, up_topmost):
 
 
 class KeepFront:
-    def __init__(self, log, every=LOG_EVERY):
+    def __init__(self, log, every=LOG_EVERY, ctx=None):
         self.log, self.every = log, every
+        self.ctx = ctx                        # (what the game was doing, for the log line: '' or ', video mode ...')
         self.said_t, self.quiet = None, 0
         self.n = 0                            # (times put back, for the tests and the log)
         self.tries, self.wait_until, self.wait_s = 0, 0.0, BACKOFF   # (moves that did not hold: see TRIES)
@@ -122,6 +137,10 @@ class KeepFront:
             why = 'it had the focus' if fg_is_dos else 'over Uplink\'s window'
             if self.said_t is None or now - self.said_t >= self.every:
                 more = ' (+%d since)' % self.quiet if self.quiet else ''
+                try:
+                    why += self.ctx() if self.ctx else ''
+                except Exception:
+                    pass
                 self.log('DOSBox came in front: put Uplink back (%s)%s' % (why, more))
                 self.said_t, self.quiet = now, 0
             else:

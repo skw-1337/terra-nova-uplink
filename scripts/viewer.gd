@@ -2061,6 +2061,9 @@ var steep_nodes := []                   # every suit made (_add_soldier); freed 
 const STEEP_FROM := 0.75                # radians up from the suit to the eye (limb.gdshader STEEP.x 0.87, less a margin)
 const STEEP_NEAR := 12.0                # units
 const STEEP_MID := 0.2                  # the suit's middle over its node (a suit is 0.4 tall)
+const STEEP_NEAR_OUT := 1.0             # (on: kept on out to STEEP_NEAR + this: a camera's bob across 12 flipped its limbs)
+const STEEP_FROM_OUT := 0.05            # (... and down to STEEP_FROM - this)
+var steep_hyst := OS.get_environment("TN_STEEP_HYST") != "0"
 
 
 func _steep_suits() -> void:
@@ -2078,7 +2081,10 @@ func _steep_suits() -> void:
 		if n.is_visible_in_tree() and not n.has_meta("corpse") and (not n.has_meta("player_body") or own_cam != null or photo_on):
 			mid = n.global_position + Vector3(0.0, STEEP_MID, 0.0)
 			var e: Vector3 = (own_cam.global_position if own_cam != null else eye) - mid
-			on = (photo_on or e.length() < STEEP_NEAR) and e.y > 0.0 and asin(clampf(e.y / maxf(e.length(), 1e-5), -1.0, 1.0)) > STEEP_FROM
+			var held: bool = steep_hyst and bool(n.get_meta("steep", false))
+			var near_lim := STEEP_NEAR + (STEEP_NEAR_OUT if held else 0.0)
+			var from_lim := STEEP_FROM - (STEEP_FROM_OUT if held else 0.0)
+			on = (photo_on or e.length() < near_lim) and e.y > 0.0 and asin(clampf(e.y / maxf(e.length(), 1e-5), -1.0, 1.0)) > from_lim
 		var was: bool = n.get_meta("steep", false)
 		if not on and not was:
 			continue
@@ -3047,6 +3053,30 @@ var game_gait := OS.get_environment("TN_GAIT") != "old"
 var gait_full := OS.get_environment("TN_GAIT_DETAIL") == "full"
 
 
+# suit_gait.gd draws a suit more simply under detail 15 (knees, feet flat, arms hanging) and 6: a suit standing near that
+# distance went to and fro across it every few frames (the detail moves with the camera's bob and the game's own detail,
+# 4 a second), its limbs twitching and the whole suit hopping (its lowest toe changed): 13/12/2026, far standing soldiers
+# shaking. Two steps of margin each way (TN_LOD_HYST=0: as before).
+var lod_hyst := OS.get_environment("TN_LOD_HYST") != "0"
+
+
+func _lod_hyst(prev: int, raw: int) -> int:
+	if not lod_hyst:
+		return raw
+	var r := 14 if raw == 15 else raw                # (15 is half of each: knees halfway, feet not flat: one or the other)
+	if prev > 50:                                    # (a new SuitGait starts at FULL: no history yet)
+		return r
+	if prev >= 16 and r >= 13 and r <= 14:
+		return 16
+	if prev <= 14 and r >= 16 and r <= 17:
+		return 14
+	if prev >= 7 and r >= 5 and r <= 6:
+		return 7
+	if prev <= 6 and r >= 7 and r <= 8:
+		return 6
+	return r
+
+
 func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 	var gk: Array = node.get_meta("gk")
 	var now := _ticks()
@@ -3068,7 +3098,7 @@ func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 		sg.detail = 99
 	else:
 		var far := maxf(node.global_position.distance_to(camera.global_position), 0.5)
-		sg.detail = roundi(live_lod * (float(sg.torso) + float(sg.legtot)) / far)
+		sg.detail = _lod_hyst(sg.detail, roundi(live_lod * (float(sg.torso) + float(sg.legtot)) / far))
 	var v2 := _own_body_vel(node) if node.has_meta("own_vh") else _unit_velocity(node, now)   # (the guest's own: as drawn)
 	var vel: Vector2 = (st["vel"] as Vector2).lerp(v2, 1.0 - exp(-dt * 30.0))
 	if v2 == Vector2.ZERO and vel.length() < 0.02:

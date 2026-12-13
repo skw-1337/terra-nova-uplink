@@ -74,6 +74,10 @@ var on := OS.get_environment("TN_COOP_RATE") != "0"
 # (ours go every 250 ms: a queue on the way lets them out as far apart as they went in, or nearly), or read after a
 # frame of ours longer than HELD_MS: answered (no ping lost), their round trips not taken. TN_COOP_RATE_HELD=0: as
 # before, every answer's round trip taken.
+# Review of 13/12/2026: every answer read after a frame of ours over HELD_MS was dropped, real round trips too, so a
+# host under ~7 frames a second never had one and his rate never came down, whatever the queue. Such an answer came
+# at most that frame's length before we read it: its round trip less the frame is taken now (a queue still shows: it
+# adds far more), and only the answers whose pings went HELD_MS apart (his stall) are left out.
 const HELD_MS := 150
 var held_on := OS.get_environment("TN_COOP_RATE_HELD") != "0"
 var helds := 0                    # (for the log) answers held by a stall, not taken as round trips
@@ -137,13 +141,14 @@ func base() -> float:
 	return b
 
 
-# a round trip (ms): fast = our ping answered ('PNR'), else the guest's own ping as his 'PNG' says it
-func sample(t: float, ms: float, fast: bool) -> void:
+# a round trip (ms): fast = our ping answered ('PNR'), else the guest's own ping as his 'PNG' says it; sent_ms: how
+# long ago that ping went (ms, when not the round trip itself: answers read late, see answers)
+func sample(t: float, ms: float, fast: bool, sent_ms: float = -1.0) -> void:
 	if ms <= 0.0 or ms > 5000.0 or (not fast and t - fast_t < SLOW_AGE):
 		return
 	if fast:
 		fast_t = t
-		answered.append(t - ms / 1000.0)
+		answered.append(t - (ms if sent_ms < 0.0 else sent_ms) / 1000.0)
 		while not answered.is_empty() and t - float(answered[0]) > HIST_SPAN:
 			answered.pop_front()
 	if mins.is_empty() or t - float(mins[-1][0]) >= 5.0:
@@ -166,17 +171,19 @@ func answers(t: float, now_ms: int, stamps: Array, frame_ms: float = 0.0) -> voi
 	if stamps.is_empty():
 		return
 	var held := false
+	var late := 0.0                                        # ms an answer may have waited in our long frame
 	if held_on:
 		var lo := int(stamps[0])
 		var hi := lo
 		for s in stamps:
 			lo = mini(lo, int(s))
 			hi = maxi(hi, int(s))
-		held = frame_ms > HELD_MS or hi - lo >= HELD_MS
+		held = hi - lo >= HELD_MS
+		late = frame_ms if frame_ms > HELD_MS else 0.0
 	for s in stamps:
 		var ms := float(now_ms - int(s))
-		if not held:
-			sample(t, ms, true)
+		if not held and ms - late > 0.0:
+			sample(t, ms - late, true, ms)                 # (read after a long frame: the round trip less that frame)
 		elif ms > 0.0:
 			fast_t = t                                     # (he answers: as sample, but no round trip of it)
 			answered.append(t - ms / 1000.0)

@@ -224,11 +224,13 @@ class Encoder:
 
 
 PART_KEEP, STALE_MS = 4, 2000       # (the guest's decoder, out of order messages: scripts/coop_view.gd order_on)
+ROLLBACK_RUN = 3                    # (older views in a row, each newer than the last: the game's clock went back)
 
 
 class Decoder:
-    """Guest side (the twin of scripts/coop_view.gd): feed(message) -> the full view packet, or None; held() -> the
-    delta that came before its keyframe, once that keyframe's view was given, or None (order=False: as before 13/12/2026)"""
+    """Guest side (the twin of scripts/coop_view.gd): feed(message) -> the full view packet, or None; held(): None
+    since the review of 13/12/2026 (the delta that came before its keyframe is given in place of the keyframe's view;
+    kept for the callers) (order=False: as before 13/12/2026)"""
 
     def __init__(self, order=True):
         self.decor, self.decor_seq, self.decor_ok = {}, 0, False
@@ -239,6 +241,7 @@ class Decoder:
         self.parts_by, self.part_ids = {}, []
         self.held_msg, self.held_seq, self.held_out = None, -1, None
         self.last_clock = -1
+        self.stale_n, self.stale_c = 0, -1
         self.n_stale = self.n_held = self.n_early = self.n_parts_lost = 0
 
     def held(self):
@@ -258,8 +261,13 @@ class Decoder:
             return pk
         c = struct.unpack_from('<I', pk, len(pk) - 16)[0]
         if self.last_clock >= 0 and not key and 0 < ((self.last_clock - c) & 0xffffffff) < STALE_MS:
-            self.n_stale += 1
-            return None
+            up = (c - self.stale_c) & 0xffffffff
+            self.stale_n = self.stale_n + 1 if self.stale_n > 0 and 0 < up < STALE_MS else 1
+            self.stale_c = c
+            if self.stale_n < ROLLBACK_RUN:
+                self.n_stale += 1
+                return None
+        self.stale_n = 0           # (ROLLBACK_RUN of them: the game's clock went back, taken)
         self.last_clock = c
         return pk
 
@@ -320,9 +328,10 @@ class Decoder:
             kv = self._given(build(cam, {**self.decor, **ents}, joints, b[o:]), True)   # (made after every delta before it)
             if self.order and self.held_seq == seq and self.held_msg is not None:
                 hm, self.held_msg, self.held_seq = self.held_msg, None, -1
-                self.held_out = self.feed(hm)    # (its delta that came first: after it)
-                if self.held_out is not None:
+                dv = self.feed(hm)           # (its delta that came first, newer: given in its place)
+                if dv is not None:
                     self.n_held += 1
+                    return dv
             elif self.held_msg is not None:
                 self.n_early += 1            # (one of another keyframe: never comes now)
                 self.held_msg, self.held_seq = None, -1
@@ -330,9 +339,7 @@ class Decoder:
         if tag == b'VDL':
             seq = struct.unpack_from('<H', b)[0]
             if self.order and self.kf is not None and seq == (self.kf[0] + 1) & 0xffff:
-                if self.held_msg is not None:
-                    self.n_early += 1        # (the one held before: this one is newer)
-                self.held_msg, self.held_seq = msg, seq   # (made against the next keyframe, not here yet)
+                self.held_msg, self.held_seq = msg, seq   # (made against the next keyframe, not here yet; newer)
                 return None
             if self.kf is None or self.kf[0] != seq or not self.decor_ok or self.kf[3] != self.decor_seq:
                 return None            # (a delta of a keyframe made with another decor: the decor came between)

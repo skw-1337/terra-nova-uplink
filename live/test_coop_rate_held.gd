@@ -1,14 +1,18 @@
 # Test of scripts/coop_rate.gd (the view rate the guest's link carries) with windows that stand still, without Steam:
 # the host's frames every 7 ms, a ping each 250 ms ('PNH'), the guest answering in his own frames (every 7 ms), the link
-# 3 ms each way; coop_net.gd's way of reading: the answers that came during a frame of ours given together after it,
-# with that frame's length (coop_rate.gd answers). Scenarios:
+# 3 ms each way; the answers that came during a frame of ours read by coop_net.gd itself (_read, from a stand-in for
+# Steam: its 'PNR' packets, our ms through coop_net.gd _ms; since the review of 13/12/2026, not coop_rate.gd answers
+# fed directly). Scenarios:
 #  - "guest stall": his window stands still 2 s (a mission's map built as it starts): the pings that came meanwhile
 #    answered in one go at its end;
 #  - "host stall": ours stands still 1.5 s right after a ping went: no ping goes, its answer read after it;
 #  - "both": his 1.2 s, then ours 1 s, 3 s later;
 #  - "queue": a real queue of ours (a slow upload: each ping waits behind 0.6 s more of views than the one before,
 #    for 4 s), no stall: the rate must still be cut;
-#  - "steady": nothing happens: 40 all through.
+#  - "steady": nothing happens: 40 all through;
+#  - (review) "slow host queue": our window at 5 frames a second (200 ms each) and the same real queue: the rate must
+#    still be cut (every answer read after a frame over HELD_MS was dropped: it never came down);
+#  - (review) "slow host steady": 5 frames a second, no queue: 40 all through.
 # Checks: with TN_COOP_RATE_HELD on (held_on) the stalls never cut the rate (40 all through, no ping counted lost), the
 # queue still does, steady stays; off, the old way: his stalls cut it (to make sure the test sees what it tests; a stall
 # of ours alone never did: a fresh ping goes right after it).
@@ -17,6 +21,18 @@
 extends SceneTree
 
 const Rate := preload("res://scripts/coop_rate.gd")
+
+
+class Steamy:                        # (Steam's P2P reads as coop_net.gd _read makes them)
+	extends RefCounted
+	var q: Array = []
+	var peer := 5
+
+	func getAvailableP2PPacketSize(_ch: int) -> int:
+		return (q[0] as PackedByteArray).size() if not q.is_empty() else 0
+
+	func readP2PPacket(_n: int, _ch: int) -> Dictionary:
+		return {"data": q.pop_front(), "remote_steam_id": peer}
 
 var fails := 0
 var checks := 0
@@ -30,7 +46,7 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
-	for sc in ["guest stall", "host stall", "both", "queue", "steady"]:
+	for sc in ["guest stall", "host stall", "both", "queue", "steady", "slow host queue", "slow host steady"]:
 		for fix in [true, false]:
 			_run(sc, fix)
 	print("%d / %d checks passed" % [checks - fails, checks])
@@ -59,6 +75,13 @@ static func _in(spans: Array, t: int) -> Array:
 func _run(sc: String, fix: bool) -> void:
 	var r = Rate.new()
 	r.held_on = fix
+	var net = load("res://scripts/coop_net.gd").new()   # (not in the tree: no _ready, no port, no Steam, no log file)
+	var steamy := Steamy.new()
+	net.steam = steamy
+	net.host_mode = true
+	net.peer = steamy.peer
+	net.link = r
+	var frame := 200 if sc.begins_with("slow host") else 7
 	var st := _stalls(sc)
 	var one_way := 3
 	var pings: Array = []          # [our ms it went, its stamp]
@@ -86,10 +109,10 @@ func _run(sc: String, fix: bool) -> void:
 				stall_len = int(host_spans[0][1])
 				host_spans.pop_front()
 			var wait := 0
-			if sc == "queue" and t >= 10000 and t < 14000:
+			if sc.ends_with("queue") and t >= 10000 and t < 14000:
 				queue_extra += 150 # (a queue that grows: 0.6 s more a second)
 				wait = queue_extra
-			elif sc == "queue" and t >= 14000:
+			elif sc.ends_with("queue") and t >= 14000:
 				queue_extra = maxi(0, queue_extra - 100)
 				wait = queue_extra
 			var arrive := t + one_way + wait
@@ -110,9 +133,17 @@ func _run(sc: String, fix: bool) -> void:
 			else:
 				keep.append(a)
 		answers = keep
-		if not got.is_empty():
-			r.answers(clock, t, got, frame_ms)
-		t += 7
+		for stamp in got:              # (his answers, read by coop_net.gd as in a session)
+			var pk := "PNR".to_ascii_buffer()
+			pk.resize(11)
+			pk.encode_u64(3, stamp)
+			steamy.q.append(pk)
+		net.clock = clock
+		net.ms_clock = t
+		net.frame_ms = frame_ms
+		net._read(net.CH_VIEW)
+		t += frame
+	net.free()
 	var lost: float = r.loss(0.0, 28.0)
 	var name := "%s, held %s: lowest rate %d views a second, %d answers held, pings lost %.2f" % [sc, "on" if fix else "off", lowest, r.helds, lost]
 	match sc:
@@ -122,5 +153,9 @@ func _run(sc: String, fix: bool) -> void:
 			_check(lowest == 40 and lost <= 0.0, name)   # its answer the least of the second; held only keeps it out)
 		"queue":
 			_check(lowest < 40, name)
+		"slow host queue":
+			_check(lowest < 40 if fix else true, name)
+		"slow host steady":
+			_check(lowest == 40, name)
 		_:
 			_check(lowest == 40 and r.helds == 0, name)

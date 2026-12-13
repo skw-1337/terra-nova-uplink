@@ -36,9 +36,10 @@ ON = os.environ.get('TN_COOP_ZONES') != '0'
 B_SQUARE, B_ENT = 0x0E, 0x0B              # a brain's map square (2 words), its entity (word)
 SQUARE = os.environ.get('TN_COOP_BRAIN_SQUARE') != '0'
 FINE = os.environ.get('TN_COOP_ZONES_FINE') != '0'
-# the 16.16 place written only when its whole units differ, or (state 2 and up: the game steers from the fraction) when
-# it is more than 0.05 unit off: an exact compare wrote it at almost every step (600 in 10 s walking, 250 standing), in
-# state 0 / 1 for nothing (the game copies the suit's place itself). TN_COOP_ZONES_TOL=0: the exact compare.
+# the 16.16 place written only when its whole units differ, when it is more than 0.05 unit off, or once when the group
+# starts a path (state 2 and up: the game steers from the fraction): an exact compare wrote it at almost every step (600
+# in 10 s walking, 250 standing), in state 0 / 1 mostly for nothing (the game copies the suit's place itself).
+# TN_COOP_ZONES_TOL=0: the exact compare.
 TOL = os.environ.get('TN_COOP_ZONES_TOL') != '0'
 TOL_FINE = 0x0CCC                         # 0.05 unit in 16.16
 SUM_EVERY = 10.0

@@ -8330,7 +8330,19 @@ func _pose_stuck(node: Node3D, j: Array, now: int) -> bool:
 	var sep := Vector2((j[4] as Vector3).distance_to(j[5]), (j[2] as Vector3).distance_to(j[3]))
 	var was: Vector2 = node.get_meta("knees", Vector2(-1.0, -1.0))
 	node.set_meta("knees", sep)
-	return was.distance_to(sep) < 0.0002 and _unit_velocity(node, now).length() > 0.3
+	if not stuck_hold:
+		return was.distance_to(sep) < 0.0002 and _unit_velocity(node, now).length() > 0.3
+	if was.distance_to(sep) >= 0.0002:
+		node.set_meta("knees_t", now)
+		return false
+	return now - int(node.get_meta("knees_t", now)) > STUCK_HOLD_MS and _unit_velocity(node, now).length() > 0.3
+# The bridge sends the last clean read of the joints again for up to 150 ms (live_bridge.py REPRISE) while the game is
+# drawing: with its waits in 15.6 ms steps, 7 states in 10 (13/12/2026, hidden rig). Each repeat looked stuck, the suit
+# went to its own steps after GAIT_STALE_MOVING and back with POSE_FADE each way: 180 to 218 flips a minute of the
+# walking enemies 25 to 50 units away in the guest's window (12 with 1 ms waits). Stuck now only once its knees have
+# not changed for longer than a repeat lasts. TN_COOP_STUCK_HOLD=0: at the first repeat, as before.
+const STUCK_HOLD_MS := 200
+var stuck_hold := OS.get_environment("TN_COOP_STUCK_HOLD") != "0"
 
 
 # The game's infrared view on or off (key I): the host's as his bridge reads it ('IRVW'), a co-op guest's his own

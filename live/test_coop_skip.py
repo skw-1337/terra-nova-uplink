@@ -29,7 +29,7 @@ def flags_of(pk):
 
 def voter(now=0.0):
     """a vote whose guest's window has said it votes (its 2 s 'SKV' + 0 + 0)"""
-    v = cs.Vote()
+    v = cs.Vote(start=0)
     v.guest_msg(cs.vote_packet(0, False), now)
     return v
 
@@ -47,7 +47,7 @@ check('SKV as coop_skip.gd builds it', cs.vote_packet(0x1234, True) == b'SKV\x34
 print('solo, or a guest whose window does not vote')
 for label, v, here in (('solo', cs.Vote(), False), ('older guest (no SKV)', cs.Vote(), True)):
     out, press = v.step(0.0, 'BRIEF30A', 10, 1194, here)
-    check(label + ': a vote opens (its line)', flags_of(out) == cs.OPEN)
+    check(label + ': no line shown (nobody to vote with)', flags_of(out) == 0 and v.open)
     check(label + ': SPACE goes to the game', v.host_key(SP, True) is False)
     check(label + ': Esc goes to the game', v.host_key(ESC, True) is False)
     check(label + ': a click goes to the game', v.host_button(1, True) is False)
@@ -122,7 +122,7 @@ out, press = v.step(0.1, 'LOPKA', 12, 404, True)
 check('waiting for him', press is False)
 v.guest_left()
 out, press = v.step(0.2, 'LOPKA', 13, 404, False)
-check('gone: the host alone decides, his vote skips', press is True and flags_of(out) & cs.SENT)
+check('gone: the host alone decides, his vote skips (and the line goes)', press is True and flags_of(out) == 0)
 v = voter()
 v.step(0.0, 'LOPKA', 10, 404, True)
 v.guest_left()
@@ -187,6 +187,74 @@ outs = [v.step(2.0 + t / 10.0, 'SNHHA', NONE, 0, True)[0] for t in range(30)]
 sent = [o for o in outs if o is not None]
 check('closed: said a second more, then nothing', 3 <= len(sent) <= 6 and all(flags_of(o) == 0 for o in sent), len(sent))
 
+print('another video while the frame is not known yet')
+v = voter()
+v.step(0.0, 'BRIEF30A', 100, 1194, True)
+v.host_key(SP, True)
+n = v.num
+v.step(0.1, 'LNHA', UNKNOWN, 0, True)
+check('the old vote closed at once, keys go', not v.open and v.host_key(W, True) is False)
+v.step(0.2, 'LNHA', UNKNOWN, 0, True)
+check('no new vote while its frame is not known', not v.open and v.num == n)
+v.step(0.3, 'LNHA', 2, 150, True)
+check('its frame known: a new vote, nobody voted', v.open and v.num == n + 1 and not v.host and v.name == 'LNHA')
+v.step(0.4, '', UNKNOWN, 0, True)
+check('no video named any more: closed', not v.open)
+
+print('the host\'s state: never a vote in his menus, outfitting or the mission')
+for st in cs.NO_VOTE_STATES:
+    v = voter()
+    v.step(0.0, 'SOPHTA', 10, 206, True, st)
+    check('state %d: no vote, keys go' % st, not v.open and v.host_key(SP, True) is False)
+v = voter()
+v.step(0.0, 'BRIEF30A', 10, 1194, True, 6)
+check('BRIEFING: a vote', v.open)
+v.step(0.1, 'BRIEF30A', 11, 1194, True, 2)
+check('back to the main menu: closed', not v.open)
+try:
+    import host_state as _hs
+    check('the states are host_state.py\'s', cs.NO_VOTE_STATES == (_hs.MENU, _hs.SAVES, _hs.OUTFIT, _hs.MISSION_ON, _hs.PAUSED))
+except Exception as ex:
+    check('the states are host_state.py\'s (not importable here: %r)' % (ex,), cs.NO_VOTE_STATES == (2, 3, 7, 9, 10))
+
+print('the line only with a guest who votes')
+v = cs.Vote(start=0)
+out, _ = v.step(0.0, 'BRIEF30A', 10, 1194, False)
+check('alone: flags 0, no line', flags_of(out) == 0)
+v.guest_msg(cs.vote_packet(0, False), 0.1)
+out, _ = v.step(0.2, 'BRIEF30A', 12, 1194, True)
+check('he joins and votes: the line', flags_of(out) == cs.OPEN)
+v.guest_left()
+out, _ = v.step(0.3, 'BRIEF30A', 14, 1194, False)
+check('he leaves: the line goes (flags 0 said at once)', flags_of(out) == 0)
+outs = [v.step(0.3 + t / 10.0, 'BRIEF30A', 15 + t, 1194, False)[0] for t in range(1, 30)]
+sent = [o for o in outs if o is not None]
+check('said a second more, then nothing', 2 <= len(sent) <= 6 and all(flags_of(o) == 0 for o in sent), len(sent))
+
+print('vote numbers across bridge restarts')
+nums = {cs.Vote().num for _ in range(20)}
+check('a new bridge does not start at the same number each time', len(nums) > 1, sorted(nums)[:5])
+v = cs.Vote(start=0xFFFE)
+v.step(0.0, 'A', 1, 100, True)
+check('the number wraps to 0xFFFF then 1 (never 0)', v.num == 0xFFFF)
+v.step(0.1, 'B', 1, 100, True)
+check('... then 1', v.num == 1)
+
+print('the skip key with the host\'s modifiers')
+seq = []
+
+
+def mods_fn(rendre=None):
+    if rendre is None:
+        seq.append('let go')
+        return [LALT]
+    seq.append(('again', tuple(rendre)))
+
+
+cs.press_skip(lambda sc, d: seq.append((sc, d)), threading.Lock(), mods_fn)
+time.sleep(0.2)
+check('Alt let go, Esc down / up, Alt pressed again', seq == ['let go', (cs.SKIP_KEY, True), (cs.SKIP_KEY, False), ('again', (LALT,))], seq)
+
 print('tick(): the bridge\'s side')
 posted = []
 touches = threading.Lock()
@@ -212,9 +280,10 @@ class G:
 hs, g = HS(), G()
 g.host_state = hs
 cs.tick(hs, g, 0.0)
-check('the vote made, its line sent', cs.of(g) is hs.skip and hs.sent and flags_of(hs.sent[-1]) == cs.OPEN)
+check('the vote made, no line yet (his window not heard)', cs.of(g) is hs.skip and hs.sent and flags_of(hs.sent[-1]) == 0)
 hs.skip.guest_msg(cs.vote_packet(0, False), 0.0)
 cs.tick(hs, g, 0.1)
+check('heard: its line sent', flags_of(hs.sent[-1]) == cs.OPEN)
 check('the host\'s SPACE kept (bridge: skip_garde)', hs.skip.host_key(SP, True) is True)
 hs.skip.guest_msg(cs.vote_packet(hs.skip.num, True), 0.15)
 hs.last_frame = 53

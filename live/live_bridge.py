@@ -1343,6 +1343,7 @@ def repeat_wanted(sc, tnp):
 
 def repeter_touches():
     if ordres is not None and ordres.typing: return      # (an order's keys are going: nothing else is typed into the COMM menu)
+    if skip_tient(): return                              # (a co-op video's skip vote: a key he held as it began skips nothing)
     now = time.time()
     tnp = None
     for sc, t in list(tenues.items()):
@@ -2033,6 +2034,14 @@ def suit_en_jeu(e):
 # votes, the host's key presses and mouse buttons are not sent to the game (his own skip alone: any key or button ends
 # a video there), SPACE / Enter / his left button is his vote; their releases, Shift, Ctrl and Alt still go. No guest:
 # nothing kept, as before
+def skip_tient():
+    """the skip vote holds the host's presses back: the repeats of a key he still holds go neither (repeter_touches;
+    one he pressed in the instant before the vote was seen: the game's video loop would take a repeat as a press)"""
+    import coop_skip
+    sv = coop_skip.of(guest)
+    return sv is not None and sv.holding()
+
+
 def skip_garde(sc=None, btn=None, down=True):
     import coop_skip
     sv = coop_skip.of(guest)

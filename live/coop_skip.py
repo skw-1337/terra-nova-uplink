@@ -18,11 +18,15 @@
 # Never a vote: the game's main menu's own animation (HISPLASA: Esc there closes the game) and the intro (LGA, OPENERA,
 # OPENERF: the launcher's "Skip the intro videos" has its own way). Not in its last half second either (the press could
 # land on the next screen); a video whose skip the game ignores (one played without "can be skipped") is said so, and
-# nothing of the host's is held back for the rest of it.
+# nothing of the host's is held back for the rest of it. Never in the host's menus, his saves list, Mission Outfitting or
+# the mission itself (host_state.py's state: the states where coop_movie.gd plays nothing either).
+# The line shows only while a guest who votes is here: alone (in the lobby before his friend joins, or with an older
+# guest's window), the host's window shows nothing and his keys skip as they always did.
 #   host -> both windows  'SKP' + version (1) + the vote's number (u16; a new one for each video) + flags (u8: 1 a vote
-#                         is open, 2 the host voted, 4 the guest voted, 8 the skip was sent to the game, 16 the game did
-#                         not take it) + the video (8 bytes, ASCII, zero-padded). Sent when it changes and 4 times a
-#                         second while a vote is open (and a second after it closed): through the host window's
+#                         is open with a guest who votes, 2 the host voted, 4 the guest voted, 8 the skip was sent to
+#                         the game, 16 the game did not take it; 0: no line) + the video (8 bytes, ASCII, zero-padded). Sent when it changes and 4 times a
+#                         second while a vote is open (and a second after it closed). Its numbers start at a random
+#                         one (a bridge started again never gives a vote the number of one a guest's window pressed for): through the host window's
 #                         coop_net.gd (its own line) to the guest's (host_state.gd: his line)
 #   guest -> host         'SKV' + the vote's number (u16) + u8 (1 he wants to skip, 0 he only sees it). His window
 #                         says it as soon as a vote opens and twice a second while it is open: the same message again
@@ -30,7 +34,7 @@
 #                         this guest's window votes. None heard for HEARD_S (an older guest never sends it, or he is
 #                         gone): the host alone decides, as before
 # TN_COOP_SKIP_VOTE=0: none of it (the host skips alone, as before).
-import os, struct, threading, time
+import os, random, struct, threading, time
 
 ON = os.environ.get('TN_COOP_SKIP_VOTE', '1') != '0'
 NEVER = ('HISPLASA', 'LGA', 'OPENERA', 'OPENERF')
@@ -46,6 +50,7 @@ HEARD_S = 10.0                          # the guest's window counted as voting t
 STUCK_S = 5.0                           # its frame still that long: no vote (never the host's keys held for good if
                                         # the game's player were read as playing when it is not)
 OPEN, HOST, GUEST, SENT, CANT = 1, 2, 4, 8, 16
+NO_VOTE_STATES = (2, 3, 7, 9, 10)       # host_state.py's MENU, SAVES, OUTFIT, MISSION_ON, PAUSED (coop_movie.gd's own list)
 
 
 def skippable(name):
@@ -72,9 +77,9 @@ class Vote:
     """the vote, on the host's side: what the game's video does (step), the host's presses (host_key, host_button),
     the guest's messages (guest_msg). Pure: the skip itself is the caller's (step's answer)"""
 
-    def __init__(self, log=None):
+    def __init__(self, log=None, start=None):
         self.log = log or (lambda *a: None)
-        self.num = 0                    # the vote's number (0: none yet)
+        self.num = random.randrange(0, 0xFFFF) if start is None else start   # (the last vote's number; a vote's is 1..0xFFFF)
         self.open = False
         self.name = ''
         self.host = self.guest = False
@@ -89,18 +94,22 @@ class Vote:
         self.stuck = None               # (video, frame) given up as stuck: no new vote until it moves
 
     # ------------------------------------------------------------------ the game's video
-    def step(self, now, name, frame, frames, guest_here):
+    def step(self, now, name, frame, frames, guest_here, state=None):
         """each look at the host's game: name the video playing ('' none), frame its frame (0xFFFF none, 0xFFFE not
-        known), frames its length (0 not known), guest_here a guest is joined. Returns (the 'SKP' to send or None,
-        True when the skip key must go to the game now)"""
+        known), frames its length (0 not known), guest_here a guest is joined, state host_state.py's (None not known).
+        Returns (the 'SKP' to send or None, True when the skip key must go to the game now)"""
         self.here = bool(guest_here and self.heard_t is not None and now - self.heard_t < HEARD_S)
         press = False
+        if state in NO_VOTE_STATES:
+            name = ''                                       # (his menus, outfitting, the mission: never a vote)
+        if self.open and name != self.name:
+            # (another video, even while its frame is not known yet: the old vote never holds his keys over it; the
+            # new one opens once its frame is known, below)
+            self._close(now, 'another video' if name else 'no video')
         if frame == 0xFFFE:
             pass                                            # (not known this time: as it was)
-        elif frame == 0xFFFF or not skippable(name) or (self.open and name != self.name):
+        elif frame == 0xFFFF or not skippable(name):
             self._close(now, 'its end' if frame == 0xFFFF else 'another video')
-            if frame != 0xFFFF and skippable(name):
-                self._begin(now, name, frame)
         elif not self.open:
             if not (frames and frame >= frames - END_FRAMES) and self.stuck != (name, frame):
                 self._begin(now, name, frame)
@@ -148,14 +157,16 @@ class Vote:
                                                                          'yes' if self.guest else 'no'))
 
     def flags(self):
-        if not self.open:
-            return 0
+        if not self.open or not self.here:
+            return 0                                        # (no guest who votes: no line, on either window)
         return (OPEN | (HOST if self.host else 0) | (GUEST if self.guest else 0) | (SENT if self.sent_t is not None else 0)
                 | (CANT if self.cant else 0))
 
     def _say(self, now):
         key = (self.num, self.flags())
-        if key != self.said or (now - self.said_t >= SEND_EVERY and (self.open or now - self.closed_t < AFTER_S)):
+        if self.said is not None and self.said[1] and not key[1]:
+            self.closed_t = now                             # (the line goes: said a second more, whatever the reason)
+        if key != self.said or (now - self.said_t >= SEND_EVERY and (key[1] or now - self.closed_t < AFTER_S)):
             self.said, self.said_t = key, now
             return packet(self.num, key[1], self.name)
         return None
@@ -201,14 +212,27 @@ class Vote:
         self.heard_t, self.here, self.guest = None, False, False
 
 
-def press_skip(post_key, lock=None):
-    """the skip key to the game: Esc down, up 60 ms later (on a timer: never the caller's loop held)"""
+def press_skip(post_key, lock=None, mods=None):
+    """the skip key to the game: Esc down, up 60 ms later (on a timer: never the caller's loop held). mods: the
+    bridge's ordre_mods: the host's Shift, Ctrl and Alt let go in the game around it and pressed again after if he still
+    holds them (else the key reaches DOSBox as Alt + Esc, a window switch, or Ctrl + Esc; the game's video loop reads
+    Alt + X as quit)"""
+    pris = None
+    if mods is not None:
+        try:
+            pris = mods()
+        except Exception:
+            pris = None
     def key(down):
-        if lock is not None:
-            with lock:
+        try:
+            if lock is not None:
+                with lock:
+                    post_key(SKIP_KEY, down)
+            else:
                 post_key(SKIP_KEY, down)
-        else:
-            post_key(SKIP_KEY, down)
+        finally:
+            if not down and mods is not None:
+                mods(pris or [])                            # (always: the bridge's Ctrl / Alt held back until this)
     key(True)
     t = threading.Timer(0.06, key, (False,))
     t.daemon = True
@@ -224,13 +248,13 @@ def tick(hs, guest, now=None):
         sv = hs.skip = Vote(log=lambda *a: print(*a, flush=True))
     now = time.time() if now is None else now
     pk, press = sv.step(now, getattr(hs, 'last_movie', ''), getattr(hs, 'last_frame', 0xFFFF),
-                        getattr(hs, 'last_frames', 0), bool(getattr(guest, 'joined', False)))
+                        getattr(hs, 'last_frames', 0), bool(getattr(guest, 'joined', False)), getattr(hs, 'last_state', None))
     if press:
         import sys
         m = sys.modules.get('__main__')
         pkey = getattr(m, 'post_key', None)
         if pkey is not None:
-            press_skip(pkey, getattr(m, 'touches', None))
+            press_skip(pkey, getattr(m, 'touches', None), getattr(m, 'ordre_mods', None))
     if pk is not None:
         hs.send(pk)
 

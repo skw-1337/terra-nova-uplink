@@ -123,6 +123,7 @@ class HostState:
         self.said = None
         self.movie = MovieFrame(g)
         self.last_movie, self.last_frame, self.last_frames = '', 0xFFFF, 0   # (the last look: the skip vote's, coop_skip.py)
+        self.last_state = None
         self.down = False                       # the host's suit burst in this mission (flag 4)
         self.aborted = False                    # the host aborted this mission (flag 8)
         self.failed = False                     # its objectives failed: the game's own "Abort Mission?" came (flag 64)
@@ -291,7 +292,7 @@ class HostState:
             return
         self.last_t = now
         fr = self.movie.frame(movie) if st not in (MISSION_ON, PAUSED) else 0xFFFF
-        self.last_movie, self.last_frame = movie, fr
+        self.last_movie, self.last_frame, self.last_state = movie, fr, st
         self.last_frames = self.movie.frames() if fr < 0xFFFE else 0
         playing = fr < 0xFFFE
         notes = self.notes(st)

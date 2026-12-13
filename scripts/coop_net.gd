@@ -648,8 +648,8 @@ func _link_tick() -> void:
 	udp_out.put_packet(m)
 
 
-# host: the bridge's 'SKP' (live/coop_skip.py): the vote to skip the game's video, shown on his window too (made the
-# first time: no line at all for a host who never has a guest voting)
+# host: the bridge's 'SKP' (live/coop_skip.py): the vote to skip the game's video, shown on his window too (made at the
+# first 'SKP'; the bridge says a vote open only while a guest who votes is here, so alone the line never shows)
 func _skip_seen(pk: PackedByteArray) -> void:
 	if skip_line == null:
 		skip_line = preload("res://scripts/coop_skip.gd").new()

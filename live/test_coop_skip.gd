@@ -72,5 +72,43 @@ func _initialize() -> void:
 	k.feed("SKX".to_ascii_buffer())
 	_check(k.num == 9, "not a SKP: nothing")
 	k.free()
+	# the guest's window: the host's line gone stale forgets his press (a bridge started again numbers from elsewhere,
+	# but never counted for him anyway); coop_net.gd's chat with the keys: no vote. Port 9 (discard), never the app's,
+	# and the host never heard: no heartbeat sent
+	var fake_v := Node.new()
+	root.add_child(fake_v)
+	var k2 = CoopSkip.new()
+	k2.v = fake_v
+	k2.play_port = 9
+	k2.host_heard = func() -> bool: return false
+	fake_v.add_child(k2)
+	k2.feed(_skp(5, O, "BRIEF30A"))
+	k2.voted = 5
+	k2._process(CoopSkip.STALE + 0.1)
+	_check(k2.num == 0 and k2.voted == 0, "the line stale: the vote and his press forgotten")
+	k2.feed(_skp(5, O, "BRIEF30A"))
+	_check(k2.num == 5 and k2.voted != k2.num, "the same number again: not voted")
+	_check(not k2._typing(), "nothing has the keys: he can vote")
+	var chat := GDScript.new()
+	chat.source_code = "extends Node\nfunc wants_keys() -> bool:\n\treturn true\n"
+	chat.reload()
+	var c := Node.new()
+	c.set_script(chat)
+	fake_v.add_child(c)
+	_check(k2._typing(), "coop_net.gd's chat has the keys: no vote")
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_SPACE
+	ev.pressed = true
+	k2._input(ev)
+	_check(k2.voted == 0, "SPACE typed into the chat: no vote")
+	c.free()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	k2._input(click)
+	_check(k2.voted == 0, "a click is no vote (it only focuses the window or the chat)")
+	k2._input(ev)                                    # (its socket is not set up outside a ready tree: Godot says
+	_check(k2.voted == 5, "SPACE: his vote")      # ERR_UNCONFIGURED, nothing is sent)
+	fake_v.free()
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)

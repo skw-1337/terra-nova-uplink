@@ -4,8 +4,9 @@
 # (the game plays some of its videos to their end whatever is pressed).
 # Host: made by coop_net.gd, fed the bridge's 'SKP' as they go by to the guest; his presses are the bridge's to read
 # (his keys and buttons go to the game through it: SPACE, Enter or the left button is his vote there).
-# Guest: made by host_state.gd, fed the 'SKP' its coop_net.gd passes on; his vote here (SPACE, Enter, the left button
-# or the gamepad's A, while the line shows and Uplink's menu is closed) goes to the host as 'SKV' through his window's
+# Guest: made by host_state.gd, fed the 'SKP' its coop_net.gd passes on; his vote here (SPACE, Enter or the gamepad's
+# A, while the line shows, Uplink's menu is closed and nothing of coop_net.gd's has the keys: its chat or search; never a
+# click, which only focuses the window or clicks the chat) goes to the host as 'SKV' through his window's
 # play port (coop_net.gd sends it reliable). Said again twice a second while the vote is open (a lost or late one
 # changes nothing: the host counts each vote once, by its number), and 'SKV' + 0 + 0 every 2 s while the host is heard:
 # the host then knows this window votes (an older guest's never says it: the host skips alone, as before).
@@ -92,16 +93,24 @@ func _menu_open() -> bool:
 	return m != null and m.has_method("is_open") and m.is_open()
 
 
+# coop_net.gd's chat or search has the keys (as uplink_menu.gd _typing): his Enter or SPACE is typed there, no vote
+func _typing() -> bool:
+	if v == null:
+		return false
+	for n in v.get_children():
+		if n.has_method("wants_keys") and n.wants_keys():
+			return true
+	return false
+
+
 func _input(event: InputEvent) -> void:
-	if host_side or not _open() or (flags & (SENT | CANT)) != 0 or voted == num or _menu_open():
+	if host_side or not _open() or (flags & (SENT | CANT)) != 0 or voted == num or _menu_open() or _typing():
 		return
 	var press := false
 	if event is InputEventKey and event.pressed and not event.echo:
 		press = event.physical_keycode in [KEY_SPACE, KEY_ENTER, KEY_KP_ENTER]
 	elif event is InputEventJoypadButton and event.pressed:
 		press = event.button_index == JOY_BUTTON_A
-	elif event is InputEventMouseButton and event.pressed:
-		press = event.button_index == MOUSE_BUTTON_LEFT
 	if press:
 		voted = num
 		_say()
@@ -143,6 +152,10 @@ static func words(fl: int, host: bool, mate_name: String) -> String:
 
 func _process(delta: float) -> void:
 	clock += delta
+	if num != 0 and clock - seen >= STALE:
+		num = 0                                     # (the host's line gone: his press forgotten with it, never counted
+		voted = 0                                   # for a vote of the same number from a bridge started again)
+		flags = 0
 	if not host_side:
 		if _open():
 			if clock - said_t >= 0.5:
@@ -156,6 +169,8 @@ func _process(delta: float) -> void:
 	if clock - cant_t < CANT_S and clock - seen < STALE + CANT_S:
 		fl |= CANT
 	var t := words(fl, host_side, mate)
+	if label == null:
+		return                                      # (not in a tree yet: nothing to show)
 	label.visible = t != ""
 	if t == "":
 		return

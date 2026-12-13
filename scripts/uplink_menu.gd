@@ -996,6 +996,8 @@ func _controls(col: VBoxContainer) -> void:
 	var det := Controls.detect_layout()
 	for l in KEY_PRESETS.size():
 		preset_btn.add_item(str(KEY_PRESETS[l]) + ("  (your keyboard)" if l == det else ""), l)
+		if l == Controls.PRESET_CS_BASE and _cs_offered():   # (after its AZERTY base; a guest's only: controls.gd)
+			preset_btn.add_item(CS_PRESET_NAME, Controls.PRESET_CS)
 	preset_btn.add_item("Custom keys", 99)
 	preset_btn.item_selected.connect(func(i: int):
 		var l := preset_btn.get_item_id(i)
@@ -1062,6 +1064,8 @@ func _row(c: Dictionary, clash: String) -> void:
 		kb.add_theme_color_override("font_color", ORANGE)
 	kb.pressed.connect(func(): _ask(c, "key", kb))
 	row.add_child(kb)
+	if guest and c["id"] == "crouch" and model.cs_on():
+		kb.text = "Ctrl, " + model.name_of(c["key"])     # (the Counter-Strike preset: left Ctrl his window's, controls.gd)
 	if c["kind"] == "pad" or (guest and c["id"] == "menu"):
 		kb.text = "Esc" if c["id"] == "menu" else ""      # (a guest's menu is on Esc; the pad's own: no key)
 		kb.disabled = true
@@ -1163,6 +1167,9 @@ func _capture_input(event: InputEvent) -> bool:
 
 const KEY_PRESETS := ["Original game keys", "Modern: W A S D (QWERTY)", "Modern: Z Q S D (AZERTY)",
 		"Modern: W A S D (QWERTZ)", "Modern (Dvorak)", "Modern (Colemak)"]
+# Uplink's own preset (controls.gd PRESET_CS): in a co-op guest's window only, with TN_COOP_KEYS_EXT on. Its Crouch on
+# left Ctrl is his window's: a host's or a solo game's keys are TN+'s, which cannot crouch on a Ctrl alone
+const CS_PRESET_NAME := "Counter-Strike (AZERTY)"
 var preset_btn: OptionButton
 var keys_said := ""                    # what the game said of the last Apply
 
@@ -1179,7 +1186,13 @@ func _preset_show() -> void:
 	if preset_btn == null or model == null:
 		return
 	var l: int = model.current_preset()
+	if l == Controls.PRESET_CS and not _cs_offered():
+		l = Controls.PRESET_CS_BASE                      # (picked in a guest's window: here its TN+ keys, AZERTY's)
 	preset_btn.select(preset_btn.get_item_index(l if l >= 0 else 99))
+
+
+func _cs_offered() -> bool:
+	return guest and Controls.keys_ext()
 
 
 # Apply: kept as they are (every change is saved at once), and for a host or a solo player the running game's keys

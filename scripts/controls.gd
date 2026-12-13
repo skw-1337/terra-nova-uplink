@@ -37,6 +37,18 @@ const TNP_ORDER := ["fwd", "back", "turnl", "turnr", "stop", "sidel", "sider", "
 		"mapin", "squadinfo", "sensor", "wrange", "minfo", "d_up", "d_down", "d_recall", "pause", "objectives", "help",
 		"exit", "options", "abort"]
 const TOOL_IDS := ["freelook", "noclip", "distance", "stereo"]
+# Uplink's own preset after TN+'s six: "Counter-Strike (AZERTY)", for a co-op guest (TN_COOP_KEYS_EXT on). TN+'s part is
+# its AZERTY layout (Z Q S D, Space the jets, Shift the Bound, weapons 1-4 on the number row: as they come) with the
+# wheel up / down on weapons 1 / 2 (mouse_w1 / mouse_w2, TN+'s own second binds), saved as keys_layout = AZERTY: TN+
+# only knows its own names. Crouch on left Ctrl is the guest's window's alone (key_map: 1D -> 29), kept in this
+# Uplink's viewer.cfg, [keys] uplink_preset = cs: TNPlus.ini is shared with a host's or a solo game, and TN+ refuses a
+# Ctrl, Shift or Alt alone on its own KEYBOARD page (its key table would turn left Ctrl itself into Crouch there, so its
+# Ctrl chords, drone Ctrl+PgUp / PgDn / Home and abort Ctrl+Esc, could break): TN+'s Crouch stays on its AZERTY key
+# (the one left of 1), which still crouches the guest too. Known limit: on AZERTY, Alt Gr comes as left Ctrl + right Alt,
+# so Alt Gr crouches the guest; his drone back is then right Ctrl + Home (left Ctrl is his Crouch).
+const PRESET_CS := 6
+const PRESET_CS_BASE := 2                          # its TN+ layout: AZERTY
+const PRESET_COUNT := 7
 const MOUSE_INI := ["", "MID", "M4", "M5", "WHEELUP", "WHEELDOWN", "PGUP", "PGDN", "HOME", "END", "INS", "DEL"]
 const MOUSE_SHORT := ["", "Middle", "Mouse 4", "Mouse 5", "Wheel up", "Wheel down", "PgUp", "PgDn", "Home", "End", "Ins", "Del"]
 const MID := -1                    # an Uplink key on a mouse button (the order wheel's)
@@ -50,6 +62,7 @@ var cmds := []                     # each: {group, id, name, kind ("game", "fixe
                                    #        pad_def, pad: the co-op guest's gamepad ("B0", "A5+", "": none)}
 var ini_path := ""                 # TN+'s settings ("": none found: the game's keys are shown, not kept)
 var layout := -1                   # the preset picked last (TN+'s keys_layout), -1: none
+var uplink_preset := ""            # Uplink's own preset picked last (viewer.cfg [keys] uplink_preset: "cs" or "")
 var scancodes := {}                # Godot's physical key -> PC scancode (viewer.gd SCANCODES)
 
 
@@ -247,6 +260,7 @@ func _game_owner(k: Array) -> Dictionary:
 func _read_uplink() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(CFG)
+	uplink_preset = str(cfg.get_value("keys", "uplink_preset", ""))
 	for c in cmds:
 		if c["kind"] != "uplink":
 			continue
@@ -311,6 +325,7 @@ func reset() -> void:
 		c["mouse"] = 0
 		c["pad"] = c["pad_def"]
 	sticks = STICKS.duplicate()
+	uplink_preset = ""
 
 
 # TN+'s settings: the game's keys that are not as they come, its own keys, its keys' version 4; the rest kept
@@ -412,8 +427,10 @@ func _letter_sc(l: int, ch: String) -> int:
 	return 0
 
 
-# the keys a preset gives each of TN+'s commands: {id: [sc, mods]}
+# the keys a preset gives each of TN+'s commands: {id: [sc, mods]} (Counter-Strike: its AZERTY base's)
 func preset_keys(l: int) -> Dictionary:
+	if l == PRESET_CS:
+		l = PRESET_CS_BASE
 	var ch := {}
 	var fixed := {}
 	for id in TNP_ORDER:
@@ -466,11 +483,45 @@ func apply_preset(l: int) -> void:
 		var c := find(id)
 		if c["kind"] == "game":
 			c["key"] = ch[id]
+	if l == PRESET_CS:
+		set_mouse("w1", MOUSE_INI.find("WHEELUP"))
+		set_mouse("w2", MOUSE_INI.find("WHEELDOWN"))
+		uplink_preset = "cs"
+		layout = PRESET_CS_BASE
+		return
+	if uplink_preset == "cs" and _cs_wheel():         # (leaving it: its wheel off weapons 1 / 2 too)
+		set_mouse("w1", 0)
+		set_mouse("w2", 0)
+	uplink_preset = ""
 	layout = l
+
+
+# the Counter-Strike preset's wheel: up on weapon 1, down on weapon 2
+func _cs_wheel() -> bool:
+	return int(find("w1")["mouse"]) == MOUSE_INI.find("WHEELUP") and int(find("w2")["mouse"]) == MOUSE_INI.find("WHEELDOWN")
+
+
+# the keys are still as the Counter-Strike preset left them (its TN+ part and its wheel)
+func cs_keys() -> bool:
+	if not _cs_wheel():
+		return false
+	var ch := preset_keys(PRESET_CS)
+	for id in ch:
+		if find(id)["key"] != ch[id]:
+			return false
+	return true
+
+
+# the guest's window crouches on left Ctrl: the Counter-Strike preset picked, its keys unchanged since, and his window
+# turning a Ctrl alone (TN_COOP_KEYS_EXT)
+func cs_on() -> bool:
+	return uplink_preset == "cs" and keys_ext() and cs_keys()
 
 
 # the preset the game's keys are as (the one picked first, then the keyboard's), -1: none (custom keys)
 func current_preset() -> int:
+	if uplink_preset == "cs" and cs_keys():
+		return PRESET_CS
 	var order := []
 	if layout >= 0:
 		order.append(layout)
@@ -518,6 +569,9 @@ func save_uplink() -> void:
 			# installation made before, see the launcher's OldKey)
 			cfg.set_value("launcher", "key_" + str(c["id"]), spec(c["key"]) if c["key"] != c["def"] or c["id"] == "oldschool" else "")
 	cfg.set_value("launcher", "stamp", int(Time.get_unix_time_from_system()))
+	if uplink_preset == "cs" and not cs_keys():
+		uplink_preset = ""                            # (a key changed since: its left Ctrl Crouch goes with it)
+	cfg.set_value("keys", "uplink_preset", uplink_preset)
 	cfg.save(CFG)
 
 
@@ -549,6 +603,8 @@ func key_map() -> Dictionary:
 		var own_sc: int = moved[nk]
 		if not m.has(own_sc) and own_sc != 0x2A:
 			m[own_sc] = 0
+	if cs_on() and not m.has(0x1D):                   # the Counter-Strike preset: his Crouch on left Ctrl too
+		m[0x1D] = 0x29
 	return m
 
 

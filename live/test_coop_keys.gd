@@ -5,7 +5,11 @@
 # the bridge knows for that command (live/coop_guest.py read_input: 29 crouch, 2A Shift = Bound, 39 jets, 02-05
 # weapons, 11 / 1F / 1E / 20 moves, 1C dropship, 14 next target). Then the presses and their releases (and Alt-Tab:
 # _play_release_all) as packets. With TN_COOP_KEYS_EXT=0, the old turning: the gaps (Crouch on Ctrl, grey keys).
-# Writes only its own TNPlus.ini in Godot's user folder. No port, no window.
+# Then Uplink's "Counter-Strike (AZERTY)" preset (controls.gd PRESET_CS): TN+'s AZERTY keys and the wheel on weapons
+# 1 / 2 in TNPlus.ini, no Ctrl alone there (TN+ shares it with a host's or a solo game), his left Ctrl Crouch from
+# viewer.cfg [keys] uplink_preset, kept over a restart, gone when a key changes or another preset is picked.
+# Writes only its own TNPlus.ini files in Godot's user folder, and viewer.cfg there (put back as it was). No port,
+# no window.
 #   godot --headless --path . --script res://live/test_coop_keys.gd
 extends SceneTree
 
@@ -79,6 +83,8 @@ func _initialize() -> void:
 	_run(false)
 	_releases()
 	_saved(ini)
+	_cs()
+	OS.set_environment("TN_TNPLUS_INI", ini)
 	OS.set_environment("TN_COOP_KEYS_EXT", "")
 	DirAccess.remove_absolute(ini)
 	print("%d / %d checks passed" % [checks - fails, checks])
@@ -180,3 +186,104 @@ func _saved(ini: String) -> void:
 	_check(km.get(0xE01D, -1) == 0x29 and km.get(0x1D, -1) == 0x14 and km.get(0xE050, -1) == 0x3C,
 			"read back: right Ctrl crouch, left Ctrl next target, down arrow squadmate 2")
 	_check(km.get(0x29, -1) == 0, "Crouch's own key nobody's")
+
+
+# Uplink's Counter-Strike (AZERTY) preset, from TN+'s keys as they come
+func _cs() -> void:
+	print("--- the Counter-Strike (AZERTY) preset")
+	var cfg_path := ProjectSettings.globalize_path("user://viewer.cfg")
+	var had := FileAccess.file_exists(cfg_path)
+	var was := FileAccess.get_file_as_bytes(cfg_path) if had else PackedByteArray()
+	var ini := ProjectSettings.globalize_path("user://test_coop_keys_cs_TNPlus.ini")
+	var f := FileAccess.open(ini, FileAccess.WRITE)
+	f.store_string("sound = 0\r\nkeys_version = 4\r\n")
+	f.close()
+	OS.set_environment("TN_TNPLUS_INI", ini)
+	OS.set_environment("TN_COOP_KEYS_EXT", "1")
+	var c0 := ConfigFile.new()
+	c0.load(cfg_path)
+	c0.set_value("keys", "uplink_preset", "")
+	c0.save(cfg_path)
+	var m: RefCounted = Controls.new()
+	_check(Controls.PRESET_CS == 6 and Controls.PRESET_COUNT == 7 and Controls.LAYOUT_NAMES.size() == 6,
+			"id 6 after TN+'s six layouts (theirs unchanged)")
+	m.apply_preset(Controls.PRESET_CS)
+	_check(m.current_preset() == Controls.PRESET_CS and m.cs_on(), "picked: it is the preset now")
+	_check(m.save_tnplus(), "saved")
+	m.save_uplink()
+	var t := FileAccess.get_file_as_string(ini)
+	_check("keys_layout = AZERTY" in t and "mouse_w1 = WHEELUP" in t and "mouse_w2 = WHEELDOWN" in t and "sound = 0" in t,
+			"TNPlus.ini: keys_layout = AZERTY (TN+'s name), the wheel on weapons 1 / 2, its other settings kept")
+	var bad := []
+	for l in t.split("\n"):
+		var kv := l.strip_edges().split("=")
+		if kv.size() == 2 and kv[0].strip_edges().begins_with("key_game_"):
+			var v := kv[1].strip_edges().to_upper()
+			if v in ["1D", "2A", "36", "38", "9D", "B8"] or "+" in v and kv[0].strip_edges() in ["key_game_crouch", "key_game_bound", "key_game_jump"]:
+				bad.append(l.strip_edges())
+	_check(bad.is_empty() and not "key_game_crouch" in t and not "key_game_bound" in t and not "key_game_jump" in t
+			and not "key_game_w1" in t and not "key_game_w4" in t,
+			"TNPlus.ini: no Ctrl / Shift / Alt alone (TN+'s Crouch, Bound, jets, weapons as they come) %s" % [bad])
+	var az: Dictionary = m.preset_keys(Controls.PRESET_CS_BASE)
+	_check(m.preset_keys(Controls.PRESET_CS) == az and m.find("crouch")["key"] == [0x29, 0], "TN+'s part: AZERTY's keys, Crouch on its own key")
+	var vc := ConfigFile.new()
+	vc.load(cfg_path)
+	_check(str(vc.get_value("keys", "uplink_preset", "")) == "cs", "viewer.cfg [keys] uplink_preset = cs")
+	# a restart: read again from the files
+	var m2: RefCounted = Controls.new()
+	var km: Dictionary = m2.key_map()
+	_check(m2.current_preset() == Controls.PRESET_CS and km.get(0x1D, -1) == 0x29 and not km.has(0x29),
+			"after a restart: still the preset, left Ctrl -> Crouch (29), Crouch's own key still his (%s)" % [km])
+	_check(int(m2.find("w1")["mouse"]) == 4 and int(m2.find("w2")["mouse"]) == 5, "after a restart: wheel up weapon 1, down weapon 2")
+	var v := _viewer(true)
+	v.key_map = km
+	var want := [[KEY_CTRL, KEY_LOCATION_LEFT, 0x29, "left Ctrl: Crouch"], [KEY_QUOTELEFT, 0, 0x29, "the key left of 1: Crouch too"],
+			[KEY_CTRL, KEY_LOCATION_RIGHT, 0xE01D, "right Ctrl: Ctrl (his drone back: right Ctrl + Home)"],
+			[KEY_SHIFT, KEY_LOCATION_LEFT, 0x2A, "left Shift: Bound"], [KEY_SPACE, 0, 0x39, "Space: jets"],
+			[KEY_W, 0, 0x11, "Z: forward"], [KEY_A, 0, 0x1E, "Q: sidestep left"], [KEY_S, 0, 0x1F, "S: back"],
+			[KEY_D, 0, 0x20, "D: sidestep right"], [KEY_1, 0, 0x02, "&: weapon 1"], [KEY_4, 0, 0x05, "': weapon 4"]]
+	for w in want:
+		var sc: int = v._play_scancode(_key(w[0], w[1], true))
+		v._play_scancode(_key(w[0], w[1], false))
+		_check(sc == int(w[2]), "CS preset, %s: sends %X" % [w[3], sc])
+	var hold := func(k: Key, loc: int, down: bool) -> void:
+		v._key_hold(v._play_scancode(_key(k, loc, down)), "", down)
+	v.sent.clear()
+	hold.call(KEY_CTRL, KEY_LOCATION_LEFT, true)
+	hold.call(KEY_CTRL, KEY_LOCATION_LEFT, false)
+	hold.call(KEY_CTRL, KEY_LOCATION_LEFT, true)
+	v._play_release_all()
+	var got := []
+	for b in v.sent:
+		if b[0] == 0x4B:
+			got.append("%X%s" % [b.decode_u16(1), "+" if b[3] else "-"])
+	_check(got == ["29+", "29-", "29+", "29-"], "left Ctrl down / up, down then Alt-Tab: Crouch pressed and let go each time %s" % [got])
+	v.free()
+	# TN_COOP_KEYS_EXT=0: his window does not turn a Ctrl alone: no left Ctrl Crouch
+	OS.set_environment("TN_COOP_KEYS_EXT", "0")
+	var m3: RefCounted = Controls.new()
+	_check(not m3.cs_on() and not m3.key_map().has(0x1D), "TN_COOP_KEYS_EXT=0: no left Ctrl Crouch")
+	OS.set_environment("TN_COOP_KEYS_EXT", "1")
+	# a key changed by hand: no longer the preset, its left Ctrl Crouch gone (also once saved and read again)
+	m2.set_key("crouch", [0x2F, 0])
+	_check(m2.current_preset() != Controls.PRESET_CS and not m2.key_map().has(0x1D), "Crouch moved by hand: not the preset, no left Ctrl")
+	m2.save_tnplus()
+	m2.save_uplink()
+	var m4: RefCounted = Controls.new()
+	_check(m4.uplink_preset == "" and not m4.key_map().has(0x1D), "... saved and read again: uplink_preset cleared")
+	# another preset picked from it: its wheel goes too
+	m4.apply_preset(Controls.PRESET_CS)
+	_check(m4.cs_on(), "picked again")
+	m4.apply_preset(Controls.PRESET_CS_BASE)
+	_check(m4.uplink_preset == "" and int(m4.find("w1")["mouse"]) == 0 and int(m4.find("w2")["mouse"]) == 0
+			and m4.current_preset() == Controls.PRESET_CS_BASE, "AZERTY picked from it: the wheel off weapons 1 / 2, AZERTY")
+	m4.apply_preset(Controls.PRESET_CS)
+	m4.reset()
+	_check(m4.uplink_preset == "" and not m4.key_map().has(0x1D), "Reset all to defaults: not the preset")
+	DirAccess.remove_absolute(ini)
+	if had:
+		var o := FileAccess.open(cfg_path, FileAccess.WRITE)
+		o.store_buffer(was)
+		o.close()
+	else:
+		DirAccess.remove_absolute(cfg_path)

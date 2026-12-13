@@ -51,11 +51,13 @@ def main():
     g = Mem()
     ok, why = tk.apply(g, ini)
     check(not ok and g.writes == 0, 'nothing written without TN+\'s code (%s)' % why)
+    check('has not set up' in why, 'TN+ never set up its keys here: said so (%s)' % why)
     site = 0x312345
     g.m[tk.KB_STATE:tk.KB_STATE + 8] = struct.pack('<2I', 1, site)
     g.m[site:site + 11] = b'\xe8' + struct.pack('<i', tk.KB_MAP_FN - (site + 5)) + b'\x90' * 6
     ok, why = tk.apply(g, ini)
     check(not ok and g.writes == 0, 'nothing written without its code bytes (%s)' % why)
+    check('not in this game' in why, 'its code bytes missing: said so (%s)' % why)
     g.m[tk.KB_CODE:tk.KB_CODE + len(tk.KB_CODE_HEAD)] = tk.KB_CODE_HEAD
     ok, why = tk.apply(g, ini)
     tab = struct.unpack('<512H', g.read(tk.KB_MAP, 1024))

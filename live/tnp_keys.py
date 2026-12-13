@@ -206,6 +206,19 @@ def in_place(g):
         return False
 
 
+def _not_in_place(g):
+    """why TN+'s key code is not there, in the player's words (Uplink's menu shows it after Apply). TN+ puts it in a game
+    only when some game key differed from the game's own when the game started (its TryKeys: none changed, nothing
+    placed), or later if TN+ was not running yet"""
+    try:
+        st = struct.unpack('<I', g.read(KB_STATE, 4))[0]
+    except (OSError, struct.error):
+        st = -1
+    if st == 0:
+        return 'Terra Nova Plus has not set up its keys in this game (it does at the start, when a key differs from the game\'s own)'
+    return 'TN+\'s key code is not in this game'
+
+
 def apply(g, path):
     """the keys of path written into the running game: (True, what) or (False, why: at the next start)"""
     if not path or not os.path.exists(path):
@@ -217,7 +230,7 @@ def apply(g, path):
     if k.version < 4:
         return False, 'keys of an older TN+ (keys_version %d)' % k.version
     if not in_place(g):
-        return False, 'TN+\'s key code is not in this game'
+        return False, _not_in_place(g)
     tab = k.key_map()
     if g.read(KB_MAP, 1024) == tab:
         return True, 'already in the game (%d moved)' % k.moved_count()

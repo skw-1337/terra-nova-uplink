@@ -1,0 +1,124 @@
+# Offline check of coop_guest.py's cut_own_line (no game, no port): the AI radio line of the squad suit a co-op guest
+# drives is ended on the host's speakers through its driver sample only (position at its end, once a line), and
+# nothing is written for another suit's line, a sound that is not speech, a sample not playing or out of bounds, a
+# sample that would loop, nor with TN_COOP_CUT_OWN_VOICE=0.
+# python live/test_coop_cut_voice.py
+import os, struct, subprocess, sys
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import coop_guest as cg
+import subtitles as st
+
+PILOTS, SLOTS = 0x391E50, 0x442920
+SAMPLE0 = 0x200000                                       # the driver's samples, 0x100 bytes each here
+
+
+class Mem:
+    def __init__(self):
+        self.m = bytearray(0x500000)
+        self.writes = []
+
+    def read(self, a, n):
+        return bytes(self.m[a:a + n])
+
+    def write(self, a, b):
+        self.writes.append((a, bytes(b)))
+        self.m[a:a + len(b)] = b
+
+    def put(self, a, b):                                 # (the test's own setting: not counted as the bridge's)
+        self.m[a:a + len(b)] = b
+
+
+def setup(sound=st.SOUND0 + 275 * 5 + 93, status=4, length=40000, pos=5000, loops=1):
+    """Sara (pilot 6, entity 26, talker slot 1) says sound on channel 5 (driver sample 3); squadmate 2 (entity 27,
+    slot 2) a line on channel 9 (sample 7). The guest drives entity 26."""
+    g = Mem()
+    for k, ent, pilot, slot, ch, drv, snd in ((1, 26, 6, 1, 5, 3, sound), (2, 27, 3, 2, 9, 7, st.SOUND0 + 275 * 2 + 183)):
+        r = PILOTS + 0x32 * k
+        g.put(r, b'\x01')
+        g.put(r + 2, struct.pack('<H', ent))
+        g.put(r + 6, bytes([pilot, slot]))
+        g.put(SLOTS + st.SLOT * slot, bytes([pilot]) + struct.pack('<i', ch))
+        v = cg.VOICES + cg.VOICE_N * ch
+        g.put(v, struct.pack('<b', drv))
+        g.put(v + 0x18, struct.pack('<H', snd))
+        p = SAMPLE0 + 0x100 * drv
+        g.put(cg.SAMPLES + 4 * drv, struct.pack('<i', p))
+        for o, val in ((4, status), (0x10, length), (0x18, pos), (0x30, loops)):
+            g.put(p + o, struct.pack('<i', val))
+    s = st.Subtitles.__new__(st.Subtitles)
+    s.g, s.french, s.log = g, False, lambda *a: None
+    s.pilots, s.slots, s.channels, s.ok, s.lengths, s.said, s.n = PILOTS, SLOTS, cg.VOICES, True, {}, {}, 0
+    gu = cg.Guest.__new__(cg.Guest)
+    gu.g, gu.gid, gu.talkers, gu.line_cut, gu.private_said = g, 26, s, None, set()
+    return g, gu
+
+
+def pos_of(g, drv):
+    return struct.unpack('<i', g.read(SAMPLE0 + 0x100 * drv + 0x18, 4))[0]
+
+
+def main():
+    fails = 0
+
+    def check(ok, what):
+        nonlocal fails
+        print(('ok   ' if ok else 'FAIL ') + what)
+        fails += 0 if ok else 1
+
+    line = st.SOUND0 + 275 * 5 + 93
+    g, gu = setup()
+    gu.cut_own_line(5, line)
+    check(g.writes == [(SAMPLE0 + 0x300 + 0x18, struct.pack('<i', 40000 - 1024))],
+          "his suit's line: its sample's position put at its end, nothing else written (%s)" % g.writes)
+    g.put(SAMPLE0 + 0x300 + 0x18, struct.pack('<i', 6000))   # (as if it were still playing)
+    gu.cut_own_line(5, line)
+    check(len(g.writes) == 1, 'the same line again next tick: not cut twice')
+    gu.line_cut = None                                    # (a new line: the bridge forgets the last once he is silent)
+    gu.cut_own_line(5, line)
+    check(len(g.writes) == 2, 'a new line on that channel: cut again')
+
+    g, gu = setup()
+    gu.cut_own_line(9, st.SOUND0 + 275 * 2 + 183)
+    check(not g.writes and pos_of(g, 7) == 5000, "another squadmate's line: nothing written")
+    gu.gid = 0
+    gu.cut_own_line(5, line)
+    check(not g.writes, 'he drives no suit (left): nothing written')
+
+    g, gu = setup(sound=2046)
+    gu.cut_own_line(5, 2046)
+    check(not g.writes, 'not speech: nothing written')
+    g, gu = setup()
+    gu.cut_own_line(5, line + 1)
+    check(not g.writes, 'the channel plays another sound than the one seen: nothing written')
+
+    for what, kw in (('status 2 (done)', dict(status=2)), ('position 0 (starting)', dict(pos=0)),
+                     ('position near its end', dict(pos=40000 - 2000)), ('position past its length', dict(pos=50000)),
+                     ('a length too short', dict(length=1500, pos=100)), ('a negative position', dict(pos=-5)),
+                     ('loops 0 (for ever)', dict(loops=0)), ('2 passes left', dict(loops=2))):
+        g, gu = setup(**kw)
+        gu.cut_own_line(5, line)
+        check(not g.writes, '%s: nothing written' % what)
+
+    g, gu = setup()
+    g.put(cg.SAMPLES + 4 * 3, struct.pack('<i', 0))
+    gu.cut_own_line(5, line)
+    check(not g.writes, 'no sample pointer: nothing written')
+
+    g, gu = setup()
+    cg.CUT_OWN_VOICE = False
+    try:
+        gu.cut_own_line(5, line)
+    finally:
+        cg.CUT_OWN_VOICE = True
+    check(not g.writes, 'switch off: nothing written')
+    env = dict(os.environ, TN_COOP_CUT_OWN_VOICE='0')
+    r = subprocess.run([sys.executable, '-c', 'import coop_guest as c; print(c.CUT_OWN_VOICE)'], cwd=HERE, env=env,
+                       capture_output=True, text=True)
+    check(r.stdout.strip().endswith('False'), 'TN_COOP_CUT_OWN_VOICE=0: the switch off (%s)' % r.stdout.strip()[-20:])
+    print('%d failure(s)' % fails)
+    return 1 if fails else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

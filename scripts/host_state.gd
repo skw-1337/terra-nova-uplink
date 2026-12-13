@@ -24,6 +24,12 @@
 # The squad's size comes the same way (host_squad): a one-man mission's line no longer says "take a column below".
 # The text briefing goes in the lobby's briefing panel while the lobby is up (coop_lobby.gd set_briefing): over the
 # window it covered the outfitting screen's columns and loadout (13/12/2026).
+# The line itself goes in the lobby's own row while the lobby is up (coop_lobby.gd set_host_line): floating at the top it
+# covered the lobby's orange help line and its READY badge (13/12/2026).
+# His debriefing (coop_debrief.gd) waits for the host's game to have shown its end of mission: the mission over, his
+# game first plays its video (state LOADING or AFTER with a video playing), then its debriefing. Shown as soon as the
+# state read AFTER, it came for a second before that video, then again after it (13/12/2026, each mission's end). It
+# shows once a video of the end has played (or the state went through LOADING), or after DEBRIEF_WAIT s without one.
 extends Node
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -75,6 +81,10 @@ var note_said := ""                                 # the one last shown
 var note_t := -1.0                                  # when it began to show (-1: not yet)
 var note_seen := -100.0                             # the last 'TNB'
 var note_label: Label
+const DEBRIEF_WAIT := 3.0
+var end_t := -100.0                                 # the mission's end (MISSION_ON / PAUSED -> another state); -100: none
+var end_seen := true                                # since then, the end's video (or LOADING) seen: his debriefing may show
+var line_in_lobby := false                          # the line handed to the lobby's row (coop_lobby.gd set_host_line)
 
 
 func _ready() -> void:
@@ -105,6 +115,7 @@ func _process(delta: float) -> void:
 	while udp.get_available_packet_count() > 0:
 		var pk := udp.get_packet()
 		if pk.size() >= 16 and pk.slice(0, 3).get_string_from_ascii() == "HST" and pk[3] >= 1:
+			var was_state := state
 			state = pk[4]
 			mission = pk.decode_u16(5)
 			movie = pk.slice(7, 15).get_string_from_ascii().strip_edges()
@@ -119,6 +130,7 @@ func _process(delta: float) -> void:
 			if pk.size() >= 18:
 				var fr := pk.decode_u16(16)
 				movie_frame = -2 if fr == 0xFFFF else (-3 if fr == 0xFFFE else fr)
+			_end_step(was_state)
 			movie_node.host(state, movie, movie_frame, mission, custom)
 		elif pk.size() > 3 and pk.slice(0, 3).get_string_from_ascii() == "TNB":
 			_tnp_build(pk)
@@ -127,11 +139,25 @@ func _process(delta: float) -> void:
 	if clock - last > 6.0 and movie_node.want != "":
 		movie_node.want = ""                            # (no news from the host: his video not played on)
 	_briefing_text()
-	debrief.show(state == AFTER and clock - last < 6.0 and not movie_node.is_playing())
+	if movie_node.is_playing() and state in [LOADING, AFTER]:
+		end_seen = true                                 # (the end's video: his debriefing comes after it)
+	# (nor while his copy of the host's video is still to come: 'want' set, decoding or held. LOADING sets end_seen as
+	# this packet comes, before his own video opens: the debriefing came up for the decoding's time, then the video)
+	debrief.show(debrief_due(state, end_seen, clock - end_t) and clock - last < 6.0 and not movie_node.is_playing()
+		and movie_node.want == "")
 	_note()
 	var t := _text()
 	if movie_node.is_playing():
 		t = ""                                          # (his video over the whole window: nothing in the way)
+	var lob: Node = _lobby_up()
+	if lob and lob.has_method("set_host_line"):
+		lob.set_host_line(t)                            # (the lobby's own row: nothing of it covered)
+		line_in_lobby = true
+		t = ""
+	elif line_in_lobby:
+		line_in_lobby = false
+		if lobby_node and is_instance_valid(lobby_node):
+			lobby_node.set_host_line("")
 	label.visible = t != ""
 	if t == "":
 		return
@@ -150,6 +176,21 @@ func _process(delta: float) -> void:
 	label.add_theme_stylebox_override("normal", sb)
 	label.reset_size()
 	label.position = Vector2(roundf((vs.x - label.size.x) * 0.5), roundf(vs.y * 0.06))
+
+
+# each 'HST': the mission's end noted (its debriefing waits for the end's video: debrief_due)
+func _end_step(was: int) -> void:
+	if was in [MISSION_ON, PAUSED] and state not in [MISSION_ON, PAUSED]:
+		end_t = clock
+		end_seen = false
+	elif state == LOADING:
+		end_seen = true                                 # (the game's loading picture / the end's video on the way)
+
+
+# his debriefing may show: the host's game on it (AFTER), after the end's video (or LOADING), or DEBRIEF_WAIT s after the
+# mission's end without one
+static func debrief_due(st: int, seen: bool, since_end: float) -> bool:
+	return st == AFTER and (seen or since_end >= DEBRIEF_WAIT)
 
 
 func _text() -> String:
@@ -176,7 +217,7 @@ func _text() -> String:
 				return "The host is outfitting" + (" for " + m if m != "" else "") + ": a one-man mission, you follow him."
 			return "The host is picking the squad" + (" for " + m if m != "" else "") + ": take a column below."
 		LAUNCH:
-			return "Loading " + (m if m != "" else "the mission") + "..."
+			return "The squad is set: loading " + (m if m != "" else "the mission") + "..."
 		PAUSED:
 			if host_box:
 				return ("Mission failed. " if host_failed else "") + "The host's game is asking him a question (Yes / No)."

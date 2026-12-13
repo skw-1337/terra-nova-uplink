@@ -81,6 +81,78 @@ IDLE, REDRAW_GAP = 0.8, 1.0
 # A redraw posted then wiped the list off the screen while the game still waited for a pick in it: the host's next
 # clicks went into a list he could no longer see ("the host could not choose"). No redraw while it is 0.
 POPUP = ga(0x447090)
+# The host can't start the mission while the guest is not READY (owner's decision, 13/12/2026: the host's window only
+# warned, "Outfit Complete takes him as he is", and the host started 5 times in one evening with the guest not READY).
+# Outfit Complete is the game's button at the bottom right of its outfitting screen (measured on the game's 640 x 480
+# screen: 447-583 x 432-457, "Outfit Complete"; mission_play.py clicks it at 515, 445 in both the English and the French
+# game, whose screens share the layout). The host's clicks reach the game through the bridge (live_bridge.py, 'C':
+# Uplink's window over DOSBox, the click's place on the game's screen, put in the game's own mouse queue): a left
+# click there is kept from the game while the guard holds (start_hold), its release with it, and Enter with them (a
+# key the game may take for its button). Nothing of the game is held: the host's next click, once the guest is READY
+# (or gone), starts the mission as always. The guard holds only while (start_hold):
+#   - an online guest is joined (coop_net.gd's 'X' when he leaves or stops answering: lifted at once; the local
+#     coop test on one PC has no guard: no host window lobby line either),
+#   - the outfitting screen is up, and the mission has a column for him: his column (one of this mission's; squad not
+#     known: on in the game's table, col_counts) and he is not READY; or no column of his yet in a mission for more
+#     than one with a column he can take. A one-man mission (he follows the host), a squad not known (a generated
+#     mission, an editor slot: their table may be stale) with no column of his: no guard. Versus: no guard.
+# A left press beside the button dragged onto it: its release goes to the game off the button (off_outfit_button;
+# whether the game's buttons go on the press or the release is not known). A press kept whose release never came is
+# forgotten at the next press of that key or button (start_input): never a later press eaten for it.
+# READY is cleared as before (another column, the mission begun or retried, another mission number: follow); a locked
+# column still lets him press READY (request). Refused: said in the bridge's log, in the lobby chat (both windows,
+# once each REFUSE_SAY s), and 'refused' (a count) and 'hold' in the lobby state: the host's window shows why, the
+# guest's window that the host waits for him. TN_COOP_READY_GUARD=0: as before (the warning only: the state's
+# 'guard' false, coop_net.gd warns from his column and READY as it did).
+READY_GUARD = os.environ.get('TN_COOP_READY_GUARD', '1') != '0'
+OUTFIT_BUTTON = (440, 426, 592, 464)   # x0, y0, x1, y1 (included) on the game's 640 x 480: the button, a few pixels around
+START_KEYS = (0x1C, 0xE01C)            # Enter, the keypad's Enter
+REFUSE_SAY = 4.0
+# The guest's choices once the host's mission is launching (Outfit Complete went: host_state.py LAUNCH, its video and the
+# mission loading; coop_guest.py lobby_step sets 'launching'): refused, the chat only. His window's lobby stayed under
+# the launch video (which lets the clicks through): a click there to skip the video was a click on LEAVE or READY.
+# Twice on 13/12/2026 (launcher (7).log 22:40:59 'not ready', 22:54:54 'left the squad'): READY lost as the mission
+# began, and his column too: he got the squad's first suit (entity 38 of [38, 39, 40]) for the Gomez he had taken. His
+# window keeps its lobby from those clicks now (coop_lobby.gd); this is the host's own side of it.
+# Also from the guard itself (start_input): the host's click on Outfit Complete or his Enter let through to the game on
+# the outfitting screen (launch_t). host_state.py reads a launch with no video name of its own as OUTFIT (the screen's
+# last video '' too: after Replay Mission, a save loaded), so that launch was open to his changes. Held once that screen
+# is gone, until the mission begins or LAUNCH_MAX s; the screen still waiting LAUNCH_SETTLE s after the press: forgotten
+# (the press did nothing).
+LAUNCH_SETTLE = 1.5
+LAUNCH_MAX = 120.0
+
+
+def on_outfit_button(pos):
+    """(x, y) of the game's 640 x 480 outfitting screen is on its Outfit Complete button"""
+    x0, y0, x1, y1 = OUTFIT_BUTTON
+    return pos is not None and x0 <= pos[0] <= x1 and y0 <= pos[1] <= y1
+
+
+def off_outfit_button(pos):
+    """where a left release on the button goes to the game while the guard holds and its press was not kept: just right
+    of the button, at its height (the frame's edge there: Return To Base is above, the text box on the left)"""
+    return (min(639, OUTFIT_BUTTON[2] + 16), pos[1])
+
+
+def col_counts(squad, col, in_squad, on):
+    """the guest's column counts as one of this mission's: squad known (squad_size), one of its columns; not known (a
+    generated mission, an editor slot), the game's table must have it on (a column left from the mission before may
+    be none of this one's: no guard for it, the host never held for nothing)"""
+    return bool(col) and bool(in_squad) and (squad > 0 or bool(on))
+
+
+def start_hold(joined, outfit, squad, col, col_in_squad, ready, open_col, on=None):
+    """why the host may not start the mission now: '' he may, 'ready' the guest has a column of this mission and is not
+    READY, 'column' a mission for more than one (squad known) with a column he could take and none taken yet.
+    joined: an online guest is there; outfit: the outfitting screen is up; squad: the mission's squad (0 not known,
+    squad_size); col: the guest's column (0 none); col_in_squad: that column is this mission's; open_col: a teammate's
+    column this mission has, on in the game's table"""
+    if not (READY_GUARD if on is None else on) or not joined or not outfit or squad == 1:
+        return ''
+    if col and col_in_squad:
+        return '' if ready else 'ready'
+    return 'column' if squad > 1 and open_col else ''
 # the game's mouse library (as mission_play.py / live_bridge.py find it): movzx esi, word [read index] / shl esi, 4 /
 # lea esi, [esi + queue]; the write index is the word before the read index
 MOUSE_SIG = rb'\x0f\xbf\x35(....)\xc1\xe6\x04\x8d\xb6(....)'
@@ -115,6 +187,14 @@ class Lobby:
         self.kept = 0                    # (tests: how many host changes to it were put back)
         self.seen = None                 # (in a mission, which mission) last seen: a new one or a retry clears READY
         self.size_live = False           # the mission number is the host's current one (outfitting screen / mission)
+        self.joined = False              # an online guest is joined (coop_guest.py lobby_step): the guard's first need
+        self.versus = False              # versus (coop_guest.py lobby_step): no guard (his column means nothing there)
+        self.hold = ''                   # why Outfit Complete is refused now (start_hold, each tick; '' it is not)
+        self.refused, self.refused_t = 0, -1e9   # how many host's starts were refused, the last said in the chat
+        self.kept_down = set()           # the host's presses kept from the game ('C', 1) / ('K', sc): their release too
+        self.launching = False           # the host's mission is launching (coop_guest.py lobby_step): no change of his
+        self.launch_t = None             # the host's Outfit Complete went to the game (start_input): when (launch_seen)
+        self.note_of = None              # the mission (_mission_key) the screen's note was read in
         self._load(data_dir)
         self._undo_old_run()
         atexit.register(self.untag)
@@ -182,8 +262,12 @@ class Lobby:
         now = (bool(in_mission), self.g.read(MISSION_NO, 4), self.g.read(RSB_FLAG, 4), self.u8(RSB_INDEX))
         if self.seen is not None and now != self.seen and (now[0] or now[1:] != self.seen[1:]):
             if now[0] and not self.seen[0] and self.col and self.in_squad(self.col, True) and not self.ready:
-                print('lobby: the host started the mission with the guest NOT READY (column %d)' % (self.col + 1),
-                      flush=True)              # (allowed: the host decides; his window warned him on that screen)
+                # (the guard keeps Outfit Complete from the game while he is not READY: start_hold. Said if a start got
+                # by: the guard off, the guest gone a moment, the game's own window clicked, a key of the game's)
+                print('lobby: the host started the mission with the guest NOT READY (column %d)%s' % (
+                    self.col + 1, '' if READY_GUARD and self.joined and not self.versus else ' (no guard: %s)' % (
+                        'TN_COOP_READY_GUARD=0' if not READY_GUARD else 'versus' if self.versus else
+                        'no online guest joined')), flush=True)
             self.ready, self.mine = False, None
         self.seen = now
 
@@ -266,8 +350,10 @@ class Lobby:
             if pal != self.pal or time.time() - self.pal_t > 5.0:
                 self.pal, self.pal_t = pal, time.time()
                 extra['pal'] = base64.b64encode(pal).decode('ascii')
-            if not self.was_outfit:                    # just came in: the screen's note
+            key = self._mission_key()
+            if not self.was_outfit or key != self.note_of:   # just came in, or the mission's number / generator index
                 self.note = (self.g.read(NOTE, 600) or b'').split(b'\0')[0].replace(b'\x01', b'\n').decode('cp850', 'replace')
+                self.note_of = key                     # settled a tick after the screen: its note read again then
         self.was_outfit = outfit
         no = struct.unpack('<I', self.g.read(MISSION_NO, 4))[0]
         op = self.opnames[no - 1] if 0 < no <= len(self.opnames) else ''
@@ -287,8 +373,10 @@ class Lobby:
                     if w and w not in weapons and w in self.wnames:
                         inames['w'][str(w)] = self.wnames[w]
         return {**extra, 'outfit': outfit, 'mission': in_mission, 'col': self.col if here else 0,
+                'hold': self.hold if outfit else '', 'refused': self.refused,
+                'guard': READY_GUARD and not self.versus,   # (off: the host's window warns as before, coop_net.gd)
                 'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
-                'op': op, 'note': self.note, 'squad': self.squad_size(),
+                'op': op, 'note': self.note if self.note_of == self._mission_key() else '', 'squad': self.squad_size(),
                 'msnfile': msnfile, 'chat': self.chat[-12:],
                 'cols': cols, 'pilots': self.pilots(),
                 'suits': [[s, self.snames.get(s, 'Suit %d' % s), self.suit_spec(s)] for s in suits],
@@ -297,6 +385,12 @@ class Lobby:
                 'asf': [[a, self.anames.get(a, '#%d' % a), self.amask.get(a, 0xFF)] for a in asf],
                 'names': inames,
                 'fixed_asf': {'Demolitions': self.anames.get(0, ''), 'Repair': self.anames.get(1, '')}}
+
+    def _mission_key(self):
+        """the mission the screens are on (its number, the generator's flag and index): the outfitting screen's note is
+        that mission's only. It was sent on until the next outfitting screen: the guest's briefing panel showed the
+        next mission's name over the last one's note (13/12/2026, six times in the evening)"""
+        return (self.g.read(MISSION_NO, 4), self.g.read(RSB_FLAG, 4), self.u8(RSB_INDEX))
 
     def packet(self, in_mission):
         return b'GLB' + json.dumps(self.state(in_mission), separators=(',', ':')).encode('utf-8')
@@ -378,6 +472,8 @@ class Lobby:
     def tick(self, in_mission):
         """the guest on the host's screen (his name and face on his column), kept up to date; and the redraw"""
         want = None
+        if in_mission:
+            self.launch_t = None                       # (the launch is over: launch_seen)
         self.follow(in_mission)
         mine = self.col and self.in_squad(self.col)    # (a column this mission has: else none of his on the screen)
         if mine and self.outfit_up(in_mission):
@@ -400,6 +496,84 @@ class Lobby:
             self.mine = None
         if self.dirty and self.outfit_up(in_mission):
             self.redraw()
+        self._hold_step(in_mission)
+
+    def _hold_step(self, in_mission):
+        """the guard on Outfit Complete (start_hold), for this tick; its changes said in the log. Versus: no guard (his
+        suit is one of the other side's, coop_guest.py pick: a teammate's column means nothing there)"""
+        up = self.outfit_up(in_mission)
+        squad = self.squad_size()
+        hold = start_hold(self.joined and not self.versus, up, squad, self.col,
+                          col_counts(squad, self.col, self.in_squad(self.col), self.column(self.col)['on']),
+                          self.ready, up and any(self.column(c)['on'] and self.in_squad(c) for c in (1, 2, 3)))
+        if hold != self.hold:
+            print('lobby: Outfit Complete %s' % (
+                'held: the guest is not READY (column %d)' % (self.col + 1) if hold == 'ready' else
+                'held: the guest has no column yet' if hold == 'column' else 'free'), flush=True)
+            self.hold = hold
+
+    def start_input(self, what, down, now=None):
+        """one of the host's clicks (('C', btn, (x, y)): on the game's screen) or keys (('K', sc)) on its way to the
+        game: True when it is kept from it. A left click on Outfit Complete, or Enter, while the guard holds (and the
+        outfitting screen waits, or was seen waiting within the second: a redraw of ours keeps it busy a moment);
+        the release of a press kept, whatever the guard is by then. A left release on the button whose press was not
+        kept (pressed beside it, dragged onto it) while the guard holds: (x, y) returned, the place off the button it
+        goes to the game at (whether the game's buttons go on the press or on the release is not known: neither
+        starts the mission then).
+        A press kept whose release never came here (the window left with Enter down, the cursor captured meanwhile:
+        its release a 'B', a packet lost) is forgotten at the next press of the same key or button: that press is
+        weighed again as any other (kept only on the button / Enter while the guard holds), never kept for the stale
+        entry alone"""
+        now = time.time() if now is None else now
+        key = tuple(what[:2])
+        if not down:
+            if key in self.kept_down:
+                self.kept_down.discard(key)
+                return True
+            if (self.hold and what[0] == 'C' and what[1] == 1 and on_outfit_button(what[2])
+                    and (now - self.outfit_t < 1.0 or self.on_screen())):
+                return off_outfit_button(what[2])
+            return False
+        repeat = key in self.kept_down                 # (a key held: Windows repeats its press)
+        self.kept_down.discard(key)
+        if what[0] == 'C':
+            if what[1] != 1 or not on_outfit_button(what[2]):
+                return False
+        elif what[0] != 'K' or what[1] not in START_KEYS:
+            return False
+        if not (now - self.outfit_t < 1.0 or self.on_screen()):
+            return False
+        if not self.hold:
+            self.launch_t = now                        # (let through: the mission launches, launch_seen)
+            return False
+        self.kept_down.add(key)
+        if repeat:
+            return True                                # (a repeat of a key kept: kept, not counted or said again)
+        self.refused += 1
+        who = self.guest_name or 'Player 2'
+        why = ('%s to press READY' % who) if self.hold == 'ready' else ('%s to take a column and press READY' % who)
+        print('lobby: Outfit Complete refused (%s): waiting for %s' % ('click' if what[0] == 'C' else 'Enter', why),
+              flush=True)
+        if now - self.refused_t >= REFUSE_SAY:
+            self.refused_t = now
+            self.say('host', '* Waiting for %s: the mission starts once he is READY *' % why)
+        return True
+
+    def launch_seen(self, now=None):
+        """the host's Outfit Complete went to the game (start_input) and the mission is on its way: off the outfitting
+        screen, until the mission begins (tick), or LAUNCH_MAX s. The screen still waiting: not (yet) launching, and
+        LAUNCH_SETTLE s after the press the press is forgotten (it did nothing)"""
+        if self.launch_t is None:
+            return False
+        now = time.time() if now is None else now
+        if self.on_screen():
+            if now - self.launch_t >= LAUNCH_SETTLE:
+                self.launch_t = None
+            return False
+        if now - self.launch_t > LAUNCH_MAX:
+            self.launch_t = None
+            return False
+        return True
 
     def _mine_now(self):
         return self.g.read(SQUAD + SQUAD_N * self.col + 6, 8)
@@ -546,6 +720,8 @@ class Lobby:
             return 'chat'
         if in_mission:
             return None
+        if self.launching or self.launch_seen():
+            return '%s refused: the mission is launching' % act
         if act == 'ready':
             self.ready = bool(msg.get('on')) and self.col > 0 and self.in_squad(self.col)
             return 'ready' if self.ready else 'not ready'

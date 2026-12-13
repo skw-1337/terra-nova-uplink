@@ -8,6 +8,9 @@
 # 13/12/2026 session: a pilot the mission placed (the column's "fixed") can't be changed and shows red; items outside
 # the mission's lists by the names the host sends; a one-man mission hides the loadout and READY (his banner says so,
 # host_state.gd); the host's briefing text goes in the briefing panel, under the columns; the host's lines (coop_net.gd).
+# 13/12/2026 evening (RAPPORT_VIDEOS_1213): LEAVE right after TAKE THIS COLUMN (a double click) sends nothing; no key
+# reaches the lobby's buttons; no column on yet: no "take a column", no placeholder loadout; the host's line in its own
+# row; his debriefing after the end's video; the host's panel hidden over his videos; the guest's move keys by his map.
 #   godot --headless --path . --script res://live/test_coop_lobby.gd
 extends SceneTree
 
@@ -109,6 +112,17 @@ func _run() -> void:
 	_check(editing, "the column the host is on is marked")
 	b = _buttons(lobby.cols_box, [])
 	_check(b.size() == 3 and b.any(func(x): return x.text == "LEAVE"), "a Leave button on his column")
+	var leave_btn: Button = b.filter(func(x): return x.text == "LEAVE")[0]
+	leave_btn.pressed.emit()                         # (the second click of a double click on TAKE THIS COLUMN)
+	await _wait()
+	_check(_sent().is_empty(), "LEAVE right after TAKE THIS COLUMN (its card built again under the mouse): nothing sent")
+	lobby.join_t = -100.0
+	leave_btn.pressed.emit()
+	await _wait()
+	s = _sent()
+	_check(s.size() == 1 and s[0]["act"] == "leave", "LEAVE later: sent (%s)" % [s])
+	_check(b.all(func(x): return x.focus_mode == Control.FOCUS_NONE) and lobby.ready_btn.focus_mode == Control.FOCUS_NONE
+		and lobby.pilots_list.focus_mode == Control.FOCUS_NONE, "no key reaches READY, LEAVE, TAKE or the pilots (Space or Enter meant for a video)")
 	_check(_sent().is_empty(), "showing the state sends nothing")
 	_feed(_with({"col": 1, "cols": cols}))
 	await _wait()
@@ -282,8 +296,25 @@ func _run() -> void:
 	# the host's lines (coop_net.gd)
 	var CN = load("res://scripts/coop_net.gd")
 	_check(CN.lock_text(false, 1) == "Guest column: none (one-man mission)" and CN.lock_text(false, 4) == "Guest column: unlocked", "host: lock button on a one-man mission")
-	_check(CN.lobby_line({"outfit": true, "col": 1, "ready": false}).contains("GUEST NOT READY") and CN.guest_not_ready({"outfit": true, "col": 1}), "host: guest not ready warned")
-	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "ready": true}) and not CN.guest_not_ready({"outfit": true, "col": 0}), "host: no warning when ready or no column")
+	# (Outfit Complete held for him: the bridge's 'hold', coop_lobby.py start_hold; no more "takes him as he is")
+	var nr: String = CN.lobby_line({"outfit": true, "col": 1, "ready": false, "hold": "ready"})
+	_check(nr.contains("NOT READY") and nr.contains("waits for him to press READY") and not nr.contains("as he is") and CN.guest_not_ready({"outfit": true, "col": 1, "hold": "ready"}), "host: guest not ready, Outfit Complete waits (%s)" % nr)
+	var nc: String = CN.lobby_line({"outfit": true, "col": 0, "ready": false, "hold": "column", "squad": 4})
+	_check(nc.contains("no column yet") and nc.contains("take one and press READY") and CN.guest_not_ready({"outfit": true, "col": 0, "hold": "column"}), "host: no column yet, Outfit Complete waits (%s)" % nc)
+	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "ready": true, "hold": ""}) and not CN.guest_not_ready({"outfit": true, "col": 0}), "host: no warning when ready or no hold")
+	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "hold": "ready", "mission": true}), "host: no warning in the mission")
+	# (the guard off: TN_COOP_READY_GUARD=0 or versus, the state's 'guard' false: the warning as before, never silent)
+	var off: String = CN.lobby_line({"outfit": true, "col": 1, "ready": false, "hold": "", "guard": false})
+	_check(off.contains("GUEST NOT READY") and off.contains("as he is") and CN.guest_not_ready({"outfit": true, "col": 1, "hold": "", "guard": false}), "host: guard off, not READY: warned as before (%s)" % off)
+	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "ready": true, "hold": "", "guard": false}) and not CN.guest_not_ready({"outfit": true, "col": 0, "hold": "", "guard": false}), "host: guard off, READY or no column: no warning")
+	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "hold": "", "guard": true}), "host: guard on, nothing held: no warning")
+	_check(CN.refused_text({"hold": "ready"}, "Callum") == "Waiting for Callum to press READY" and CN.refused_text({"hold": "column"}, "Callum").contains("take a column"), "host: the refusal's toast")
+	# the guest's line over the columns (coop_lobby.gd info_text): the host waits for him
+	_check(Lobby.info_text({"outfit": true, "squad": 4, "hold": "ready", "cols": []}, 2, false).contains("The host is waiting for you: press READY"), "guest: his column, not READY: the host waits for him")
+	_check(Lobby.info_text({"outfit": true, "squad": 4, "hold": "ready", "cols": []}, 2, true).contains("press READY"), "guest: locked column, not READY: READY still asked")
+	_check(Lobby.info_text({"outfit": true, "squad": 4, "hold": "column", "cols": []}, 0, false).contains("press READY: the host is waiting"), "guest: no column yet: take one and press READY")
+	_check(Lobby.info_text({"outfit": true, "squad": 4, "hold": "", "ready": true, "cols": []}, 2, false).contains("Outfit Complete is his"), "guest: READY: Outfit Complete is the host's")
+	_check(Lobby.info_text({"outfit": true, "squad": 1, "hold": "", "cols": []}, 0, false).contains("one-man"), "guest: one-man mission: no READY asked")
 	_check(CN.lobby_line({"outfit": true, "col": 0, "squad": 1}).contains("one-man"), "host: one-man line")
 
 	# the guest's banner (host_state.gd): a one-man mission doesn't say "take a column"
@@ -301,6 +332,50 @@ func _run() -> void:
 	_check(hs._text().contains("take a column below"), "banner, a squad: take a column")
 	hs.free()
 	no_data.free()
+
+	# 13/12/2026 evening: the launch, the host's line, the columns not set yet (RAPPORT_VIDEOS_1213)
+	_check(CN.move_keys({}) == [0x11, 0x2D, 0x1E, 0x20], "guest's waiting screen: the game's move keys when none moved")
+	_check(CN.move_keys({0x2C: 0x11, 0x11: 0}) == [0x2C, 0x2D, 0x1E, 0x20], "guest's waiting screen: forward moved onto another key")
+	_check(CN.move_keys({0x11: 0}) == [0, 0x2D, 0x1E, 0x20], "guest's waiting screen: forward on no key")
+	var hst := "HST".to_ascii_buffer()
+	hst.append_array(PackedByteArray([1, 7, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF]))
+	_check(not CN.hst_video(hst), "host: the outfitting screen, no video: his panel shown")
+	hst[4] = 8
+	_check(CN.hst_video(hst), "host: the launch (LAUNCH): his panel hidden")
+	hst[4] = 5
+	hst.encode_u16(16, 12)
+	_check(CN.hst_video(hst), "host: a video's frame: his panel hidden")
+	var menu_pk := hst.duplicate()
+	menu_pk[4] = 2
+	for i in 8:
+		menu_pk[7 + i] = "HISPLASA".unicode_at(i)
+	menu_pk.encode_u16(16, 5)
+	_check(not CN.hst_video(menu_pk), "host: the main menu's animation (state 2, HISPLASA, frame 5): his panel shown")
+	menu_pk[4] = 5
+	_check(not CN.hst_video(menu_pk), "host: HISPLASA in any state: his panel shown")
+	menu_pk[4] = 3
+	menu_pk[7] = 0x53
+	_check(not CN.hst_video(menu_pk), "host: a frame read in the saves list (state 3): his panel shown")
+	_check(Lobby.cols_on({"cols": [{"on": 1}, {"on": 1}]}) and not Lobby.cols_on({"cols": [{"on": 1}, {"on": 0}, {"on": 0}]}), "cols_on: a teammate's column on")
+	var wait_line: String = Lobby.info_text({"outfit": false, "squad": 0, "cols": [{"on": 1}, {"on": 0}, {"on": 0}, {"on": 0}]}, 0, false)
+	_check(not wait_line.contains("already take a column") and wait_line.contains("come with it"), "no column on yet: no \"take a column\" (%s)" % wait_line)
+	_check(Lobby.info_text({"outfit": false, "squad": 0, "cols": [{"on": 1}, {"on": 1}]}, 0, false).contains("already take a column"), "columns on before the outfitting screen: he can take one")
+	_feed(_with({"col": 2, "outfit": false, "ready": true, "cols": [base["cols"][0], {"on": 0}, {"on": 0}, {"on": 0}]}))
+	await _wait()
+	_check(_buttons(lobby.cols_box, []).filter(func(x): return not x.is_queued_for_deletion()).is_empty() and not lobby.loadout_panel.visible,
+		"no column on yet: no teammate's column, no loadout of placeholder gear, no READY (%d buttons, loadout %s)" % [
+		_buttons(lobby.cols_box, []).filter(func(x): return not x.is_queued_for_deletion()).size(), lobby.loadout_panel.visible])
+	lobby.set_host_line("The host is in the base.")
+	await _wait()
+	_check(lobby.host_line.visible and lobby.host_line.get_global_rect().end.y <= lobby.info.get_global_rect().position.y + 0.5,
+		"the host's line in its own row, over the help line (%s / %s)" % [lobby.host_line.get_global_rect(), lobby.info.get_global_rect()])
+	lobby.set_host_line("")
+	_check(not lobby.host_line.visible, "the host's line gone")
+	_check(not HS.debrief_due(HS.AFTER, false, 0.5) and HS.debrief_due(HS.AFTER, true, 0.5) and HS.debrief_due(HS.AFTER, false, 3.5)
+		and not HS.debrief_due(HS.LOADING, true, 9.0), "his debriefing: after the end's video, or 3 s after the end without one")
+	_feed(_with({"col": 1, "cols": cols}))
+	await _wait()
+	_check(lobby.root.visible and not lobby.shield.visible, "the outfitting screen again: shown, not covered")
 
 	# in a mission: hidden
 	_feed(_with({"col": 1, "mission": true, "outfit": false}))

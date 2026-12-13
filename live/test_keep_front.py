@@ -134,5 +134,36 @@ r = Refuse()
 r.flip = False
 check('restack: Windows refuses (DOSBox as administrator): said False', keep_front.restack(r, DOS, UP) is False)
 
+# ---- moves that do not hold, or refused: kept off a while, doubled, said once each time; the focus still given (B4)
+said = []
+k = keep_front.KeepFront(said.append)
+t = 100.0
+acts = []
+for i in range(keep_front.TRIES + 1):              # DOSBox stays over Uplink whatever is done (its moves refused silently)
+    acts.append(k.step(t, UP, DOS, False, True))
+    t += 0.25
+check('moves that never hold: stopped after %d tries' % keep_front.TRIES, acts[-1] == set() and
+      all(a == {'restack'} for a in acts[:-1]) and sum('could not be put' in x for x in said) == 1)
+check('... said with the wait (%s)' % said[-1], 'tried again in 2 s' in said[-1])
+check('... the focus still given back meanwhile', k.step(t, UP, DOS, True, True) == {'activate'})
+t = k.wait_until + 0.01
+check('... tried again after the wait', k.step(t, UP, DOS, False, True) == {'restack'})
+for i in range(keep_front.TRIES):
+    t += 0.25
+    k.step(t, UP, DOS, False, True)
+check('... failing again: the wait doubled (4 s)', 'tried again in 4 s' in said[-1])
+t = k.wait_until + 0.01
+k.step(t, UP, DOS, False, True)
+t += 0.25
+k.step(t, UP, DOS, False, False)                   # this time it held
+check('a move that holds: the count and the wait back to the start', k.tries == 0 and k.wait_s == keep_front.BACKOFF)
+k2 = keep_front.KeepFront(said.append)
+k2.step(200.0, UP, DOS, False, True)
+k2.refused(200.0)
+check('SetWindowPos refused: kept off at once', k2.step(200.25, UP, DOS, False, True) == set() and k2.wait_until > 200.25)
+k3 = keep_front.KeepFront(lambda m: None)
+check('DOSBox raised again and again but each move holds: never kept off', all(
+    k3.step(300.0 + i, UP, DOS, False, i % 2 == 0) == ({'restack'} if i % 2 == 0 else set()) for i in range(40)))
+
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

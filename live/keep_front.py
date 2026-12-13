@@ -16,11 +16,15 @@
 # (ORDER_LOCK): Uplink's flag read here, then changed by barre_loop before DOSBox was put after it, put DOSBox over it
 # (or made it "always on top" itself). DOSBox's own move is posted to its thread (asynchronous): the next turn
 # (0.25 to 0.5 s) checks the order again.
+#   A move Windows refuses (DOSBox run as administrator: a program can't move a more privileged one's windows) or
+# that never holds: after TRIES turns in a row with DOSBox still over Uplink, the moves stop for BACKOFF s (doubled
+# each time, to BACKOFF_MAX), said once each time; the 'activate' (Uplink given the focus back) goes on.
 import threading
 LOG_EVERY = 5.0
 HWND_NOTOPMOST = -2
 HWND_TOPMOST = -1
 SWP_FLAGS = 0x0001 | 0x0002 | 0x0010 | 0x4000      # no size, no move, not activated, posted to its thread
+TRIES, BACKOFF, BACKOFF_MAX = 8, 2.0, 60.0
 ORDER_LOCK = threading.Lock()
 SKIP_CLASSES = ('ConsoleWindowClass', 'IME', 'MSCTFIME UI', 'tooltips_class32')
 
@@ -77,6 +81,22 @@ class KeepFront:
         self.log, self.every = log, every
         self.said_t, self.quiet = None, 0
         self.n = 0                            # (times put back, for the tests and the log)
+        self.tries, self.wait_until, self.wait_s = 0, 0.0, BACKOFF   # (moves that did not hold: see TRIES)
+        self.moved = False                    # a move asked last turn
+
+    def refused(self, now):
+        """Windows refused the move (SetWindowPos 0): counted as TRIES at once"""
+        self.tries = TRIES - 1
+        self._missed(now)
+
+    def _missed(self, now):
+        self.tries += 1
+        if self.tries >= TRIES:
+            self.wait_until = now + self.wait_s
+            self.log('DOSBox\'s window could not be put under Uplink\'s (%d tries; DOSBox run as administrator?): '
+                     'tried again in %.0f s' % (self.tries, self.wait_s))
+            self.wait_s = min(BACKOFF_MAX, self.wait_s * 2)
+            self.tries = 0
 
     def step(self, now, up, dos, fg_is_dos, dos_over, dos_iconic=False, up_iconic=False, fg_none=False):
         """what to do this turn: a set of 'restack' (DOSBox right under Uplink, not activated) and 'activate' (Uplink
@@ -88,7 +108,15 @@ class KeepFront:
         if not up: return act
         if fg_none: act.add('activate')
         if fg_is_dos: act.add('activate')
-        if dos and not dos_iconic and not up_iconic and (fg_is_dos or dos_over): act.add('restack')
+        want = dos and not dos_iconic and not up_iconic and (fg_is_dos or dos_over)
+        if self.moved and want and dos_over:
+            self._missed(now)                 # (moved last turn, over again: it did not hold)
+        elif self.moved and not dos_over:
+            self.tries, self.wait_s = 0, BACKOFF
+        self.moved = False
+        if want and now >= self.wait_until:
+            act.add('restack')
+            self.moved = True
         if fg_is_dos or 'restack' in act:
             self.n += 1
             why = 'it had the focus' if fg_is_dos else 'over Uplink\'s window'

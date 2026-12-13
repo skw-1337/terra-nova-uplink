@@ -3508,8 +3508,9 @@ def devant():
                             dos_vu and bool(u.IsIconic(devant_dos)), bool(u.IsIconic(devant_hw)), not fg)
     if 'restack' in act:                      # DOSBox right under Uplink, at its place: no move, no size, not activated
         # (posted to DOSBox's thread, SWP_ASYNCWINDOWPOS: the bridge's loop never waits on DOSBox's window, busy
-        # resetting itself at a video mode change; under barre_loop's lock: keep_front.py)
-        keep_front.restack(u, devant_dos, devant_hw, ctypes.c_void_p)
+        # resetting itself at a video mode change; under barre_loop's lock; refused: kept off a while, keep_front.py)
+        if not keep_front.restack(u, devant_dos, devant_hw, ctypes.c_void_p):
+            garde_devant.refused(devant_t)
     if 'activate' in act:
         t_moi = tnre.k32.GetCurrentThreadId()
         if t_fg: u.AttachThreadInput(t_moi, t_fg, True)

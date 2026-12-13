@@ -93,6 +93,7 @@ class ZonePlace:
         fine = struct.unpack_from('<2i', r, G_FINE)
         alone = r[G_COUNT] == 1
         key = (gu.gid, grp, r[G_STATE], alone)
+        moved = self.said is not None and key != self.said and r[G_STATE] >= 2   # (to a path: written once, whatever the drift)
         if key != self.said:
             first = self.said is None or self.said[:2] != key[:2] or self.said[3] != alone
             if not first:
@@ -110,7 +111,7 @@ class ZonePlace:
         if self.on and alone:
             if self.fine and TOL:
                 drift = max(abs(fine[0] - fx), abs(fine[1] - fy)) > TOL_FINE
-                need = place != (x, y) or (r[G_STATE] >= 2 and drift)
+                need = place != (x, y) or drift or moved     # (drift at any state: never 0.05 off when the game takes a path)
             else:
                 need = place != (x, y) or fine != (fx, fy)
             if self.fine and need:

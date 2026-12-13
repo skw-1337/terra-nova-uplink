@@ -779,6 +779,8 @@ func _load(index: int) -> void:
 	mis_params = mis.get("params", {})
 	cloud_base = Vector2.ZERO
 	cloud_set = Vector2(-1.0, -1.0)
+	if cloud_steady:                                     # (the last map's offsets and speed: not this one's)
+		_sky_reset()
 	_limb_light(m)
 	sky_ref_y = TNData.height_at(m, _drop_zone(mis).x, _drop_zone(mis).y) + SKY_EYE
 	far_ground = _mean_ground(m, pl)
@@ -1568,6 +1570,151 @@ var cloud_set := Vector2(-1.0, -1.0)   # (cloud_px, cloud_t) last set; -1: a new
 var cloud_t := 0.0                     # the viewer's wind clock (s): the frames' own time, as the free flight's
 var cloud_sway := 0                    # live: the game's sway phase
 var cloud_live_t := 0
+# The game's offset comes ten times a second (five to a co-op guest): set as it came, the sky moved in steps. Between
+# two of them it goes on at the speed the last two gave (TN_SKY_GLIDE=0: in steps, as before).
+var cloud_glide := OS.get_environment("TN_SKY_GLIDE") != "0"
+var cloud_net := Vector2.ZERO          # the offset as the game last gave it
+var cloud_vel := Vector2.ZERO          # texels a millisecond
+var cloud_net_sway := 0
+var cloud_sway_vel := 0.0              # the sway's phase a millisecond
+# The speed from the last two offsets, each timed by its arrival (+/- 15 ms over 100), and the sky put back on each new
+# one: it snapped 4.8 times a second by 5 frames' way and went back 4 times a second (13/12/2026, hidden rig, mission
+# 36). Now the speed over the last 1.5 s of offsets (the wind does not change), the sky drawn on at that speed and
+# eased toward where the offsets put it (SKY_EASE_MS), set at once only on a jump. TN_SKY_STEADY=0: as 8c17076.
+var cloud_steady := cloud_glide and OS.get_environment("TN_SKY_STEADY") != "0"
+const SKY_SPAN_MS := 1500
+const SKY_EASE_MS := 250.0
+var sky_hist: Array = []               # [our ms, x, y, sway] unwrapped (floats: doubles, no 256 wrap)
+var sky_wrapped := Vector2.ZERO        # the last offset as it came
+var sky_v := [0.0, 0.0, 0.0]           # x, y, sway a millisecond
+var sky_draw := [0.0, 0.0, 0.0]        # where it is drawn, unwrapped
+var sky_draw_ms := -1.0
+# A paused game: its clock (gt_clock: 'GTIM' to the host's window, the views' stamp to a guest's) still for SKY_PAUSE_MS.
+# Two equal offsets 80 ms apart were taken for it, and below 10 pictures a second (5 to a guest) that is play: the sky
+# stopped and went on. No clock (an older bridge or host): that rule still. Paused, the sky holds where it is drawn
+# (eased back to the last offset, it went back), and for SKY_SPAN_MS after it never steps against the wind.
+const SKY_PAUSE_MS := 250                # (a step of the game's clock this long is a pause to _state_clock too)
+var sky_clk := -1                        # the game's clock last seen, and when it moved (our ms)
+var sky_clk_t := 0
+var sky_still := false                   # (no clock) two equal offsets 80 ms apart: paused till a new one
+var sky_held := false
+var sky_unheld := -100000.0              # (our ms) when the hold ended
+
+
+func _sky_reset() -> void:
+	sky_hist = []
+	sky_v = [0.0, 0.0, 0.0]
+	sky_draw = [0.0, 0.0, 0.0]
+	sky_draw_ms = -1.0
+	sky_still = false
+	sky_held = false
+	sky_unheld = -100000.0
+	cloud_net = Vector2.ZERO
+	cloud_vel = Vector2.ZERO
+	cloud_net_sway = 0
+	cloud_sway_vel = 0.0
+	cloud_live_t = 0
+
+
+# 1 the game is paused, 0 it runs, -1 no clock to tell
+func _sky_paused(now: int) -> int:
+	if gt_c < 0:
+		return -1
+	if gt_clock != sky_clk:
+		sky_clk = gt_clock
+		sky_clk_t = now
+	return 1 if now - sky_clk_t >= SKY_PAUSE_MS else 0
+
+
+func _sky_in(now: int, off: Vector2, sway: int) -> void:
+	var fresh := sky_hist.is_empty()
+	if sway < 0:                                     # (a bridge that sends no sway: it stays)
+		sway = 0 if fresh else int(float(sky_hist[-1][3]))
+	if not fresh:
+		var last: Array = sky_hist[-1]
+		var dv := off - sky_wrapped
+		dv = Vector2(fposmod(dv.x + 128.0, 256.0) - 128.0, fposmod(dv.y + 128.0, 256.0) - 128.0)   # (it wraps at 256)
+		var ds := float(sway) - float(last[3])
+		var same := dv == Vector2.ZERO and ds == 0.0
+		if same and (sky_held or _sky_paused(now) == 1):
+			# The same offset, the game paused: the speed of the 1.5 s before drove the sky on for up to 1.5 s and
+			# back. Now it stops there, its speed taken again from here once the game goes on. (While our own clock
+			# is frozen, photo mode: nothing to learn, left out. Online the guest gets it every 2 s: no long gap)
+			if clock_stop < 0:
+				sky_hist = [[now, last[1], last[2], last[3]]]
+				sky_v = [0.0, 0.0, 0.0]
+			return
+		if now - int(last[0]) > 1000 or dv.length() >= 8.0 or ds < 0.0 or ds >= 400000.0:
+			fresh = true                             # (a new mission, a loaded game, a long gap: afresh)
+		elif same:
+			# (the game's clock runs: a picture slower than the offsets, nothing new. No clock: 80 ms apart, paused)
+			if _sky_paused(now) < 0 and now - int(last[0]) >= 80 and clock_stop < 0:
+				sky_hist = [[now, last[1], last[2], last[3]]]
+				sky_v = [0.0, 0.0, 0.0]
+				sky_still = true
+			return
+		else:
+			sky_hist.append([now, float(last[1]) + dv.x, float(last[2]) + dv.y, float(sway)])
+	sky_still = false
+	var dh := off - sky_wrapped
+	dh = Vector2(fposmod(dh.x + 128.0, 256.0) - 128.0, fposmod(dh.y + 128.0, 256.0) - 128.0)
+	if fresh and (sky_held or now - sky_unheld < SKY_SPAN_MS) and not sky_hist.is_empty() and dh.length() < 8.0 and sway >= int(float(sky_hist[-1][3])) \
+			and sway - int(float(sky_hist[-1][3])) < 400000:
+		# (a long gap that was a pause, online, its end seen first or not: its speed afresh, the sky on from where it holds)
+		var lh: Array = sky_hist[-1]
+		sky_hist = [[now, float(lh[1]) + dh.x, float(lh[2]) + dh.y, float(sway)]]
+		sky_v = [0.0, 0.0, 0.0]
+	elif fresh:
+		sky_hist = [[now, float(off.x), float(off.y), float(sway)]]
+		sky_v = [0.0, 0.0, 0.0]
+		sky_draw = [float(off.x), float(off.y), float(sway)]
+		sky_draw_ms = float(now)
+	sky_wrapped = off
+	while sky_hist.size() > 2 and now - int(sky_hist[1][0]) >= SKY_SPAN_MS:
+		sky_hist.pop_front()
+	var a: Array = sky_hist[0]
+	var b: Array = sky_hist[-1]
+	var span := float(int(b[0]) - int(a[0]))
+	if span >= 30.0:
+		for k in 3:
+			sky_v[k] = (float(b[k + 1]) - float(a[k + 1])) / span
+
+
+# every frame: the sky's offset and sway phase, on at the wind's speed, toward the offsets' line
+func _sky_steady() -> void:
+	if sky_hist.is_empty():
+		return
+	var now := _ticks_usec() / 1000.0                # (to the microsecond: whole ms made the frames' steps a quarter
+	var last: Array = sky_hist[-1]                   # longer or shorter at 250 frames a second, some none)
+	var dt := clampf(now - sky_draw_ms, 0.0, 100.0)
+	sky_draw_ms = now
+	var p := _sky_paused(_ticks())
+	var hold := (p == 1 or (p < 0 and sky_still)) and clock_stop < 0
+	if hold != sky_held:
+		sky_held = hold
+		if not hold:
+			sky_unheld = now
+	var since := now - float(last[0])
+	var ahead := clampf(since, 0.0, 400.0)           # (nothing new for 0.4 s: it waits there)
+	var after := now - sky_unheld < SKY_SPAN_MS
+	for k in 3:
+		if hold:
+			break                                    # (paused: where it is drawn)
+		var was := float(sky_draw[k])
+		if since < 400:
+			sky_draw[k] = float(sky_draw[k]) + float(sky_v[k]) * dt
+		var to := float(last[k + 1]) + float(sky_v[k]) * ahead
+		var err := to - float(sky_draw[k])
+		# (a jump: set at once. The sway's phase goes 45000 a second: 2000 was a late offset's 45 ms, and its
+		# snap took the clouds back with it, once a second)
+		if absf(err) > (60000.0 if k == 2 else 4.0):
+			sky_draw[k] = to
+		else:
+			sky_draw[k] = float(sky_draw[k]) + err * minf(1.0, dt / SKY_EASE_MS)
+			if after and (float(sky_draw[k]) - was) * float(sky_v[k]) <= 0.0 and float(sky_draw[k]) != was:
+				sky_draw[k] = was                    # (just after a pause it waits for the offsets to catch up)
+	cloud_base = Vector2(fposmod(float(sky_draw[0]), 256.0), fposmod(float(sky_draw[1]), 256.0))
+	cloud_sway = int(float(sky_draw[2]))
 var ripple_img: Image
 var ripple_tex: ImageTexture
 var ripple_at := -1.0                  # the ticks the ripple tables were last built for
@@ -1605,12 +1752,20 @@ func _clouds_update(delta: float) -> void:
 	var px := 44.0 * maxf(64.0, float(mis_params["cloud_h"]) - 8.0 * camera.position.y) / CLOUD_REF
 	var ticks := cloud_t * TICK_HZ
 	if live:
+		if cloud_steady:
+			_sky_steady()
+		elif cloud_glide and cloud_live_t > 0 and (cloud_vel != Vector2.ZERO or cloud_sway_vel != 0.0):
+			var ahead := float(clampi(_ticks() - cloud_live_t, 0, 400))   # (nothing new for 0.4 s: it waits there)
+			var cb := cloud_net + cloud_vel * ahead
+			cloud_base = Vector2(fposmod(cb.x, 256.0), fposmod(cb.y, 256.0))
+			cloud_sway = cloud_net_sway + int(cloud_sway_vel * ahead)
 		ticks = cloud_sway / 193.0
 	else:
 		var a: float = mis_params["wind_angle"]
 		cloud_base += float(mis_params["wind_speed"]) / 65536.0 * dt * TICK_HZ * Vector2(cos(a), sin(a))
 		cloud_base = Vector2(fposmod(cloud_base.x, 256.0), fposmod(cloud_base.y, 256.0))
 	var off := cloud_base
+	jit_cloud = cloud_base                              # (TN_JITTER_LOG only)
 	var desert: bool = mis_params["desert"]
 	if desert:
 		var phi := (floorf(193.0 * ticks) / 256.0) / 65536.0 * TAU
@@ -7688,10 +7843,32 @@ func _live_update() -> void:
 				if mate_view != null:
 					mate_view.queue_redraw()
 		elif q.size() >= 12 and q.slice(0, 4).get_string_from_ascii() == "SKYO":
-			cloud_base = Vector2(q.decode_float(4), q.decode_float(8))   # the game's wind offset of its clouds
-			if q.size() >= 16:
-				cloud_sway = q.decode_u32(12)            # its cloud sway's phase ([0x427DB0], +193 a tick)
-			cloud_live_t = _ticks()
+			var sky_now := _ticks()
+			var sky_new := Vector2(q.decode_float(4), q.decode_float(8))   # the game's wind offset of its clouds
+			var sway_new := q.decode_u32(12) if q.size() >= 16 else cloud_sway   # its cloud sway's phase ([0x427DB0], +193 a tick)
+			var sky_dt := sky_now - cloud_live_t
+			if cloud_live_t > 0 and sky_dt >= 30 and sky_dt <= 1000:
+				var dv := sky_new - cloud_net
+				dv = Vector2(fposmod(dv.x + 128.0, 256.0) - 128.0, fposmod(dv.y + 128.0, 256.0) - 128.0)   # (it wraps at 256)
+				var ds := float(sway_new - cloud_net_sway)
+				if dv.length() < 8.0 and ds >= 0.0 and ds < 400000.0:   # (a jump: a new mission, a loaded game)
+					cloud_vel = dv / float(sky_dt)
+					cloud_sway_vel = ds / float(sky_dt)
+				else:
+					cloud_vel = Vector2.ZERO
+					cloud_sway_vel = 0.0
+			elif sky_dt > 1000 or cloud_live_t <= 0:
+				cloud_vel = Vector2.ZERO
+				cloud_sway_vel = 0.0
+			if sky_dt >= 30 or cloud_live_t <= 0:        # (the same offset twice in a frame: the speed's base stays)
+				cloud_net = sky_new
+				cloud_net_sway = sway_new
+				cloud_live_t = sky_now
+			if cloud_steady:
+				_sky_in(sky_now, sky_new, q.decode_u32(12) if q.size() >= 16 else -1)
+			else:
+				cloud_base = sky_new
+				cloud_sway = sway_new
 		elif q.size() == 16 and q.slice(0, 4).get_string_from_ascii() == "SKYP":
 			sky_view = Vector3(q.decode_float(4), q.decode_float(8), q.decode_float(12))   # (_sky_items_place)
 		else:
@@ -8298,7 +8475,19 @@ func _pose_stuck(node: Node3D, j: Array, now: int) -> bool:
 	var sep := Vector2((j[4] as Vector3).distance_to(j[5]), (j[2] as Vector3).distance_to(j[3]))
 	var was: Vector2 = node.get_meta("knees", Vector2(-1.0, -1.0))
 	node.set_meta("knees", sep)
-	return was.distance_to(sep) < 0.0002 and _unit_velocity(node, now).length() > 0.3
+	if not stuck_hold or not guest_win:              # (a film as before: the hold was measured on the guest only)
+		return was.distance_to(sep) < 0.0002 and _unit_velocity(node, now).length() > 0.3
+	if was.distance_to(sep) >= 0.0002:
+		node.set_meta("knees_t", now)
+		return false
+	return now - int(node.get_meta("knees_t", now)) > STUCK_HOLD_MS and _unit_velocity(node, now).length() > 0.3
+# The bridge sends the last clean read of the joints again for up to 150 ms (live_bridge.py REPRISE) while the game is
+# drawing: with its waits in 15.6 ms steps, 7 states in 10 (13/12/2026, hidden rig). Each repeat looked stuck, the suit
+# went to its own steps after GAIT_STALE_MOVING and back with POSE_FADE each way: 180 to 218 flips a minute of the
+# walking enemies 25 to 50 units away in the guest's window (12 with 1 ms waits). Stuck now only once its knees have
+# not changed for longer than a repeat lasts. TN_COOP_STUCK_HOLD=0: at the first repeat, as before.
+const STUCK_HOLD_MS := 200
+var stuck_hold := OS.get_environment("TN_COOP_STUCK_HOLD") != "0"
 
 
 # The game's infrared view on or off (key I): the host's as his bridge reads it ('IRVW'), a co-op guest's his own
@@ -11354,6 +11543,43 @@ func _film_go() -> void:
 	film_udp.put_packet("TGO".to_ascii_buffer())
 
 
+# TEST ONLY (13/12/2026): TN_JITTER_LOG=<file> writes, each frame, the camera (place, yaw, pitch), the sky's offset as
+# drawn, the last state's game clock and every soldier within 150 units: drawn place and the place of its last state.
+# Changes nothing drawn. Unset: nothing.
+var jit_path := OS.get_environment("TN_JITTER_LOG")
+var jit_f: FileAccess
+var jit_cloud := Vector2.ZERO
+var jit_n := 0
+
+
+func _jit_log() -> void:
+	if jit_f == null:
+		jit_f = FileAccess.open(jit_path + ("_guest.log" if guest_win else "_host.log"), FileAccess.WRITE)
+		if jit_f == null:
+			jit_path = ""
+			return
+	var c := camera.position
+	var s := "F %d %.4f %.4f %.4f %.4f %.5f %.5f %.4f %.4f %d %d %d" % [_ticks_usec(), Time.get_unix_time_from_system(), c.x, c.y,
+			c.z, yaw, pitch, jit_cloud.x, jit_cloud.y, sm_n, gt_clock, live_me]
+	for idx in live_ents:
+		if int(live_ents[idx][0]) != 1:
+			continue
+		var node := _live_node(idx)
+		if node == null or not is_instance_valid(node) or not node.visible or not node.has_meta("soldier"):
+			continue
+		var p := node.global_position
+		if p.distance_to(c) > 150.0:
+			continue
+		var sm: Array = node.get_meta("sm", [])
+		var t: Vector3 = (sm[1][0] as Vector3) if sm.size() > 1 else p
+		s += " %d:%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%d,%d" % [idx, p.x, p.y, p.z, t.x, t.y, t.z, 1 if node.has_meta("gait") else 0,
+				1 if node.get_meta("own", false) else 0, mini(_ticks() - int(node.get_meta("jt", -100000)), 99999)]
+	jit_f.store_line(s)
+	jit_n += 1
+	if jit_n % 60 == 0:
+		jit_f.flush()
+
+
 func _process(delta: float) -> void:
 	if bench_film and not film_going:
 		_film_go()
@@ -11405,6 +11631,8 @@ func _process(delta: float) -> void:
 		if hud and not _photo_hides():
 			_compass_update()
 		sky_root.position = camera.position
+		if jit_path != "":
+			_jit_log()
 		return
 	if (list.has_focus() or get_viewport().gui_get_focus_owner() is LineEdit) and not look:
 		return

@@ -6,6 +6,22 @@
 #   --live et le pilote jusqu'a sa fermeture.   (TNRE_PID = DOSBox du jeu s'il y en a plusieurs)
 import math, os, re, select, socket, struct, sys, threading, time, zlib
 import tnre
+
+# Windows gives a process waits of 15.6 ms unless it asks for finer ones: the loop below asks for 1 ms at a time and got
+# 15.6, 65 turns a second against a game at 100 pictures (the laptop of 13/12/2026: everything on screen in steps, host
+# and co-op guest; the tower had 90 to 200 turns, some other program's request counting for all before Windows 10 2004
+# rules, or its own). 1 ms for this process, given back when it ends. TN_TIMER_1MS=0: as before.
+# TEST ONLY (13/12/2026): TN_LOOP_QUANTUM_MS=15.625 makes every wait of the main loop end on the next multiple of that
+# quantum of a free-running clock, as Windows' coarse timer does (the laptop), on a PC whose timer is fine (the tower),
+# and leaves the 1 ms timer above off. Unset: no change.
+LOOP_Q = max(0.0, float(os.environ.get('TN_LOOP_QUANTUM_MS') or 0)) / 1000.0
+if os.name == 'nt' and os.environ.get('TN_TIMER_1MS') != '0' and not LOOP_Q:
+    try:
+        import ctypes, atexit as _atexit
+        if ctypes.windll.winmm.timeBeginPeriod(1) == 0:
+            _atexit.register(ctypes.windll.winmm.timeEndPeriod, 1)
+    except Exception:
+        pass
 import hazing
 
 g = tnre.Guest()
@@ -1086,6 +1102,14 @@ joints_net = None                         # (table, {entite: articulations brute
 # by its arrival, the eased view sped up and slowed down by a third from one frame to the next.
 A_CLOCK = 0x446B98 if FR else 0x446AE8    # (the GOG / Steam executables: Terra Nova Plus's aClock)
 pic = [-1, 0.0]
+# A posed suit was put where the last clean read of its joints found it (tab_j), with the state's clock of now (clk_tab):
+# that read is up to REPRISE old when the bridge's waits are coarse (15.6 ms steps: 0.3 clean reads a tick), so the
+# suit stood still in the state for up to 150 ms and then leapt, the co-op guest's own camera with it (coop_guest.py
+# picture_eye), and its speed in the guest's window flickered (13/12/2026, hidden rig: the guest's suit not moving on
+# 57 % of the game's steps it walked, posed enemies at 25-50 units placed 20-30 times a second, backward steps). Now
+# put there only when the read is the table's own picture; otherwise on the table, with its clock (a stale pose slides
+# for as long, its place no longer does). TN_COOP_POSE_PLACE=0: as before.
+POSE_PLACE = os.environ.get('TN_COOP_POSE_PLACE') != '0'
 
 
 def pic_watch(c):
@@ -1093,6 +1117,10 @@ def pic_watch(c):
         pic[0], pic[1] = c, time.perf_counter()
 
 
+# TEST ONLY (13/12/2026): TN_JITTER_BRIDGE=<file>: one line a tick (time, game clock, picture counter, age of the last
+# clean read of the joints, guetter's calls and clean reads since the last tick, the suits whose pose was sent)
+JIT_F = open(os.environ['TN_JITTER_BRIDGE'], 'w', buffering=1 << 16) if os.environ.get('TN_JITTER_BRIDGE') else None
+jit_n = [0, 0]
 REPRISE = 0.15                            # s : une lecture nette resservie au plus tant
 
 
@@ -1123,6 +1151,7 @@ def guetter():
     global joints_net
     c = d32(COPIES)
     pic_watch(c)
+    jit_n[0] += 1
     if joints_net is not None and c == joints_net[3]:
         return                                # (this picture's already read)
     if d32(DESSIN):
@@ -1131,6 +1160,7 @@ def guetter():
     lus = joints_lus(t)
     if not d32(DESSIN) and d32(COPIES) == c:
         joints_net = (t, lus, time.time(), c)
+        jit_n[1] += 1
 
 
 def articulations(tab):
@@ -3522,6 +3552,7 @@ while True:
         tab = g.read(A_MASTER, 0x25 * NENT)
         if not guest or d32(A_CLOCK) == clk_tab:
             break
+    pic_tab = d32(COPIES)                     # (the game's picture of tab: POSE_PLACE)
     fx = sortes_29(tab)
     if fx != fx_prev:
         pk = b'FX29' + struct.pack('<H', len(fx)) + b''.join(struct.pack('<iB', *f) for f in fx)
@@ -3722,7 +3753,7 @@ while True:
         sol = min(w[2] * sg for w in q[:4])
         pose = [c for w in q for c in (w[0] * dr[0] + w[1] * dr[1], w[2] * sg - sol, w[0] * av[0] + w[1] * av[1])]
         joints.append(struct.pack('<if48f', i, sol * sg, *pose))
-        if i != pid and i in body_at and tab_j is not tab:
+        if i != pid and i in body_at and tab_j is not tab and (not POSE_PLACE or joints_net[3] == pic_tab):
             # the suit where its pose was read (the same picture): a pose from a read before, on the entity's place
             # now, slid its planted feet forward until the next read
             bx, by, bz = struct.unpack_from('<iii', tab_j, o + 0x0F)
@@ -3762,6 +3793,10 @@ while True:
               sum(1 for i in figees if i in marche.rep and marche.rep[i][2])), flush=True)
     if n % int(HZ * 5) == 0:
         marche.forget({i for i in range(NENT) if tab[0x25 * i] and tab[0x25 * i + 1] == 1})
+    if JIT_F:                                 # (test only: TN_JITTER_BRIDGE, see guetter)
+        JIT_F.write('B %.6f %.4f %d %d %.1f %d %d %s\n' % (time.perf_counter(), time.time(), clk, pic[0], 1000 * (time.time() - joints_net[2])
+                    if joints_net else -1, jit_n[0], jit_n[1], ','.join(str(struct.unpack_from('<i', jb)[0]) for jb in joints)))
+        jit_n[0] = jit_n[1] = 0
     arts = []
     fiches = {c: [] for c in FICHES_ART}
     for i in range(NENT):
@@ -4094,6 +4129,15 @@ while True:
         reste = fin_tour - time.time()
         if reste <= 0:
             break
+        if LOOP_Q:                            # (test only: the coarse timer's wait, see LOOP_Q)
+            q = time.perf_counter()
+            q = (math.floor(q / LOOP_Q) + 1) * LOOP_Q - q
+            if PLAY:
+                if select.select([rx], [], [], q)[0]:
+                    break
+            else:
+                time.sleep(q)
+            continue
         if PLAY:
             if select.select([rx], [], [], min(reste, 0.001))[0]:
                 break                         # clavier / souris traites des leur arrivee

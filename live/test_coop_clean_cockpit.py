@@ -95,6 +95,7 @@ def guest():
     g.state, g.gck_spec, g.ck_src, g.taken_t, g.remote = cg.OK, False, None, 0.0, False
     g.pal_ok = bytes([63] * 768)
     g.frames, g.ck_clean, g.ck_live, g.ck_samples, g.gpn_last = {}, {}, {}, [], {}
+    g.ck_sample_t = 0.0
     g.ind, g.ind_at, g.pid_addr = False, None, 0
     g.g, g.s = Mem(), Sock()
     g.health = lambda me: (100, 100) if whole[0] else (40, 100)
@@ -155,6 +156,24 @@ for live_on in (True, False):
     else:
         check((box(out) == box(clean2)).all(), 'TN_COOP_CK_LIVE=0: the clock of the last whole picture, as before')
 cg.CK_LIVE = True
+
+# One cockpit picture only while whole (the host hurt before the second, 00:05 on 13/12/2026): the clock learnt from
+# the looks at his screen each CK_LIVE_GAP s (ck_sample -> ck_learn), so it is live once he is hurt
+gu = guest()
+whole[0] = True
+shot(gu, with_clock(base, '00:03'))
+check(not gu.ck_live, 'one whole picture: nothing learnt from the pictures alone')
+for t, text in ((100.0, '00:04'), (101.0, '00:05'), (101.5, '00:05'), (102.0, '00:06')):
+    gu.hud_src = lambda s=with_clock(base, text): (s, alpha.copy(), WIN, bytes(768))
+    gu.ck_sample(t)
+check(len(gu.ck_live) == 1, 'the clock learnt from the looks while whole')
+whole[0] = False
+gu.ck_samples = [noisy(1, '00:09'), noisy(2, '00:09'), noisy(3, '00:09')]
+out = shot(gu, noisy(4, '00:09'))
+check((box(out) == box(with_clock(base, '00:09'))).all(), 'hurt after one picture: the clock live (00:09)')
+key = next(iter(gu.ck_live))
+rest = gu.ck_outside(~gu.ck_outside(gu.ck_grow(gu.ck_live[key]), gu.regions(), *WIN), gu.regions(), *WIN)
+check((out[rest] == with_clock(base, '00:03')[rest]).all(), 'outside the readouts: the clean picture')
 
 print('%d failure(s)' % fails)
 sys.exit(1 if fails else 0)

@@ -395,6 +395,9 @@ CK_SAMPLE_GAP = 0.2
 # TN_COOP_CK_LIVE=0: the whole copy, as before.
 CK_LIVE = os.environ.get('TN_COOP_CK_LIVE') != '0'
 CK_LIVE_GROW, CK_LIVE_MAX = (28, 3, 2), 3000
+# ... learnt also between looks at his screen CK_LIVE_GAP s apart while he is whole (ck_learn): with only the cockpit
+# pictures (2 s apart, 5 s online, then 15 s), the host hurt before the second one left the clock frozen as before
+CK_LIVE_GAP = 1.0
 # A map marker for each player. The host's is the game's own nav marker. The guest's is Uplink's: his window asks for
 # it ('W' + world x, y, floats; x = 0: none), the bridge keeps it (the game is not told: it has one marker only) and
 # says it back to both windows: to his in the marks of his map (M_MATE), to the host's as 'GNAV' + x, y (floats; x = 0:
@@ -2231,6 +2234,9 @@ class Guest:
             cur, mx = self.health(me)
             if cur >= mx and self.armour(me) >= self.armour_max(me):
                 self.ck_samples = []
+                if CK_LIVE and now - getattr(self, 'ck_whole_t', 0.0) >= CK_LIVE_GAP:
+                    self.ck_whole_t = now
+                    self.ck_learn()                        # (in the try: the game gone, OSError)
                 return
         except (OSError, struct.error):
             return
@@ -2251,6 +2257,33 @@ class Guest:
         out[ac] = a[ac]
         out[ab] = a[ab]
         return out
+
+    def ck_learn(self):
+        """the host whole, every CK_LIVE_GAP s: what moved on his screen since the last such look at that cockpit,
+        added to ck_live (his clock learnt in a few seconds, not only between two cockpit pictures 2 to 15 s apart:
+        hurt before the second one, the clock stayed frozen)"""
+        import numpy as np
+        src = self.hud_src()
+        if not src or src[0].shape != (400, 320):
+            return
+        scr, (fx0, fy0, fw, fh) = src[0], src[2]
+        if fw < 100 or fh < 100 or fh > 300 or struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
+            return                                             # (not the cockpit: as cockpit())
+        line = np.cumsum(scr[360:400] == 0x84, axis=1)
+        if (line[:, 120:] - line[:, :-120]).max() >= 120:
+            return                                             # (a button's line at the bottom: as cockpit())
+        reg = self.regions()
+        key = (fx0, fy0, fw, fh, tuple(tuple(int(v) for v in r[:4]) for r in reg))
+        seen = self.__dict__.setdefault('ck_whole', {})
+        if key in seen:
+            moved = self.ck_outside(scr != seen[key], reg, fx0, fy0, fw, fh)
+            if 0 < moved.sum() <= CK_LIVE_MAX:
+                if key not in self.ck_live and len(self.ck_live) >= 8:
+                    self.ck_live.clear()                       # (a few cockpit layouts at most, as ck_clean)
+                self.ck_live[key] = self.ck_live[key] | moved if key in self.ck_live else moved
+        elif len(seen) >= 8:
+            seen.clear()
+        seen[key] = scr.copy()
 
     @staticmethod
     def ck_outside(mask, reg, fx0, fy0, fw, fh):

@@ -381,7 +381,7 @@ func conflicts() -> Dictionary:
 			if i == j or b["kind"] == "fixed" or int(b["key"][0]) != int(a["key"][0]) or int(b["key"][1]) != int(a["key"][1]):
 				continue
 			out[a["id"]] = b["name"]
-	if guest:                                         # (his Uplink-only binds against the keys: Shift is the Bound's)
+	if guest and keys_ext():                          # (his Uplink-only binds against the keys: Shift is the Bound's)
 		for id in mod_binds:
 			var sc := int(mod_binds[id])
 			for b in cmds:
@@ -633,8 +633,8 @@ func cs_on() -> bool:
 func current_preset() -> int:
 	if guest and cs_keys():
 		return PRESET_CS
-	if guest and not mod_binds.is_empty():
-		return -1                                     # (an Uplink-only bind: custom keys)
+	if guest and keys_ext() and not mod_binds.is_empty():
+		return -1                                     # (an Uplink-only bind: custom keys; TN_COOP_KEYS_EXT=0: not his)
 	var order := []
 	if layout >= 0:
 		order.append(layout)

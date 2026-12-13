@@ -456,6 +456,10 @@ func _process(delta: float) -> void:
 			_log("status: %s, %s, ping %s, %s" % [steam.getFriendPersonaName(peer), rate,
 				"%d ms" % ping_ms if ping_ms >= 0 else "?",
 				(("guest ok, views %d a second" % rate_hz) if peer_ok else "guest not ok") if host_mode else ("last view %.1f s ago" % (clock - last_view))])
+			if not host_mode and view.has_method("counts"):
+				var vc: Array[int] = view.counts()             # (coop_view.gd order_on: only when something came out of order)
+				if vc[0] + vc[1] + vc[2] + vc[3] > 0:
+					_log("views out of order, last 10 s: %d older ones dropped, %d deltas shown after their late keyframe, %d deltas of a keyframe that never came, %d deltas in parts never whole" % [vc[0], vc[1], vc[2], vc[3]])
 
 
 func _read(ch: int) -> void:
@@ -586,6 +590,9 @@ func _read(ch: int) -> void:
 						_log("views from the host: %s" % ("first" if last_view < 0 else "again after %.1f s" % (clock - last_view)))
 					udp_out.put_packet(full)                   # the same packet as the local coop's
 					last_view = clock
+					var late: PackedByteArray = view.held()      # (a delta that came before this keyframe: after it)
+					if late.size() > 0:
+						udp_out.put_packet(late)
 		n = steam.getAvailableP2PPacketSize(ch)
 	if not pnr_got.is_empty():
 		var hb: int = link.helds

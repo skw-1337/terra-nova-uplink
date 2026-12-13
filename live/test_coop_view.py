@@ -198,6 +198,7 @@ def run(name, mission_args, loss=0.0, join_at=None, seed=1, stamp=False):
             messages.append(msg)
             out = dec.feed(msg)
             outputs.append(out or b'')
+            outputs.append(dec.held() or b'')                    # (in order: never one held)
             if out is not None:
                 checked += 1
                 why = same(view, out)
@@ -221,6 +222,72 @@ def run(name, mission_args, loss=0.0, join_at=None, seed=1, stamp=False):
     return bad, checked, messages, outputs
 
 
+def run_shuffled(name, mission_args, seed=3, hz=40, late_kf=0.3, swap=0.05):
+    """Online order (13/12/2026): stamped views at hz, the unreliable deltas a few ms on the way each (a share of them
+    swapped with the one after), the reliable keyframes and decor in their own order but late_kf of the keyframes
+    30-80 ms late (a part lost and sent again). The guest's decoder before (order=False) and now: every view given must
+    be the host's view of its stamp; now never an older one after a newer one, and none fewer given."""
+    m = Mission(seed, *mission_args)
+    me = m.suits[0]
+    enc = cv.Encoder()
+    r = random.Random(seed + 11)
+    sent, by_clock = [], {}
+    t, dt, k = 0.0, 1 / 120, 0
+    rel_t = 0.0
+    while t < SECONDS:
+        m.step(dt)
+        t, k = t + dt, k + 1
+        if k % (120 // hz):
+            continue
+        view = m.view(me, True)
+        by_clock[struct.unpack_from('<I', view, len(view) - 16)[0]] = view
+        for msg in enc.encode(view, t):
+            if msg[:3] in (b'VDL', b'VDP'):
+                at = t + 0.003 + r.expovariate(1 / 0.002)
+            else:
+                at = t + 0.003 + r.expovariate(1 / 0.002) + (r.uniform(0.03, 0.08) if msg[:3] == b'VKF' and r.random() < late_kf else 0)
+                at = rel_t = max(at, rel_t)                       # (reliable: in their own order)
+            sent.append([at, len(sent), msg])
+    for i in range(len(sent) - 1):                                # a few unreliable ones swapped with the next
+        if sent[i][2][:3] in (b'VDL', b'VDP') and sent[i + 1][2][:3] in (b'VDL', b'VDP') and r.random() < swap:
+            sent[i][0], sent[i + 1][0] = sent[i + 1][0] + 1e-6, sent[i][0]
+    msgs = [x[2] for x in sorted(sent)]
+    res = {}
+    outs_new = []
+    for order in (False, True):
+        dec = cv.Decoder(order=order)
+        given, bad, back, last = 0, 0, 0, -1
+        for msg in msgs:
+            for v in (dec.feed(msg), dec.held()):
+                if order:
+                    outs_new.append(v or b'')
+                if v is None:
+                    continue
+                given += 1
+                c = struct.unpack_from('<I', v, len(v) - 16)[0]
+                if c not in by_clock or same(by_clock[c], v):
+                    bad += 1
+                if c < last:
+                    back += 1
+                last = max(last, c)
+            if dec.waiting_decor():
+                enc.resync()
+        res[order] = (given, bad, back, dec.counts() if order else None)
+    (g0, b0, k0, _), (g1, b1, k1, c1) = res[False], res[True]
+    print('%s, %d messages, %d views sent: before %d given (%d older after a newer); now %d given (%d older), counts %s'
+          % (name, len(msgs), len(by_clock), g0, k0, g1, k1, c1))
+    fails = []
+    if b0 or b1:
+        fails.append('%d / %d views given are not the host\'s view of their stamp' % (b0, b1))
+    if k1:
+        fails.append('%d older views given after a newer one' % k1)
+    if g1 < g0 - k0:
+        fails.append('fewer views given in order: %d < %d' % (g1, g0 - k0))
+    if not k0 and not c1[1]:
+        fails.append('the shuffle made nothing out of order (the test proves nothing)')
+    return fails, msgs, outs_new
+
+
 GD_CHECK = '''extends SceneTree
 func _init() -> void:
 	var CoopView = load("res://coop_view.gd")
@@ -235,6 +302,9 @@ func _init() -> void:
 		var v: PackedByteArray = dec.feed(msg)
 		out.store_32(v.size())
 		out.store_buffer(v)
+		var h: PackedByteArray = dec.held()
+		out.store_32(h.size())
+		out.store_buffer(h)
 	out.close()
 	quit()
 '''
@@ -292,6 +362,21 @@ if __name__ == '__main__':
         if bad or checked < NEW_HZ * SECONDS * (1 - loss) * 0.5:
             failed = True
             print('  FAILED: %d views differ, %d checked\n   ' % (len(bad), checked), '\n    '.join(bad[:10]))
+        print()
+    # a view older than the last given is dropped; a keyframe never (the game's clock went back: a mission again)
+    sv = lambda c: bytes(40) + cv.STAMP + struct.pack('<IHBBff', c, 0, 7, 0, 0.0, 0.0)
+    d = cv.Decoder()
+    back_ok = d._given(sv(5000)) is not None and d._given(sv(4990)) is None and d._given(sv(1000), True) is not None \
+        and d._given(sv(1200)) is not None and d._given(sv(9000)) is not None and cv.Decoder(order=False)._given(sv(1)) is not None
+    print('older views dropped, a keyframe after the clock went back given:', 'OK' if back_ok else 'FAILED')
+    failed |= not back_ok
+    for name, args, lk, sw in [('150 entities online order', SMALL, 0.3, 0.05), ('400 entities online order', LARGE, 0.5, 0.1)]:
+        fl, msgs, outs = run_shuffled(name, args, late_kf=lk, swap=sw)
+        all_msgs += [b''] + msgs
+        all_outs += outs
+        if fl:
+            failed = True
+            print('  FAILED:', '; '.join(fl))
         print()
     if '--no-godot' not in sys.argv:
         r = godot_check(all_msgs, all_outs)

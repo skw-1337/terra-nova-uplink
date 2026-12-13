@@ -28,6 +28,7 @@ import coop_zones
 from coop_zones import ZonePlace
 from coop_target import GuestTarget, ON as TARGET_ON
 import coop_build                    # the game's TN+ coop build against this Uplink's, said to both windows
+import bridge_beat                   # the views to an online guest on the bridge's beat
 from coop_run import GuestRun, TAG as RUN_TAG
 from coop_crouch import GuestCrouch
 import coop_space_push
@@ -510,6 +511,7 @@ class Guest:
         # fights the host (his shots come from the enemy side, so they hurt); his "squad" is the enemy suits
         self.versus = versus or bool(os.environ.get('TN_COOP_VERSUS'))
         self.remote, self.sent_t, self.view_hz = remote, 0.0, max(1.0, view_hz)
+        self.pace = bridge_beat.ViewPace()                    # online: when a view leaves (bridge_beat.py)
         self.hz_cap, self.hz_said = None, 0.0                 # online: the rate his link carries ('VHZ'), None: view_hz
         self.hz_low_t = -1e9                                  # ... last under view_hz (GCK_SLOW)
         self.smoke_t, self.smoke_on = 0.0, False
@@ -3189,10 +3191,8 @@ class Guest:
             self.s.sendto(view, ('127.0.0.1', LIVE_PORT))
             return
         now = time.time()
-        hz = self.hz()
-        if now - self.sent_t < 1 / hz:                        # online: view_hz views a second (--view-hz), or fewer
-            return                                            # (his link: 'VHZ')
-        self.sent_t = max(self.sent_t + 1 / hz, now - 1 / hz)   # on the beat, not the bridge's frames
+        if not self.pace.due(self.hz()):                      # online: view_hz views a second (--view-hz), or fewer
+            return                                            # (his link: 'VHZ'), on the beat (bridge_beat.py)
         self.fx29()                                           # a 6/29 sort held back by the 20 a second
         self.extras(now)                                      # the beams and the dust of this moment
         for m in self.enc.encode(view, now):

@@ -26,6 +26,27 @@ var kf_joints := {}                  # index -> 200-byte joint block, as in the 
 var seen_any := false
 var part_id := -1                    # VDP: the delta in parts being rebuilt
 var parts := {}
+# Steam's unreliable packets may come out of order, and a reliable keyframe after the deltas made against it (13/12/2026,
+# read in the code, not seen in a log: nothing counted them). Before: a delta made against a keyframe not here yet was
+# dropped (each view until the keyframe came, once a second at most); a part of the next delta in parts dropped the one
+# being rebuilt; and a delta that came after a newer one was shown, older, which made the viewer start its easing on the
+# game's clock afresh (viewer.gd _state_clock: a clock that goes back). Now the newest delta of the next keyframe waits
+# for it (held(): right after the keyframe's view), the parts of the last PART_KEEP deltas are kept apart, and a view
+# whose stamp's clock is older than the last one given (by less than STALE_MS: a mission begun again goes back further)
+# is dropped. Counted (counts(), the guest's log every 10 s). TN_COOP_VIEW_ORDER=0: as before.
+const PART_KEEP := 4
+const STALE_MS := 2000
+var order_on := OS.get_environment("TN_COOP_VIEW_ORDER") != "0"
+var parts_by := {}                   # VDP id -> {part: bytes}, the last PART_KEEP ids
+var part_ids: Array[int] = []        # (their order)
+var held_msg := PackedByteArray()    # a delta (VDL) of the keyframe after ours, waiting for it
+var held_seq := -1
+var held_out := PackedByteArray()    # its view, once its keyframe came
+var last_clock := -1                 # the stamp's clock of the last view given (-1: none, or no stamp)
+var n_stale := 0                     # counts since the last counts()
+var n_held := 0
+var n_early := 0                     # deltas of a keyframe not here, dropped (another came after, or it never came)
+var n_parts_lost := 0
 
 
 # true: our decor table is not the host's (joined late): ask for it again ('R')
@@ -42,17 +63,35 @@ func feed(msg: PackedByteArray) -> PackedByteArray:
 	if tag == "VDP":
 		if msg.size() < 8:
 			return none
-		if msg.decode_u16(3) != part_id:                    # a new delta: the parts of the last one are dropped
-			part_id = msg.decode_u16(3)
-			parts = {}
-		parts[int(msg[5])] = msg.slice(7)
+		var pid := msg.decode_u16(3)
 		var n := int(msg[6])
-		if parts.size() < n:
+		var got: Dictionary
+		if order_on:                                       # (each delta's parts apart, the last PART_KEEP)
+			if not parts_by.has(pid):
+				parts_by[pid] = {}
+				part_ids.append(pid)
+				while part_ids.size() > PART_KEEP:
+					var gone: int = part_ids.pop_front()
+					if parts_by.has(gone):
+						n_parts_lost += 1
+						parts_by.erase(gone)
+			got = parts_by[pid]
+		else:
+			if pid != part_id:                             # a new delta: the parts of the last one are dropped
+				part_id = pid
+				parts = {}
+			got = parts
+		got[int(msg[5])] = msg.slice(7)
+		if got.size() < n:
 			return none
 		msg = "VDL".to_ascii_buffer()
 		for k in n:
-			msg.append_array(parts.get(k, PackedByteArray()))
-		parts = {}
+			msg.append_array(got.get(k, PackedByteArray()))
+		if order_on:
+			parts_by.erase(pid)
+			part_ids.erase(pid)
+		else:
+			parts = {}
 		tag = "VDL"
 	var b := msg.slice(3).decompress_dynamic(-1, FileAccess.COMPRESSION_DEFLATE)
 	if b.size() < 2:
@@ -83,9 +122,28 @@ func feed(msg: PackedByteArray) -> PackedByteArray:
 		o = _records(b, o, kf_joints, true)
 		if not decor_ok:
 			return none
-		return _build(b.slice(6, 38), kf_ents, kf_joints, b.slice(o))
+		var kv := _given(_build(b.slice(6, 38), kf_ents, kf_joints, b.slice(o)), true)   # (never older than a delta given: made after them)
+		if order_on and held_seq == kf_seq and not held_msg.is_empty():
+			var hm := held_msg                             # (its delta that came first: after it)
+			held_msg = PackedByteArray()
+			held_seq = -1
+			held_out = feed(hm)
+			if not held_out.is_empty():
+				n_held += 1
+		elif not held_msg.is_empty():
+			n_early += 1                                   # (one of another keyframe: never comes now)
+			held_msg = PackedByteArray()
+			held_seq = -1
+		return kv
 	if tag == "VDL":
-		if b.decode_u16(0) != kf_seq or not decor_ok or kf_decor != decor_seq:
+		var ks := b.decode_u16(0)
+		if order_on and kf_seq >= 0 and ks == ((kf_seq + 1) & 0xFFFF):
+			if not held_msg.is_empty():
+				n_early += 1                               # (the one held before: this one is newer)
+			held_msg = msg                                 # (made against the next keyframe, not here yet)
+			held_seq = ks
+			return none
+		if ks != kf_seq or not decor_ok or kf_decor != decor_seq:
 			return none                                     # (a delta of a keyframe made with another decor: the decor came between)
 		var ents := kf_ents.duplicate()
 		var joints := kf_joints.duplicate()
@@ -98,8 +156,45 @@ func feed(msg: PackedByteArray) -> PackedByteArray:
 		var jgone := _gone(b, o)
 		for i in jgone:
 			joints.erase(i)
-		return _build(b.slice(2, 34), ents, joints, b.slice(o + 2 + 2 * jgone.size()))
+		return _given(_build(b.slice(2, 34), ents, joints, b.slice(o + 2 + 2 * jgone.size())))
 	return none
+
+
+# the view held for its keyframe, once that keyframe's view was given (coop_net.gd: right after it), or empty
+func held() -> PackedByteArray:
+	var h := held_out
+	held_out = PackedByteArray()
+	return h
+
+
+# what was dropped or caught up since the last call: [older views dropped, deltas given after their keyframe, deltas of
+# a keyframe that did not come dropped, deltas in parts never whole]
+func counts() -> Array[int]:
+	var c: Array[int] = [n_stale, n_held, n_early, n_parts_lost]
+	n_stale = 0
+	n_held = 0
+	n_early = 0
+	n_parts_lost = 0
+	return c
+
+
+# a view about to be given: none if its stamp's clock is older than the last given one's (see order_on); a keyframe's
+# always (made after every delta before it: older only when the game's clock went back, a mission begun again)
+func _given(pk: PackedByteArray, key := false) -> PackedByteArray:
+	if not order_on or pk.size() < 52:
+		return pk
+	var n := pk.size()
+	if pk.slice(n - 20, n - 16).get_string_from_ascii() != "GSTP":
+		last_clock = -1
+		return pk
+	var c := pk.decode_u32(n - 16)
+	if last_clock >= 0 and not key:
+		var back := (last_clock - c) & 0xFFFFFFFF
+		if back > 0 and back < STALE_MS:
+			n_stale += 1
+			return PackedByteArray()
+	last_clock = c
+	return pk
 
 
 func _records(b: PackedByteArray, o: int, into: Dictionary, joint: bool) -> int:

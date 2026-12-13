@@ -3697,6 +3697,8 @@ def camera_mort():
 # start the game's loader is still in text mode). The bridge stops then, and the launcher closes the game's window.
 fin_t, fin_graph, fin_texte = 0.0, False, 0.0
 n = 0
+import bridge_beat                         # the loop's beat (bridge_beat.py)
+fin_tour, sur_temps = bridge_beat.clock(), True
 import coop_perf                          # (co-op: the host's game pictures a second and the loop's cost, coop_perf.py)
 perf = coop_perf.CoopPerf(lambda *a: print(*a, flush=True))
 while True:
@@ -4321,10 +4323,16 @@ while True:
         except Exception as ex:               # (a window gone meanwhile: next turn)
             if time.time() - devant_err[0] > 10.0:
                 devant_err[0] = time.time(); print('in front: %r' % (ex,), file=sys.stderr, flush=True)
-    fin_tour = time.time() + 1 / HZ          # (waiting: the gap after each of the game's pictures caught, guetter)
+    # (waiting: the gap after each of the game's pictures caught, guetter) until the next tick is due: on the beat
+    # (bridge_beat.py: one period after the last one was due, its work included), or one period after the work
+    if bridge_beat.BEAT:
+        fin_tour, horloge = bridge_beat.next_due(fin_tour, bridge_beat.clock(), 1 / HZ, sur_temps), bridge_beat.clock
+    else:
+        fin_tour, horloge = time.time() + 1 / HZ, time.time
+    sur_temps = True
     while True:
         guetter()
-        reste = fin_tour - time.time()
+        reste = fin_tour - horloge()
         if reste <= 0:
             break
         if LOOP_Q:                            # (test only: the coarse timer's wait, see LOOP_Q)
@@ -4332,12 +4340,14 @@ while True:
             q = (math.floor(q / LOOP_Q) + 1) * LOOP_Q - q
             if PLAY:
                 if select.select([rx], [], [], q)[0]:
+                    sur_temps = False
                     break
             else:
                 time.sleep(q)
             continue
         if PLAY:
             if select.select([rx], [], [], min(reste, 0.001))[0]:
+                sur_temps = False             # (woken early: the beat's tick stays due, bridge_beat.next_due)
                 break                         # clavier / souris traites des leur arrivee
         else:
             time.sleep(min(reste, 0.001))

@@ -297,6 +297,8 @@ func _steam_online() -> void:
 	steam.connect("p2p_session_request", _on_p2p_request)
 	if steam.has_signal("avatar_loaded"):
 		steam.connect("avatar_loaded", _on_avatar)
+	if AVATAR_RETRY and steam.has_signal("avatar_image_loaded"):   # (the large avatar, once Steam has fetched it)
+		steam.connect("avatar_image_loaded", _on_avatar_image)
 	if steam.has_signal("p2p_session_connect_fail"):
 		steam.connect("p2p_session_connect_fail", _on_p2p_fail)
 	if host_mode:
@@ -367,6 +369,7 @@ func _process(delta: float) -> void:
 		_steam_tick()
 		return
 	steam.run_callbacks()
+	_big_avatar_tick()
 	if clock - friends_t > 3.0:
 		friends_t = clock
 		_fill_friends()
@@ -505,7 +508,7 @@ func _read(ch: int) -> void:
 							udp_out.put_packet(("N" + steam.getFriendPersonaName(peer)).to_utf8_buffer())   # his name on our HUD
 							if steam.has_method("getPlayerAvatar"):
 								steam.getPlayerAvatar(2, peer)          # and his avatar as the portrait (avatar_loaded)
-								steam.getPlayerAvatar(3, peer)          # (and large: our window draws it over the portrait)
+								_ask_big_avatar(peer)                   # (and large: our window draws it over the portrait)
 							if back:                          # (the keys he still holds: again, his window says them)
 								steam.sendP2PPacket(peer, "HLD".to_ascii_buffer(), SEND_RELIABLE, CH_VIEW)
 						_refresh()
@@ -1069,6 +1072,8 @@ func _on_avatar(id: int, size: int, data: PackedByteArray) -> void:
 	if id != peer:
 		return
 	var img := Image.create_from_data(size, size, false, Image.FORMAT_RGBA8, data)
+	if host_mode and size >= BIG_AVATAR and id == big_avatar_for:
+		big_avatar_got = true                               # (no more asks: _big_avatar_tick)
 	if host_mode and get_parent() != null and get_parent().has_method("set_guest_face"):
 		get_parent().set_guest_face(img.duplicate())        # (smooth, over the game's portrait: viewer.gd)
 	if host_mode:                                           # the menus have square pixels: 64 x 64 for the lobby's
@@ -1088,6 +1093,52 @@ func _on_avatar(id: int, size: int, data: PackedByteArray) -> void:
 	img.resize(21, 27, Image.INTERPOLATE_LANCZOS)
 	img.convert(Image.FORMAT_RGB8)
 	udp_out.put_packet("A".to_ascii_buffer() + img.get_data())
+
+
+# host: the guest's large avatar (184 x 184), the one our window draws smooth over his portrait (viewer.gd
+# set_guest_face). Steam keeps a friend's large avatar only once asked: the first getPlayerAvatar(3) finds no picture
+# yet (GetLargeFriendAvatar -1, GodotSteam emits nothing), Steam fetches it and says so later (AvatarImageLoaded_t:
+# 'avatar_image_loaded'), which nothing here listened to. Only the medium one (64 x 64) came, blown up 2.6 times over
+# the portrait at 2560 x 1440 ("too pixelated", 12/12/2026). Now: asked again when Steam has it, and again a few
+# times meanwhile (an older GodotSteam without that signal). TN_COOP_AVATAR_RETRY=0: asked once, as before.
+var AVATAR_RETRY := OS.get_environment("TN_COOP_AVATAR_RETRY") != "0"
+const BIG_AVATAR := 128              # (a picture this wide or more: the large one; Steam's are 184)
+const BIG_AVATAR_TRIES := 4
+const BIG_AVATAR_GAP := 2.0          # s between two asks
+var big_avatar_for := 0              # host: the guest whose large avatar is wanted (0: none)
+var big_avatar_got := false
+var big_avatar_tries := 0
+var big_avatar_next := 0.0
+
+
+func _ask_big_avatar(id: int) -> void:
+	if steam == null or not steam.has_method("getPlayerAvatar"):
+		return
+	if id != big_avatar_for:
+		big_avatar_for = id
+		big_avatar_got = false
+		big_avatar_tries = 0
+	if big_avatar_got:
+		steam.getPlayerAvatar(3, id)                     # (in Steam's cache: it comes at once)
+		return
+	big_avatar_tries += 1
+	big_avatar_next = clock + BIG_AVATAR_GAP
+	steam.getPlayerAvatar(3, id)
+
+
+# Steam has fetched an avatar (avatar_id, avatar_index, width, height): the guest's large one asked again, now there
+func _on_avatar_image(...args: Array) -> void:
+	if not host_mode or args.size() < 3 or int(args[0]) != peer or peer == 0 or big_avatar_got:
+		return
+	if int(args[2]) >= BIG_AVATAR:
+		steam.getPlayerAvatar(3, peer)
+
+
+func _big_avatar_tick() -> void:
+	if not AVATAR_RETRY or not host_mode or peer == 0 or big_avatar_for != peer or big_avatar_got:
+		return
+	if clock >= big_avatar_next and big_avatar_tries < BIG_AVATAR_TRIES:
+		_ask_big_avatar(peer)
 
 
 func _on_p2p_request(remote: int) -> void:
@@ -1131,6 +1182,9 @@ func _on_lobby_update(lobby: int, changed: int, _maker: int, change: int) -> voi
 				_log("guest %s %s (lobby change %d)%s" % [was_name, how, change,
 					": his keys released, his teammate back to the game's AI" if had else ", never linked"])
 				_toast("%s %s%s" % [was_name if was_name != "" else "Your friend", how, ": his squadmate is back with the AI." if had else "."])
+				if AVATAR_RETRY and get_parent() != null and get_parent().has_method("clear_guest_face"):
+					get_parent().clear_guest_face()             # (the next guest's face, not the last one's kept)
+				big_avatar_for = 0
 			peer_hello = false
 			peer_ok = false
 			_link_reset()

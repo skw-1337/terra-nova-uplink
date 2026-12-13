@@ -8216,6 +8216,13 @@ func set_guest_face(img: Image) -> void:
 		mate_view.queue_redraw()
 
 
+# host: the guest gone (coop_net.gd): his face forgotten, the next guest's taken whatever its size
+func clear_guest_face() -> void:
+	guest_face_tex = null
+	if mate_view != null:
+		mate_view.queue_redraw()
+
+
 # the guest's marker put at a place of the world (x = 0: none)
 func mate_marker(at: Vector2) -> void:
 	mate_wp_at = at

@@ -3422,7 +3422,7 @@ static partial class Uplink
         string t;
         try { t = File.ReadAllText(Path.Combine(UplinkDir, "live", "coop_build.py")); } catch { return null; }
         if (d == null || !IsFrench(d) || !Regex.IsMatch(t, @"(?m)^FRENCH_SITE\s*=")) return null;
-        return "Your game is the French one: it can host with this Uplink's co-op build of Terra Nova Plus, in " + TnpCoopDir + ".";
+        return "Your game is the French one: the co-op build of Terra Nova Plus in " + TnpCoopDir + " cannot host on it yet.";
     }
 
     static string Game()

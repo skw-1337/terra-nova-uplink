@@ -1623,6 +1623,7 @@ func _clouds_update(delta: float) -> void:
 		cloud_base += float(mis_params["wind_speed"]) / 65536.0 * dt * TICK_HZ * Vector2(cos(a), sin(a))
 		cloud_base = Vector2(fposmod(cloud_base.x, 256.0), fposmod(cloud_base.y, 256.0))
 	var off := cloud_base
+	jit_cloud = cloud_base                              # (TN_JITTER_LOG only)
 	var desert: bool = mis_params["desert"]
 	if desert:
 		var phi := (floorf(193.0 * ticks) / 256.0) / 65536.0 * TAU
@@ -11385,6 +11386,43 @@ func _film_go() -> void:
 	film_udp.put_packet("TGO".to_ascii_buffer())
 
 
+# TEST ONLY (13/12/2026): TN_JITTER_LOG=<file> writes, each frame, the camera (place, yaw, pitch), the sky's offset as
+# drawn, the last state's game clock and every soldier within 150 units: drawn place and the place of its last state.
+# Changes nothing drawn. Unset: nothing.
+var jit_path := OS.get_environment("TN_JITTER_LOG")
+var jit_f: FileAccess
+var jit_cloud := Vector2.ZERO
+var jit_n := 0
+
+
+func _jit_log() -> void:
+	if jit_f == null:
+		jit_f = FileAccess.open(jit_path + ("_guest.log" if guest_win else "_host.log"), FileAccess.WRITE)
+		if jit_f == null:
+			jit_path = ""
+			return
+	var c := camera.position
+	var s := "F %d %.4f %.4f %.4f %.4f %.5f %.5f %.4f %.4f %d %d %d" % [_ticks_usec(), Time.get_unix_time_from_system(), c.x, c.y,
+			c.z, yaw, pitch, jit_cloud.x, jit_cloud.y, sm_n, gt_clock, live_me]
+	for idx in live_ents:
+		if int(live_ents[idx][0]) != 1:
+			continue
+		var node := _live_node(idx)
+		if node == null or not is_instance_valid(node) or not node.visible or not node.has_meta("soldier"):
+			continue
+		var p := node.global_position
+		if p.distance_to(c) > 150.0:
+			continue
+		var sm: Array = node.get_meta("sm", [])
+		var t: Vector3 = (sm[1][0] as Vector3) if sm.size() > 1 else p
+		s += " %d:%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%d,%d" % [idx, p.x, p.y, p.z, t.x, t.y, t.z, 1 if node.has_meta("gait") else 0,
+				1 if node.get_meta("own", false) else 0, mini(_ticks() - int(node.get_meta("jt", -100000)), 99999)]
+	jit_f.store_line(s)
+	jit_n += 1
+	if jit_n % 60 == 0:
+		jit_f.flush()
+
+
 func _process(delta: float) -> void:
 	if bench_film and not film_going:
 		_film_go()
@@ -11436,6 +11474,8 @@ func _process(delta: float) -> void:
 		if hud and not _photo_hides():
 			_compass_update()
 		sky_root.position = camera.position
+		if jit_path != "":
+			_jit_log()
 		return
 	if (list.has_focus() or get_viewport().gui_get_focus_owner() is LineEdit) and not look:
 		return

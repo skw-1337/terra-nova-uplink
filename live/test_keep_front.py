@@ -89,5 +89,50 @@ check('main_window: titled: no title, IME, MSCTF left out',
 check('main_window: two equal: the first listed', keep_front.main_window([W(1, 'a', 'x', 10), W(2, 'b', 'x', 10)]) == 1)
 check('main_window: none', keep_front.main_window([]) is None and keep_front.main_window([dosbox[0]]) is None)
 
+# ---- its order and barre_loop's "always on top" under one lock (D4)
+import threading
+import time as _t
+
+
+class U:
+    """user32 for two windows: their "always on top" flags; barre_loop's thread tries to clear Uplink's flag right after
+    restack read it"""
+    def __init__(self):
+        self.top = {UP: True, DOS: False}
+        self.calls, self.flip = [], None
+
+    def GetWindowLongW(self, h, i):
+        v = 8 if self.top[h] else 0
+        if h == UP and self.flip is None:
+            self.flip = threading.Thread(target=keep_front.set_topmost, args=(self, UP, False))
+            self.flip.start()
+            self.flip.join(0.2)                    # (it waits for the lock: restack still holds it)
+        return v
+
+    def SetWindowPos(self, h, after, x, y, w, hh, fl):
+        self.calls.append((h, after, self.top[UP]))
+        if h == UP:
+            self.top[UP] = after == keep_front.HWND_TOPMOST
+        return 1
+
+
+u = U()
+ok = keep_front.restack(u, DOS, UP)
+u.flip.join(2.0)
+dos_call = [c for c in u.calls if c[0] == DOS][-1]
+check('restack under the lock: barre_loop\'s change waited (it came after DOSBox was put)',
+      [c[0] for c in u.calls] == [DOS, UP] and ok)
+check('restack: DOSBox put where Uplink\'s flag said as it was put (top of the ordinary windows)',
+      dos_call[1] == keep_front.HWND_NOTOPMOST and dos_call[2] is True)
+
+
+class Refuse(U):
+    def SetWindowPos(self, h, after, *a): return 0
+
+
+r = Refuse()
+r.flip = False
+check('restack: Windows refuses (DOSBox as administrator): said False', keep_front.restack(r, DOS, UP) is False)
+
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

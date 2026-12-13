@@ -3508,13 +3508,8 @@ def devant():
                             dos_vu and bool(u.IsIconic(devant_dos)), bool(u.IsIconic(devant_hw)), not fg)
     if 'restack' in act:                      # DOSBox right under Uplink, at its place: no move, no size, not activated
         # (posted to DOSBox's thread, SWP_ASYNCWINDOWPOS: the bridge's loop never waits on DOSBox's window, busy
-        # resetting itself at a video mode change)
-        if u.GetWindowLongW(devant_dos, -20) & 8:                       # (DOSBox "always on top": not any more)
-            u.SetWindowPos(devant_dos, ctypes.c_void_p(keep_front.HWND_NOTOPMOST), 0, 0, 0, 0,
-                           0x0001 | 0x0002 | 0x0010 | 0x4000)
-        dessus = bool(u.GetWindowLongW(devant_hw, -20) & 8)             # (Uplink "always on top", barre_loop)
-        u.SetWindowPos(devant_dos, ctypes.c_void_p(keep_front.insert_after(devant_hw, dessus)), 0, 0, 0, 0,
-                       0x0001 | 0x0002 | 0x0010 | 0x4000)
+        # resetting itself at a video mode change; under barre_loop's lock: keep_front.py)
+        keep_front.restack(u, devant_dos, devant_hw, ctypes.c_void_p)
     if 'activate' in act:
         t_moi = tnre.k32.GetCurrentThreadId()
         if t_fg: u.AttachThreadInput(t_moi, t_fg, True)
@@ -3549,10 +3544,9 @@ def barre_loop():
             if not u.GetMonitorInfoW(u.MonitorFromWindow(hw, 2), ctypes.byref(mi)): continue
             m = mi.rcMonitor
             plein = r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
-            dessus = bool(u.GetWindowLongW(hw, -20) & 8)                  # WS_EX_TOPMOST
             veut = plein and u.GetForegroundWindow() == hw
-            if veut != dessus:                                           # (no move, no size, never activated)
-                u.SetWindowPos(hw, ctypes.c_void_p(-1 if veut else -2), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+            # (no move, no size, never activated; its flag read and set under devant's lock: keep_front.py)
+            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p)
         except Exception:
             pass
 

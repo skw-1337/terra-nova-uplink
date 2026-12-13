@@ -12,8 +12,16 @@
 # log, at most once every LOG_EVERY s.
 #   Its window: the largest visible top-level window of the process with no owner and not a tool window (main_window):
 # the first one Windows listed could be DOSBox's console or a popup of Godot's, and the wrong window was put back.
+#   Its order and barre_loop's "always on top" (Uplink's window, on another thread) are read and set under one lock
+# (ORDER_LOCK): Uplink's flag read here, then changed by barre_loop before DOSBox was put after it, put DOSBox over it
+# (or made it "always on top" itself). DOSBox's own move is posted to its thread (asynchronous): the next turn
+# (0.25 to 0.5 s) checks the order again.
+import threading
 LOG_EVERY = 5.0
 HWND_NOTOPMOST = -2
+HWND_TOPMOST = -1
+SWP_FLAGS = 0x0001 | 0x0002 | 0x0010 | 0x4000      # no size, no move, not activated, posted to its thread
+ORDER_LOCK = threading.Lock()
 SKIP_CLASSES = ('ConsoleWindowClass', 'IME', 'MSCTFIME UI', 'tooltips_class32')
 
 
@@ -25,6 +33,25 @@ def main_window(wins, titled=False):
     if not ok: return None
     best = max(range(len(ok)), key=lambda i: (not ok[i][4] and not ok[i][5], ok[i][3], -i))
     return ok[best][0]
+
+
+def restack(u, dos, up, ptr=lambda v: v, lock=ORDER_LOCK):
+    """DOSBox's window right under Uplink's (u: user32, ptr: the handle type of its calls), under the lock barre_loop
+    takes for Uplink's "always on top": True when Windows took every call"""
+    with lock:
+        ok = True
+        if u.GetWindowLongW(dos, -20) & 8:                 # (DOSBox "always on top": not any more)
+            ok = bool(u.SetWindowPos(dos, ptr(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_FLAGS)) and ok
+        dessus = bool(u.GetWindowLongW(up, -20) & 8)       # (Uplink "always on top", barre_loop)
+        ok = bool(u.SetWindowPos(dos, ptr(insert_after(up, dessus)), 0, 0, 0, 0, SWP_FLAGS)) and ok
+    return ok
+
+
+def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK):
+    """Uplink's window "always on top" or not (barre_loop), its flag read and set under the lock"""
+    with lock:
+        if bool(u.GetWindowLongW(hw, -20) & 8) != want:
+            u.SetWindowPos(hw, ptr(HWND_TOPMOST if want else HWND_NOTOPMOST), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
 
 def over(up, dos, prev, limit=4000):

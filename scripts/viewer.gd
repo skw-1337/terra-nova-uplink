@@ -2680,8 +2680,50 @@ func _gait_wanted(node: Node3D, now: int) -> bool:
 	# skw, 11/12/2026).
 	if bench_fly and game_gait and node.has_meta("gk"):
 		return true
+	if _far_simple(node):
+		return true
 	return node.has_meta("player_body") or \
 			now - int(node.get_meta("jt", -100000)) > _gait_stale(node, now) or now - int(node.get_meta("jt0", -100000)) < GAIT_BACK
+
+
+# Far suits in full (solo and the host's window; on unless TN_FAR_POSE=0). The game poses a suit by its size on ITS
+# screen (suit_gait.gd detail, 320 x 200 or TN+'s 848 x 480): under 16 of its pixels, past ~8.5 units of its player,
+# the knees stay half way between hip and ankle, the feet flat, the arms hang with the forearms straight ahead. Its
+# own screen is small enough to hide it; Uplink's is not: every soldier past 8 units walked stiff-legged, arms
+# dangling (13/12/2026). Such a suit now walks on its own steps (_gait_game, the game's walk ported) in full: its
+# knees solved, its arms swung by the opposite foot and lifted to their aim, as the game draws its near ones.
+# Its size on the game's screen is not sent per suit: live_lod (the game's pixels for 1 unit at 1 unit, measured by
+# the bridge on the suits it draws) x its height / its straight distance from the game's player. That distance is
+# never shorter than the depth the game divides by, so the estimate is never above the game's: no simplified suit is
+# missed. FAR_OWN_IN / FAR_OWN_OUT: a margin (two pixels over the game's 16, and back only under 20: no flipping
+# between the two poses at that distance). TN_FAR_POSE=steps: the full walk for the suits already on their own steps
+# only (out of the game's view), the far ones it poses as it poses them.
+# Not in the co-op guest's window: the game poses for the host's eyes, not his (the guest's own logic stays).
+var far_pose := OS.get_environment("TN_FAR_POSE") != "0"
+var far_take := far_pose and OS.get_environment("TN_FAR_POSE") != "steps"
+const FAR_OWN_IN := 18.0                       # under this size on the game's screen (its pixels): on its own steps
+const FAR_OWN_OUT := 20.0                      # ... and back on the game's pose only over this one
+
+
+func _far_simple(node: Node3D) -> bool:
+	if not far_take or guest_win or not game_gait or not node.has_meta("gk") or node.has_meta("player_body"):
+		return false
+	var at: Vector3 = camera.global_position if camera != null else Vector3.ZERO
+	if live_player_node != null and is_instance_valid(live_player_node):
+		at = live_player_node.global_position
+	var gk: Array = node.get_meta("gk")
+	var v: PackedFloat32Array = gk[0]
+	var held := bool(node.get_meta("far_own", false))
+	var on := far_simple_size(live_lod, v[0] + v[18], node.global_position.distance_to(at), held)
+	if on != held:
+		node.set_meta("far_own", on)
+	return on
+
+
+# its size on the game's screen against the margin above (static: the offline test calls it, test_far_render.gd)
+static func far_simple_size(lod: float, height: float, dist: float, held: bool) -> bool:
+	var size := lod * height / maxf(dist, 0.05)
+	return size < (FAR_OWN_OUT if held else FAR_OWN_IN)
 
 
 # how long without a pose from the game before a suit takes its own steps: sooner when it moves (the game's walk
@@ -3094,7 +3136,9 @@ func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 		sg.setup(gk[0], gk[1], gk[2], node.has_meta("player_body"))
 	# as detailed as the game draws a suit of that size on its screen (suit_gait.gd detail): far ones with stiff legs
 	# and still arms, as the suits it poses beside them (TN_GAIT_DETAIL=full: always all of it)
-	if gait_full or bench_fly:                       # (the flying camera: all of it, _gait_wanted)
+	# Far suits in full (_far_simple, TN_FAR_POSE): all of it at any distance, as the far ones the game poses are now
+	# on these steps too (not in the co-op guest's window: as before)
+	if gait_full or bench_fly or (far_pose and not guest_win):   # (the flying camera: all of it, _gait_wanted)
 		sg.detail = 99
 	else:
 		var far := maxf(node.global_position.distance_to(camera.global_position), 0.5)

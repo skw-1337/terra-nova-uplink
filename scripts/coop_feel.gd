@@ -22,6 +22,8 @@ extends RefCounted
 # LEAD_WALK_STEPS / LEAD_WALK_MAX instead: his place comes only from the host's views (it is not predicted here), and
 # a view carried on 45 ms then pulled back to the real picture was felt as his suit snapping back, more so as the host's
 # game slowed and its steps grew. Unproven online (not replayed in a real session). TN_COOP_WALK_LEAD=0: as before.
+# While coop_predict.gd moves his view ahead by his keys (TN_COOP_PREDICT, predict_walk), none at all while he walks:
+# its lead is worked out from the views' place at their own time, and this one on top was 20 ms of way too much.
 
 const LOOK_MAX := 200              # counts of one 'M' the bridge takes at most (coop_guest.py LOOK_MAX)
 const PITCH_LIM := 0.9             # his pitch's limit (coop_guest.py PITCH_LIM)
@@ -45,6 +47,7 @@ var v: Node                        # the viewer
 var look_on := OS.get_environment("TN_COOP_LOOK") != "0"
 var clock_on := OS.get_environment("TN_COOP_CLOCK") != "0"
 var walk_lead_on := OS.get_environment("TN_COOP_WALK_LEAD") != "0"
+var predict_walk := false          # coop_predict.gd is moving his view now (never set without TN_COOP_PREDICT)
 var seq := 0                       # his last numbered move
 var tot := Vector2i.ZERO           # his moves' totals since his window came (int32, as in each 'M')
 var pend: Array = []               # [number, dx, dy] sent and not yet in a view
@@ -202,7 +205,9 @@ func amax(span: float) -> float:
 	if not clock_set or span < 0.5 * step_med:
 		return 1.0
 	var l := lead
-	if walk_lead_on and walking():
+	if predict_walk and walking():
+		l = 0.0
+	elif walk_lead_on and walking():
 		l = minf(l, minf(LEAD_WALK_STEPS * step_med, LEAD_WALK_MAX))
 	return 1.0 + minf(l / maxf(span, 1.0), 1.0)
 

@@ -8114,6 +8114,8 @@ func _live_update() -> void:
 	var h := pk.decode_float(12)
 	if guest_win and _coop_feel() != null:
 		coop_feel.view_in(pk)                         # (co-op guest: the view's stamp, coop_feel.gd)
+	if guest_win and _coop_predict() != null:
+		coop_predict.view_in(pk)                      # (co-op guest, TN_COOP_PREDICT: his own suit ahead, coop_predict.gd)
 	if not guest_win and _own_look() != null:
 		own_look.view_in(pk, atan2(-cos(h), -sin(h)), pk.decode_float(16))   # (the host, solo: his look at once, own_look.gd)
 	_state_clock(_ticks())                            # (TN_SMOOTH=2: this state's own time)
@@ -9310,6 +9312,10 @@ func _own_body_place() -> void:
 	# the game lowers the host's eye as much there (0.52 over his entity standing, 0.46 flying): the host's window keeps
 	# 0.53-0.54 from his eye to his feet in both
 	n.set_meta("own_drawn", [p, ez, h])               # (the next view eased from here)
+	if coop_predict != null:                          # (TN_COOP_PREDICT: where his view is, his keys ahead, coop_predict.gd)
+		var po: Vector3 = coop_predict.body_off()
+		p += Vector2(po.x, po.z)
+		ez += po.y
 	var o := camera.position.y - ez
 	var up := ez - TNData.height_at(current["map"], p.x, p.y) if current.has("map") else 0.0
 	var w := clampf((up - AIR_FROM) / AIR_SPAN, 0.0, 1.0) if guest_win else 0.0   # (the host's eye is the game's own)
@@ -9416,6 +9422,8 @@ func _live_smooth() -> void:
 			_unit_smooth(node, now)
 	if coop_feel != null:
 		coop_feel.apply()                            # (co-op guest: his look, coop_feel.gd)
+	if coop_predict != null:
+		coop_predict.apply()                         # (co-op guest, TN_COOP_PREDICT: his view where his keys take him)
 	if own_look != null:
 		own_look.apply()                             # (the host, solo: his look, own_look.gd)
 	_tcam_aim()
@@ -9471,6 +9479,19 @@ func _coop_feel() -> RefCounted:
 		coop_feel = load("res://scripts/coop_feel.gd").new()
 		coop_feel.v = self
 	return coop_feel
+
+
+# The co-op guest's own suit moved at once by his move keys, the host's views then taken in (coop_predict.gd), his
+# window only. Off unless TN_COOP_PREDICT is "1" or "views": then nothing is loaded and this stays null
+var coop_predict: RefCounted
+var coop_predict_env := OS.get_environment("TN_COOP_PREDICT")
+
+
+func _coop_predict() -> RefCounted:
+	if coop_predict == null and guest_win and coop_predict_env in ["1", "views"]:
+		coop_predict = load("res://scripts/coop_predict.gd").new()
+		coop_predict.v = self
+	return coop_predict
 
 
 func _coop_motion() -> RefCounted:

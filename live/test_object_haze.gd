@@ -6,7 +6,13 @@
 #  - the shader's smooth level stays within half a step of the game's (share within SHARE_TOL);
 #  - a model is never hazier than the ground at the same distance, and never past level 6 (share 0.18);
 #  - switched off (TN_OBJECT_HAZE=0: tn_haze_obj 15) it is the ground's haze exactly, as before;
-#  - the shader files hold what this emulates (the function, the global, model.gdshader calling it).
+#  - the shader files hold what this emulates (the function, the global, model.gdshader calling it);
+#  - (13/12 review) the shaders compile: model.gdshader itself and a probe calling tn_haze_model as model.gdshader does
+#    (Godot's parser on the dummy renderer: a shader that does not compile lists no uniforms; a probe with a wrong call
+#    is checked to list none, so the check can fail);
+#  - (13/12 review) the switch off for 0, off, false or no (viewer.gd env_on), not only for exactly "0";
+#  - (13/12 review) one level for a whole object, from its origin (the game's: its ring's), not per pixel: a building
+#    30 units deep at 120 units has the same haze at its near and far ends.
 # No port, no window, no file written.
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_object_haze.gd
 extends SceneTree
@@ -41,6 +47,34 @@ func model_h(d: float, k: float, cap: float) -> float:
 	if cap >= 15.0:
 		return ground_l(d, k)
 	return clampf(ground_l(d, k) - 0.5, 0.0, cap)
+
+
+# tn_haze_model's level for a pixel at wpos of an object at opos (camera at the origin): from opos (Chebyshev, xz)
+func model_level(_wpos: Vector3, opos: Vector3, k: float, cap: float) -> float:
+	return model_h(maxf(absf(opos.x), absf(opos.z)), k, cap)
+
+
+# a shader compiles (the dummy renderer still parses it): it lists its uniforms, else none
+func _uniforms(code: String) -> Array:
+	var sh := Shader.new()
+	sh.code = code
+	var names := []
+	for u in sh.get_shader_uniform_list():
+		names.append(u["name"])
+	return names
+
+
+func _compiles() -> void:
+	var mdl: Shader = load("res://model.gdshader")
+	var names := []
+	for u in mdl.get_shader_uniform_list():
+		names.append(u["name"])
+	_check(names.has("shade_idx") and names.has("pal_tex"), "model.gdshader compiles with tn_haze.gdshaderinc (%d uniforms)" % names.size())
+	var head := "shader_type spatial;\nrender_mode unshaded, fog_disabled;\n#include \"res://tn_haze.gdshaderinc\"\nuniform float probe;\nvoid fragment() {\n"
+	var good := _uniforms(head + "\tALBEDO = probe * tn_haze_model(vec3(0.5), (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz, NODE_POSITION_WORLD, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);\n}\n")
+	var bad := _uniforms(head + "\tALBEDO = probe * tn_haze_model(vec3(0.5), NODE_POSITION_WORLD);\n}\n")
+	_check(not bad.has("probe"), "a probe with a wrong call does not compile (the check can fail)")
+	_check(good.has("probe"), "tn_haze_model(colour, pixel, object origin, camera, layers) compiles as model.gdshader calls it")
 
 
 # the game's: the ring's level (live/hazing.py level) through the object draw's table choice
@@ -83,7 +117,26 @@ func _initialize() -> void:
 	_check(proj.contains("tn_haze_obj={"), "project.godot: declares the global tn_haze_obj")
 	_check(vw.contains("const OBJECT_HAZE_MAX := %.1f" % CAP), "viewer.gd: OBJECT_HAZE_MAX")
 	_check(vw.contains("\"tn_haze_obj\", OBJECT_HAZE_MAX if object_haze_on else 15.0"), "viewer.gd: sets tn_haze_obj")
-	_check(vw.contains("OS.get_environment(\"TN_OBJECT_HAZE\") != \"0\""), "viewer.gd: TN_OBJECT_HAZE switch")
+	_check(vw.contains("var object_haze_on := env_on(\"TN_OBJECT_HAZE\")"), "viewer.gd: TN_OBJECT_HAZE switch")
+	# (13/12 review) off for 0 but also for off / false / no, any case, spaces around (the launcher's ini, typed by hand)
+	var Viewer = load("res://scripts/viewer.gd")
+	for val in ["0", " 0", "off", "OFF", "false", "No "]:
+		OS.set_environment("TN_HAZE_PROBE", val)
+		_check(not Viewer.env_on("TN_HAZE_PROBE"), "TN_OBJECT_HAZE='%s': off" % val)
+	for val in ["", "1", "on"]:
+		OS.set_environment("TN_HAZE_PROBE", val)
+		_check(Viewer.env_on("TN_HAZE_PROBE"), "TN_OBJECT_HAZE='%s': on" % val)
+	OS.unset_environment("TN_HAZE_PROBE")
+	_check(mdl.contains("wp, NODE_POSITION_WORLD, CAMERA_POSITION_WORLD"), "model.gdshader: the level from the object's origin")
+	_check(inc.contains("vec2 dd = abs(opos.xz - cam.xz);"), "tn_haze.gdshaderinc: the model's level from opos")
+	_compiles()
+	# one level for the object: its near and far ends (wpos) hazed as its origin (opos)
+	var k99 := 99.0
+	var near_end := share(model_level(Vector3(0, 0, 105), Vector3(0, 0, 120), k99, CAP))
+	var far_end := share(model_level(Vector3(0, 0, 135), Vector3(0, 0, 120), k99, CAP))
+	var per_px := share(model_h(105.0, k99, CAP)) - share(model_h(135.0, k99, CAP))
+	_check(absf(near_end - far_end) < 1e-6, "a building 30 deep at 120 units: one haze from end to end (%.3f, %.3f; per pixel it was %.3f apart)" % [
+			near_end, far_end, absf(per_px)])
 	# a few distances, k 99 (for the report)
 	for d in [40.0, 60.0, 80.0, 100.0, 150.0, 200.0, 300.0]:
 		print("  d %3d  ground %.2f  model before %.2f  model now %.2f  game's model %.2f" % [d, share(ground_l(d, 99.0)),

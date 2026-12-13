@@ -34,9 +34,13 @@ mat3 tn_steep_basis(mat4 cam) {
 		return mat3(normalize(r), up, normalize(cross(cam[0].xyz, up)));
 	}
 	// across: level, from the view's backward axis (as before); near straight down, where that one is vertical and its
-	// cross product with the vertical shrinks to nothing, from its right axis
+	// cross product with the vertical shrinks to nothing, from its right axis, turned to the same side (rolled past 90
+	// degrees the right axis points the other way: added as it was, it cancelled the first one ~87 degrees down and
+	// the sprites turned about, 13/12/2026 review; straight down, r is rounding noise: left as it is)
 	float k = 1.0 - smoothstep(0.0, 0.3, length(r));
-	r = normalize(r + k * 0.05 * vec3(cam[0].x, 0.0, cam[0].z) + vec3(1e-7, 0.0, 0.0));
+	vec3 xl = vec3(cam[0].x, 0.0, cam[0].z);
+	xl *= dot(xl, r) < -1e-5 ? -1.0 : 1.0;
+	r = normalize(r + k * 0.05 * xl + vec3(1e-7, 0.0, 0.0));
 	vec3 f = cross(up, r);               // level, the way the view faces
 	float p = tn_steep_pitch(cam);
 	float t = min(p, STEEP_MAX) * tn_steep_w(p);

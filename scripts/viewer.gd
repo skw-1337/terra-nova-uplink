@@ -1553,10 +1553,15 @@ func _haze_fog(k: float) -> void:
 # colour, as in the game). The map viewer keeps its exponential fog. The models: the same, capped (OBJECT_HAZE_MAX).
 const HAZE_SHARE_A := 0.019      # share at level L: (A + B L) L
 const HAZE_SHARE_B := 0.00185
-# The models' haze (tn_haze_model): the game's objects stop at level 6 (0x2A23DB); TN_OBJECT_HAZE=0 hazes them as
-# the ground, as before (models up to 15)
+# The models' haze (tn_haze_model): the game's objects stop at level 6 (0x2A23DB), one level for the whole object;
+# TN_OBJECT_HAZE=0 (or off, false, no) hazes them as the ground, as before (models up to 15, per pixel)
 const OBJECT_HAZE_MAX := 6.0
-var object_haze_on := OS.get_environment("TN_OBJECT_HAZE") != "0"
+var object_haze_on := env_on("TN_OBJECT_HAZE")
+
+
+# a switch that is on unless set to 0, off, false or no (any case, spaces around it ignored)
+static func env_on(name: String) -> bool:
+	return not (OS.get_environment(name).strip_edges().to_lower() in ["0", "off", "false", "no"])
 
 
 func _haze_globals() -> void:
@@ -1853,11 +1858,20 @@ func _sky_rows() -> void:
 # The rows the sky's haze levels are picked by (sky.gdshader ceiling_r: the game picks one per row of its screen, flat
 # bands across the view): the camera's own axes, the roll undone (roll: the photo mode's Q / E). With them as they
 # were the bands turned with the screen, across the clouds at a slant against the horizon. Looking straight up or down
-# (no level right to take): as they are. Static: the offline test calls it (test_far_render.gd).
+# (no level right to take) the camera's right axis, turned to the same side, takes over smoothly: the bands snapped
+# from level to the screen's at 0.06 degrees from straight up or down (13/12/2026 review). Static: the offline test
+# calls it (test_far_render.gd).
 static func sky_row_axes(b: Basis, level: bool) -> Basis:
 	var f := -b.z
 	var r := f.cross(Vector3.UP)
-	if not level or r.length() < 1e-3:
+	if not level:
+		return b
+	var xl := b.x - f * b.x.dot(f)                   # (the camera's right, square to the view: always is)
+	if xl.dot(r) < -1e-5:                            # (straight up or down r is rounding noise: as it is)
+		xl = -xl
+	var k := 1.0 - smoothstep(0.0, 0.05, r.length())
+	r = r + xl * (k * 0.05)
+	if r.length() < 1e-6:
 		return b
 	r = r.normalized()
 	return Basis(r, r.cross(f), b.z)
@@ -2721,7 +2735,8 @@ func _leg_lengths(p: Array, rest: Array) -> Array:
 # far as a long stride needs (at most GAIT_DROP of the leg); the knees from the hips and ankles (_leg_lengths); the
 # upper body as standing, leaning a little at speed, the shoulders turning against the hips and the arms swinging
 # against the legs. In the air (a jump) the legs hang under it. Suits the game draws keep its own pose (aiming,
-# crouching, dying), cross-faded from and to their steps (_pose_suit).
+# crouching, dying), cross-faded from and to their steps (_pose_suit), except the far ones it draws in its simplified
+# walk (_far_simple: those walk on their own steps in full; a far one it draws in any other pose keeps that pose).
 const ARM_TOL := 0.15                          # an arm's bone against the other arm's (_arms_off)
 const GAIT_STALE := 250                        # ms without a pose from the game
 const GAIT_STALE_MOVING := 100                 # the same for a suit that moves (it slides, its legs still, meanwhile; a
@@ -2808,38 +2823,100 @@ func _gait_wanted(node: Node3D, now: int) -> bool:
 			now - int(node.get_meta("jt", -100000)) > _gait_stale(node, now) or now - int(node.get_meta("jt0", -100000)) < GAIT_BACK
 
 
-# Far suits in full (solo and the host's window; on unless TN_FAR_POSE=0). The game poses a suit by its size on ITS
-# screen (suit_gait.gd detail, 320 x 200 or TN+'s 848 x 480): under 16 of its pixels, past ~8.5 units of its player,
-# the knees stay half way between hip and ankle, the feet flat, the arms hang with the forearms straight ahead. Its
-# own screen is small enough to hide it; Uplink's is not: every soldier past 8 units walked stiff-legged, arms
-# dangling (13/12/2026). Such a suit now walks on its own steps (_gait_game, the game's walk ported) in full: its
-# knees solved, its arms swung by the opposite foot and lifted to their aim, as the game draws its near ones.
+# Far suits in full (on unless TN_FAR_POSE=0). The game poses a suit by its size on ITS screen (suit_gait.gd detail,
+# 320 x 200 or TN+'s 848 x 480): under 16 of its pixels, past ~8.5 units of its player, the knees stay half way
+# between hip and ankle, the feet flat, the arms hang with the forearms straight ahead. Its own screen is small enough
+# to hide it; Uplink's is not: every soldier past 8 units walked stiff-legged, arms dangling (13/12/2026). Such a suit
+# now walks on its own steps (_gait_game, the game's walk ported) in full: its knees solved, its arms swung by the
+# opposite foot and lifted to their aim, as the game draws its near ones.
 # Its size on the game's screen is not sent per suit: live_lod (the game's pixels for 1 unit at 1 unit, measured by
 # the bridge on the suits it draws) x its height / its straight distance from the game's player. That distance is
 # never shorter than the depth the game divides by, so the estimate is never above the game's: no simplified suit is
 # missed. FAR_OWN_IN / FAR_OWN_OUT: a margin (two pixels over the game's 16, and back only under 20: no flipping
 # between the two poses at that distance). TN_FAR_POSE=steps: the full walk for the suits already on their own steps
 # only (out of the game's view), the far ones it poses as it poses them.
-# Not in the co-op guest's window: the game poses for the host's eyes, not his (the guest's own logic stays).
+# Only its simplified walk is replaced (review of 13/12/2026): a far suit the game draws in any other pose (a death
+# fall, a stagger, anything but that walk: _pose_far_walk false) keeps the game's pose, and for FAR_KEEP_MS after the
+# last such pose (no flipping between the two on a pose or two). TN_FAR_POSE_KEEP=0: every far suit on its own steps.
+# The co-op guest's window does the same as the host's: the game poses for the host's eyes, so there the distance is
+# from the host's suit (coop_own_suit), and the poses it gets are the host's game's.
+# CPU: such a suit walked in full 60 times a second (~30 us each); beyond GAIT_NEAR now FAR_OWN_HZ times
+# (TN_FAR_POSE_HZ=0: as the other suits on their steps).
 var far_pose := OS.get_environment("TN_FAR_POSE") != "0"
 var far_take := far_pose and OS.get_environment("TN_FAR_POSE") != "steps"
+var far_keep := OS.get_environment("TN_FAR_POSE_KEEP") != "0"
+var far_cap := OS.get_environment("TN_FAR_POSE_HZ") != "0"
 const FAR_OWN_IN := 18.0                       # under this size on the game's screen (its pixels): on its own steps
 const FAR_OWN_OUT := 20.0                      # ... and back on the game's pose only over this one
+const FAR_KEEP_MS := 300                       # the game's own pose kept this long after its last one not its walk
+const FAR_WALK_TOL := 0.03                     # a share of the bone: the simplified walk's knees and arms read back
+const FAR_OWN_HZ := 30.0                       # their steps this often a second beyond GAIT_NEAR (_gait_update)
+var far_eye_frame := -1
+var far_eye := Vector3.ZERO
 
 
 func _far_simple(node: Node3D) -> bool:
-	if not far_take or guest_win or not game_gait or not node.has_meta("gk") or node.has_meta("player_body"):
+	if not far_take or not game_gait or not node.has_meta("gk") or node.has_meta("player_body"):
 		return false
-	var at: Vector3 = camera.global_position if camera != null else Vector3.ZERO
-	if live_player_node != null and is_instance_valid(live_player_node):
-		at = live_player_node.global_position
 	var gk: Array = node.get_meta("gk")
 	var v: PackedFloat32Array = gk[0]
 	var held := bool(node.get_meta("far_own", false))
-	var on := far_simple_size(live_lod, v[0] + v[18], node.global_position.distance_to(at), held)
+	var on := far_simple_size(live_lod, v[0] + v[18], node.global_position.distance_to(_far_eye()), held)
 	if on != held:
 		node.set_meta("far_own", on)
-	return on
+	return on and not far_kept(far_keep, _ticks(), int(node.get_meta("far_game", -100000)))
+
+
+# the game's own pose kept: one not its simplified walk came under FAR_KEEP_MS ago (static: test_far_render.gd)
+static func far_kept(keep: bool, now: int, game_t: int) -> bool:
+	return keep and now - game_t < FAR_KEEP_MS
+
+
+# where the game's player is (its poses are for his eyes): the view's own body; in the co-op guest's window the host's
+# suit (the guest's own body is not the game's player). Once a frame.
+func _far_eye() -> Vector3:
+	var fr := Engine.get_process_frames()
+	if fr == far_eye_frame:
+		return far_eye
+	far_eye_frame = fr
+	far_eye = camera.global_position if camera != null else Vector3.ZERO
+	var pn: Node3D = live_player_node
+	if guest_win:
+		var hs := coop_own_suit().y
+		pn = _live_node(hs) if hs > 0 else null
+	if pn != null and is_instance_valid(pn):
+		far_eye = pn.global_position
+	return far_eye
+
+
+# a pose the game has just drawn (the joints loop): not its simplified walk, so a far suit keeps it (FAR_KEEP_MS)
+func _far_note_pose(node: Node3D, p: Array, now: int) -> void:
+	if far_take and far_keep and node.has_meta("gk") and not pose_far_walk(p):
+		node.set_meta("far_game", now)
+
+
+# The game's simplified walk (suit_gait.gd _knee and _arms at detail 15 or less), read back from a pose (right, up,
+# forward): each knee half way between its hip and ankle, each upper arm hanging straight down from its shoulder, its
+# forearm level. A pose the game draws in full never has all of it at once (solved knees are off the middle unless the
+# leg is straight and its two bones equal; swung arms hang 22.5 degrees back, the forearm bent 60 or more); its other
+# poses (a fall, a stagger) neither. Static: the offline test calls it (test_far_render.gd).
+static func pose_far_walk(p: Array) -> bool:
+	if p.size() < 16:
+		return false
+	for leg in [[6, 4, 2], [7, 5, 3]]:
+		var hip: Vector3 = p[leg[0]]
+		var ank: Vector3 = p[leg[2]]
+		var tol := FAR_WALK_TOL * maxf(hip.distance_to(ank), 0.05)
+		if (p[leg[1]] as Vector3).distance_to((hip + ank) * 0.5) > tol:
+			return false
+	for arm in [[10, 12, 14], [11, 13, 15]]:
+		var ua: Vector3 = (p[arm[1]] as Vector3) - (p[arm[0]] as Vector3)
+		var fa: Vector3 = (p[arm[2]] as Vector3) - (p[arm[1]] as Vector3)
+		var lu := maxf(ua.length(), 0.01)
+		var lf := maxf(fa.length(), 0.01)
+		if ua.y > 0.0 or Vector2(ua.x, ua.z).length() > FAR_WALK_TOL * lu or absf(fa.y) > FAR_WALK_TOL * lf:
+			return false
+	return true
 
 
 # its size on the game's screen against the margin above (static: the offline test calls it, test_far_render.gd)
@@ -2911,8 +2988,10 @@ func _gait_update(dt: float) -> void:
 		_gait_place(node, now)
 		var acc: float = float(node.get_meta("gait_dt", 0.0)) + dt
 		var far: float = node.global_position.distance_to(camera.global_position)
-		if far > GAIT_NEAR and not node.has_meta("player_body") and \
-				acc < 1.0 / (GAIT_FAR_HZ.x if far < GAIT_FAR else GAIT_FAR_HZ.y):
+		var hz: float = GAIT_FAR_HZ.x if far < GAIT_FAR else GAIT_FAR_HZ.y
+		if far_cap and bool(node.get_meta("far_own", false)):   # (a far suit posed simplified by the game, in full
+			hz = minf(hz, FAR_OWN_HZ)                # now: CPU, FAR_OWN_HZ)
+		if far > GAIT_NEAR and not node.has_meta("player_body") and acc < 1.0 / hz:
 			node.set_meta("gait_dt", acc)            # (a pose each time: the far ones less often)
 			# ... but its height every frame: falling beside the player (the drop, a jump: 20 units a second) a
 			# squadmate 12 units away came down by steps 60 times a second against a view moved every frame, and
@@ -3259,8 +3338,8 @@ func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 	# as detailed as the game draws a suit of that size on its screen (suit_gait.gd detail): far ones with stiff legs
 	# and still arms, as the suits it poses beside them (TN_GAIT_DETAIL=full: always all of it)
 	# Far suits in full (_far_simple, TN_FAR_POSE): all of it at any distance, as the far ones the game poses are now
-	# on these steps too (not in the co-op guest's window: as before)
-	if gait_full or bench_fly or (far_pose and not guest_win):   # (the flying camera: all of it, _gait_wanted)
+	# on these steps too (the co-op guest's window as the host's)
+	if gait_full or bench_fly or far_pose:   # (the flying camera: all of it, _gait_wanted)
 		sg.detail = 99
 	else:
 		var far := maxf(node.global_position.distance_to(camera.global_position), 0.5)
@@ -8657,6 +8736,7 @@ func _live_units(pk: PackedByteArray) -> void:
 					node.set_meta("jt0", now_ms)            # its poses again after a while without (GAIT_BACK; after a
 					# shorter gap, GAIT_STALE_MOVING, the game never stopped posing it: back on its pose at once)
 				node.set_meta("jt", now_ms)
+				_far_note_pose(node, joints[idx], now_ms)   # (a far suit the game draws in a pose of its own keeps it)
 				if not _gait_wanted(node, now_ms) and not node.has_meta("photo_pose"):   # (its photo pose: _photo_repose)
 					if live_refs.has(idx):
 						node.set_meta("refs", live_refs[idx])

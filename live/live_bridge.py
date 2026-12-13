@@ -3699,10 +3699,12 @@ fin_t, fin_graph, fin_texte = 0.0, False, 0.0
 n = 0
 import bridge_beat                         # the loop's beat (bridge_beat.py)
 fin_tour, sur_temps = bridge_beat.clock(), True
+beat_st, reveil = bridge_beat.Beat(), None   # (the least wait grown with the work; when an early tick woke)
 import coop_perf                          # (co-op: the host's game pictures a second and the loop's cost, coop_perf.py)
 perf = coop_perf.CoopPerf(lambda *a: print(*a, flush=True))
 while True:
     perf_t = time.perf_counter()
+    beat_st.started(bridge_beat.clock())  # (the tick's work from here: bridge_beat.Beat)
     if time.time() - fin_t > 0.25:
         fin_t = time.time()
         md = g.read(0x449, 1)
@@ -4326,10 +4328,10 @@ while True:
     # (waiting: the gap after each of the game's pictures caught, guetter) until the next tick is due: on the beat
     # (bridge_beat.py: one period after the last one was due, its work included), or one period after the work
     if bridge_beat.BEAT:
-        fin_tour, horloge = bridge_beat.next_due(fin_tour, bridge_beat.clock(), 1 / HZ, sur_temps), bridge_beat.clock
+        fin_tour, horloge = beat_st.next(fin_tour, bridge_beat.clock(), 1 / HZ, sur_temps, woke=reveil), bridge_beat.clock
     else:
         fin_tour, horloge = time.time() + 1 / HZ, time.time
-    sur_temps = True
+    sur_temps, reveil = True, None
     while True:
         guetter()
         reste = fin_tour - horloge()
@@ -4340,14 +4342,14 @@ while True:
             q = (math.floor(q / LOOP_Q) + 1) * LOOP_Q - q
             if PLAY:
                 if select.select([rx], [], [], q)[0]:
-                    sur_temps = False
+                    sur_temps, reveil = False, bridge_beat.clock()
                     break
             else:
                 time.sleep(q)
             continue
         if PLAY:
             if select.select([rx], [], [], min(reste, 0.001))[0]:
-                sur_temps = False             # (woken early: the beat's tick stays due, bridge_beat.next_due)
+                sur_temps, reveil = False, bridge_beat.clock()   # (woken early: bridge_beat.next_due)
                 break                         # clavier / souris traites des leur arrivee
         else:
             time.sleep(min(reste, 0.001))

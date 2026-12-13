@@ -5266,7 +5266,9 @@ static partial class Uplink
             // (13/12/2026: v55-host-pause-view, live/fail_box.py plain_pause: the game's pause keeps Uplink's view)
             new[] { "pause_view", "TN_PAUSE_VIEW" },
             // (13/12/2026: v55-walk-glide, viewer.gd far_near_walk)
-            new[] { "far_pose_near", "TN_FAR_POSE_NEAR" } })
+            new[] { "far_pose_near", "TN_FAR_POSE_NEAR" },
+            // (13/12/2026: v55-view-drift, live/eye_hold.py: the view's eye kept while the suit stands still)
+            new[] { "eye_hold", "TN_EYE_HOLD" } })
             if (Cfg(sw[0]) == "0") env[sw[1]] = "0";
         // "far_pose = steps": the far suits the game poses keep its poses, those out of its view walk in full (viewer.gd)
         if (Cfg("far_pose") == "steps") env["TN_FAR_POSE"] = "steps";

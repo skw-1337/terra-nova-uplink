@@ -1389,11 +1389,33 @@ def touches_crues():
 # no mouse move from his window ('M') meanwhile, said once in 10 s with TN+'s translation (on or off), its Shift /
 # Ctrl / Alt word, the words of the two turn keys (Q, D: bit 14 raw, 15 translated), the game's own state of them and
 # the keys he held through Uplink
-cap_vu = {'e': None, 'hist': [], 'dit': 0.0, 'ep': None}
+cap_vu = {'e': None, 'hist': [], 'dit': 0.0, 'ep': None, 'k': 0.0, 'kc': ''}
 # (13/12/2026: still there, 2 to 13 deg with no key held; the old line, muted 10 s after each, saw too little) each turn
 # with no mouse move logged from its start to its end, with the game's arrow keys, the free cursor and the head and
 # camera yaw too. TN_TURN_LOG=0: the old line.
 CAP_LOG = os.environ.get('TN_TURN_LOG') != '0'
+# A turn key held (the arrows, Q / D, the keypad's 4 / 6, a key TN+ moves onto them) or down in the game is a known
+# cause, as the mouse is, up to 0.4 s after it (turn_cause.py; arrow turns were logged as phantom ones, 13/12/2026)
+import turn_cause
+
+
+def cap_cle():
+    try:
+        tnp = tnp_touches() and struct.unpack('<I', g.read(KB_TNP_ON, 4))[0] == 1
+        word = (lambda k: struct.unpack('<H', g.read(KB_TNP_ACT + 2 * k, 2))[0]) if tnp else None
+        kb = d32(KB_PTR)
+        st = [g.read(kb + 0x410 + sc, 1)[0] & 1 for sc in turn_cause.TURN_KEYS] if 0 < kb < 0x400000 else []
+        return turn_cause.turn_key(list(tenues) + list(joueur), word, st)
+    except BaseException:
+        return ''
+
+
+def cap_cause(now, turn):
+    """a turn key held now or within 0.4 s (read each tick while a key is held, else only while the view turns)"""
+    if tenues or joueur or turn > 2.0:
+        c = cap_cle()
+        if c: cap_vu['k'], cap_vu['kc'] = now, c
+    return now - cap_vu['k'] < 0.4
 
 
 def cap_seul(ent):
@@ -1406,8 +1428,8 @@ def cap_seul(ent):
     while now - hist[0][0] > 0.3: hist.pop(0)
     if CAP_LOG:
         return cap_log(now, h, hist)
-    if now - regard['t'] < 0.4 or now - cap_vu['dit'] < 10.0: return
     turn = max(abs(((h - h0 + 0x8000) & 0xffff) - 0x8000) for _, h0 in hist) * 360 / 65536
+    if cap_cause(now, turn) or now - regard['t'] < 0.4 or now - cap_vu['dit'] < 10.0: return
     if turn <= 2.0: return
     cap_vu['dit'] = now
     try:
@@ -1445,22 +1467,24 @@ def cap_log(now, h, hist):
     """one line when a turn with no mouse move starts, one a second while it goes on, one at its end"""
     turn = max(abs(((h - h0 + 0x8000) & 0xffff) - 0x8000) for _, h0 in hist) * 360 / 65536
     mouse = now - regard['t'] < 0.4
+    key = cap_cause(now, turn)
     ep = cap_vu['ep']
     if ep is None:
-        if turn > 2.0 and not mouse:
+        if turn > 2.0 and not mouse and not key:
             cap_vu['ep'] = {'t': now, 'h0': hist[0][1], 'last': now, 'mid': now}
             print('keys: %s turn START %.1f deg in 0.3 s with no mouse move, heading %04X; %s'
                   % (time.strftime('%H:%M:%S'), turn, h, cap_extra()), flush=True)
         return
-    if turn > 2.0 and not mouse:
+    if turn > 2.0 and not mouse and not key:
         ep['last'] = now
         if now - ep['mid'] >= 1.0:
             ep['mid'] = now
             print('keys: %s turn ON %.1f deg in 0.3 s; %s' % (time.strftime('%H:%M:%S'), turn, cap_extra()), flush=True)
-    elif mouse or now - ep['last'] > 0.3:
+    elif mouse or key or now - ep['last'] > 0.3:
         tot = (((h - ep['h0'] + 0x8000) & 0xffff) - 0x8000) * 360 / 65536
         print('keys: %s turn END after %.2f s, %+.1f deg in all%s; %s'
-              % (time.strftime('%H:%M:%S'), now - ep['t'], tot, ' (the mouse moved)' if mouse else '', cap_extra()),
+              % (time.strftime('%H:%M:%S'), now - ep['t'], tot, ' (the mouse moved)' if mouse else
+                 ' (%s)' % cap_vu['kc'] if key else '', cap_extra()),
               flush=True)
         cap_vu['ep'] = None
 
@@ -3660,6 +3684,8 @@ i32 = lambda a: struct.unpack('<i', g.read(a, 4))[0]
 EYE_AUTO = '--eye' not in sys.argv
 oeil_vu = [(0.0, 0.0, EYE)]
 EYE_K = {0: 0x4D65, 1: 0x5D17, 2: 0x4771, 10: 0x50D7}   # other suits (3-9, above 10, negative): 0x5174
+import eye_hold
+oeil_tenu = eye_hold.EyeHold()
 
 
 def oeil(e, z):
@@ -3677,7 +3703,9 @@ def oeil(e, z):
         torse = math.dist(j8, j9) / 65536
         if (nf <= 200 and 0.10 < torse < 0.45 and max(abs(j8[0] - ent[0]), abs(j8[1] - ent[1])) < 0.01 * 65536
                 and math.hypot(d[0], d[1]) < 0.15 and 0.15 < d[2] < 0.9):
-            oeil_vu[0] = d                                    # (else: the last good one, a record being rewritten)
+            # (else: the last good one, a record being rewritten; kept while the suit keeps its place, heading and
+            # pitch: eye_hold.py)
+            oeil_vu[0] = oeil_tenu.take(e, (ent, u16(e + 0x1B), s16(A_PITCH)), d)
     except BaseException:
         pass
     return oeil_vu[0]

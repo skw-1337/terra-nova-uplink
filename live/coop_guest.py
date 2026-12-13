@@ -26,6 +26,7 @@ from coop_world_sound import WorldSounds
 import coop_guard                    # an error in the guest's code no longer stops the bridge (protect, end of file)
 import coop_zones
 from coop_zones import ZonePlace
+import eye_hold                      # his eye kept while his suit stands still (eye_hold.py)
 from coop_target import GuestTarget, ON as TARGET_ON
 import coop_build                    # the game's TN+ coop build against this Uplink's, said to both windows
 import bridge_beat                   # the views to an online guest on the bridge's beat
@@ -508,6 +509,8 @@ def launch(godot, vpath, mission):
 
 
 class Guest:
+    eye_hold = None                  # (game_eye: eye_hold.EyeHold, made at its first call)
+
     def __init__(self, g, master, pid_addr, nent, eye, sens_x, fov_now, sock, remote=False, view_hz=20.0, versus=False,
                  eye_fixed=False, oeil=None):
         # eye: the eye's height above the entity when the game's can't be read (eye_fixed, the bridge's --eye: always);
@@ -1643,7 +1646,7 @@ class Guest:
     def game_eye(self, e):
         """the eye of entity e's suit as the game computes its main view (0x27ec90), a world (x, y, z); a record being
         rewritten (out of the window) gives that suit's last good one"""
-        b = self.g.read(self.master + 0x25 * e, 0x1B)
+        b = self.g.read(self.master + 0x25 * e, 0x1D)
         p = [v / 65536 for v in struct.unpack_from('<3i', b, 0x0F)]
         if self.eye_fixed:
             return (p[0], p[1], p[2] + self.eye)
@@ -1655,7 +1658,10 @@ class Guest:
             k = EYE_K.get(struct.unpack('<I', self.g.read(s + SUIT_KIND, 4))[0], EYE_K_ELSE)
             off = [(a + (((a - c) * k) >> 16)) / 65536 - q for a, c, q in zip(j9, j8, p)]   # imul / shrd 16
             if 0.15 < off[2] < 1.2 and math.hypot(off[0], off[1]) < 0.2:
-                self.eyes[e] = off
+                if self.eye_hold is None:
+                    self.eye_hold = eye_hold.EyeHold()
+                # (kept while his suit keeps its place and heading: eye_hold.py)
+                self.eyes[e] = self.eye_hold.take(e, struct.unpack_from('<3iH', b, 0x0F), off)
             if EYE_LOG:
                 self.eye_dbg = (p[2], j9[2] / 65536, off[2])
         off = self.eyes.get(e, (0.0, 0.0, self.eye))

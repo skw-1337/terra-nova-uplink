@@ -8799,16 +8799,18 @@ func _state_clock(now: int) -> void:
 		return
 	var late := float(now) - float(gt_clock)
 	var rise := CLOCK_DRIFT
-	if clock_follow_on and guest_win and clk_off < INF:
+	if clock_follow_on and guest_win:
 		# (TN_COOP_CLOCK_FOLLOW) the least lateness of the last CLOCK_FOLLOW_WIN ms, reached at most CLOCK_FOLLOW_PCT of
-		# the step faster than CLOCK_DRIFT: the view at most that much slower meanwhile, as coop_feel.gd's delay grows
+		# the step faster than CLOCK_DRIFT: the view at most that much slower meanwhile, as coop_feel.gd's delay grows.
+		# (the first state after a fresh start is in the window too: without it the next ones, a little later by
+		# chance, pulled clk_off up to them at once)
 		while not lat_win.is_empty() and now - int(lat_win[0][0]) > CLOCK_FOLLOW_WIN:
 			lat_win.pop_front()
 		while not lat_win.is_empty() and float(lat_win[-1][1]) >= late:
 			lat_win.pop_back()                           # (a min queue: each kept one less late than all after it)
 		lat_win.append([now, late])
 		var floor_l := float(lat_win[0][1])
-		if floor_l > clk_off + CLOCK_DRIFT:
+		if clk_off < INF and floor_l > clk_off + CLOCK_DRIFT:
 			rise = minf(floor_l - clk_off, CLOCK_DRIFT + CLOCK_FOLLOW_PCT * float(step))
 	clk_off = minf(clk_off + rise, late)
 	state_due = float(gt_clock) + clk_off + clock_delay

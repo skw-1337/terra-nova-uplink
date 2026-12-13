@@ -8666,9 +8666,11 @@ func _state_clock(now: int) -> void:
 func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	var to: Vector3 = cam_to[0]
 	if p.is_equal_approx(to) and is_equal_approx(y, cam_to[1]) and is_equal_approx(pt, cam_to[2]):
+		_cam_settle()
 		return
 	if coop_feel != null and coop_feel.own and p.is_equal_approx(to):
-		cam_to = [to, y, pt]                         # (co-op guest: his look turns by itself; a view that only turned
+		_cam_settle()
+		cam_to = [cam_to[0], y, pt]                  # (co-op guest: his look turns by itself; a view that only turned
 		return                                       # him leaves his place's easing as it was, coop_feel.gd)
 	var now := _ticks()
 	var gap := now - sm_last
@@ -8688,6 +8690,28 @@ func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	cam_t = now
 	cam_t0 = nowf
 	cam_due = maxf(state_due, nowf + 1.0) if state_due > 0.0 else nowf + sm_int
+	cam_lead = true
+
+
+# The co-op guest's camera goes on past its last view while the next is late (coop_feel.gd amax). A new picture of
+# the game with the same camera then said nothing: the camera stayed past it, up to its last way once more, until the
+# camera changed again (watching a host who stopped turning or walking: off by 1 to 34 deg for seconds, then the
+# other way, smaller, at each change; the laser and the lock boxes off the host's aim, 13/12/2026). Such a picture now
+# brings it back from where it is drawn, by that picture's time, and no further. TN_COOP_LEAD_SETTLE=0: as before.
+var cam_lead := true                                 # (false: the camera eased back to cam_to, never past it)
+var lead_settle := OS.get_environment("TN_COOP_LEAD_SETTLE") != "0"
+func _cam_settle() -> void:
+	if not lead_settle or not cam_lead or not state_new or not smooth_clock or state_due <= 0.0 or not smooth or photo_on:
+		return
+	var nowf := _now_ease()
+	var a := _cam_a(nowf)
+	if a <= 1.0:
+		return
+	cam_from = [(cam_from[0] as Vector3).lerp(cam_to[0], a), lerp_angle(cam_from[1], cam_to[1], a), lerpf(cam_from[2], cam_to[2], a)]
+	cam_t = _ticks()
+	cam_t0 = nowf
+	cam_due = maxf(state_due, nowf + 1.0)
+	cam_lead = false
 
 
 # The view's own body with its camera. The co-op guest's camera is eased from one view of the host to the next
@@ -8779,7 +8803,7 @@ func _own_body_capture() -> void:
 func _own_body_at(n: Node3D, nowf: float) -> Array:
 	var t0 := float(n.get_meta("own_t0", cam_t0))
 	var span := maxf(float(n.get_meta("own_due", t0 + sm_int)) - t0, 1.0)
-	var a := clampf((nowf - t0) / span, 0.0, coop_feel.amax(span) if coop_feel != null else 1.0)   # (as _cam_a)
+	var a := clampf((nowf - t0) / span, 0.0, coop_feel.amax(span) if coop_feel != null and cam_lead else 1.0)   # (as _cam_a)
 	var f: Array = n.get_meta("own_from")
 	var t: Array = n.get_meta("own_to")
 	return [(f[0] as Vector2).lerp(t[0], a), lerpf(float(f[1]), float(t[1]), a), lerp_angle(float(f[2]), float(t[2]), a)]
@@ -8889,7 +8913,7 @@ func _own_body_vel(n: Node3D) -> Vector2:
 # the next is late: coop_feel.gd amax)
 func _cam_a(nowf: float) -> float:
 	return clampf((nowf - cam_t0) / maxf(cam_due - cam_t0, 1.0), 0.0,
-			coop_feel.amax(cam_due - cam_t0) if coop_feel != null else 1.0)
+			coop_feel.amax(cam_due - cam_t0) if coop_feel != null and cam_lead else 1.0)
 
 
 func _live_smooth() -> void:

@@ -10,6 +10,7 @@ NB = 24                        # images par cycle
 FONDU = 0.25                   # s : passage marche <-> repos en fondu (d'un coup : la pose sautait, des spasmes)
 CACHE = os.path.join(os.environ.get('APPDATA', os.path.dirname(os.path.abspath(__file__))),
                      'Godot', 'app_userdata', 'Terra Nova Uplink', 'walk_anim.json')   # appris une fois, garde aux mises a jour
+APPRENDRE_TOUT = os.environ.get('TN_FARWALK_ALL') == '1'   # (aussi des poses simplifiees du jeu : comme avant)
 
 
 class WalkAnim:
@@ -36,12 +37,27 @@ class WalkAnim:
         except OSError:
             pass
 
+    @staticmethod
+    def simplifiee(p):
+        """pose simplifiee du jeu (armure a moins de 16 de ses pixels, au-dela de ~8,5 unites : suit_gait.gd detail) :
+        chaque genou pile a mi-chemin entre hanche et cheville, jambes raides. Un cycle appris sur elles rejouait des
+        armures lointaines raides, bras ballants (13/12/2026) : elles n'apprennent plus rien (TN_FARWALK_ALL=1 : si)"""
+        if len(p) < 24:
+            return False
+        for k, h, c in ((4, 6, 2), (5, 7, 3)):
+            if sum((p[3 * k + a] - (p[3 * h + a] + p[3 * c + a]) / 2) ** 2 for a in range(3)) > 0.004 ** 2:
+                return False
+        return True
+
     def learn(self, poses, where, now):
         """poses : {entite: (type, 48 floats)} des armures debout que le jeu anime ; where(e) -> (x, y, cap)"""
         for e in list(self.track):
             if e not in poses and now - self.track[e][-1][0] > 0.15:
                 del self.track[e]
         for e, (typ, p) in poses.items():
+            if not APPRENDRE_TOUT and self.simplifiee(p):
+                self.track.pop(e, None)                    # (sa piste s'arrete : reprise propre quand il revient pres)
+                continue
             x, y, cap = where(e)
             tr = self.track.setdefault(e, [])
             if tr:

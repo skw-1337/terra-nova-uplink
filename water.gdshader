@@ -55,6 +55,11 @@ uniform bool ripples = true;
 uniform vec3 deep : source_color = vec3(0.08, 0.2, 0.4);
 uniform float cloud_scale = 0.22;
 global uniform float tn_time;              // seconds, the viewer's clock (it stops in the photo mode)
+// The screen's mirror about the horizon (both looks' "the game's mirror" below) along the horizon's own line on the
+// screen, not along the screen's rows: the camera rolled (the photo mode's Q / E) turned the reflection with the
+// screen, the hills mirrored across a level line that no longer was the horizon (on unless TN_ROLL_HORIZON=0, viewer.gd
+// sets tn_roll_fix; with no roll the same as before).
+global uniform float tn_roll_fix;
 
 varying vec3 wpos;
 varying vec2 g;
@@ -74,6 +79,33 @@ vec3 to_srgb(vec3 c) {
 
 vec3 to_linear(vec3 c) {
 	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
+}
+
+// the horizon on the screen, in FRAGCOORD's pixels: p0 the point straight ahead on it, dir its direction (1, 0 when the
+// camera does not roll, or with the fix off); hd the level direction ahead
+void horizon_line(mat4 inv_view, mat4 view, mat4 proj, vec2 vp, out vec2 p0, out vec2 dir) {
+	vec3 fwd = -inv_view[2].xyz;
+	vec3 hd = normalize(vec3(fwd.x, 0.0, fwd.z) + vec3(1e-6, 0.0, 0.0));
+	vec4 hp = proj * (view * vec4(hd, 0.0));
+	p0 = (0.5 + 0.5 * hp.xy / hp.w) * vp;
+	dir = vec2(1.0, 0.0);
+	if (tn_roll_fix > 0.5) {
+		vec3 rt = normalize(cross(hd, vec3(0.0, 1.0, 0.0)));           // level, to the right
+		vec4 hq = proj * (view * vec4(normalize(hd + 0.2 * rt), 0.0));
+		vec2 e = (0.5 + 0.5 * hq.xy / hq.w) * vp - p0;
+		dir = length(e) > 1e-3 ? normalize(e) : dir;
+	}
+}
+
+// a point of the screen into the horizon's frame (x along it, y across it, down; about p0) and back
+vec2 to_horizon(vec2 p, vec2 p0, vec2 dir) {
+	vec2 q = p - p0;
+	return p0 + vec2(dot(q, dir), dot(q, vec2(-dir.y, dir.x)));
+}
+
+vec2 from_horizon(vec2 p, vec2 p0, vec2 dir) {
+	vec2 q = p - p0;
+	return p0 + dir * q.x + vec2(-dir.y, dir.x) * q.y;
 }
 
 float hash(vec2 p) {
@@ -117,13 +149,14 @@ void fragment() {
 		// 2.8: the hills on the far shore mirrored too, as the old school water has them (the game's mirror about the
 		// horizon's row, moved by the waves), strongest at the horizon and gone some 50 rows of the game's window below
 		// it; where that row shows the sky, it is the sky the waves already mirror
-		vec3 fwd = -INV_VIEW_MATRIX[2].xyz;
-		vec3 hd = normalize(vec3(fwd.x, 0.0, fwd.z) + vec3(1e-6, 0.0, 0.0));
-		vec4 hp = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(hd, 0.0));
+		vec2 p0;
+		vec2 hdir;
+		horizon_line(INV_VIEW_MATRIX, VIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, p0, hdir);
 		float px = VIEWPORT_SIZE.y / 200.0;
-		float h = (0.5 + 0.5 * hp.y / hp.w) * VIEWPORT_SIZE.y;
-		float below = (FRAGCOORD.y - h) / px;
-		vec2 src = vec2(FRAGCOORD.x, 2.0 * h - FRAGCOORD.y) + sm * vec2(30.0, 60.0) * px * clamp(below / 12.0, 0.15, 1.0);
+		float h = p0.y;
+		vec2 fh = to_horizon(FRAGCOORD.xy, p0, hdir);   // (along the horizon's line: the camera may roll)
+		float below = (fh.y - h) / px;
+		vec2 src = from_horizon(vec2(fh.x, 2.0 * h - fh.y) + sm * vec2(30.0, 60.0) * px * clamp(below / 12.0, 0.15, 1.0), p0, hdir);
 		ALBEDO = tn_haze(ALBEDO, wpos, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);   // (here: the mirrored hills have theirs)
 		// (the mirror has only what the view shows: as the horizon nears the top of the view in a nod down, it goes
 		// out little by little, all of it together; before, it was cut row by row and gone at once: "inconsistent")
@@ -138,13 +171,14 @@ void fragment() {
 			ALBEDO = mix(ALBEDO, hills * 0.92, mk);
 		}
 	} else {
-		// the mirror row H: the horizon's row (the camera has no roll) less one row of the game's window
-		vec3 fwd = -INV_VIEW_MATRIX[2].xyz;
-		vec3 hd = normalize(vec3(fwd.x, 0.0, fwd.z) + vec3(1e-6, 0.0, 0.0));
-		vec4 hp = PROJECTION_MATRIX * (VIEW_MATRIX * vec4(hd, 0.0));
+		// the mirror row H: the horizon's row less one row of the game's window (the game's camera has no roll; a rolled
+		// one here: the same along the horizon's line, fc in its frame)
+		vec2 p0;
+		vec2 hdir;
+		horizon_line(INV_VIEW_MATRIX, VIEW_MATRIX, PROJECTION_MATRIX, VIEWPORT_SIZE, p0, hdir);
 		float px = VIEWPORT_SIZE.y / view_rows;                   // screen pixels per pixel of the game's window
-		float h = (0.5 + 0.5 * hp.y / hp.w) * VIEWPORT_SIZE.y - px;     // (FRAGCOORD: rows down from the top)
-		vec2 fc = FRAGCOORD.xy;
+		float h = p0.y - px;                                      // (FRAGCOORD: rows down from the top)
+		vec2 fc = to_horizon(FRAGCOORD.xy, p0, hdir);
 		// each of the 14 colour indices gets its own pixel of jitter (-1, 0, 1 on both axes), drawn again each frame
 		float frame = floor(tn_time * 30.0);
 		vec2 jit = floor(vec2(hash(vec2(idx, frame)), hash(vec2(idx + 17.0, frame))) * 3.0) - 1.0;
@@ -156,7 +190,7 @@ void fragment() {
 			// the reflection distorted by the waves: about a pixel and a half of the game's window across, 4 down
 			jit = gr / 0.03 * vec2(0.8, 2.2);
 		}
-		vec2 src = vec2(fc.x, 2.0 * h - fc.y) + jit * px;
+		vec2 src = from_horizon(vec2(fc.x, 2.0 * h - fc.y) + jit * px, p0, hdir);
 		vec3 ps = to_srgb(own);              // (the texel's own colour: the game's value as is)
 		float top = view_top * VIEWPORT_SIZE.y;
 		float bot = view_bottom * VIEWPORT_SIZE.y;

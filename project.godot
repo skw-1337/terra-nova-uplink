@@ -61,6 +61,14 @@ tn_ir={
 "type": "float",
 "value": 0.0
 }
+tn_steep_face={
+"type": "float",
+"value": 1.0
+}
+tn_roll_fix={
+"type": "float",
+"value": 1.0
+}
 tn_shot_p0={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)

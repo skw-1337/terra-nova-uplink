@@ -370,8 +370,18 @@ func _window_title(args: PackedStringArray) -> void:
 	set_window_title(base_title)
 	_apply_window_title.call_deferred()        # (and once more after the first frame's setup, in case the Window redid it)
 
+
+# Sprites and effects seen from high up lean back towards the eye (steep_face.gdshaderinc; TN_STEEP_SPRITES=0: off)
+var steep_sprites := OS.get_environment("TN_STEEP_SPRITES") != "0"
+# The camera rolled (the photo mode's Q / E): the sky's haze bands and the water's mirror of the hills along the horizon,
+# not the screen's rows (_sky_rows, water.gdshader tn_roll_fix; TN_ROLL_HORIZON=0: off)
+var roll_horizon := OS.get_environment("TN_ROLL_HORIZON") != "0"
+
+
 func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_sky_rows)
+	RenderingServer.global_shader_parameter_set("tn_steep_face", 1.0 if steep_sprites else 0.0)
+	RenderingServer.global_shader_parameter_set("tn_roll_fix", 1.0 if roll_horizon else 0.0)
 	_build_scene()
 	_build_ui()
 	var cfg := ConfigFile.new()
@@ -1829,14 +1839,28 @@ func _sky_rows() -> void:
 	var sm := env.sky.sky_material as ShaderMaterial
 	var b := camera.global_transform.basis.orthonormalized()
 	var px := camera.get_camera_projection().x.x
-	sm.set_shader_parameter("row_right", b.x)
-	sm.set_shader_parameter("row_up", b.y)
+	var rows := sky_row_axes(b, roll_horizon)
+	sm.set_shader_parameter("row_right", rows.x)
+	sm.set_shader_parameter("row_up", rows.y)
 	sm.set_shader_parameter("row_fwd", -b.z)
 	sm.set_shader_parameter("row_edge", 1.0 / px if px > 0.0 else 0.0)
 	if fx_stars and px > 0.0:                         # (an extra: sharp stars, sky.gdshader star_scale)
 		# pixels of the picture (the old school's own, when it is on) per pixel of the game's star map (TAU / 4 / 512)
 		var wide := _old_grid(old_sharp).x if oldschool_rect != null and oldschool_rect.visible else get_viewport().get_visible_rect().size.x
 		sm.set_shader_parameter("star_scale", (TAU / 2048.0) / (2.0 / (px * maxf(wide, 1.0))))
+
+
+# The rows the sky's haze levels are picked by (sky.gdshader ceiling_r: the game picks one per row of its screen, flat
+# bands across the view): the camera's own axes, the roll undone (roll: the photo mode's Q / E). With them as they
+# were the bands turned with the screen, across the clouds at a slant against the horizon. Looking straight up or down
+# (no level right to take): as they are. Static: the offline test calls it (test_far_render.gd).
+static func sky_row_axes(b: Basis, level: bool) -> Basis:
+	var f := -b.z
+	var r := f.cross(Vector3.UP)
+	if not level or r.length() < 1e-3:
+		return b
+	r = r.normalized()
+	return Basis(r, r.cross(f), b.z)
 
 
 func _clouds_update(delta: float) -> void:
@@ -2778,8 +2802,50 @@ func _gait_wanted(node: Node3D, now: int) -> bool:
 	# skw, 11/12/2026).
 	if bench_fly and game_gait and node.has_meta("gk"):
 		return true
+	if _far_simple(node):
+		return true
 	return node.has_meta("player_body") or \
 			now - int(node.get_meta("jt", -100000)) > _gait_stale(node, now) or now - int(node.get_meta("jt0", -100000)) < GAIT_BACK
+
+
+# Far suits in full (solo and the host's window; on unless TN_FAR_POSE=0). The game poses a suit by its size on ITS
+# screen (suit_gait.gd detail, 320 x 200 or TN+'s 848 x 480): under 16 of its pixels, past ~8.5 units of its player,
+# the knees stay half way between hip and ankle, the feet flat, the arms hang with the forearms straight ahead. Its
+# own screen is small enough to hide it; Uplink's is not: every soldier past 8 units walked stiff-legged, arms
+# dangling (13/12/2026). Such a suit now walks on its own steps (_gait_game, the game's walk ported) in full: its
+# knees solved, its arms swung by the opposite foot and lifted to their aim, as the game draws its near ones.
+# Its size on the game's screen is not sent per suit: live_lod (the game's pixels for 1 unit at 1 unit, measured by
+# the bridge on the suits it draws) x its height / its straight distance from the game's player. That distance is
+# never shorter than the depth the game divides by, so the estimate is never above the game's: no simplified suit is
+# missed. FAR_OWN_IN / FAR_OWN_OUT: a margin (two pixels over the game's 16, and back only under 20: no flipping
+# between the two poses at that distance). TN_FAR_POSE=steps: the full walk for the suits already on their own steps
+# only (out of the game's view), the far ones it poses as it poses them.
+# Not in the co-op guest's window: the game poses for the host's eyes, not his (the guest's own logic stays).
+var far_pose := OS.get_environment("TN_FAR_POSE") != "0"
+var far_take := far_pose and OS.get_environment("TN_FAR_POSE") != "steps"
+const FAR_OWN_IN := 18.0                       # under this size on the game's screen (its pixels): on its own steps
+const FAR_OWN_OUT := 20.0                      # ... and back on the game's pose only over this one
+
+
+func _far_simple(node: Node3D) -> bool:
+	if not far_take or guest_win or not game_gait or not node.has_meta("gk") or node.has_meta("player_body"):
+		return false
+	var at: Vector3 = camera.global_position if camera != null else Vector3.ZERO
+	if live_player_node != null and is_instance_valid(live_player_node):
+		at = live_player_node.global_position
+	var gk: Array = node.get_meta("gk")
+	var v: PackedFloat32Array = gk[0]
+	var held := bool(node.get_meta("far_own", false))
+	var on := far_simple_size(live_lod, v[0] + v[18], node.global_position.distance_to(at), held)
+	if on != held:
+		node.set_meta("far_own", on)
+	return on
+
+
+# its size on the game's screen against the margin above (static: the offline test calls it, test_far_render.gd)
+static func far_simple_size(lod: float, height: float, dist: float, held: bool) -> bool:
+	var size := lod * height / maxf(dist, 0.05)
+	return size < (FAR_OWN_OUT if held else FAR_OWN_IN)
 
 
 # how long without a pose from the game before a suit takes its own steps: sooner when it moves (the game's walk
@@ -3192,7 +3258,9 @@ func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 		sg.setup(gk[0], gk[1], gk[2], node.has_meta("player_body"))
 	# as detailed as the game draws a suit of that size on its screen (suit_gait.gd detail): far ones with stiff legs
 	# and still arms, as the suits it poses beside them (TN_GAIT_DETAIL=full: always all of it)
-	if gait_full or bench_fly:                       # (the flying camera: all of it, _gait_wanted)
+	# Far suits in full (_far_simple, TN_FAR_POSE): all of it at any distance, as the far ones the game poses are now
+	# on these steps too (not in the co-op guest's window: as before)
+	if gait_full or bench_fly or (far_pose and not guest_win):   # (the flying camera: all of it, _gait_wanted)
 		sg.detail = 99
 	else:
 		var far := maxf(node.global_position.distance_to(camera.global_position), 0.5)
@@ -11181,6 +11249,7 @@ func _anim_mat(typ: int, fd: Dictionary) -> bool:
 	for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
 		st.set_uv(c)
 		st.add_vertex(Vector3(c.x * w - a.x, a.y - c.y * h, 0.0))
+	am.set_shader_parameter("mid_y", a.y - h * 0.5)        # (its middle: steep_face.gdshaderinc, from high up)
 	anim_mats[typ] = [am, st.commit(), 0.0 if fd["loop"] else frames / fps]
 	return true
 

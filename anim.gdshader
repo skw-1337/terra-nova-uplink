@@ -5,12 +5,14 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, fog_disabled;
 
 #include "res://tn_haze.gdshaderinc"
+#include "res://steep_face.gdshaderinc"
 
 uniform sampler2DArray frames : source_color, filter_linear_mipmap, repeat_disable;
 uniform int frame_count = 1;
 uniform float fps = 16.0;
 uniform bool loop = false;
 uniform float pixel_aspect = 1.2;
+uniform float mid_y = 0.0;             // the quad's middle above its anchor (units, before pixel_aspect: viewer.gd _anim_mat)
 // the game's infrared view (live, tn_ir): the same frames through the planet's IR table 60, or 62 for a "hot" effect
 // (flag 0x40 of its record, set where it is born: the sprite draw 0x29BE78 swaps the view's remap for it), unlit
 uniform sampler2DArray frames_ir : source_color, filter_linear_mipmap, repeat_disable;
@@ -27,7 +29,9 @@ instance uniform float hot = 0.0;      // 1: a hot effect (infrared)
 
 void vertex() {
 	vec3 o = (VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz, 1.0)).xyz;
-	vec3 v = o + vec3(VERTEX.x, VERTEX.y * pixel_aspect, 0.0);
+	// (looking steeply down, its middle over its foot; upright with the world when the camera rolls:
+	// steep_face.gdshaderinc)
+	vec3 v = tn_steep_effect(o, vec2(VERTEX.x, VERTEX.y * pixel_aspect), mid_y * pixel_aspect, VIEW_MATRIX, INV_VIEW_MATRIX);
 	// the whole picture nearer along the eye's ray by one factor: its place and size on the screen unchanged, flat, and
 	// never against the near plane (each corner pulled by itself, a blast at the camera was bent round the eye and the
 	// near plane cut pieces out of it)

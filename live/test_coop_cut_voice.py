@@ -89,6 +89,20 @@ def main():
     gu.cut_own_line(5, snd)
     check(not g.writes, "a line in another pilot's voice on her channel: nothing written")
 
+    for pilot in (3, 1, 9, 0x12, 0x18, 0x20):            # (he drives squadmate 2, whoever its pilot: every voice)
+        snd = st.SOUND0 + 275 * (st.voice(pilot) - 1) + 183
+        g, gu = setup()
+        g.put(PILOTS + 0x32 * 2 + 6, bytes([pilot]))
+        g.put(SLOTS + st.SLOT * 2, bytes([pilot]))
+        g.put(cg.VOICES + cg.VOICE_N * 9 + 0x18, struct.pack('<H', snd))
+        gu.gid = 27
+        gu.cut_own_line(9, snd)
+        check(g.writes == [(SAMPLE0 + 0x700 + 0x18, struct.pack('<i', 40000 - 1024))],
+              'he drives squadmate 2 (pilot 0x%02x, voice %d): its line cut (%s)' % (pilot, st.voice(pilot), g.writes))
+        g.writes.clear()
+        gu.cut_own_line(5, line)
+        check(not g.writes, "  and Sara's line then left alone")
+
     g, gu = setup(sound=2046)
     gu.cut_own_line(5, 2046)
     check(not g.writes, 'not speech: nothing written')

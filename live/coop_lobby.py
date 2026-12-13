@@ -24,7 +24,13 @@
 #   pilot locks     4 bytes 0x390320, one per column (0: free; column 0 always 1): the game sets it for a pilot the
 #                   mission places itself (RESMISS 1703 value 5), draws his name red (0x2BB663) and refuses another
 #                   pilot there (0x2B9A35). Mission 31 checks pilot 1 (B. ap Io) for its fuel dome (0x2706FE): the guest
-#                   could put another there from his window (13/12/2026); refused now, 'fixed' sent per column
+#                   could put another there from his window (13/12/2026); refused now, 'fixed' sent per column.
+#                   The table is the game's for one mission number (EN 0x2792D4, from the outfitting screen's setup
+#                   0x279C00): byte 0x43E637 (FR 0x43E6E7) holds the number it was built for; another mission number
+#                   there: cleared (0x27934E), column 0 set (0x27935F), the placed pilots set (0x2794F7; 0x279A79 sets
+#                   them too, never clears). Until the next mission's screen is set up it is the last mission's: read
+#                   only when that byte (signed, as the game compares it) is the mission number and the outfitting
+#                   screen or the mission is seen (locks_live), so a lock of the mission before never refuses a pilot
 #   redraw          the screen's task [0x36F4B4] waits for event 0x101: posting 0x0B there (as 0x2E809C does)
 #                   redraws every column, no click; the column the host clicked last: byte 0x35CF20
 #   host's screen   the guest's name: resource 364's offset for his pilot pointed at a string of ours (the coop
@@ -48,6 +54,7 @@ RSB_FLAG, RSB_INDEX, RSB_FIRST = ga(0x35CD9C), ga(0x442F18), 0x21
 TASK, WAKE, REDRAW = ga(0x36F4B4), 0x101, 0x0B
 HOST_COL = ga(0x35CF20)
 LOCKS = ga(0x390320)                   # the game's red pilot locks, one byte per column (see above)
+BUILT = ga(0x43E637)                   # the mission number the lock table was built for (a signed byte: see above)
 EDITOR_SLOTS = (18, 28)                # MISSn numbers with no file in the game: the mission editor's (see above)
 OUTFIT_SIG = bytes.fromhex('9b1a14')   # the task's script position (+0x10) while the outfitting screen waits
 LASER = 4
@@ -180,9 +187,18 @@ class Lobby:
         r = self.g.read(SQUAD + SQUAD_N * c, SQUAD_N)
         return {'on': r[0], 'pilot': r[6], 'suit': r[8], 'w': list(r[9:13]), 'asf': r[13]}   # on 0: no such slot here
 
+    def locks_live(self):
+        """the lock table is the current mission's: built for its number (BUILT, compared signed as the game does) and
+        its outfitting screen or the mission seen (size_live, follow)"""
+        if not self.size_live:
+            return False
+        built = struct.unpack('<b', self.g.read(BUILT, 1))[0]
+        return built == struct.unpack('<i', self.g.read(MISSION_NO, 4))[0]
+
     def fixed(self, c):
-        """the game placed column c's pilot itself (red on its screen): no other pilot there"""
-        return c > 0 and self.u8(LOCKS + c) != 0
+        """the game placed column c's pilot itself (red on its screen): no other pilot there. A table left from the
+        mission before (locks_live): nothing fixed"""
+        return c > 0 and self.locks_live() and self.u8(LOCKS + c) != 0
 
     def pilots(self):
         rows = self.g.read(LIST, 16)

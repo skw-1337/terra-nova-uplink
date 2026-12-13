@@ -119,6 +119,7 @@ FRENCH = {
     0x43D2FC: 0x43D3AC,   # LIST
     0x43D468: 0x43D51A,   # LIST_COUNT  (+0xb2)
     0x43E61D: 0x43E6CD,   # STATUS
+    0x43E637: 0x43E6E7,   # BUILT (the lock table's mission: read at 0x2792EB / FR 0x2792FB as dword 0x43E634 / 0x43E6E4 >> 24, written at 0x27930B / FR 0x27931B)
     0x440978: 0x440A28,   # OBJ_PTR, STATS
     0x4412B0: 0x441360,   # ASFS
     0x4412BC: 0x44136C,   # SUITS

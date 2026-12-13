@@ -408,7 +408,8 @@ CK_LIVE_GAP = 1.0
 # COMM panel), its biggest piece, grown as cockpit() grows it, never over the 3D window nor CLEAR's boxes. The clock is
 # not where the COMM region's corner says: digits at 65-84, 253-262 on the usual cockpit, 12-31, 250-260 on the
 # training suit's (measured on the host's screen, Uplink_audit_captures/27_laptop_test). The host hurt: his clean
-# cockpit there with the live part from ck_majority, as cockpit(). His window takes 'GPN' with a suit only inside that
+# cockpit there with the live part from ck_majority, as cockpit(), once three screens vote (ck_votes: before, nothing).
+# His window takes 'GPN' with a suit only inside that
 # area and outside its 3D window (coop_hud.gd CLOCK_ZONE); an older one takes none with a suit. A few hundred bytes a
 # second. TN_COOP_CLOCK_TILE=0: none
 CLOCK_TILE = os.environ.get('TN_COOP_CLOCK_TILE') != '0'
@@ -2209,7 +2210,7 @@ class Guest:
                 self.ck_clean[ck_key] = (scr.copy(), alpha.copy())
                 self.ck_samples = []
             elif ck_key in self.ck_clean:
-                live = self.ck_majority(scr) if CK_LIVE and ck_key in self.ck_live else None
+                live = self.ck_majority(scr) if CK_LIVE and ck_key in self.ck_live and self.ck_votes(scr) else None
                 scr, alpha = (a.copy() for a in self.ck_clean[ck_key])
                 if live is not None:                           # (his clock, heat, lights: live, CK_LIVE)
                     keep = self.ck_outside(self.ck_grow(self.ck_live[ck_key]), reg, fx0, fy0, fw, fh)
@@ -2277,6 +2278,11 @@ class Guest:
         src = self.hud_src()
         if src and src[0].shape == (400, 320):
             self.ck_samples = (self.ck_samples + [src[0].copy()])[-3:]
+
+    def ck_votes(self, scr):
+        """three of the host's screens to vote with (ck_majority): just after he got hurt there are fewer, and scr as it
+        is would carry his hit's effect into the live parts (his clock's tile, about 0.5 s)"""
+        return sum(1 for a in self.ck_samples if a.shape == scr.shape) >= 3
 
     def ck_majority(self, scr):
         """scr with each pixel as at least two of the host's last three screens have it (where none agree: scr's)"""
@@ -2478,6 +2484,9 @@ class Guest:
         if whole or not CLEAN_COCKPIT:
             px = scr[y0:y1, x0:x1]
         else:                                                  # (his damage: as cockpit() with the clean copy)
+            if not self.ck_votes(scr):
+                return                                         # (fewer than three screens yet: nothing, his last tile
+                                                               # stays; never the host's hit on it)
             live = self.ck_majority(scr)[y0:y1, x0:x1]
             if key in self.ck_clean:
                 px = self.ck_clean[key][0][y0:y1, x0:x1].copy()

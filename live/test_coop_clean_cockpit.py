@@ -276,10 +276,21 @@ for name, REAL, REG, W, SPOT in LAYOUTS:
     gu.clock_tile(104.0)
     check(len(tiles(gu, n)) == 1, 'the next second: sent again')
     whole[0] = False
-    gu.ck_samples = [R('0012', a=damaged(1, base)), R('0012', a=damaged(2, base)), R('0012', a=damaged(3, base))]
     hurt = R('0012', a=damaged(4, base))
     hurt[REAL[1] + 3, REAL[0]:REAL[2]] = 0xEE              # (his damage over the clock in this one screen)
+    gu.ck_samples = [R('0012', a=damaged(1, base))]        # (just hurt: one screen to vote with)
     gu.hud_src = src(hurt)
+    n = len(gu.s.sent)
+    gu.clock_tile(104.5)
+    check(len(gu.s.sent) == n, 'just hurt, fewer than three screens: no clock tile (his hit not sent)')
+    WIN = W
+    pic = shot(gu, hurt)
+    WIN = keep_win
+    x0, y0, x1, y1 = REAL                                  # (the clock's digits)
+    check((pic[y0:y1, x0:x1] == R('0003')[y0:y1, x0:x1]).all(),
+          'just hurt, fewer than three screens: the cockpit picture from the clean copy, his hit not in it')
+    gu.hud_src = src(hurt)
+    gu.ck_samples = [R('0012', a=damaged(1, base)), R('0012', a=damaged(2, base)), R('0012', a=damaged(3, base))]
     n = len(gu.s.sent)
     gu.clock_tile(105.0)
     got = tiles(gu, n)

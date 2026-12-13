@@ -1,24 +1,30 @@
-# Test of the co-op guest's keys from his TNPlus.ini (controls.gd key_map, viewer.gd _play_scancode), without the
-# game: a Counter-Strike player on an AZERTY keyboard (Z Q S D to move, Crouch on left Ctrl, Shift left as the
-# Bound, Space the jets, Use ASF on E, weapons on the number row & e " ' , a few commands on grey keys and Alt).
+# Test of the co-op guest's keys (controls.gd key_map, viewer.gd _play_scancode), without the game: a Counter-Strike
+# player on an AZERTY keyboard (Z Q S D to move, Crouch on left Ctrl, Shift left as the Bound, Space the jets, Use ASF
+# on E, weapons on the number row & e " ' , a few commands on grey keys and Alt).
 # Each physical key is turned as his window does and the code sent to the host's bridge is checked against the one
 # the bridge knows for that command (live/coop_guest.py read_input: 29 crouch, 2A Shift = Bound, 39 jets, 02-05
 # weapons, 11 / 1F / 1E / 20 moves, 1C dropship, 14 next target). Then the presses and their releases (and Alt-Tab:
 # _play_release_all) as packets. With TN_COOP_KEYS_EXT=0, the old turning: the gaps (Crouch on Ctrl, grey keys).
-# Then Uplink's "Counter-Strike (AZERTY)" preset (controls.gd PRESET_CS): TN+'s AZERTY keys and the wheel on weapons
-# 1 / 2 in TNPlus.ini, no Ctrl alone there (TN+ shares it with a host's or a solo game), his left Ctrl Crouch from
-# viewer.cfg [keys] uplink_preset, kept over a restart, gone when a key changes or another preset is picked.
-# Writes only its own TNPlus.ini files in Godot's user folder, and viewer.cfg there (put back as it was). No port,
-# no window.
-#   godot --headless --path . --script res://live/test_coop_keys.gd
+# A command on Ctrl, Shift or Alt alone is Uplink's alone (controls.gd mod_binds: viewer.cfg [keys] mod_<id>): never
+# in TNPlus.ini, which a host's or a solo game's TN+ reads on the same PC. Checked: the lone modifiers an older Uplink
+# wrote into TNPlus.ini move to viewer.cfg and leave both TN+ copies (tnplus\ and tnplus_coop\) at the next save; a new
+# one goes to viewer.cfg only; the panel shows both ("Ctrl, ²"); a preset or a reset clears them; a host's window
+# neither shows, changes nor turns them. Then Uplink's "Counter-Strike (AZERTY)" preset (controls.gd PRESET_CS): TN+'s
+# AZERTY keys and the wheel on weapons 1 / 2 in TNPlus.ini, its left Ctrl Crouch one of those Uplink-only binds.
+# Files: only its own, in a folder of Godot's user folder (TN_TNPLUS_INI, TN_TNPLUS_HOME, TN_VIEWER_CFG point there:
+# the real viewer.cfg and TNPlus.ini are never opened), removed at the end. It refuses to run unless Godot's user
+# folder is a private one under TEMP (APPDATA set to a temporary folder) or on a CI runner. No port, no window.
+#   APPDATA=<temp folder> godot --headless --path . --script res://live/test_coop_keys.gd
 extends SceneTree
 
 var Controls: GDScript                                    # (loaded after viewer.gd: its preloads first)
 
 var fails := 0
 var checks := 0
+var dir := ""                                             # the test's own folder (in Godot's user folder)
 
-# TNPlus.ini as TN+ writes it (key_game_<id> = scancode, the grey block as 0x80 + code)
+# TNPlus.ini as an older Uplink wrote it (key_game_<id> = scancode, the grey block as 0x80 + code), Ctrl / Alt alone
+# among them (c8701be: Crouch on left Ctrl 1D, Next target on right Ctrl 9D, Squad info on left Alt 38)
 const INI := """keys_version = 4
 keys_layout = AZERTY
 key_freelook = 21
@@ -36,11 +42,12 @@ key_game_tnext = 9D
 key_game_sq1 = C8
 key_game_squadinfo = 38
 """
+const LONE := ["1D", "9D", "2A", "36", "38", "B8"]       # Ctrl, Shift, Alt alone as TN+ reads them
 
 # physical key, location (Ctrl / Shift / Alt), what it is for him, the code the bridge must get (0: nothing sent)
 const CASES := [
 	[KEY_CTRL, KEY_LOCATION_LEFT, "Crouch on left Ctrl", 0x29],
-	[KEY_QUOTELEFT, 0, "the key Crouch left (2 on AZERTY): nothing", 0],
+	[KEY_QUOTELEFT, 0, "Crouch's key in TNPlus.ini (left of 1): Crouch too", 0x29],
 	[KEY_SHIFT, KEY_LOCATION_LEFT, "Bound on left Shift (not moved)", 0x2A],
 	[KEY_SHIFT, KEY_LOCATION_RIGHT, "right Shift (the bridge's Bound too)", 0x36],
 	[KEY_SPACE, 0, "jump jets on Space", 0x39],
@@ -57,7 +64,7 @@ const CASES := [
 	[KEY_KP_ENTER, 0, "Call dropship on keypad Enter", 0x1C],
 	[KEY_ENTER, 0, "Enter, Call dropship's own key, now nobody's", 0],
 	[KEY_CTRL, KEY_LOCATION_RIGHT, "Next target on right Ctrl", 0x14],
-	[KEY_T, 0, "T, Next target's own key, now nobody's", 0],
+	[KEY_T, 0, "T, Next target's key in TNPlus.ini: Next target too", 0x14],
 	[KEY_UP, 0, "Call squadmate 1 on the up arrow", 0x3B],
 	[KEY_ALT, KEY_LOCATION_LEFT, "Squad info on left Alt", 0x43],
 	[KEY_ALT, KEY_LOCATION_RIGHT, "Alt Gr (nothing on it): as itself", 0xE038],
@@ -71,24 +78,71 @@ func _check(ok: bool, what: String) -> void:
 	print(("ok   " if ok else "FAIL ") + what)
 
 
+# Godot's user folder: a private one (APPDATA under TEMP / TMP), or a CI runner's
+static func _private_user_dir() -> bool:
+	if OS.get_environment("CI") != "":
+		return true
+	var ud := OS.get_user_data_dir().replace("\\", "/").to_lower()
+	for t in ["TEMP", "TMP"]:
+		var tmp := OS.get_environment(t).replace("\\", "/").to_lower().trim_suffix("/")
+		if tmp != "" and ud.begins_with(tmp + "/"):
+			return true
+	return false
+
+
 func _initialize() -> void:
+	if not _private_user_dir():
+		print("REFUSED: Godot's user folder is %s: run with APPDATA (and LOCALAPPDATA) set to a temporary folder" % OS.get_user_data_dir())
+		quit(2)
+		return
+	dir = OS.get_user_data_dir().path_join("test_coop_keys")
+	_rmtree(dir)
+	DirAccess.make_dir_recursive_absolute(dir)
+	OS.set_environment("TN_VIEWER_CFG", dir.path_join("viewer.cfg"))      # (never the real viewer.cfg)
+	OS.set_environment("TN_TNPLUS_HOME", dir.path_join("none"))           # (never a real TN+)
 	load("res://scripts/viewer.gd")
 	Controls = load("res://scripts/controls.gd")
-	var ini := ProjectSettings.globalize_path("user://test_coop_keys_TNPlus.ini")
-	var f := FileAccess.open(ini, FileAccess.WRITE)
-	f.store_string(INI.replace("\n", "\r\n"))
-	f.close()
+	_check(Controls.cfg_file() == dir.path_join("viewer.cfg"), "viewer.cfg: the test's own (%s)" % Controls.cfg_file())
+	var ini := dir.path_join("TNPlus.ini")
+	_write(ini, INI)
 	OS.set_environment("TN_TNPLUS_INI", ini)
 	_run(true)
 	_run(false)
 	_releases()
 	_saved(ini)
+	_both_copies()
+	_host()
 	_cs()
-	OS.set_environment("TN_TNPLUS_INI", ini)
+	OS.set_environment("TN_TNPLUS_INI", "")
+	OS.set_environment("TN_TNPLUS_HOME", "")
+	OS.set_environment("TN_VIEWER_CFG", "")
 	OS.set_environment("TN_COOP_KEYS_EXT", "")
-	DirAccess.remove_absolute(ini)
+	_rmtree(dir)
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)
+
+
+static func _write(path: String, text: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string(text.replace("\n", "\r\n"))
+	f.close()
+
+
+static func _rmtree(path: String) -> void:
+	if not DirAccess.dir_exists_absolute(path):
+		return
+	for d in DirAccess.get_directories_at(path):
+		_rmtree(path.path_join(d))
+	for f in DirAccess.get_files_at(path):
+		DirAccess.remove_absolute(path.path_join(f))
+	DirAccess.remove_absolute(path)
+
+
+# a guest's model, as uplink_menu.gd makes it
+func _guest_model() -> RefCounted:
+	var m: RefCounted = Controls.new()
+	m.guest = true
+	return m
 
 
 func _viewer(ext: bool) -> Node:
@@ -98,7 +152,8 @@ func _viewer(ext: bool) -> Node:
 	s.reload()
 	var v: Node = s.new()
 	v.guest_win = true
-	v.key_map = Controls.new().key_map()                    # (as uplink_menu.gd gives it: his TNPlus.ini)
+	v.keys_ext = ext
+	v.key_map = _guest_model().key_map()                    # (as uplink_menu.gd gives it)
 	return v
 
 
@@ -109,6 +164,18 @@ func _key(k: Key, loc: int, down: bool) -> InputEventKey:
 	e.location = loc as KeyLocation
 	e.pressed = down
 	return e
+
+
+# the key_game_ lines of a TNPlus.ini on Ctrl, Shift or Alt alone (with or without a modifier before)
+static func _lone_lines(text: String) -> Array:
+	var bad := []
+	for l in text.split("\n"):
+		var kv := l.strip_edges().split("=")
+		if kv.size() == 2 and kv[0].strip_edges().begins_with("key_game_"):
+			var v := kv[1].strip_edges().to_upper()
+			if v.get_slice("+", v.get_slice_count("+") - 1) in LONE:
+				bad.append(l.strip_edges())
+	return bad
 
 
 func _run(ext: bool) -> void:
@@ -127,8 +194,7 @@ func _run(ext: bool) -> void:
 		for m in missed:
 			print("     not reaching the bridge before: " + m)
 		var want := ["Crouch on left Ctrl", "Call dropship on keypad Enter", "Next target on right Ctrl",
-				"Call squadmate 1 on the up arrow", "Squad info on left Alt", "Enter, Call dropship's own key, now nobody's",
-				"T, Next target's own key, now nobody's"]
+				"Call squadmate 1 on the up arrow", "Squad info on left Alt", "Enter, Call dropship's own key, now nobody's"]
 		for w in want:
 			var seen := false
 			for m in missed:
@@ -171,56 +237,185 @@ func _releases() -> void:
 	v.free()
 
 
-# the Controls page's change kept in TNPlus.ini (Ctrl alone, right Ctrl, an arrow) and read back the same
+# the Controls page's changes: Ctrl alone into viewer.cfg (and the old file's lone modifiers moved there), an arrow
+# into TNPlus.ini; read back the same
 func _saved(ini: String) -> void:
-	print("--- kept in TNPlus.ini")
+	print("--- a lone modifier in viewer.cfg, never in TNPlus.ini")
 	OS.set_environment("TN_COOP_KEYS_EXT", "1")
-	var m: RefCounted = Controls.new()
-	m.set_key("crouch", [0xE01D, 0])
+	var m := _guest_model()
+	_check(m.moved_from_ini == {"crouch": 0x1D, "tnext": 0xE01D, "squadinfo": 0x38},
+			"read: the old file's lone modifiers taken as Uplink's (%s)" % [m.moved_from_ini])
+	_check(m.find("crouch")["key"] == [0x29, 0] and m.find("tnext")["key"] == [0x14, 0],
+			"... their commands back on their own keys for TN+")
+	var t_name: String = m.key_text(m.find("crouch"))
+	_check(t_name.begins_with("Ctrl, ") and t_name.length() > 6, "the panel shows both: \"%s\"" % t_name)
+	_check(m.key_text(m.find("tnext")).begins_with("Right Ctrl, "), "... \"%s\"" % m.key_text(m.find("tnext")))
+	m.set_key("crouch", [0xE01D, 0])                         # right Ctrl: off Next target onto Crouch
 	m.set_key("tnext", [0x1D, 0])
 	m.set_key("sq2", [0xE050, 0])
+	m.set_key("o_attack", [0x38, 0])                         # (an order, on Alt + a key: not on one alone)
+	_check(m.mod_binds.get("crouch", 0) == 0xE01D and m.mod_binds.get("tnext", 0) == 0x1D and not m.mod_binds.has("o_attack"),
+			"Crouch on right Ctrl, Next target on left Ctrl, no order on Alt alone (%s)" % [m.mod_binds])
+	_check(m.find("o_attack")["key"] == m.find("o_attack")["def"], "... the order's key unchanged")
+	_check(m.conflicts().has("bound") == false, "no clash shown")
 	_check(m.save_tnplus(), "saved")
+	m.save_uplink()
 	var t := FileAccess.get_file_as_string(ini)
-	_check("key_game_crouch = 9D" in t and "key_game_tnext = 1D" in t and "key_game_sq2 = D0" in t, "written as TN+ writes keys")
-	var km: Dictionary = Controls.new().key_map()
-	_check(km.get(0xE01D, -1) == 0x29 and km.get(0x1D, -1) == 0x14 and km.get(0xE050, -1) == 0x3C,
-			"read back: right Ctrl crouch, left Ctrl next target, down arrow squadmate 2")
-	_check(km.get(0x29, -1) == 0, "Crouch's own key nobody's")
+	_check(_lone_lines(t).is_empty() and not "key_game_crouch" in t and not "key_game_tnext" in t and not "key_game_squadinfo" in t,
+			"TNPlus.ini: no Ctrl / Shift / Alt alone, Crouch, Next target, Squad info as they come there %s" % [_lone_lines(t)])
+	_check("key_game_sq2 = D0" in t and "key_game_drop = 9C" in t, "TNPlus.ini: the grey keys written as TN+ writes them")
+	var vc := ConfigFile.new()
+	vc.load(Controls.cfg_file())
+	_check(str(vc.get_value("keys", "mod_crouch", "")) == "E01D" and str(vc.get_value("keys", "mod_tnext", "")) == "1D"
+			and str(vc.get_value("keys", "mod_squadinfo", "")) == "38",
+			"viewer.cfg [keys]: mod_crouch = E01D, mod_tnext = 1D, mod_squadinfo = 38")
+	var m2 := _guest_model()
+	var km: Dictionary = m2.key_map()
+	_check(km.get(0xE01D, -1) == 0x29 and km.get(0x1D, -1) == 0x14 and km.get(0xE050, -1) == 0x3C and km.get(0x38, -1) == 0x43,
+			"read back: right Ctrl crouch, left Ctrl next target, down arrow squadmate 2, left Alt squad info")
+	_check(not km.has(0x29) and not km.has(0x14), "Crouch's and Next target's own keys still theirs")
+	_check(m2.moved_from_ini.is_empty(), "nothing left to move from TNPlus.ini")
+	# another key pressed for it replaces both; Backspace: none at all
+	m2.set_key("crouch", [0x2F, 0])
+	_check(not m2.mod_binds.has("crouch") and m2.key_text(m2.find("crouch")) == m2.name_of([0x2F, 0]), "Crouch on V: right Ctrl gone")
+	m2.set_key("tnext", [0, 0])
+	_check(not m2.mod_binds.has("tnext"), "Next target: none (Backspace): left Ctrl gone")
+	# one command per modifier
+	m2.set_key("jump", [0x38, 0])
+	_check(m2.mod_binds.get("jump", 0) == 0x38 and not m2.mod_binds.has("squadinfo"), "left Alt onto the jets: off Squad info")
+	# TN_COOP_KEYS_EXT=0: kept, but neither shown nor turned
+	OS.set_environment("TN_COOP_KEYS_EXT", "0")
+	_check(not m2.key_map().has(0x38) and m2.key_text(m2.find("jump")) == m2.name_of(m2.find("jump")["key"]),
+			"TN_COOP_KEYS_EXT=0: not turned, not shown")
+	OS.set_environment("TN_COOP_KEYS_EXT", "1")
+	# a preset, a reset: gone
+	m2.apply_preset(1)
+	_check(m2.mod_binds.is_empty() and m2.current_preset() == 1, "a preset picked: no Uplink-only bind left")
+	m2.set_key("crouch", [0x1D, 0])
+	_check(m2.current_preset() == -1, "Ctrl alone on Crouch over QWERTY: custom keys")
+	m2.reset()
+	_check(m2.mod_binds.is_empty(), "Reset all to defaults: none left")
+	m2.save_uplink()
+	vc = ConfigFile.new()
+	vc.load(Controls.cfg_file())
+	var left := []
+	for k in (vc.get_section_keys("keys") if vc.has_section("keys") else PackedStringArray()):
+		if str(k).begins_with("mod_"):
+			left.append(k)
+	_check(left.is_empty(), "... and none in viewer.cfg once saved %s" % [left])
+
+
+# both TN+ copies of this Uplink (tnplus\ and tnplus_coop\): neither ever gets a lone modifier, the old ones cleaned
+func _both_copies() -> void:
+	print("--- tnplus\\ and tnplus_coop\\")
+	OS.set_environment("TN_COOP_KEYS_EXT", "1")
+	OS.set_environment("TN_TNPLUS_INI", "")
+	var home := dir.path_join("comp")
+	OS.set_environment("TN_TNPLUS_HOME", home)
+	var a := home.path_join("tnplus").path_join("TNPlus.ini")
+	var b := home.path_join("tnplus_coop").path_join("TNPlus.ini")
+	DirAccess.make_dir_recursive_absolute(a.get_base_dir())
+	DirAccess.make_dir_recursive_absolute(b.get_base_dir())
+	_write(a, "sound = 1\nkeys_version = 4\nkey_game_crouch = 1D\nkey_game_jump = 2A\nkey_game_w1 = 36\nkey_game_sq1 = B8\n")
+	_write(b, "coop_only = 7\nkeys_version = 4\nkey_game_tnext = 9D\nkey_game_crouch = 38\n")
+	var m := _guest_model()
+	_check(m.ini_path == a, "reads tnplus\\ first")
+	m.set_key("sq3", [0x36, 0])                              # right Shift: off weapon 1 onto squadmate 3
+	m.set_key("w4", [0x2A, 0])                               # left Shift (the Bound's): weapon 4
+	_check(m.conflicts().has("w4") and m.conflicts().has("bound"), "left Shift on weapon 4: a clash with the Bound shown")
+	_check(m.save_tnplus(), "saved")
+	m.save_uplink()
+	for p in [a, b]:
+		var t := FileAccess.get_file_as_string(p)
+		_check(_lone_lines(t).is_empty() and not "key_game_crouch" in t and not "key_game_jump" in t and not "key_game_w1" in t
+				and not "key_game_sq1" in t and not "key_game_tnext" in t and not "key_game_sq3" in t and not "key_game_w4" in t,
+				"%s: no Ctrl / Shift / Alt alone %s" % [p.get_base_dir().get_file(), _lone_lines(t)])
+	_check("sound = 1" in FileAccess.get_file_as_string(a) and "coop_only = 7" in FileAccess.get_file_as_string(b),
+			"their other settings kept")
+	var vc := ConfigFile.new()
+	vc.load(Controls.cfg_file())
+	var got := {}
+	for k in vc.get_section_keys("keys"):
+		if str(k).begins_with("mod_"):
+			got[str(k)] = str(vc.get_value("keys", k))
+	_check(got == {"mod_crouch": "1D", "mod_sq1": "E038", "mod_sq3": "36", "mod_w4": "2A"},
+			"viewer.cfg: Uplink's own, one command per modifier (right Shift off weapon 1, left Shift off the jets) %s" % [got])
+	var km: Dictionary = _guest_model().key_map()
+	_check(km.get(0x1D, -1) == 0x29 and km.get(0xE038, -1) == 0x3B and km.get(0x36, -1) == 0x3D and km.get(0x2A, -1) == 0x05,
+			"his key map: left Ctrl crouch, Alt Gr squadmate 1, right Shift squadmate 3, left Shift weapon 4 (%s)" % [km])
+	OS.set_environment("TN_TNPLUS_HOME", dir.path_join("none"))
+
+
+# a host's (or solo) window: TN+'s keys only; the guest's Uplink-only binds neither shown, changed nor turned, and
+# kept in viewer.cfg as they are
+func _host() -> void:
+	print("--- a host's window")
+	OS.set_environment("TN_COOP_KEYS_EXT", "1")
+	var ini := dir.path_join("host_TNPlus.ini")
+	_write(ini, "keys_version = 4\n")
+	OS.set_environment("TN_TNPLUS_INI", ini)
+	var cfg := ConfigFile.new()
+	cfg.set_value("keys", "mod_crouch", "1D")
+	cfg.set_value("keys", "mod_squadinfo", "38")
+	cfg.save(Controls.cfg_file())
+	var h: RefCounted = Controls.new()                       # (guest false: uplink_menu.gd's for a host)
+	_check(h.key_text(h.find("crouch")) == h.name_of([0x29, 0]), "Crouch shown on its TN+ key only: \"%s\"" % h.key_text(h.find("crouch")))
+	_check(not h.key_map().has(0x1D) and not h.key_map().has(0x38), "no Ctrl / Alt alone in its key map")
+	_check(h.conflicts().is_empty(), "no clash from them")
+	h.set_key("bound", [0x36, 0])
+	h.set_key("crouch", [0x1D, 0])
+	_check(h.find("crouch")["key"] == [0x29, 0] and h.find("bound")["key"] == [0x2A, 0] and h.mod_binds == {"crouch": 0x1D, "squadinfo": 0x38},
+			"a Ctrl / Shift alone given there: nothing changes")
+	h.set_key("crouch", [0x2F, 0])
+	h.apply_preset(2)
+	h.reset()
+	_check(h.save_tnplus(), "saved")
+	h.save_uplink()
+	_check(_lone_lines(FileAccess.get_file_as_string(ini)).is_empty(), "its TNPlus.ini: no lone modifier")
+	var vc := ConfigFile.new()
+	vc.load(Controls.cfg_file())
+	_check(str(vc.get_value("keys", "mod_crouch", "")) == "1D" and str(vc.get_value("keys", "mod_squadinfo", "")) == "38",
+			"its keys changed, a preset, a reset: the guest's binds still in viewer.cfg")
+	var g := _guest_model()
+	_check(g.key_map().get(0x1D, -1) == 0x29 and g.key_map().get(0x38, -1) == 0x43, "... and his window has them")
+	# an older Uplink's lone modifier in TNPlus.ini, read in a host's window: moved too, the file cleaned
+	_write(ini, "keys_version = 4\nkey_game_jump = 1D\n")
+	cfg = ConfigFile.new()
+	cfg.save(Controls.cfg_file())
+	var h2: RefCounted = Controls.new()
+	_check(h2.find("jump")["key"] == [0x39, 0], "host: an old Ctrl alone on the jets read as their own key (Space)")
+	h2.save_tnplus()
+	h2.save_uplink()
+	vc = ConfigFile.new()
+	vc.load(Controls.cfg_file())
+	_check(_lone_lines(FileAccess.get_file_as_string(ini)).is_empty() and str(vc.get_value("keys", "mod_jump", "")) == "1D",
+			"host saved: gone from TNPlus.ini, kept for the guest in viewer.cfg")
+	DirAccess.remove_absolute(ini)
 
 
 # Uplink's Counter-Strike (AZERTY) preset, from TN+'s keys as they come
 func _cs() -> void:
 	print("--- the Counter-Strike (AZERTY) preset")
-	var cfg_path := ProjectSettings.globalize_path("user://viewer.cfg")
-	var had := FileAccess.file_exists(cfg_path)
-	var was := FileAccess.get_file_as_bytes(cfg_path) if had else PackedByteArray()
-	var ini := ProjectSettings.globalize_path("user://test_coop_keys_cs_TNPlus.ini")
-	var f := FileAccess.open(ini, FileAccess.WRITE)
-	f.store_string("sound = 0\r\nkeys_version = 4\r\n")
-	f.close()
+	var cfg_path: String = Controls.cfg_file()
+	var ini := dir.path_join("cs_TNPlus.ini")
+	_write(ini, "sound = 0\nkeys_version = 4\n")
 	OS.set_environment("TN_TNPLUS_INI", ini)
 	OS.set_environment("TN_COOP_KEYS_EXT", "1")
 	var c0 := ConfigFile.new()
-	c0.load(cfg_path)
-	c0.set_value("keys", "uplink_preset", "")
 	c0.save(cfg_path)
-	var m: RefCounted = Controls.new()
+	var m := _guest_model()
 	_check(Controls.PRESET_CS == 6 and Controls.PRESET_COUNT == 7 and Controls.LAYOUT_NAMES.size() == 6,
 			"id 6 after TN+'s six layouts (theirs unchanged)")
 	m.apply_preset(Controls.PRESET_CS)
-	_check(m.current_preset() == Controls.PRESET_CS and m.cs_on(), "picked: it is the preset now")
+	_check(m.current_preset() == Controls.PRESET_CS and m.cs_on() and m.mod_binds == {"crouch": 0x1D},
+			"picked: it is the preset now, left Ctrl on Crouch as an Uplink-only bind")
+	_check(m.key_text(m.find("crouch")).begins_with("Ctrl, "), "the panel: \"%s\"" % m.key_text(m.find("crouch")))
 	_check(m.save_tnplus(), "saved")
 	m.save_uplink()
 	var t := FileAccess.get_file_as_string(ini)
 	_check("keys_layout = AZERTY" in t and "mouse_w1 = WHEELUP" in t and "mouse_w2 = WHEELDOWN" in t and "sound = 0" in t,
 			"TNPlus.ini: keys_layout = AZERTY (TN+'s name), the wheel on weapons 1 / 2, its other settings kept")
-	var bad := []
-	for l in t.split("\n"):
-		var kv := l.strip_edges().split("=")
-		if kv.size() == 2 and kv[0].strip_edges().begins_with("key_game_"):
-			var v := kv[1].strip_edges().to_upper()
-			if v in ["1D", "2A", "36", "38", "9D", "B8"] or "+" in v and kv[0].strip_edges() in ["key_game_crouch", "key_game_bound", "key_game_jump"]:
-				bad.append(l.strip_edges())
+	var bad := _lone_lines(t)
 	_check(bad.is_empty() and not "key_game_crouch" in t and not "key_game_bound" in t and not "key_game_jump" in t
 			and not "key_game_w1" in t and not "key_game_w4" in t,
 			"TNPlus.ini: no Ctrl / Shift / Alt alone (TN+'s Crouch, Bound, jets, weapons as they come) %s" % [bad])
@@ -228,9 +423,10 @@ func _cs() -> void:
 	_check(m.preset_keys(Controls.PRESET_CS) == az and m.find("crouch")["key"] == [0x29, 0], "TN+'s part: AZERTY's keys, Crouch on its own key")
 	var vc := ConfigFile.new()
 	vc.load(cfg_path)
-	_check(str(vc.get_value("keys", "uplink_preset", "")) == "cs", "viewer.cfg [keys] uplink_preset = cs")
+	_check(str(vc.get_value("keys", "uplink_preset", "")) == "cs" and str(vc.get_value("keys", "mod_crouch", "")) == "1D",
+			"viewer.cfg [keys] uplink_preset = cs, mod_crouch = 1D")
 	# a restart: read again from the files
-	var m2: RefCounted = Controls.new()
+	var m2 := _guest_model()
 	var km: Dictionary = m2.key_map()
 	_check(m2.current_preset() == Controls.PRESET_CS and km.get(0x1D, -1) == 0x29 and not km.has(0x29),
 			"after a restart: still the preset, left Ctrl -> Crouch (29), Crouch's own key still his (%s)" % [km])
@@ -261,29 +457,39 @@ func _cs() -> void:
 	v.free()
 	# TN_COOP_KEYS_EXT=0: his window does not turn a Ctrl alone: no left Ctrl Crouch
 	OS.set_environment("TN_COOP_KEYS_EXT", "0")
-	var m3: RefCounted = Controls.new()
+	var m3 := _guest_model()
 	_check(not m3.cs_on() and not m3.key_map().has(0x1D), "TN_COOP_KEYS_EXT=0: no left Ctrl Crouch")
 	OS.set_environment("TN_COOP_KEYS_EXT", "1")
-	# a key changed by hand: no longer the preset, its left Ctrl Crouch gone (also once saved and read again)
+	# a host's window: AZERTY, no Ctrl
+	var h: RefCounted = Controls.new()
+	_check(h.current_preset() == Controls.PRESET_CS_BASE and not h.key_map().has(0x1D), "a host's window: AZERTY, no left Ctrl")
+	# another key changed by hand: custom keys, his left Ctrl Crouch kept
+	m2.set_key("sq1", [0x2F, 0])
+	_check(m2.current_preset() == -1 and m2.key_map().get(0x1D, -1) == 0x29, "Squadmate 1 moved by hand: custom keys, left Ctrl still Crouch")
+	m2.set_key("sq1", m2.find("sq1")["def"])
+	_check(m2.current_preset() == Controls.PRESET_CS, "... put back: the preset again")
+	# Crouch moved by hand: its left Ctrl goes (also once saved and read again)
 	m2.set_key("crouch", [0x2F, 0])
 	_check(m2.current_preset() != Controls.PRESET_CS and not m2.key_map().has(0x1D), "Crouch moved by hand: not the preset, no left Ctrl")
 	m2.save_tnplus()
 	m2.save_uplink()
-	var m4: RefCounted = Controls.new()
-	_check(m4.uplink_preset == "" and not m4.key_map().has(0x1D), "... saved and read again: uplink_preset cleared")
-	# another preset picked from it: its wheel goes too
+	var m4 := _guest_model()
+	_check(m4.uplink_preset == "" and m4.mod_binds.is_empty() and not m4.key_map().has(0x1D), "... saved and read again: uplink_preset, mod_crouch cleared")
+	# another preset picked from it: its wheel and its Ctrl go too
 	m4.apply_preset(Controls.PRESET_CS)
 	_check(m4.cs_on(), "picked again")
 	m4.apply_preset(Controls.PRESET_CS_BASE)
-	_check(m4.uplink_preset == "" and int(m4.find("w1")["mouse"]) == 0 and int(m4.find("w2")["mouse"]) == 0
-			and m4.current_preset() == Controls.PRESET_CS_BASE, "AZERTY picked from it: the wheel off weapons 1 / 2, AZERTY")
+	_check(m4.uplink_preset == "" and int(m4.find("w1")["mouse"]) == 0 and int(m4.find("w2")["mouse"]) == 0 and m4.mod_binds.is_empty()
+			and m4.current_preset() == Controls.PRESET_CS_BASE, "AZERTY picked from it: the wheel off weapons 1 / 2, no Ctrl, AZERTY")
 	m4.apply_preset(Controls.PRESET_CS)
 	m4.reset()
-	_check(m4.uplink_preset == "" and not m4.key_map().has(0x1D), "Reset all to defaults: not the preset")
+	_check(m4.uplink_preset == "" and m4.mod_binds.is_empty() and not m4.key_map().has(0x1D), "Reset all to defaults: not the preset")
+	# viewer.cfg of the Uplink before mod_ lines (uplink_preset = cs only): still his left Ctrl Crouch
+	m.apply_preset(Controls.PRESET_CS)
+	m.save_tnplus()
+	var old := ConfigFile.new()
+	old.set_value("keys", "uplink_preset", "cs")
+	old.save(cfg_path)
+	var m5 := _guest_model()
+	_check(m5.current_preset() == Controls.PRESET_CS and m5.key_map().get(0x1D, -1) == 0x29, "an older viewer.cfg (uplink_preset = cs): the preset, left Ctrl Crouch")
 	DirAccess.remove_absolute(ini)
-	if had:
-		var o := FileAccess.open(cfg_path, FileAccess.WRITE)
-		o.store_buffer(was)
-		o.close()
-	else:
-		DirAccess.remove_absolute(cfg_path)

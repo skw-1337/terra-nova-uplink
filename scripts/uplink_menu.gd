@@ -98,7 +98,8 @@ func _ready() -> void:
 	if guest:
 		get_tree().auto_accept_quit = false              # (closing his window leaves the game first: _notification)
 		model = Controls.new()
-		if model.ini_path != "":                         # his keys as the Controls page has them (Centre view without
+		model.guest = true                               # (his Uplink-only binds, Ctrl / Shift / Alt alone: viewer.cfg)
+		if model.ini_path != "" or not model.mod_binds.is_empty():   # his keys as the Controls page has them (Centre view without
 			v.key_map = model.key_map()                  # a key since the keys' version 4: the launcher's TN_KEYS did not know)
 		var db := float(cfg.get_value("sound", "guest_volume_db", 0.0))
 		AudioServer.set_bus_volume_db(0, db)
@@ -952,6 +953,7 @@ func _controls(col: VBoxContainer) -> void:
 	_place(1180, 900)
 	if model == null:
 		model = Controls.new()
+	model.guest = guest                                  # (a host's window: TN+'s keys only, controls.gd mod_binds)
 	var top := HBoxContainer.new()
 	col.add_child(top)
 	_title(top, "CONTROLS", ORANGE)
@@ -1057,15 +1059,13 @@ func _row(c: Dictionary, clash: String) -> void:
 		l.add_theme_color_override("font_color", RED)
 	row.add_child(l)
 	var kb := Button.new()
-	kb.text = model.name_of(c["key"])
+	kb.text = model.key_text(c)                          # (a guest's Ctrl / Shift / Alt alone first: "Ctrl, ²")
 	kb.custom_minimum_size = Vector2(180 * k, 32 * k)
 	kb.disabled = c["kind"] == "fixed"
-	if c["key"] != c["def"]:
+	if c["key"] != c["def"] or (guest and model.mod_binds.has(c["id"])):
 		kb.add_theme_color_override("font_color", ORANGE)
 	kb.pressed.connect(func(): _ask(c, "key", kb))
 	row.add_child(kb)
-	if guest and c["id"] == "crouch" and model.cs_on():
-		kb.text = "Ctrl, " + model.name_of(c["key"])     # (the Counter-Strike preset: left Ctrl his window's, controls.gd)
 	if c["kind"] == "pad" or (guest and c["id"] == "menu"):
 		kb.text = "Esc" if c["id"] == "menu" else ""      # (a guest's menu is on Esc; the pad's own: no key)
 		kb.disabled = true
@@ -1085,7 +1085,7 @@ func _ask(c: Dictionary, column: String, b: Button) -> void:
 		note_label.text = "Press a button on the gamepad (or a trigger, or push a stick).  Esc: as it was.  Backspace: none."
 		return
 	b.text = "Press..." if column == "key" else "Click / wheel..."
-	var alone: bool = guest and c["kind"] == "game" and Controls.keys_ext()   # (a guest's: Shift, Ctrl, Alt alone too)
+	var alone: bool = guest and model.mod_ok(c) and Controls.keys_ext()   # (a guest's: Shift, Ctrl, Alt alone too)
 	note_label.text = (("Press the new key, alone or with Shift, Ctrl or Alt" + (" (or one of those alone)." if alone else "."))
 			if column == "key" else
 			"The middle or a side mouse button, the wheel, or PgUp / PgDn, Home / End, Ins / Del.") + "  Esc: as it was.  Backspace: none."
@@ -1098,7 +1098,8 @@ func _capture_input(event: InputEvent) -> bool:
 	if column == "pad":
 		return _capture_pad(event, c)
 	# a co-op guest's game command on Ctrl, Shift or Alt alone (TN_COOP_KEYS_EXT): the one let go with no other key
-	# pressed meanwhile (his window turns it, viewer.gd _play_scancode; the host's Terra Nova Plus does not)
+	# pressed meanwhile (his window turns it, viewer.gd _play_scancode). Kept in viewer.cfg, never in TNPlus.ini, which
+	# the host's or a solo game's Terra Nova Plus reads on this PC (controls.gd mod_binds); the command keeps its key there
 	if event is InputEventKey and not event.pressed and capture.has("mod") and int(capture["mod"]) == v._mod_sc(event):
 		get_viewport().set_input_as_handled()
 		model.set_key(id, [int(capture["mod"]), 0])
@@ -1108,7 +1109,7 @@ func _capture_input(event: InputEvent) -> bool:
 		var pk: Key = event.physical_keycode
 		get_viewport().set_input_as_handled()
 		if pk in [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META]:
-			if guest and column == "key" and c["kind"] == "game" and Controls.keys_ext() and pk != KEY_META:
+			if guest and column == "key" and model.mod_ok(c) and Controls.keys_ext() and pk != KEY_META:
 				capture["mod"] = v._mod_sc(event)
 			return true
 		capture.erase("mod")

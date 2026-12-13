@@ -1668,6 +1668,19 @@ class Guest:
                 return struct.unpack_from('<H', rec, PILOT_N * k)[0] == 2
         return False
 
+    def lobby_suit(self, squad):
+        """the suit of the column he took on the outfitting screen, only when this mission has that column and it holds
+        a living suit of the host's squad (squad_now: a pilot record of this mission, a suit, alive) of the player's side
+        (AI record side 1); else 0 (then as before: a squadmate, or none and he watches the host). The slot keeps the
+        last mission's entity: in a one-man mission it could name any unit, an enemy's too"""
+        col = self.lobby.col
+        if not col or self.versus or not self.lobby.in_squad(col, live=True):
+            return 0
+        gid = struct.unpack('<H', self.g.read(coop_lobby.SQUAD + coop_lobby.SQUAD_N * col + 2, 2))[0]
+        if gid and gid in squad and self.side(gid) == 1 and self.alive(gid):
+            return gid
+        return 0
+
     def pick(self, me, after=0):
         """a living suit of the player's squad (the game's pilot records; versus: of the enemy side): the nearest, or
         the next one after `after` (F8); TN_GUEST_ID wins. The squad is read again each time (his COMM panel, the
@@ -1679,10 +1692,12 @@ class Guest:
         if os.environ.get('TN_GUEST_ID'):
             gid = int(os.environ['TN_GUEST_ID'])
             return gid if self.alive(gid) else 0
-        if self.lobby.col and not after:                       # the column he took on the outfitting screen
-            gid = struct.unpack('<H', self.g.read(coop_lobby.SQUAD + coop_lobby.SQUAD_N * self.lobby.col + 2, 2))[0]
-            if gid and self.alive(gid):
-                return gid
+        if not self.versus and self.lobby.squad_size(live=True) == 1:
+            return 0                                           # a one-man mission: no teammate (a pilot record left is
+                                                               # stale), he watches the host
+        gid = self.lobby_suit(squad) if not after else 0      # the column he took on the outfitting screen
+        if gid:
+            return gid
         live = self.squad                                      # (living, in a steady order)
         if not live:
             return 0

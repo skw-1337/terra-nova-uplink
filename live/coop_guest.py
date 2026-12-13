@@ -2797,7 +2797,7 @@ class Guest:
                 continue
             if pk == b'X':                                     # he left (coop_net.gd): his teammate back to the game
                 if self.joined:
-                    self.joined = False
+                    self.joined, self.join_t = False, time.monotonic()   # (join_t: the bridge's keep_front log)
                     print('guest: left', flush=True)
                 self.let_go()
                 self.x_t = time.monotonic()
@@ -2812,7 +2812,7 @@ class Guest:
                 # starts with the host window's 'R' (each accepted HELLO). TN_COOP_X_GUARD=0: as before.
                 if X_GUARD and pk != b'R' and time.monotonic() - self.x_t < 3.0:   # (only the 1-byte 'R': not a menu drag)
                     continue
-                self.joined = True
+                self.joined, self.join_t = True, time.monotonic()
                 print('guest: joined', flush=True)
             self.resync(pk)
             if pk[:1] == b'K' and len(pk) >= 4:

@@ -23,6 +23,13 @@
 # such handler. While a box waits in a mission the bridge does not pass Enter on (it is the game's Yes: Alt+X then
 # Enter quits to DOS, Ctrl+Esc then Enter aborts the mission, and Enter is also the key that calls the dropship).
 #   TN_BOX_ENTER=0: Enter passed on as before.
+# The game's pause alone (P: no Yes / No box waits, plain_pause) is not sent as the game's screen (13/12/2026, laptop
+# host: its raw 320 x 400 picture, pixelated terrain and the "Paused" box, in place of Uplink's HD view): Uplink keeps
+# its 3D view with a small "Paused" note (the bridge's 'MOD' says so, viewer.gd). Only a real box (the fail box, Alt+X,
+# Ctrl+Esc: dialog_waiting) brings the game's screen. No dialog found in this exe: the screen as before (a box could
+# not be told from the pause). The options page (O, Uplink's "Game menu") is 640 x 480, outside this rule: it is
+# photographed whole as the game's other menus, since the player must see it and click in it.
+#   TN_PAUSE_VIEW=0 (pause_view = 0 in the launcher's settings): the pause sends the game's screen, as e293e80.
 import os
 import re
 import struct
@@ -30,6 +37,7 @@ import struct
 ON = os.environ.get('TN_FAIL_BOX', '1') != '0'
 GAME = ON and os.environ.get('TN_GAME_BOX', '1') != '0'      # the general rule (mission_screen)
 NO_ENTER = os.environ.get('TN_BOX_ENTER', '1') != '0'        # Enter held back while a box waits (dialog_waiting)
+PAUSE_VIEW = os.environ.get('TN_PAUSE_VIEW', '1') != '0'     # the pause alone keeps Uplink's view (plain_pause)
 MISSION_MODE = 0x8A                 # the BIOS video mode byte (0x449) in a mission's 3D (the help page: 0x69)
 SB = 0x46612C                       # TN+'s HD code: the game's 320 x 400 screen (640 bytes a row, the first 320 used)
 
@@ -89,6 +97,17 @@ def mission_screen(read, pause_adr, frame, pal_adr, in_mission=True):
     caller's own checks (a mission is being played, the photo mode's pause is not this)"""
     if not GAME or not in_mission or not held(read, pause_adr, frame): return None
     return _sb(read, pal_adr)
+
+
+def plain_pause(read, pause_adr, frame, dialog, fail_adr=None, in_mission=True):
+    """the game holds the mission with its pause alone (P): the general rule's hold, and no Yes / No box waiting (the
+    dialog's handler not in the list, the fail box not open). False when the dialog was not found (dialog None: a box
+    can't be told from the pause) or TN_PAUSE_VIEW=0"""
+    if not (PAUSE_VIEW and GAME and in_mission and dialog) or not held(read, pause_adr, frame): return False
+    try:
+        return not dialog_waiting(read, dialog) and not is_open(read, fail_adr, frame)
+    except Exception:
+        return False
 
 
 _DIALOG = re.escape(b'\xb8') + b'(....)' + re.escape(bytes.fromhex('30ed31d231db882d')) + b'(....)' + re.escape(b'\x88\x2d') + \

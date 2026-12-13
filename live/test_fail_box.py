@@ -185,6 +185,36 @@ m[0xA00000:0xA00004] = struct.pack('<I', 0xA00000)    # (a list that loops: give
 check('a looping list: not waiting, no hang', not fail_box.dialog_waiting(g.read, DLG))
 check('no dialog found: never waiting', not fail_box.dialog_waiting(g.read, None))
 
+# ---- the pause alone (plain_pause): Uplink keeps its view; a box waiting, the fail box open: the game's screen
+state(0, 0)                                         # (the fail box's "answered" is the dialog's: 0, a box could wait)
+held_state(1, 0x8A)
+handlers(0x275AB4, 0x244A30)
+check('pause alone (P): plain', fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr))
+handlers(0x245788, 0x275AB4)
+check('a Yes / No box waits (Alt+X, Ctrl+Esc): not plain', not fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr))
+handlers(0x275AB4, 0x244A30)
+state(1, 0)
+check('the fail box open (its flags): not plain', not fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr))
+state(1, 1)
+check('the fail box answered No ("shown" left set): plain', fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr))
+state(0, 0)
+check('no dialog found in this exe: not plain (the screen as before)', not fail_box.plain_pause(g.read, PAUSE, (320, 400), None, adr))
+check('the options page (640 x 480): not plain (photographed whole)', not fail_box.plain_pause(g.read, PAUSE, (640, 480), DLG, adr))
+check('the photo mode\'s pause: not plain', not fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr, in_mission=False))
+held_state(0, 0x8A)
+check('the mission running: not plain', not fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr))
+held_state(1, 0x69)
+check('the help page (video mode 0x69): not plain', not fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr))
+held_state(0, 0x8A)
+state(0, 0)
+m[DLG[1]] = 0
+for val, want in (('0', 'False'), (None, 'True'), ('1', 'True')):
+    env_ = {k: v for k, v in os.environ.items() if k not in ('TN_GAME_BOX', 'TN_PAUSE_VIEW', 'TN_FAIL_BOX')}
+    if val is not None: env_['TN_PAUSE_VIEW'] = val
+    r = subprocess.run([sys.executable, '-c', 'import sys; sys.path.insert(0, %r); import fail_box; print(fail_box.PAUSE_VIEW)'
+                        % os.path.dirname(os.path.abspath(__file__))], env=env_, capture_output=True, text=True)
+    check('TN_PAUSE_VIEW=%s: PAUSE_VIEW %s' % (val, want), r.stdout.strip() == want)
+
 # ---- Enter held back while a box waits (hold_enter)
 ENTER, KP_ENTER, N_, ESC, P_, Y_ = 0x1C, 0xE01C, 0x31, 0x01, 0x19, 0x15
 check('box waits: Enter held back', fail_box.hold_enter(ENTER, (320, 400), True))
@@ -420,6 +450,45 @@ for k in range(3):                                  # the 3D runs again (its cou
 check('menu_step: the 3D back: mode 0', st_[2] == 0)
 check('menu_step: the 3D back: "closed" said and the flag cleared (D2)', not ms.box_dit and
       any(x.startswith('game box: closed') for x in said_b))
+
+
+# menu_step and the pause alone (P, 13/12/2026): no game screen sent, the 'MOD' says the pause (its byte 13); a box
+# coming over the pause: its screen sent, the byte 0
+class TxLog:
+    def __init__(self): self.pk = []
+    def sendto(self, pk, to): self.pk.append(pk)
+
+
+said_b.clear()
+gm2[PAUSE], gm2[0x449] = 1, 0x8A
+gm2[SHOWN], gm2[ANSW] = 0, 1
+box_waits(False)
+gm2[ANSW] = 1                                       # (the dialog's answered flag: the last box answered)
+txl = TxLog()
+for k in range(8):                                  # the game paused by P (its copies counter still)
+    clock[0] += 0.1
+    st_ = ms(grab, txl, *st_)
+mods = [p_ for p_ in txl.pk if p_[:3] == b'MOD']
+check('menu_step, P: no game screen sent', not any(p_[:3] == b'SCR' for p_ in txl.pk))
+check('menu_step, P: the MOD says the pause (byte 13)', mods and len(mods[-1]) == 14 and mods[-1][13] == 1 and mods[-1][7] == 1)
+check('menu_step, P: said in the log (%s)' % [x for x in said_b if x.startswith('game pause')][:1],
+      any(x.startswith('game pause: Uplink\'s view kept') for x in said_b) and not ms.box_dit)
+box_waits(True)                                     # Alt+X over the pause: a box waits
+txl = TxLog()
+for k in range(8):
+    clock[0] += 0.1
+    st_ = ms(grab, txl, *st_)
+mods = [p_ for p_ in txl.pk if p_[:3] == b'MOD']
+check('menu_step, a box over the pause: its screen sent', any(p_[:3] == b'SCR' for p_ in txl.pk) and ms.box_dit)
+check('menu_step, a box over the pause: the MOD\'s pause byte 0', mods and mods[-1][13] == 0)
+check('menu_step, a box over the pause: "game pause: over" said', any(x == 'game pause: over' for x in said_b))
+gm2[PAUSE] = 0
+box_waits(False)
+for k in range(3):
+    clock[0] += 0.05
+    copies[0] += 1
+    st_ = ms(grab, Tx(), *st_)
+check('menu_step: the 3D back after both: mode 0', st_[2] == 0)
 
 closed = False
 for path in sys.argv[1:]:

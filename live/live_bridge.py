@@ -3039,10 +3039,18 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
         if os.environ.get('TN_DEBUG') and mode != getattr(menu_step, 'dbg', None):
             menu_step.dbg = mode
             print('menus : mode %d (3D arretee %.1f s, cadre %d x %d)' % (mode, now - last_t, fw, fh), file=sys.stderr, flush=True)
-        if now - mod_t > 0.2:
+        # the game's pause alone (P, no Yes / No box: fail_box.plain_pause): Uplink keeps its 3D view with a "Paused"
+        # note, told by the 'MOD' (its byte after the arrow's: 1 = the game's pause; an older viewer reads 13 bytes)
+        pause = bool(mode == 1 and PLAY and A_PAUSE and fail_box.plain_pause(
+            g.read, A_PAUSE, (fw, fh), BOX_DIALOG, FAIL_BOX, not photo_tient(now) and en_mission_jeu()))
+        if now - mod_t > 0.2 or pause != getattr(menu_step, 'pause_dit', False):
             menu_step.own_dit = bool(PLAY and curseur['own'])
-            tx.sendto(b'MOD' + struct.pack('<IBhhB', n, mode, fw, fh, 1 if menu_step.own_dit else 0),
+            tx.sendto(b'MOD' + struct.pack('<IBhhBB', n, mode, fw, fh, 1 if menu_step.own_dit else 0, 1 if pause else 0),
                       ('127.0.0.1', 47823)); n += 1; mod_t = now
+        if pause != getattr(menu_step, 'pause_dit', False):
+            menu_step.pause_dit = pause
+            print('game pause: %s' % ('Uplink\'s view kept, "Paused" shown (%s)' % fail_box.describe(
+                g.read, A_PAUSE, BOX_DIALOG, FAIL_BOX, CARTE_VUE) if pause else 'over'), flush=True)
         # cinematique en cours : le nom du dernier fichier ouvert par DOS (zone de DOS, vers 0x2B4E) est son .SMK
         # pendant qu'elle joue ; le visualiseur passe alors sa version HD (movies_hd\, faite chez le joueur) s'il l'a
         if now - getattr(menu_step, 'mov_t', 0.0) > 0.2:
@@ -3080,6 +3088,11 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
                 menu_step.box_dit, menu_step.box_t = False, 0.0
                 print('game box: closed (the 3D back)', flush=True)
             time.sleep(0.05); return last_c, last_t, mode, n, img_n, None, sent_t, mod_t, fw, fh
+        if pause:                                     # (the viewer shows its own view: no picture of the game sent)
+            if getattr(menu_step, 'box_dit', False):
+                menu_step.box_dit, menu_step.box_t = False, 0.0
+                print('game box: closed (the game\'s pause alone)', flush=True)
+            time.sleep(0.05); return last_c, last_t, mode, n, img_n, None, sent_t, mod_t, fw, fh
         # the game holds the mission itself (one of its boxes, its pause): its own 320 x 400 screen, where they are
         # drawn (fail_box.py). Not the photo mode's pause; after 0.15 s (a short pause as the cockpit is set up again;
         # counted again after the 3D ran in between). No pause flag in this exe: the fail box's own rule, as before
@@ -3112,7 +3125,7 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
                 # whose arrow it is, said at once when it changes (with the 'MOD' above it came up to 0.2 s later:
                 # the game's arrow just emptied and the viewer's not shown yet, no arrow at all meanwhile)
                 menu_step.own_dit = curseur['own']
-                tx.sendto(b'MOD' + struct.pack('<IBhhB', n, mode, fw, fh, 1 if curseur['own'] else 0), ('127.0.0.1', 47823))
+                tx.sendto(b'MOD' + struct.pack('<IBhhBB', n, mode, fw, fh, 1 if curseur['own'] else 0, 0), ('127.0.0.1', 47823))
                 n += 1
         x0, y0, x1, y1 = 0, 0, tw, th                     # tout l'ecran
         if prev is not None and prev.shape == ech.shape and now - sent_t < 1.0:
@@ -3454,7 +3467,17 @@ def jeu_data():
 # program restoring windows): put right under it again, never activated (keep_front.py)
 devant_t, devant_hw, devant_dos, devant_err = 0.0, None, None, [0.0]
 import keep_front
-garde_devant = keep_front.KeepFront(lambda m: print(m, flush=True))
+def devant_ctx():
+    """what the game was doing as DOSBox came in front, for keep_front's log line"""
+    vm = g.read(0x449, 1) or b'?'
+    out = ', video mode %s, %s' % (('%#x' % vm[0]) if vm != b'?' else '?', 'a game screen' if curseur.get('menu') else 'the 3D')
+    jt = getattr(guest, 'join_t', None) if guest is not None else None
+    if jt:
+        out += ', guest %s %.1f s ago' % ('joined' if guest.joined else 'left', time.monotonic() - jt)
+    return out
+
+
+garde_devant = keep_front.KeepFront(lambda m: print(m, flush=True), ctx=devant_ctx)
 
 
 def fenetre_de(pid, titree=False, u=None):
@@ -3545,9 +3568,15 @@ def barre_loop():
             if not u.GetMonitorInfoW(u.MonitorFromWindow(hw, 2), ctypes.byref(mi)): continue
             m = mi.rcMonitor
             plein = r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom
-            veut = plein and u.GetForegroundWindow() == hw
+            fg = u.GetForegroundWindow()
+            veut = plein and fg == hw
+            # (another application in front, the launcher after an Alt+Tab: Uplink put right under it, not over it.
+            # The game's window or Uplink's own: not, devant() deals with those)
+            q = wt.DWORD()
+            if fg: u.GetWindowThreadProcessId(fg, ctypes.byref(q))
+            autre = fg if fg and q.value not in (g.pid, viewer.pid) else None
             # (no move, no size, never activated; its flag read and set under devant's lock: keep_front.py)
-            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p)
+            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre)
         except Exception:
             pass
 

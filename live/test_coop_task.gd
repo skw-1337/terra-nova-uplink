@@ -44,6 +44,8 @@ func _initialize() -> void:
 			"host: about his teammate")
 	check(Task.text(Task.parse(pk("GTK", 4, 0x34, 1000, 0), 3), false) == "Repair: done", "done")
 	check(Task.text(Task.parse(pk("GTK", 6, 0x34, 0, 0), 3), false) == "Repair: cut short", "cut short")
+	check(Task.text(Task.parse(pk("GTK", 7, 0x3D, 0, 0), 3), false) == "Electronics: target lost, not done",
+			"the time up but the game skipped it: target lost")
 	check(Task.text(Task.parse(pk("GTK", 0, 0, 0, 0), 3), false) == "", "state 0: nothing")
 	check(Task.text(Task.parse(pk("GTK", 2, 0x77, 0, 0), 3), false) == "Task: press K", "an unknown code: \"Task\"")
 	var t: CanvasLayer = Task.new()

@@ -3,9 +3,16 @@
 # the distances (a unit: < 4 units; a point: whole-unit Manhattan <= 3), the stuck mark written only near and put back
 # once the game's state turns to "at work", after HOLD with nothing started, or when he leaves the suit (and never put
 # back over a value the game wrote since), the progress from the game's clock, the end (done / cut short), the packets
-# to both windows, nothing at all with TN_COOP_TASK=0.
+# to both windows, nothing at all with TN_COOP_TASK=0. Then the game's end as the game decides it (a target destroyed or
+# the worker's brain gone while at work: "target lost", not "done"), the mark's time counted on the game's clock (a
+# paused game keeps it; a clock gone back puts it back), a mission restarted while at work (no false "done"), a
+# TN_COOP_TASK_KEY the guest already uses (back to K), and, from coop_guest.py's source (it cannot be imported here:
+# numpy), that the keys it acts on are all in coop_task.TAKEN and that it wires GuestTask as coop_task expects (built
+# in Guest.__init__, key in read_input, tick, drop when he leaves a suit, the attributes and ports it reads).
+# What this cannot check: the game's offsets themselves (the fake memory is built from coop_task's own constants);
+# those were read in the English exe by hand (13/12/2026, see coop_task.py's top).
 # python -I live/test_coop_task.py
-import os, struct, sys
+import ast, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
 test_guard.sandbox('coop_task')
@@ -200,9 +207,35 @@ def main():
     t.key(ct.KEY, True, True)
     step(t, clk)
     check(stuck(gu.g) == 50000, 'pressed at 3.5 units: the mark written')
-    step(t, clk, ct.HOLD + 0.2)
-    check(stuck(gu.g) == 0 and last_pk(gu, b'GTK')[4] == ct.NOT_STARTED, 'nothing started after HOLD: put back, '
-          '"not started" shown')
+    set_clock(gu.g, 50000 + ct.HOLD + 100)
+    step(t, clk, 3.2)
+    check(stuck(gu.g) == 0 and last_pk(gu, b'GTK')[4] == ct.NOT_STARTED, 'nothing started after HOLD ms of the '
+          'game\'s clock: put back, "not started" shown')
+
+    # ---- the game paused (its clock still) for longer than HOLD: the mark kept for its look on resume
+    gu, clk, t, said = fresh(3.5)
+    t.key(ct.KEY, True, True)
+    step(t, clk)
+    step(t, clk, 10.0)
+    check(stuck(gu.g) == 50000, 'the game\'s clock still for 10 s of the PC\'s: the mark kept')
+    set_clock(gu.g, 51200)
+    step(t, clk)
+    check(stuck(gu.g) == 50000, '... 1.2 s of the game\'s clock after its resume: still kept')
+    set_clock(gu.g, 50000 + ct.HOLD + 1)
+    step(t, clk)
+    check(stuck(gu.g) == 0, '... put back after HOLD ms of the game\'s clock')
+    gu, clk, t, said = fresh(3.5)
+    t.key(ct.KEY, True, True)
+    step(t, clk)
+    step(t, clk, ct.HOLD_WALL + 1)
+    check(stuck(gu.g) == 0, 'the game\'s clock stopped longer than HOLD_WALL: put back anyway')
+    gu, clk, t, said = fresh(3.5)
+    t.key(ct.KEY, True, True)
+    step(t, clk)
+    set_clock(gu.g, 200)
+    step(t, clk)
+    check(stuck(gu.g) == 0 and last_pk(gu, b'GTK')[4] != ct.NOT_STARTED, 'the game\'s clock gone back (a restart): '
+          'the mark put back, no "not started"')
 
     # ---- the game wrote its own mark meanwhile: left alone
     gu, clk, t, said = fresh(1.0)
@@ -211,7 +244,8 @@ def main():
     t.key(ct.KEY, True, True)
     step(t, clk)
     struct.pack_into('<I', gu.g.m, ct.BRAINS + ct.BRAIN_N * BRAIN + ct.B_STUCK, 999)
-    step(t, clk, ct.HOLD + 0.2)
+    set_clock(gu.g, 50000 + ct.HOLD + 100)
+    step(t, clk, 3.2)
     check(stuck(gu.g) == 999, 'a value the game wrote after ours: not overwritten when putting back')
 
     # ---- he leaves the suit: put back at once
@@ -235,6 +269,129 @@ def main():
     set_clock(gu.g, 56000)
     step(t, clk)
     check(last_pk(gu, b'GTK')[4] == ct.CUT, 'the task replaced at 6 s of 30: "cut short"')
+
+    # ---- the target destroyed while at work: the game keeps counting, then skips it: "target lost", not "done"
+    gu, clk, t, said = fresh(1.0)
+    put_task(gu.g, state=ct.AT_WORK, start=50000, secs=30)
+    set_clock(gu.g, 60000)
+    step(t, clk)
+    gu.g.m[MASTER + ct.ENT_N * TARGET] = 0                        # destroyed halfway
+    set_clock(gu.g, 65000)
+    step(t, clk)
+    check(last_pk(gu, b'GTK')[4] == ct.WORK, 'target destroyed halfway: still "at work" (the game keeps state 3)')
+    put_task(gu.g, state=0)
+    set_clock(gu.g, 80100)
+    step(t, clk)
+    check(last_pk(gu, b'GTK')[4] == ct.LOST and any('skipped' in x for x in said),
+          '... at the end: "target lost", not "done"')
+    gu, clk, t, said = fresh(1.0)
+    put_task(gu.g, state=ct.AT_WORK, start=50000, secs=30)
+    set_clock(gu.g, 60000)
+    step(t, clk)
+    gu.g.m[ct.BRAINS + ct.BRAIN_N * BRAIN + ct.B_INUSE] = 0      # the worker's brain gone
+    step(t, clk)
+    gu.g.m[ct.BRAINS + ct.BRAIN_N * BRAIN + ct.B_INUSE] = 1
+    put_task(gu.g, state=0)
+    set_clock(gu.g, 80100)
+    step(t, clk)
+    check(last_pk(gu, b'GTK')[4] == ct.LOST, 'the worker\'s brain gone while at work: "target lost" at the end')
+    gu, clk, t, said = fresh(1.0)
+    put_task(gu.g, state=ct.AT_WORK, start=50000, secs=30)
+    set_clock(gu.g, 60000)
+    step(t, clk)
+    gu.g.m[ct.BRAINS + ct.BRAIN_N * BRAIN + ct.B_INUSE] = 0      # gone at its end
+    put_task(gu.g, state=0)
+    set_clock(gu.g, 80100)
+    step(t, clk)
+    check(last_pk(gu, b'GTK')[4] == ct.LOST, 'the worker\'s brain gone at the end: "target lost"')
+    gu, clk, t, said = fresh(1.0)
+    put_task(gu.g, state=ct.AT_WORK, start=50000, secs=30)        # a finished task, then another one begun
+    set_clock(gu.g, 60000)
+    gu.g.m[MASTER + ct.ENT_N * TARGET] = 0
+    step(t, clk)
+    gu.g.m[MASTER + ct.ENT_N * TARGET] = 1
+    put_task(gu.g, state=ct.AT_WORK, start=61000, secs=10)
+    set_clock(gu.g, 62000)
+    step(t, clk)
+    put_task(gu.g, state=0)
+    set_clock(gu.g, 71100)
+    step(t, clk)
+    check(last_pk(gu, b'GTK')[4] == ct.DONE, 'a new task (another start): what the old one lost is not carried over')
+
+    # ---- the mission restarted while at work (the game's clock back): no false "done"
+    gu, clk, t, said = fresh(1.0)
+    put_task(gu.g, state=ct.AT_WORK, start=50000, secs=30)
+    set_clock(gu.g, 65000)
+    step(t, clk)
+    put_task(gu.g, state=0)
+    set_clock(gu.g, 300)
+    step(t, clk)
+    p = last_pk(gu, b'GTK')
+    check(p[4] not in (ct.DONE, ct.LOST, ct.CUT) and any('went back' in x for x in said),
+          'the game\'s clock gone back at the end: no "done", said so')
+    gu, clk, t, said = fresh(1.0)
+    put_task(gu.g, state=ct.AT_WORK, start=50000, secs=30)
+    set_clock(gu.g, 65000)
+    step(t, clk)
+    set_clock(gu.g, 300)                                          # restarted, its group again at work (other start)
+    put_task(gu.g, state=ct.AT_WORK, start=100, secs=30)
+    step(t, clk)
+    check(last_pk(gu, b'GTK')[4] == ct.WORK, '... and a new task at work after it: shown at work')
+
+    # ---- pure: the end, the clock
+    check(ct.ended(30, 1000, 31000, False) == ct.DONE and ct.ended(30, 1000, 31000, True) == ct.LOST and
+          ct.ended(30, 1000, 20000, False) == ct.CUT and ct.ended(30, 1000, 500, False) is None,
+          'ended(): done / target lost / cut short / clock back')
+    check(ct.since(0x10, 0xFFFFFFF0) == 0x20 and ct.since(5, 10) is None, 'since(): the wrap, a clock gone back')
+
+    # ---- TN_COOP_TASK_KEY a key the guest already uses: back to K
+    said2 = []
+    check(all(ct._key('%X' % k, lambda *a, **kw: said2.append(a[0])) == 0x25 for k in (0x1C, 0x42, 0x02, 0x14, 0x29,
+                                                                                    0x11, 0x06)) and said2,
+          'TN_COOP_TASK_KEY=1C / 42 / 02 / 14 / 29 / 11 / 06: K instead, said')
+    check(ct._key('26') == 0x26, 'a free key (L): taken')
+
+    # ---- coop_guest.py's source: its keys all in TAKEN, GuestTask wired as coop_task expects
+    here = os.path.dirname(os.path.abspath(__file__))
+
+    def consts(name):
+        tree = ast.parse(open(os.path.join(here, name), encoding='utf-8').read())
+        out = {}
+        for n in tree.body:
+            if isinstance(n, ast.Assign):
+                for tg in n.targets:
+                    names = [tg] if isinstance(tg, ast.Name) else list(tg.elts) if isinstance(tg, ast.Tuple) else []
+                    vals = [n.value] if isinstance(tg, ast.Name) else list(n.value.elts) \
+                        if isinstance(n.value, ast.Tuple) else []
+                    for nm, vl in zip(names, vals):
+                        if isinstance(nm, ast.Name):
+                            try:
+                                out[nm.id] = ast.literal_eval(vl)
+                            except ValueError:
+                                pass
+        return tree, out
+
+    gtree, gc = consts('coop_guest.py')
+    used = {gc['F8'], gc['DROPSHIP'], gc['STOP_KEY']} | set(gc['WEAPON_KEYS']) | set(gc['TARGET_KEYS']) | \
+        set(gc['KEYS']) | set(gc['SHIFT'])
+    used.add(consts('coop_crouch.py')[1]['KEY'])
+    eq = consts('guest_equipment.py')[1]
+    used |= {eq['KEY_5'], eq['CTRL']}
+    check(used <= ct.TAKEN, 'every key coop_guest.py / coop_crouch.py / guest_equipment.py act on is in TAKEN '
+          '(missing: %s)' % sorted('%02X' % k for k in used - ct.TAKEN))
+    guest = next(n for n in gtree.body if isinstance(n, ast.ClassDef) and n.name == 'Guest')
+    meth = {f.name: ast.get_source_segment(open(os.path.join(here, 'coop_guest.py'), encoding='utf-8').read(), f)
+            for f in guest.body if isinstance(f, ast.FunctionDef)}
+    attrs = {a.attr for f in ast.walk(guest) if isinstance(f, ast.Assign) for tg in f.targets
+             for a in ast.walk(tg) if isinstance(a, ast.Attribute) and isinstance(a.value, ast.Name)
+             and a.value.id == 'self'}
+    check({'g', 'master', 'gid', 's', 'task'} <= attrs and 'task_port' in meth and 'host_port' in meth,
+          'Guest has what GuestTask reads: self.g, self.master, self.gid, self.s, task_port(), host_port()')
+    check('self.task = GuestTask(self' in meth['__init__'], 'GuestTask built in Guest.__init__')
+    check('self.task.key(sc, down, active)' in meth['read_input'], 'his key handed to it in read_input')
+    check(sum('self.task.tick(' in m for m in meth.values()) == 1, 'its tick called once, from the bridge\'s loop')
+    check(sum('self.task.drop()' in m for m in meth.values()) >= 2 and 'self.task.drop()' in meth.get('let_go', ''),
+          'drop() when he leaves (let_go) and when his suit changes')
 
     # ---- a key while not driving a suit: not kept for later
     gu, clk, t, said = fresh(1.0)

@@ -3,7 +3,7 @@
 # sends 'GTK' to the guest's window (coop_hud.gd: online through the host window's coop_net.gd) and 'GTSK' to the
 # host's (viewer.gd), 4 a second while there is something to show:
 #   version 1 (u8) + state (u8: 0 none, 1 go there, 2 near: press the key, 3 at work, 4 done, 5 the key pressed but the
-#   game did not start it, 6 cut short) + the task's code (u8) + progress (u16, per mille) + seconds left (u16, tenths)
+#   game did not start it, 6 cut short, 7 the time ran out but the game skipped it: target or worker gone) + the task's code (u8) + progress (u16, per mille) + seconds left (u16, tenths)
 #   + the key's name (u8 length + ASCII)
 # A dark box at the top of the window, under the modes' notice (mode_toast.gd): what the task is and what to do, and a
 # bar while the game counts the work. The guest reads "Repair: walk to the target", "... press K", "Repair 40 %"; the
@@ -58,6 +58,8 @@ static func text(s: Dictionary, for_host: bool) -> String:
 			return who + what + (": not started, closer to the target" if not for_host else ": not started yet")
 		6:
 			return who + what + ": cut short"
+		7:
+			return who + what + ": target lost, not done"
 	return ""
 
 
@@ -111,7 +113,7 @@ func _show() -> void:
 	var vs: Vector2 = get_viewport().get_visible_rect().size
 	var k := clampf(vs.y / 1080.0, 0.75, 2.2)
 	var state := int(st["state"])
-	var accent: Color = GREEN if state == 4 else RED if state == 5 or state == 6 else BLUE if not host else ORANGE
+	var accent: Color = GREEN if state == 4 else RED if state == 5 or state == 6 or state == 7 else BLUE if not host else ORANGE
 	sb.border_color = Color(accent, 0.9)
 	sb.set_border_width_all(0)
 	sb.border_width_left = maxi(2, roundi(3 * k))

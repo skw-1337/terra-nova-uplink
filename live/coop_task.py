@@ -41,10 +41,21 @@
 # viewer.gd -> coop_task.gd): to walk there, to press his key, the work's progress from the game's own clock and
 # +0x15D / +0x161, done or cut short.
 #   'GTK' / 'GTSK' + version 1 (u8) + state (u8: 0 none, 1 go there, 2 near: press the key, 3 at work, 4 done, 5 the
-#   key pressed but the game did not start it, 6 cut short) + code (u8) + progress (u16, per mille) + seconds left
+#   key pressed but the game did not start it, 6 cut short, 7 the time ran out but the game skipped the task: its
+#   target destroyed or the worker's brain gone meanwhile) + code (u8) + progress (u16, per mille) + seconds left
 #   (u16, tenths) + the key's name (u8 length + ASCII)
+# Its end, as the game decides it (0x25597C): it keeps state 3 until the time is up, then skips the dispatcher when the
+# target's entity is gone (its byte 0) or the worker's brain +0 is 0 (0x2559F4..0x255A2F). So "done" is shown only
+# when the time is up and, at every look while the state was 3, the target and the worker's brain were still there;
+# a target or brain seen gone meanwhile shows "target lost" (7). (A target destroyed in the last tenth of a second,
+# between our last look and the game's end, still shows "done": the one case this reading cannot see.)
+# All the times here are the game's own ms clock (0x446AE8), not the PC's: a host who pauses or a long hitch does not
+# make the mark go before the game's look (gated by that clock, +0xAB = clock + 1000, 0x256640) could see it; a clock
+# gone backwards (the mission restarted or loaded) drops the mark and the task seen at work without showing an end.
 # TN_COOP_TASK=0: his key does nothing and nothing is shown, as before. TN_COOP_TASK_KEY: the key's scancode in hex
-# (default 25, K: free in the game's and Uplink's keys, data/controls.txt).
+# (default 25, K: free in the game's and Uplink's keys, data/controls.txt); a key the guest's bridge already acts on
+# (TAKEN: coop_guest.py's F8, Enter, 1-4, T / Y, movement, Shift, Stop, coop_crouch.py's Crouch, guest_equipment.py's
+# 5 and Ctrl) falls back to K, said in the log: else one press would also call the dropship, or switch teammate.
 import os, struct, time
 
 from game_addr import ga
@@ -52,15 +63,29 @@ from game_addr import ga
 ON = os.environ.get('TN_COOP_TASK') != '0'
 
 
-def _key(s):
+# the keys the guest's bridge already acts on (coop_guest.py read_input: F8 0x42, DROPSHIP 0x1C, WEAPON_KEYS 0x02-0x05,
+# TARGET_KEYS 0x14 / 0x15, KEYS W S A D Space, STOP_KEY 0x5F, SHIFT 0x2A / 0x36; coop_crouch.py KEY 0x29;
+# guest_equipment.py KEY_5 0x06, CTRL 0x1D). Kept here by hand (coop_guest.py cannot be imported in the tests: numpy);
+# test_coop_task.py reads those files' sources and fails if one of them is missing here.
+TAKEN = frozenset({0x42, 0x1C, 0x02, 0x03, 0x04, 0x05, 0x14, 0x15, 0x11, 0x1F, 0x1E, 0x20, 0x39, 0x5F, 0x2A, 0x36,
+                   0x29, 0x06, 0x1D})
+
+
+def _key(s, say=None):
     try:
         k = int(s, 16)
     except (TypeError, ValueError):
         return 0x25
-    return k if 0 < k < 0x80 else 0x25
+    if not 0 < k < 0x80:
+        return 0x25
+    if k in TAKEN:
+        if say:
+            say('guest: task: TN_COOP_TASK_KEY=%02X is a key the guest already uses: K (25) instead' % k, flush=True)
+        return 0x25
+    return k
 
 
-KEY = _key(os.environ.get('TN_COOP_TASK_KEY', '25'))
+KEY = _key(os.environ.get('TN_COOP_TASK_KEY', '25'), print)
 GROUPS, BRAINS, CLOCK = ga(0x3804F0), ga(0x3832F0), ga(0x446AE8)
 GROUP_N, BRAIN_N, ENT_N = 0x170, 0x14E, 0x25
 G_LEADER, G_TARGET, G_STATE, G_WORKER, G_PX, G_PY, G_START, G_SECS, G_CODE = (
@@ -72,11 +97,12 @@ CODES = {0x34: 'Repair', 0x19: 'Place charge', 0x42: 'Place charge', 0x3C: 'Elec
          9: 'Fly aircraft'}
 NEAR_UNIT = 0x40000                  # 4 units (16.16): the game's rule with the stuck mark, "< 4" (0x256B87)
 NEAR_POINT = 3                       # whole units, Manhattan, "<= 3" with the mark (0x255964)
-HOLD = 3.0                           # s the mark is kept for the game's look (once a second) to see it
+HOLD = 3000                          # ms of the game's clock the mark is kept for its look (once a second) to see it
+HOLD_WALL = 30.0                     # s (the PC's): the mark put back anyway, the game's clock stopped that long
 EVERY = 0.1                          # s between two looks here
 SEND_EVERY = 0.25                    # s between two packets while there is something to show
 SHOW_END = 3.0                       # s "done" / "not started" / "cut short" stays shown
-NONE, GO, NEAR, WORK, DONE, NOT_STARTED, CUT = range(7)
+NONE, GO, NEAR, WORK, DONE, NOT_STARTED, CUT, LOST = range(8)
 NAMES = {0x10: 'Q', 0x11: 'W', 0x12: 'E', 0x13: 'R', 0x14: 'T', 0x15: 'Y', 0x16: 'U', 0x17: 'I', 0x18: 'O', 0x19: 'P',
          0x1E: 'A', 0x1F: 'S', 0x20: 'D', 0x21: 'F', 0x22: 'G', 0x23: 'H', 0x24: 'J', 0x25: 'K', 0x26: 'L', 0x2C: 'Z',
          0x2D: 'X', 0x2E: 'C', 0x2F: 'V', 0x30: 'B', 0x31: 'N', 0x32: 'M'}
@@ -137,9 +163,28 @@ def progress(task, clock):
     total = task['secs'] * 1000
     if total <= 0:
         return 1000, 0
-    gone = max(0, (clock - task['start']) & 0xFFFFFFFF)
-    gone = gone if gone < 0x80000000 else 0
+    gone = since(clock, task['start']) or 0
     return min(1000, gone * 1000 // total), max(0, (total - gone + 99) // 100)
+
+
+def since(clock, then):
+    """ms of the game's clock from then to clock (its wrap counted); None when the clock went backwards (the mission
+    restarted or loaded)"""
+    d = (clock - then) & 0xFFFFFFFF
+    return d if d < 0x80000000 else None
+
+
+def ended(secs, start, clock, lost):
+    """how the work seen at work last time ended, now that the group's state is no longer 3 (clock: now): DONE when
+    its time was up and nothing the game's end checks was seen gone (lost), LOST when the time was up but the target or
+    the worker's brain went meanwhile (the game skipped it), CUT when the state went before the time (another order),
+    None when the clock went backwards (a restart: nothing to show)"""
+    gone = since(clock, start)
+    if gone is None:
+        return None
+    if gone < secs * 1000 - 300:
+        return CUT
+    return LOST if lost else DONE
 
 
 def packet(tag, state, code, permille, left, key):
@@ -153,11 +198,11 @@ class GuestTask:
     def __init__(self, guest, say=print, now=time.time):
         self.guest, self.say, self.now = guest, say, now
         self.want = False             # his key pressed, not looked at yet
-        self.held = None              # (brain, the mark's address, what was there, what we wrote, since)
+        self.held = None              # (brain, the mark's address, what was there, what we wrote, since: PC, game clock)
         self.t = 0.0
         self.sent_t, self.last = 0.0, None   # the last packet's (state, code)
         self.end = None               # (state, code, until): done / not started / cut short, shown a moment
-        self.was = None               # (brain, code, target): the task last seen at work
+        self.was = None               # (brain, code, target, secs, start, clock, lost): the task last seen at work
         self.said_err = False
 
     def u8(self, a):
@@ -231,28 +276,51 @@ class GuestTask:
                 self.want = False
                 self._pressed(v, b, task, clock, now)
             if self.held is not None:
+                held_ms = since(clock, self.held[5])           # (the game's clock since the mark; None: it went back)
                 if v == WORK:
                     self.say('guest: task: the game started the work (%s, %d s)' % (CODES.get(task['code'], '?'),
                                                                                     task['secs']), flush=True)
                     self._put_back('the work began')
-                elif self.held[0] != b or v == NONE or now - self.held[4] > HOLD:
+                elif held_ms is None:
+                    self._put_back('the game\'s clock went back: the mission restarted or loaded')
+                elif self.held[0] != b or v == NONE or held_ms > HOLD or now - self.held[4] > HOLD_WALL:
                     if v != NONE and self.held[0] == b:
                         self.end = (NOT_STARTED, task['code'], now + SHOW_END)
-                        self.say('guest: task: the game did not start it within %.0f s (%s)' % (
-                            HOLD, 'still %s' % ('near' if v == NEAR else 'too far')), flush=True)
+                        self.say('guest: task: the game did not start it within %d ms of its clock (%s)' % (
+                            held_ms, 'still %s' % ('near' if v == NEAR else 'too far')), flush=True)
                     self._put_back('not started' if v != NONE else 'the task is gone')
-            # its end: the task at work last time, gone now (done when the target is still there or the group moved
-            # on; the game's own end clears the state: 0x255A47 onwards)
+            # its end: the task at work last time, gone now. The game's end (0x25597C) keeps state 3 until the time is
+            # up, then skips the task when the target's entity or the worker's brain is gone: both looked at each time
+            # while at work, so that "done" is only what the game did (see the top of this file)
             if v == WORK:
-                self.was = (b, task['code'], task['target'], task['secs'], task['start'])
+                w = self.was
+                same = w is not None and w[:3] == (b, task['code'], task['target']) and w[4] == task['start'] and \
+                    since(clock, w[5]) is not None
+                lost = (same and w[6]) or bool(task['target'] and tg is None) or \
+                    not self.u8(BRAINS + BRAIN_N * task['worker'] + B_INUSE)
+                if lost and not (same and w[6]):
+                    self.say('guest: task: %s gone while at work: the game will skip it at the end (%s)' % (
+                        'the target' if task['target'] and tg is None else 'the worker\'s brain',
+                        CODES.get(task['code'], '?')), flush=True)
+                self.was = (b, task['code'], task['target'], task['secs'], task['start'], clock, lost)
                 self.end = None
             elif self.was is not None:
-                wb, wc, wt, ws, wst = self.was
+                wb, wc, wt, ws, wst, wclk, lost = self.was
                 self.was = None
-                full = (clock - wst) & 0xFFFFFFFF >= ws * 1000 - 300
-                self.end = (DONE if full else CUT, wc, now + SHOW_END)
-                self.say('guest: task: %s (%s)' % ('done' if full else 'cut short (another order, or the target '
-                                                   'or the suit gone)', CODES.get(wc, '?')), flush=True)
+                if since(clock, wclk) is None:
+                    r = None                                   # (the clock went back: a restart, nothing to show)
+                else:
+                    lost = lost or b != wb or not self.u8(BRAINS + BRAIN_N * wb + B_INUSE)
+                    r = ended(ws, wst, clock, lost)
+                if r is None:
+                    self.say('guest: task: the game\'s clock went back while at work (the mission restarted or '
+                             'loaded): no end shown (%s)' % CODES.get(wc, '?'), flush=True)
+                else:
+                    self.end = (r, wc, now + SHOW_END)
+                    self.say('guest: task: %s (%s)' % ({DONE: 'done', LOST: 'time up but the game skipped it (the '
+                                                               'target or the worker\'s brain gone)',
+                                                        CUT: 'cut short (another order, or the suit gone)'}[r],
+                                                       CODES.get(wc, '?')), flush=True)
             if v == WORK:
                 pm, left = progress(task, clock)
                 self._show(now, WORK, task['code'], pm, left)
@@ -273,9 +341,9 @@ class GuestTask:
             mark = struct.pack('<I', clock or 1)
             if self.held is None or self.held[0] != b:
                 self._put_back('another brain')
-                self.held = (b, a, old, mark, now)
+                self.held = (b, a, old, mark, now, clock)
             else:
-                self.held = (b, a, self.held[2], mark, now)
+                self.held = (b, a, self.held[2], mark, now, clock)
             gu.g.write(a, mark)
             self.say('guest: task: key pressed near the target (%s, unit %d): stuck mark written, the game\'s look '
                      'starts it' % (CODES.get(task['code'], '?'), task['target']), flush=True)

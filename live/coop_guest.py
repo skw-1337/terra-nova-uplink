@@ -398,6 +398,16 @@ CK_LIVE_GROW, CK_LIVE_MAX = (28, 3, 2), 3000
 # ... learnt also between looks at his screen CK_LIVE_GAP s apart while he is whole (ck_learn): with only the cockpit
 # pictures (2 s apart, 5 s online, then 15 s), the host hurt before the second one left the clock frozen as before
 CK_LIVE_GAP = 1.0
+# ... but the guest's cockpit picture itself goes every 15 s (GCK_SLOW 60 s on a full link): with his own suit, the
+# clock stepped only then (13/12/2026: 00:05, 01:38, 03:23, 03:31 over eight minutes online), 'GPN' going only while he
+# watches the host. With a suit of his, the clock alone goes as a 'GPN' tile (one) each time it changed, looked at
+# every CLOCK_CHECK s: its box is where the live part learnt (ck_live, grown) falls within CLOCK_NEAR of the COMM
+# region's corner (x0, y0, x1, y1 from it: the clock is above the COMM button, left of the panel; measured on the
+# game's screen at 9-33, 247-262 for the corner at 17, 276), the host hurt: his clean cockpit there with the live part
+# from ck_majority, as cockpit(). His window takes 'GPN' with a suit only in that box (coop_hud.gd CLOCK_ZONE, moved
+# with the COMM region); an older one takes none with a suit. A few hundred bytes a second. TN_COOP_CLOCK_TILE=0: none
+CLOCK_TILE = os.environ.get('TN_COOP_CLOCK_TILE') != '0'
+CLOCK_NEAR, CLOCK_CHECK = (-17, -40, 28, -8), 0.25
 # A map marker for each player. The host's is the game's own nav marker. The guest's is Uplink's: his window asks for
 # it ('W' + world x, y, floats; x = 0: none), the bridge keeps it (the game is not told: it has one marker only) and
 # says it back to both windows: to his in the marks of his map (M_MATE), to the host's as 'GNAV' + x, y (floats; x = 0:
@@ -572,6 +582,7 @@ class Guest:
         self.ck_clean = {}                                     # (3D window, panels) -> (scr, alpha) taken while the host was whole
         self.ck_live = {}                                      # (same keys) -> where his screen changed between them (CK_LIVE)
         self.ck_samples, self.ck_sample_t = [], 0.0            # the host's last screens while he is hurt (ck_majority)
+        self.clk_t, self.clk_last, self.clk_box = 0.0, None, None   # his clock's own tile (clock_tile)
         self.tint_t, self.map_said = 0.0, False                 # his weapon box's colour tables: when last sent
         self.plant_top = {}                                    # suit record -> the most energy max seen (status_marks)
         self.comm, self.ind, self.ind_at = [], None, None      # his COMM rows' entities; the armour indicator's picture
@@ -2072,6 +2083,8 @@ class Guest:
                                 self.remote else HUD_PORT), now - self.hz_low_t < GCK_SLOW)
         elif self.spec_view.key:
             self.spec_view.reset()
+        if not spec:
+            self.clock_tile(now)                               # (his clock live with his own suit: CLOCK_TILE)
 
     def indicator(self):
         """the armour indicator's picture (palette indices, 42 x 21) from the game's files; None: not there"""
@@ -2222,6 +2235,7 @@ class Guest:
             send()
         if spec != self.gck_spec:                              # (sent or too big: not tried again each HUD tick; the
             self.gck_spec, self.gpn_last = spec, {}            # host's panels then come with 'GPN' alone)
+        self.clk_last = None                                   # (his clock's tile again after a whole picture)
 
     def ck_sample(self, now):
         """each HUD tick: while the host is hurt and the guest has a suit, the host's screen every CK_SAMPLE_GAP s
@@ -2372,6 +2386,71 @@ class Guest:
                 self.gpn_said = True
                 print('coop: %s the host\'s panels for his window, live (%d bytes)' % (time.strftime('%H:%M:%S'), len(pk)),
                       flush=True)
+
+    def clock_box(self, key, reg):
+        """the clock's box (x0, y0, x1, y1) on that cockpit: the live part learnt (ck_live, grown) within CLOCK_NEAR of
+        the COMM region's corner; None: nothing learnt there yet"""
+        import numpy as np
+        m = self.ck_live.get(key)
+        if m is None:
+            return None
+        n = int(m.sum())
+        if self.clk_box is not None and self.clk_box[:2] == (key, n):
+            return self.clk_box[2]
+        cx, cy = int(reg[0][0]), int(reg[0][1])
+        x0, y0 = max(0, cx + CLOCK_NEAR[0]), max(0, cy + CLOCK_NEAR[1])
+        x1, y1 = min(320, cx + CLOCK_NEAR[2]), min(400, cy + CLOCK_NEAR[3])
+        box = None
+        if x1 > x0 and y1 > y0:
+            ys, xs = np.nonzero(self.ck_outside(self.ck_grow(m), reg, *key[:4])[y0:y1, x0:x1])
+            if len(ys):
+                box = (x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1)
+        self.clk_box = (key, n, box)
+        return box
+
+    def clock_tile(self, now):
+        """with a suit of his: the host's clock as a 'GPN' tile when it changed (CLOCK_TILE)"""
+        if not CLOCK_TILE or not CK_LIVE or self.state != OK or now - self.clk_t < CLOCK_CHECK or not self.hud_src:
+            return
+        self.clk_t = now
+        src = self.hud_src()
+        if not src or src[0].shape != (400, 320):
+            return
+        scr, (fx0, fy0, fw, fh) = src[0], src[2]
+        try:
+            if fw < 100 or fh < 100 or fh > 300 or struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
+                return                                         # (not the cockpit: as cockpit())
+            reg = self.regions()
+            key = (fx0, fy0, fw, fh, tuple(tuple(int(v) for v in r[:4]) for r in reg))
+            box = self.clock_box(key, reg)
+            if box is None:
+                return
+            x0, y0, x1, y1 = box
+            me = host_entity(self.g, self.pid_addr)
+            cur, mx = self.health(me)
+            whole = cur >= mx and self.armour(me) >= self.armour_max(me)
+        except (OSError, struct.error):
+            return
+        if whole or not CLEAN_COCKPIT:
+            px = scr[y0:y1, x0:x1]
+        else:                                                  # (his damage: as cockpit() with the clean copy)
+            live = self.ck_majority(scr)[y0:y1, x0:x1]
+            if key in self.ck_clean:
+                px = self.ck_clean[key][0][y0:y1, x0:x1].copy()
+                keep = self.ck_grow(self.ck_live[key])[y0:y1, x0:x1]
+                px[keep] = live[keep]
+            else:
+                px = live
+        raw = px.tobytes()
+        if self.clk_last == (box, raw):
+            return
+        self.clk_last = (box, raw)
+        pk = b'GPN' + bytes([1]) + struct.pack('<4h', x0, y0, x1 - x0, y1 - y0) + zlib.compress(raw, 6)
+        self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
+        if not getattr(self, 'clk_said', False):
+            self.clk_said = True
+            print("coop: %s the host's clock for his cockpit, live (%d, %d, %d x %d: %d bytes)" % (
+                time.strftime('%H:%M:%S'), x0, y0, x1 - x0, y1 - y0, len(pk)), flush=True)
 
     def pal_watch(self):
         """the host's palette in the bridge's last picture: still once its brightness has not moved for PAL_STILL s"""

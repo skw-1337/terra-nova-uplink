@@ -96,6 +96,7 @@ def guest():
     g.pal_ok = bytes([63] * 768)
     g.frames, g.ck_clean, g.ck_live, g.ck_samples, g.gpn_last = {}, {}, {}, [], {}
     g.ck_sample_t = 0.0
+    g.clk_t, g.clk_last, g.clk_box = 0.0, None, None
     g.ind, g.ind_at, g.pid_addr = False, None, 0
     g.g, g.s = Mem(), Sock()
     g.health = lambda me: (100, 100) if whole[0] else (40, 100)
@@ -174,6 +175,107 @@ check((box(out) == box(with_clock(base, '00:09'))).all(), 'hurt after one pictur
 key = next(iter(gu.ck_live))
 rest = gu.ck_outside(~gu.ck_outside(gu.ck_grow(gu.ck_live[key]), gu.regions(), *WIN), gu.regions(), *WIN)
 check((out[rest] == with_clock(base, '00:03')[rest]).all(), 'outside the readouts: the clean picture')
+
+# The clock live between cockpit pictures (15 s, 60 s on a full link: it stepped only then, 13/12/2026 online): with a
+# suit of his, the clock alone as a 'GPN' tile each time it changed (clock_tile), in the box his window takes with a
+# suit (coop_hud.gd CLOCK_ZONE). The clock where the game has it (9-33, 247-262), the heat readout far right changing too
+REAL = (9, 247, 33, 262)
+HEAT = (287, 247, 310, 262)
+
+
+def real(text, heat=0, a=base):
+    a = a.copy()
+    x0, y0, x1, y1 = REAL
+    a[y0:y1, x0:x1] = 3
+    for k, ch in enumerate(text):
+        a[y0 + 2:y0 + 12, x0 + 2 + 4 * k:x0 + 5 + 4 * k] = font(ch)[:, :3]
+    a[HEAT[1]:HEAT[3], HEAT[0]:HEAT[2]] = 0x40 + heat
+    return a
+
+
+def tiles(g, n):
+    out = []
+    for pk in g.s.sent[n:]:
+        if pk[:3] == b'GPN':
+            k = pk[3]
+            heads = [cg.struct.unpack_from('<4h', pk, 4 + 8 * i) for i in range(k)]
+            raw = cg.zlib.decompress(pk[4 + 8 * k:])
+            out.append((heads, raw, len(pk)))
+    return out
+
+
+hud = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scripts', 'coop_hud.gd'), encoding='utf-8').read()
+import re
+zm = re.search(r'const CLOCK_ZONE := Rect2i\((\d+), (\d+), (\d+), (\d+)\)', hud)
+hx, hy = cg.REG_HOME[0]
+zone = (hx + cg.CLOCK_NEAR[0], hy + cg.CLOCK_NEAR[1], hx + cg.CLOCK_NEAR[2], hy + cg.CLOCK_NEAR[3])
+check(zm is not None and tuple(int(v) for v in zm.groups()) == (zone[0], zone[1], zone[2] - zone[0], zone[3] - zone[1]),
+      "coop_hud.gd's CLOCK_ZONE is the bridge's CLOCK_NEAR from the COMM region's corner %s" % (zone,))
+gu = guest()
+whole[0] = True
+gu.hud_src = lambda s=real('0003'): (s, alpha.copy(), WIN, bytes(768))
+gu.ck_sample(50.0)
+shot(gu, real('0003'))
+n = len(gu.s.sent)
+gu.clock_tile(99.0)
+check(not tiles(gu, n), 'nothing learnt yet: no clock tile')
+for t, text in ((100.0, '0004'), (101.0, '0005'), (102.0, '0006')):
+    gu.hud_src = lambda s=real(text, int(t) % 3): (s, alpha.copy(), WIN, bytes(768))
+    gu.ck_sample(t)
+gu.clk_t = 0.0
+gu.hud_src = lambda s=real('0007', 1): (s, alpha.copy(), WIN, bytes(768))
+n = len(gu.s.sent)
+gu.clock_tile(103.0)
+got = tiles(gu, n)
+check(len(got) == 1 and len(got[0][0]) == 1, 'his clock sent as one GPN tile')
+if got:
+    (x, y, w, h), = got[0][0]
+    check(zone[0] <= x and x + w <= zone[2] and zone[1] <= y and y + h <= zone[3],
+          'its box (%d, %d, %d x %d) within the zone his window takes' % (x, y, w, h))
+    check(x <= REAL[0] + 2 and x + w >= REAL[0] + 2 + 4 * 4 and y <= REAL[1] + 2 and y + h >= REAL[1] + 12,
+          'all its digits in it')
+    check(x + w <= 60, 'the heat readout (far right) not in it')
+    check((np.frombuffer(got[0][1], np.uint8).reshape(h, w) == real('0007')[y:y + h, x:x + w]).all(),
+          'the tile as the host\'s screen has it')
+    check(got[0][2] < 600, 'small: %d bytes' % got[0][2])
+n = len(gu.s.sent)
+gu.clock_tile(103.1)
+check(len(gu.s.sent) == n, 'not looked at again before CLOCK_CHECK s')
+gu.clock_tile(103.3)
+check(len(gu.s.sent) == n, 'the clock unchanged: nothing sent')
+gu.hud_src = lambda s=real('0008', 2): (s, alpha.copy(), WIN, bytes(768))
+gu.clock_tile(104.0)
+check(len(tiles(gu, n)) == 1, 'the next second: sent again')
+whole[0] = False
+gu.ck_samples = [real('0012', a=damaged(1, base)), real('0012', a=damaged(2, base)), real('0012', a=damaged(3, base))]
+hurt = real('0012', a=damaged(4, base))
+hurt[REAL[1] + 3, REAL[0]:REAL[2]] = 0xEE                  # (his damage over the clock in this one screen)
+gu.hud_src = lambda s=hurt: (s, alpha.copy(), WIN, bytes(768))
+n = len(gu.s.sent)
+gu.clock_tile(105.0)
+got = tiles(gu, n)
+if got:
+    (x, y, w, h), = got[0][0]
+    check((np.frombuffer(got[0][1], np.uint8).reshape(h, w) == real('0012')[y:y + h, x:x + w]).all(),
+          'host hurt: the clock live, his damage voted out')
+else:
+    check(False, 'host hurt: the clock live, his damage voted out')
+whole[0] = True
+gu.hud_src = lambda s=real('0013'): (s, alpha.copy(), WIN, bytes(768))
+shot(gu, real('0013'))
+n = len(gu.s.sent)
+gu.clock_tile(106.0)
+check(len(tiles(gu, n)) == 1, 'after a whole cockpit picture: the clock tile again')
+gu.state = cg.SPECTATE
+gu.hud_src = lambda s=real('0014'): (s, alpha.copy(), WIN, bytes(768))
+n = len(gu.s.sent)
+gu.clock_tile(107.0)
+check(len(gu.s.sent) == n, 'watching the host: no clock tile (spec_panels sends his panels)')
+gu.state = cg.OK
+cg.CLOCK_TILE = False
+gu.clock_tile(108.0)
+check(len(gu.s.sent) == n, 'TN_COOP_CLOCK_TILE=0: none')
+cg.CLOCK_TILE = True
 
 print('%d failure(s)' % fails)
 sys.exit(1 if fails else 0)

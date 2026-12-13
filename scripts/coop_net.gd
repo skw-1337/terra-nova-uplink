@@ -116,6 +116,7 @@ var lobby_heard := false             # host: a lobby state came (the chat shows 
 var lobby_label: Label               # host: the guest's column / ready, and the lobby chat ('GLB' packets going by)
 var chat_edit: LineEdit
 var guest_locked := false
+var lobby_squad := 0                 # host: the mission's squad size the lobby state says (1: a one-man mission)
 var friends_panel: PanelContainer      # host: online friends with an Invite button / guest: friends hosting, Join
 var friends_box: VBoxContainer
 var friends_title: Label
@@ -1256,15 +1257,42 @@ func _lobby_seen(pk: PackedByteArray) -> void:
 	if not show:
 		lobby_label.text = ""
 		return
-	var col := int(j.get("col", 0))
-	var t := "Player 2: " + ("column %d%s" % [col + 1, "  ·  READY" if j.get("ready", false) else "  ·  choosing"] if col else "no column yet")
+	if int(j.get("squad", 0)) != lobby_squad:
+		lobby_squad = int(j.get("squad", 0))
+		_paint_lock()
+	var t := lobby_line(j)
+	lobby_label.add_theme_color_override("font_color", warn_col if guest_not_ready(j) else Color.WHITE)
 	for c in j.get("chat", []).slice(-8):
 		t += "
 %s: %s" % ["You" if c[1] == "host" else steam.getFriendPersonaName(peer) if steam and peer else "Player 2", c[2]]
 	lobby_label.text = t
 
 
+# host: the guest's line under the lock button. Not READY on the outfitting screen: a warning (the host may still
+# start, he decides; the bridge's log says it if he does: coop_lobby.py follow)
+static func lobby_line(j: Dictionary) -> String:
+	var col := int(j.get("col", 0))
+	if int(j.get("squad", 0)) == 1:
+		return "Player 2: no column (one-man mission), he follows you"
+	if guest_not_ready(j):
+		return "Player 2: column %d  ·  GUEST NOT READY (Outfit Complete takes him as he is)" % (col + 1)
+	return "Player 2: " + ("column %d%s" % [col + 1, "  ·  READY" if j.get("ready", false) else "  ·  choosing"] if col else "no column yet")
+
+
+static func guest_not_ready(j: Dictionary) -> bool:
+	return bool(j.get("outfit", false)) and int(j.get("col", 0)) > 0 and not bool(j.get("ready", false)) \
+		and not bool(j.get("mission", false))
+
+
+static func lock_text(locked: bool, squad: int) -> String:
+	if squad == 1:
+		return "Guest column: none (one-man mission)"
+	return "Guest column: " + ("locked" if locked else "unlocked")
+
+
 func _toggle_lock() -> void:
+	if lobby_squad == 1:
+		return                                           # (no column of his in a one-man mission)
 	guest_locked = not guest_locked
 	var vp := get_parent()
 	if vp and vp.has_method("_play_send"):
@@ -1273,8 +1301,9 @@ func _toggle_lock() -> void:
 
 
 func _paint_lock() -> void:
-	lock_btn.text = "Guest column: " + ("locked" if guest_locked else "unlocked")
-	lock_btn.modulate = warn_col if guest_locked else Color.WHITE
+	lock_btn.text = lock_text(guest_locked, lobby_squad)
+	lock_btn.modulate = warn_col if guest_locked and lobby_squad != 1 else Color.WHITE
+	lock_btn.disabled = lobby_squad == 1
 
 
 func _refresh() -> void:

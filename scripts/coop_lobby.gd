@@ -9,6 +9,9 @@
 # Drawn like the game's screen: the pilots' portraits (RESBASE.RES 211, 128 x 128, in the screen's palette), blue
 # plates for the AI, red for the players, both players' Steam names and avatars, the link; the game's menu sounds
 # (RESSOUND.RES 1937 open, 1927 pick); a briefing panel with the mission's map from above; 3 saved loadouts.
+# While the host watches the briefing, its text (host_state.gd, set_briefing) goes in that panel, under the columns:
+# over the window it covered the columns and the loadout (13/12/2026). A pilot the mission placed itself (red on the
+# game's screen, the column's "fixed") can't be changed; a one-man mission has no loadout nor READY of his.
 extends CanvasLayer
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -80,6 +83,9 @@ var chat_edit: LineEdit
 var map_view: SubViewport
 var map_cam: Camera3D
 var map_rect: TextureRect
+var loadout_panel: Control
+var brief_scroll: ScrollContainer
+var brief_text: Label
 var busy := false                      # filling the controls: their signals are not choices
 
 
@@ -165,6 +171,7 @@ func _build_personnel() -> void:
 
 func _build_loadout() -> void:
 	var lvb := _panel("LOADOUT", 1.2)
+	loadout_panel = lvb.get_parent()
 	var lv := GridContainer.new()
 	lv.columns = 2
 	lv.add_theme_constant_override("h_separation", 8)
@@ -244,6 +251,16 @@ func _build_briefing() -> void:
 	note_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	note_label.custom_minimum_size = Vector2(140, 0)
 	row.add_child(note_label)
+	brief_scroll = ScrollContainer.new()             # the host's briefing (its text), while he watches it
+	brief_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	brief_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	brief_scroll.size_flags_stretch_ratio = 3.0
+	brief_scroll.visible = false
+	bv.add_child(brief_scroll)
+	brief_text = _label("", 13, Color(0.84, 0.89, 0.86))
+	brief_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	brief_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	brief_scroll.add_child(brief_text)
 	bv.add_child(_label("CHAT", 13, AMBER))
 	chat_log = _label("", 13, TEXT)
 	chat_log.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -432,6 +449,8 @@ func feed(pk: PackedByteArray) -> void:
 	var hs := _host_state()
 	if hs and hs.has_method("host_name"):           # the mission's name in the host's language, for his banner
 		hs.host_name(str(st.get("msnfile", "")), str(st.get("op", "")))
+	if hs and hs.has_method("host_squad"):           # (a one-man mission: his banner says so, not "take a column")
+		hs.host_squad(int(st.get("squad", 0)))
 	_refresh()
 	_chat_refresh()
 	_mission_map()
@@ -501,7 +520,7 @@ func _refresh() -> void:
 	# twice a second the same state: rebuilt only when it changed (else an open drop-down would close)
 	var sig := JSON.stringify([st.get("cols"), st.get("col"), st.get("locked"), st.get("outfit"), st.get("pilots"),
 		st.get("suits"), st.get("weapons"), st.get("asf"), st.get("ready"), st.get("host_col"), st.get("op"),
-		st.get("squad")])
+		st.get("squad"), st.get("names")])
 	if sig == built_sig:
 		return
 	built_sig = sig
@@ -520,6 +539,8 @@ func _refresh() -> void:
 		info.text = "Column %d is yours.  The host has locked it." % (col + 1)
 	elif col:
 		info.text = "Column %d is yours.  The host sees your name and choices on his screen.  Outfit Complete is his." % (col + 1)
+		if col < cols_n(st) and int(st["cols"][col].get("fixed", 0)):
+			info.text += "  Its pilot is the mission's: he stays."
 	else:
 		info.text = "Take a teammate's column: you play him in the mission."
 	for c in cols_box.get_children():
@@ -533,6 +554,7 @@ func _refresh() -> void:
 		# (the host's last clicked column on his screen; his clicks on the guest's own column change nothing unless
 		# he locked it: coop_lobby.py guard, so no "editing" mark there)
 	picker.visible = true
+	loadout_panel.visible = not one_man(st)           # (nothing of his to outfit nor confirm: he follows the host)
 	_fill_picker(cols[col] if col > 0 and col < cols.size() else {}, locked, col > 0)
 	busy = false
 
@@ -542,6 +564,10 @@ func _refresh() -> void:
 # outfitting screen they may all read off without the mission being a one-man one
 static func one_man(s: Dictionary) -> bool:
 	return int(s.get("squad", 0)) == 1
+
+
+static func cols_n(s: Dictionary) -> int:
+	return (s.get("cols", []) as Array).size()
 
 
 func _column_card(i: int, c: Dictionary, mine: int, locked: bool, editing: bool) -> Control:
@@ -576,10 +602,14 @@ func _column_card(i: int, c: Dictionary, mine: int, locked: bool, editing: bool)
 		rd.offset_top = 4
 		rd.offset_bottom = 22
 		top.add_child(rd)
-	var spec := _label(str(c.get("spec", "")), 13, DIM)
+	var fixed := i > 0 and int(c.get("fixed", 0)) != 0      # placed by the mission: red on the game's screen
+	var spec := _label(str(c.get("spec", "")) + ("  ·  fixed" if fixed else ""), 13, LED_BAD if fixed else DIM)
 	spec.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(spec)
-	v.add_child(_plate(str(c.get("name", "?")), RED if player else BLUE, 14))
+	var name_plate := _plate(str(c.get("name", "?")), RED if player or fixed else BLUE, 14)
+	if fixed:
+		name_plate.tooltip_text = "The mission needs this pilot: he can't be changed (as on the game's screen)"
+	v.add_child(name_plate)
 	# who plays it: the host's and the guest's Steam names and faces
 	var who := HBoxContainer.new()
 	who.add_theme_constant_override("separation", 6)
@@ -623,12 +653,14 @@ func _item(list: String, id: int) -> Array:
 
 func _weapon_name(id: int) -> String:
 	var it := _item("weapons", id)
-	return it[1] if it.size() > 1 else ("-" if id == 0 else "#%d" % id)
+	if it.size() > 1:
+		return it[1]
+	return "-" if id == 0 else str(st.get("names", {}).get("w", {}).get(str(id), "#%d" % id))   # (not in the mission's list)
 
 
 func _suit_name(id: int) -> String:
 	var it := _item("suits", id)
-	return it[1] if it.size() > 1 else "Suit %d" % id
+	return it[1] if it.size() > 1 else str(st.get("names", {}).get("s", {}).get(str(id), "Suit %d" % id))
 
 
 func _asf_name(id: int) -> String:
@@ -642,18 +674,20 @@ func _asf_name(id: int) -> String:
 
 func _fill_picker(c: Dictionary, locked: bool, mine: bool) -> void:
 	pilots_list.clear()
+	var pilot_fixed := mine and int(c.get("fixed", 0)) != 0   # (his column's pilot placed by the mission: kept)
 	for p in st.get("pilots", []):
 		var free: bool = int(p["status"]) == 0
 		var idx := pilots_list.add_item("%s  ·  %s%s" % [p["name"], p["spec"], "" if free else "  ·  " + STATUS_SHORT[clampi(int(p["status"]), 0, 3)]],
 			_portrait(int(p["id"])))
 		pilots_list.set_item_metadata(idx, int(p["row"]))
-		pilots_list.set_item_disabled(idx, not free or locked or not mine)
+		pilots_list.set_item_disabled(idx, not free or locked or not mine or pilot_fixed)
 		if mine and p["name"] == c.get("name", ""):
 			pilots_list.set_item_custom_fg_color(idx, AMBER)
 		elif int(p["status"]) == 1:
 			pilots_list.set_item_custom_fg_color(idx, LED_BAD.darkened(0.2))
 		elif int(p["status"]) == 2:
 			pilots_list.set_item_custom_fg_color(idx, LED_WARN.darkened(0.3))
+	pilots_list.tooltip_text = "The mission needs this column's pilot: he can't be changed" if pilot_fixed else ""
 	var off := locked or not mine
 	var suit := int(c.get("suit", 0))
 	suit_opt.clear()
@@ -703,6 +737,17 @@ func _fill_picker(c: Dictionary, locked: bool, mine: bool) -> void:
 	ready_btn.disabled = not mine
 	ready_btn.set_pressed_no_signal(bool(st.get("ready", false)))
 	ready_btn.text = "READY  ✓" if st.get("ready", false) else "READY"
+
+
+# ---- the host's briefing text (host_state.gd, while he watches it): in the briefing panel, never over the columns;
+# "" takes it away
+func set_briefing(text: String) -> void:
+	text = text.strip_edges()
+	if brief_text.text != text:
+		brief_text.text = text
+		brief_scroll.scroll_vertical = 0
+	brief_scroll.visible = text != ""
+	note_label.visible = text == ""                    # (the outfitting screen's note: not there yet anyway)
 
 
 # ---- the briefing: the mission's map from above (the viewer loads the host's mission), the chat

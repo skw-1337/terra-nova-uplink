@@ -5,6 +5,9 @@
 # available can't be picked, the pilot / suit / weapon / ASF choices ask for the right items, a two-slot weapon locks
 # the arm's second slot, the Scout suit hides it, the specialty's ASF can't be changed, the state sent twice does not
 # send anything, a locked column has no controls, a mission hides the lobby.
+# 13/12/2026 session: a pilot the mission placed (the column's "fixed") can't be changed and shows red; items outside
+# the mission's lists by the names the host sends; a one-man mission hides the loadout and READY (his banner says so,
+# host_state.gd); the host's briefing text goes in the briefing panel, under the columns; the host's lines (coop_net.gd).
 #   godot --headless --path . --script res://live/test_coop_lobby.gd
 extends SceneTree
 
@@ -225,6 +228,79 @@ func _run() -> void:
 	var acts := s.map(func(x): return x["act"])
 	_check(acts.size() >= 3 and acts[0] == "suit" and acts.has("weapon") and acts[-1] == "asf", "LOAD 2 -> suit, weapons, ASF (%s)" % [acts])
 	DirAccess.remove_absolute(lobby.loadouts_file)
+
+	# a pilot the mission placed (red on the game's screen): no pilot to pick on his column, the plate red
+	var cf: Array = base["cols"].duplicate(true)
+	cf[1]["fixed"] = 1
+	_feed(_with({"col": 1, "cols": cf}))
+	await _wait()
+	var none := true
+	for i in lobby.pilots_list.item_count:
+		none = none and lobby.pilots_list.is_item_disabled(i)
+	_check(none and not lobby.suit_opt.disabled, "fixed pilot: no pilot to pick, his loadout still his")
+	var red_fixed := false
+	for l in lobby.cols_box.get_child(1).find_children("*", "Label", true, false):
+		red_fixed = red_fixed or l.text.ends_with("fixed")
+	_check(red_fixed, "fixed pilot: said on his column")
+	_check(lobby.info.text.contains("mission's"), "fixed pilot: said in the line (%s)" % lobby.info.text)
+
+	# items outside the mission's lists: the host's names (MISS39: pirate suit 3, weapons 15, 16, 17)
+	var cn: Array = base["cols"].duplicate(true)
+	cn[0]["suit"] = 3
+	cn[0]["w"] = [15, 16, 17, 0]
+	_feed(_with({"col": 0, "cols": cn, "names": {"s": {"3": "Pirate Suit"}, "w": {"15": "Pulsar", "16": "Particle Cannon", "17": "Grenade Launcher"}}}))
+	await _wait()
+	var texts := []
+	for l in lobby.cols_box.get_child(0).find_children("*", "Label", true, false):
+		texts.append(l.text)
+	_check(texts.has("Pirate Suit") and texts.has("Particle Cannon") and texts.has("Grenade Launcher")
+		and not texts.any(func(x): return x.begins_with("#") or x.begins_with("Suit ")), "host's pirate items by name (%s)" % [texts])
+
+	# a one-man mission: no loadout, no READY
+	var c_one: Array = base["cols"].duplicate(true)
+	for k in [1, 2, 3]:
+		c_one[k]["on"] = 0
+	_feed(_with({"col": 0, "cols": c_one, "squad": 1}))
+	await _wait()
+	_check(not lobby.loadout_panel.visible and not lobby.ready_btn.is_visible_in_tree(), "one-man mission: loadout and READY hidden")
+	_check(lobby.info.text.begins_with("A one-man mission"), "one-man mission: the line says so")
+	_feed(_with({"col": 1, "cols": cols2}))
+	await _wait()
+	_check(lobby.loadout_panel.visible, "a squad again: loadout shown")
+
+	# the host's briefing text: in the briefing panel, under the columns, never over them
+	lobby.set_briefing("Nik, the briefing text. ".repeat(60))
+	await _wait()
+	var cr: Rect2 = lobby.cols_box.get_global_rect()
+	var br: Rect2 = lobby.brief_scroll.get_global_rect()
+	_check(lobby.brief_scroll.is_visible_in_tree() and lobby.picker.is_ancestor_of(lobby.brief_scroll), "briefing text in the lobby's briefing panel")
+	_check(br.size.y > 0 and br.position.y >= cr.end.y - 1.0 and not br.intersects(cr), "briefing text under the columns (%s / %s)" % [br, cr])
+	lobby.set_briefing("")
+	await _wait()
+	_check(not lobby.brief_scroll.visible and lobby.note_label.visible, "briefing gone: the note back")
+
+	# the host's lines (coop_net.gd)
+	var CN = load("res://scripts/coop_net.gd")
+	_check(CN.lock_text(false, 1) == "Guest column: none (one-man mission)" and CN.lock_text(false, 4) == "Guest column: unlocked", "host: lock button on a one-man mission")
+	_check(CN.lobby_line({"outfit": true, "col": 1, "ready": false}).contains("GUEST NOT READY") and CN.guest_not_ready({"outfit": true, "col": 1}), "host: guest not ready warned")
+	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "ready": true}) and not CN.guest_not_ready({"outfit": true, "col": 0}), "host: no warning when ready or no column")
+	_check(CN.lobby_line({"outfit": true, "col": 0, "squad": 1}).contains("one-man"), "host: one-man line")
+
+	# the guest's banner (host_state.gd): a one-man mission doesn't say "take a column"
+	var HS = load("res://scripts/host_state.gd")
+	var hs = HS.new()
+	var no_data := Node.new()
+	hs.v = no_data                                   # (not in a viewer: no game files, the number only)
+	hs.last = hs.clock
+	hs.state = HS.OUTFIT
+	hs.mission = 39
+	hs.host_squad(1)
+	var line: String = hs._text()
+	_check(not line.contains("take a column") and line.contains("one-man"), "banner, one-man mission (%s)" % line)
+	hs.host_squad(4)
+	_check(hs._text().contains("take a column below"), "banner, a squad: take a column")
+	hs.free()
+	no_data.free()
 
 	# in a mission: hidden
 	_feed(_with({"col": 1, "mission": true, "outfit": false}))

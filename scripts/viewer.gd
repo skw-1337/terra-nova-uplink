@@ -1575,6 +1575,73 @@ var cloud_net := Vector2.ZERO          # the offset as the game last gave it
 var cloud_vel := Vector2.ZERO          # texels a millisecond
 var cloud_net_sway := 0
 var cloud_sway_vel := 0.0              # the sway's phase a millisecond
+# The speed from the last two offsets, each timed by its arrival (+/- 15 ms over 100), and the sky put back on each new
+# one: it snapped 4.8 times a second by 5 frames' way and went back 4 times a second (13/12/2026, hidden rig, mission
+# 36). Now the speed over the last 1.5 s of offsets (the wind does not change), the sky drawn on at that speed and
+# eased toward where the offsets put it (SKY_EASE_MS), set at once only on a jump. TN_SKY_STEADY=0: as 8c17076.
+var cloud_steady := cloud_glide and OS.get_environment("TN_SKY_STEADY") != "0"
+const SKY_SPAN_MS := 1500
+const SKY_EASE_MS := 250.0
+var sky_hist: Array = []               # [our ms, x, y, sway] unwrapped (floats: doubles, no 256 wrap)
+var sky_wrapped := Vector2.ZERO        # the last offset as it came
+var sky_v := [0.0, 0.0, 0.0]           # x, y, sway a millisecond
+var sky_draw := [0.0, 0.0, 0.0]        # where it is drawn, unwrapped
+var sky_draw_ms := -1
+
+
+func _sky_in(now: int, off: Vector2, sway: int) -> void:
+	var fresh := sky_hist.is_empty()
+	if sway < 0:                                     # (a bridge that sends no sway: it stays)
+		sway = 0 if fresh else int(float(sky_hist[-1][3]))
+	if not fresh:
+		var last: Array = sky_hist[-1]
+		var dv := off - sky_wrapped
+		dv = Vector2(fposmod(dv.x + 128.0, 256.0) - 128.0, fposmod(dv.y + 128.0, 256.0) - 128.0)   # (it wraps at 256)
+		var ds := float(sway) - float(last[3])
+		if now - int(last[0]) > 1000 or dv.length() >= 8.0 or ds < 0.0 or ds >= 400000.0:
+			fresh = true                             # (a new mission, a loaded game, a long gap: afresh)
+		else:
+			sky_hist.append([now, float(last[1]) + dv.x, float(last[2]) + dv.y, float(sway)])
+	if fresh:
+		sky_hist = [[now, float(off.x), float(off.y), float(sway)]]
+		sky_v = [0.0, 0.0, 0.0]
+		sky_draw = [float(off.x), float(off.y), float(sway)]
+		sky_draw_ms = now
+	sky_wrapped = off
+	while sky_hist.size() > 2 and now - int(sky_hist[1][0]) >= SKY_SPAN_MS:
+		sky_hist.pop_front()
+	var a: Array = sky_hist[0]
+	var b: Array = sky_hist[-1]
+	var span := float(int(b[0]) - int(a[0]))
+	if span >= 30.0:
+		for k in 3:
+			sky_v[k] = (float(b[k + 1]) - float(a[k + 1])) / span
+
+
+# every frame: the sky's offset and sway phase, on at the wind's speed, toward the offsets' line
+func _sky_steady() -> void:
+	if sky_hist.is_empty():
+		return
+	var now := _ticks()
+	var last: Array = sky_hist[-1]
+	var dt := float(clampi(now - sky_draw_ms, 0, 100))
+	sky_draw_ms = now
+	var since := now - int(last[0])
+	var ahead := float(clampi(since, 0, 400))        # (nothing new for 0.4 s: it waits there)
+	var far := false
+	for k in 3:
+		if since < 400:
+			sky_draw[k] = float(sky_draw[k]) + float(sky_v[k]) * dt
+		var to := float(last[k + 1]) + float(sky_v[k]) * ahead
+		var err := to - float(sky_draw[k])
+		if absf(err) > (2000.0 if k == 2 else 4.0):
+			far = true
+		sky_draw[k] = float(sky_draw[k]) + err * minf(1.0, dt / SKY_EASE_MS)
+	if far:
+		for k in 3:
+			sky_draw[k] = float(last[k + 1]) + float(sky_v[k]) * ahead
+	cloud_base = Vector2(fposmod(float(sky_draw[0]), 256.0), fposmod(float(sky_draw[1]), 256.0))
+	cloud_sway = int(float(sky_draw[2]))
 var ripple_img: Image
 var ripple_tex: ImageTexture
 var ripple_at := -1.0                  # the ticks the ripple tables were last built for
@@ -1612,7 +1679,9 @@ func _clouds_update(delta: float) -> void:
 	var px := 44.0 * maxf(64.0, float(mis_params["cloud_h"]) - 8.0 * camera.position.y) / CLOUD_REF
 	var ticks := cloud_t * TICK_HZ
 	if live:
-		if cloud_glide and cloud_live_t > 0 and (cloud_vel != Vector2.ZERO or cloud_sway_vel != 0.0):
+		if cloud_steady:
+			_sky_steady()
+		elif cloud_glide and cloud_live_t > 0 and (cloud_vel != Vector2.ZERO or cloud_sway_vel != 0.0):
 			var ahead := float(clampi(_ticks() - cloud_live_t, 0, 400))   # (nothing new for 0.4 s: it waits there)
 			var cb := cloud_net + cloud_vel * ahead
 			cloud_base = Vector2(fposmod(cb.x, 256.0), fposmod(cb.y, 256.0))
@@ -7722,8 +7791,11 @@ func _live_update() -> void:
 				cloud_net = sky_new
 				cloud_net_sway = sway_new
 				cloud_live_t = sky_now
-			cloud_base = sky_new
-			cloud_sway = sway_new
+			if cloud_steady:
+				_sky_in(sky_now, sky_new, q.decode_u32(12) if q.size() >= 16 else -1)
+			else:
+				cloud_base = sky_new
+				cloud_sway = sway_new
 		elif q.size() == 16 and q.slice(0, 4).get_string_from_ascii() == "SKYP":
 			sky_view = Vector3(q.decode_float(4), q.decode_float(8), q.decode_float(12))   # (_sky_items_place)
 		else:

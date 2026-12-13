@@ -609,9 +609,11 @@ func _drop(ch: int) -> void:
 
 
 # host: the guest left (or another one came, or he stopped answering): let go of his keys and fire, their releases will
-# never arrive: W S A D, the jets (Space: a returning guest's new teammate went off on its jets) and both Shifts (Bound)
+# never arrive: W S A D, the jets (Space: a returning guest's new teammate went off on its jets) and both Shifts (Bound),
+# and his Crouch (0x29: held to crouch with TN_COOP_CROUCH_HOLD=1, coop_crouch.py; not in HELD_KEYS, whose keys his
+# window sends again when the host takes him back, which would toggle a crouch)
 func _release_input() -> void:
-	for sc in HELD_KEYS:
+	for sc in HELD_KEYS + [0x29]:
 		udp_out.put_packet(PackedByteArray([0x4B, sc, 0, 0]))
 	udp_out.put_packet(PackedByteArray([0x42, 1, 0]))
 	udp_out.put_packet(PackedByteArray([80, 0, 0, 0, 0, 0]))

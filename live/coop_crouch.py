@@ -21,9 +21,17 @@
 # His suit stands up again when it stops being his (he took another one, left, the mission ended, the bridge stops),
 # if the posture is still the one put here. A destroyed suit is left alone.
 # TN_COOP_CROUCH=0: his key does nothing, as before.
+# TN_COOP_CROUCH_HOLD=1 (off unless "1"; read by the host's bridge, which runs this): his key is held to crouch, as in
+# Counter-Strike: pressed, he crouches if he stands (a press while down does nothing); let go, he stands up if this
+# hold put him down and he is still crouched. Walking with it held stands him up as before (tick), and he crouches
+# again once he has stood still HOLD_AGAIN with it still held and his suit not destroyed. His window lets his keys go
+# when it loses the focus (viewer.gd _play_release_all: Alt-Tab), so he stands up then too. Known limit, as with the
+# toggle: on an AZERTY keyboard Alt Gr comes as left Ctrl + right Alt, so with Crouch on left Ctrl Alt Gr crouches.
 import os, struct, time
 
 ON = os.environ.get('TN_COOP_CROUCH') != '0'
+HOLD = os.environ.get('TN_COOP_CROUCH_HOLD') == '1'
+HOLD_AGAIN = 0.3                     # s standing still, his key still held, before he crouches again
 KEY = 0x29                           # the game's Crouch
 POSTURE, SETTLE = 0x39D, 0xE2        # suit record: 0 standing / 1 crouching / 2 lying; the legs' vertical state
 FACTOR, FACTOR_KEPT = 0x2F1, 0x39E   # height factor (16.16) and the one it stood with
@@ -39,6 +47,10 @@ class GuestCrouch:
         self.rec = 0                  # ... its record's address
         self.settle = None            # (address, when written): byte +0xE2 to put back to 0
         self.said_err = False
+        self.hold = False             # HOLD: his key is down (pressed while he drove a suit, not let go yet)
+        self.hold_gid = 0             # ... the suit it was pressed for
+        self.hold_put = False         # ... this hold put that suit down (let go: up again)
+        self.moved_t = 0.0            # ... the last time he walked with it held
 
     def _ok(self, gid):
         """gid is a soldier whose record is at self.rec (not a slot of the table used again)"""
@@ -46,9 +58,13 @@ class GuestCrouch:
         return bool(gid) and gu.g.read(gu.master + 0x25 * gid, 2) == b'\x01\x01' and gu.suit(gid) == self.rec
 
     def key(self, sc, down, active):
-        """his key: the game's toggle, on a press while he drives a suit; True when it was his crouch key"""
+        """his key: the game's toggle, on a press while he drives a suit (HOLD: down while held); True when it was
+        his crouch key (the caller does not use it)"""
         if not ON or sc != KEY:
             return False
+        if HOLD:
+            self._hold_key(down, active)
+            return True
         gu = self.guest
         if down and active and gu.gid:
             try:
@@ -64,6 +80,49 @@ class GuestCrouch:
             except Exception as ex:
                 self._err(ex)
         return True
+
+    def _hold_key(self, down, active):
+        """HOLD: pressed, down if he stands; let go (also with no suit: a release always counts), up if this hold put
+        him down and he still crouches as put here"""
+        gu = self.guest
+        try:
+            if down:
+                if self.hold or not (active and gu.gid):
+                    return                                 # (a repeat, or no suit of his: nothing)
+                self.hold, self.hold_gid, self.hold_put, self.moved_t = True, gu.gid, False, 0.0
+                s = gu.suit(gu.gid)
+                if gu.g.read(s + POSTURE, 1)[0] == 0:
+                    self.crouch(s)
+                    self.gid, self.rec, self.hold_put = gu.gid, s, True
+                    self.say('guest: crouches (held)', flush=True)
+                return
+            was, put, self.hold, self.hold_put = self.hold, self.hold_put, False, False
+            if was and put and gu.gid and gu.gid == self.hold_gid == self.gid:
+                s = gu.suit(gu.gid)
+                if s == self.rec and gu.g.read(s + POSTURE, 1)[0] == 1 and self._crouch_values(s):
+                    self.stand(s)
+                    self.gid = 0
+                    self.say('guest: stands up (let go)', flush=True)
+        except Exception as ex:
+            self._err(ex)
+
+    def _hold_again(self, moving):
+        """HOLD, each turn: his key still held for this suit, he stands (his walk stood him up), has been still for
+        HOLD_AGAIN and his suit is not destroyed: down again"""
+        gu = self.guest
+        if not (self.hold and gu.gid and gu.gid == self.hold_gid):
+            return
+        now = time.time()
+        if moving:
+            self.moved_t = now
+            return
+        if now - self.moved_t < HOLD_AGAIN:
+            return
+        s = gu.suit(gu.gid)
+        if gu.g.read(s + POSTURE, 1)[0] == 0 and gu.armour(gu.gid) > 0:
+            self.crouch(s)
+            self.gid, self.rec, self.hold_put = gu.gid, s, True
+            self.say('guest: crouches again (held, he stopped)', flush=True)
 
     def crouch(self, s):
         """the game's 0x27E8FC(suit, 0xCCC, 0x8000) on a standing suit, in its order"""
@@ -110,6 +169,8 @@ class GuestCrouch:
                     self.stand(s)
                     self.gid = 0
                     self.say('guest: stands up (he walks)', flush=True)
+            if HOLD:
+                self._hold_again(moving)
         except Exception as ex:
             self._err(ex)
 
@@ -121,8 +182,9 @@ class GuestCrouch:
 
     def drop(self):
         """the suit is no longer his (another one, he left, the mission ended, the bridge stops): standing again, if it
-        is still there, still a soldier with the same record, and still crouched as put here"""
-        gid, self.gid, self.settle = self.gid, 0, None
+        is still there, still a soldier with the same record, and still crouched as put here (HOLD: a key still held
+        puts no other suit down; its release still comes and finds nothing to do)"""
+        gid, self.gid, self.settle, self.hold_put = self.gid, 0, None, False
         if not gid:
             return
         try:

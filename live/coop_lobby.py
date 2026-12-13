@@ -114,6 +114,13 @@ REFUSE_SAY = 4.0
 # Twice on 13/12/2026 (launcher (7).log 22:40:59 'not ready', 22:54:54 'left the squad'): READY lost as the mission
 # began, and his column too: he got the squad's first suit (entity 38 of [38, 39, 40]) for the Gomez he had taken. His
 # window keeps its lobby from those clicks now (coop_lobby.gd); this is the host's own side of it.
+# Also from the guard itself (start_input): the host's click on Outfit Complete or his Enter let through to the game on
+# the outfitting screen (launch_t). host_state.py reads a launch with no video name of its own as OUTFIT (the screen's
+# last video '' too: after Replay Mission, a save loaded), so that launch was open to his changes. Held once that screen
+# is gone, until the mission begins or LAUNCH_MAX s; the screen still waiting LAUNCH_SETTLE s after the press: forgotten
+# (the press did nothing).
+LAUNCH_SETTLE = 1.5
+LAUNCH_MAX = 120.0
 
 
 def on_outfit_button(pos):
@@ -186,6 +193,7 @@ class Lobby:
         self.refused, self.refused_t = 0, -1e9   # how many host's starts were refused, the last said in the chat
         self.kept_down = set()           # the host's presses kept from the game ('C', 1) / ('K', sc): their release too
         self.launching = False           # the host's mission is launching (coop_guest.py lobby_step): no change of his
+        self.launch_t = None             # the host's Outfit Complete went to the game (start_input): when (launch_seen)
         self.note_of = None              # the mission (_mission_key) the screen's note was read in
         self._load(data_dir)
         self._undo_old_run()
@@ -342,9 +350,10 @@ class Lobby:
             if pal != self.pal or time.time() - self.pal_t > 5.0:
                 self.pal, self.pal_t = pal, time.time()
                 extra['pal'] = base64.b64encode(pal).decode('ascii')
-            if not self.was_outfit:                    # just came in: the screen's note
+            key = self._mission_key()
+            if not self.was_outfit or key != self.note_of:   # just came in, or the mission's number / generator index
                 self.note = (self.g.read(NOTE, 600) or b'').split(b'\0')[0].replace(b'\x01', b'\n').decode('cp850', 'replace')
-                self.note_of = self._mission_key()
+                self.note_of = key                     # settled a tick after the screen: its note read again then
         self.was_outfit = outfit
         no = struct.unpack('<I', self.g.read(MISSION_NO, 4))[0]
         op = self.opnames[no - 1] if 0 < no <= len(self.opnames) else ''
@@ -463,6 +472,8 @@ class Lobby:
     def tick(self, in_mission):
         """the guest on the host's screen (his name and face on his column), kept up to date; and the redraw"""
         want = None
+        if in_mission:
+            self.launch_t = None                       # (the launch is over: launch_seen)
         self.follow(in_mission)
         mine = self.col and self.in_squad(self.col)    # (a column this mission has: else none of his on the screen)
         if mine and self.outfit_up(in_mission):
@@ -525,14 +536,15 @@ class Lobby:
             return False
         repeat = key in self.kept_down                 # (a key held: Windows repeats its press)
         self.kept_down.discard(key)
-        if not self.hold:
-            return False
         if what[0] == 'C':
             if what[1] != 1 or not on_outfit_button(what[2]):
                 return False
         elif what[0] != 'K' or what[1] not in START_KEYS:
             return False
         if not (now - self.outfit_t < 1.0 or self.on_screen()):
+            return False
+        if not self.hold:
+            self.launch_t = now                        # (let through: the mission launches, launch_seen)
             return False
         self.kept_down.add(key)
         if repeat:
@@ -545,6 +557,22 @@ class Lobby:
         if now - self.refused_t >= REFUSE_SAY:
             self.refused_t = now
             self.say('host', '* Waiting for %s: the mission starts once he is READY *' % why)
+        return True
+
+    def launch_seen(self, now=None):
+        """the host's Outfit Complete went to the game (start_input) and the mission is on its way: off the outfitting
+        screen, until the mission begins (tick), or LAUNCH_MAX s. The screen still waiting: not (yet) launching, and
+        LAUNCH_SETTLE s after the press the press is forgotten (it did nothing)"""
+        if self.launch_t is None:
+            return False
+        now = time.time() if now is None else now
+        if self.on_screen():
+            if now - self.launch_t >= LAUNCH_SETTLE:
+                self.launch_t = None
+            return False
+        if now - self.launch_t > LAUNCH_MAX:
+            self.launch_t = None
+            return False
         return True
 
     def _mine_now(self):
@@ -692,7 +720,7 @@ class Lobby:
             return 'chat'
         if in_mission:
             return None
-        if self.launching:
+        if self.launching or self.launch_seen():
             return '%s refused: the mission is launching' % act
         if act == 'ready':
             self.ready = bool(msg.get('on')) and self.col > 0 and self.in_squad(self.col)

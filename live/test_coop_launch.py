@@ -6,8 +6,10 @@
 #   mission ran is PAUSED; a host already paused in a mission when the bridge starts: PAUSED;
 #   coop_lobby.py: while the host's mission is launching the guest's LEAVE, READY off, another column, a loadout pick are
 #   refused (his column and READY kept to the mission), the chat goes; the outfitting screen's note is only its own
-#   mission's (the next mission's number: no note).
-#   python live/test_coop_launch.py   (exit 0 = all passed)
+#   mission's (the next mission's number: no note; a number settling a tick after the screen: read again); the launch
+#   seen by the guard itself (Outfit Complete or Enter let through: no video name needed); coop_guest.py lobby_step's
+#   'launching' from host_state's LAUNCH, and Guest.step ticking host_state first.
+#   python live/test_coop_launch.py   (plain python: coop_guest needs numpy; exit 0 = all passed)
 import io
 import os
 import struct
@@ -20,6 +22,7 @@ import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of i
 test_guard.sandbox('coop_launch')
 import host_state  # noqa: E402
 import coop_lobby  # noqa: E402
+import coop_guest  # noqa: E402
 test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 coop_lobby.UNDO = test_guard.path('undo.json')
@@ -47,9 +50,7 @@ class Mem:
 
 
 # ---- host_state.py
-fake = types.ModuleType('coop_guest')
-fake.host_entity = lambda g, pid: 5
-sys.modules['coop_guest'] = fake
+coop_guest.host_entity = lambda g, pid: 5   # (host_state.py reads the host's entity through it)
 MASTER, TASK_AT = 0x3C3240, 0x300000
 m = Mem()
 m.u32(host_state.TASK, TASK_AT)
@@ -162,6 +163,91 @@ screen(outfit=True)
 check('its outfitting screen: its own note', lob.state(False)['note'] == 'Mariner note')
 r = lob.request({'act': 'leave'}, False)
 check('not launching: LEAVE goes as before (%r)' % r, r == 'left the squad' and lob.col == 0)
+
+# the outfitting screen's note: the mission's number settling a tick after the screen came up
+g.u32(coop_lobby.MISSION_NO, 7)
+screen(outfit=False)
+lob.was_outfit = False
+g.u32(coop_lobby.MISSION_NO, 6)                     # (the number before, on the screen's first tick)
+g.write(coop_lobby.NOTE, b'old note\0')
+screen(outfit=True)
+g.u32(coop_lobby.MISSION_NO, 7)
+g.write(coop_lobby.NOTE, b'Mariner note again\0')
+screen(outfit=True)
+check('the number settled a tick after the screen: the note read again (%r)' % lob.state(False)['note'],
+      lob.state(False)['note'] == 'Mariner note again')
+
+# the launch seen by the guard itself (no video name: host_state.py reads OUTFIT, launching stays False)
+h4 = host_state.HostState(m, MASTER, 0x441350, lambda pk: None)
+hs = h4
+check('Mission Outfitting with no video name (after Replay Mission): OUTFIT', turn(OUT, '') == host_state.OUTFIT)
+check('... a launch with no video name either: OUTFIT (the guard covers it below)', turn(0x0200, '') == host_state.OUTFIT)
+lob.request({'act': 'join', 'col': 2}, False)
+lob.request({'act': 'ready', 'on': True}, False)
+lob.joined, lob.launching = True, False
+screen(outfit=True)
+BTN = ('C', 1, (500, 440))
+check('the guest READY: the host\'s click on Outfit Complete goes to the game', lob.start_input(BTN, True) is False)
+check('... the screen still waiting: not launching yet (his changes go as before)', lob.launch_t is not None and
+      not lob.launch_seen())
+screen(outfit=False)
+check('... the screen gone: the launch is seen', lob.launch_seen())
+for msg, what in (({'act': 'leave'}, 'LEAVE'), ({'act': 'ready', 'on': False}, 'READY off')):
+    r = lob.request(msg, False)
+    check('launch seen by the guard: %s refused (%r)' % (what, r), r and 'refused' in r and lob.col == 2 and lob.ready)
+lob.launch_t -= coop_lobby.LAUNCH_SETTLE + 1.0
+check('... still off the outfitting screen later: still launching', lob.launch_seen())
+screen(outfit=False, played=True)
+check('the mission begun: the launch over', lob.launch_t is None and not lob.launch_seen())
+screen(outfit=False)
+lob.ready = True                                    # (the mission begun cleared it: follow)
+screen(outfit=True)
+check('Enter let through on the screen: noted', lob.start_input(('K', 0x1C), True) is False and lob.launch_t is not None)
+lob.launch_t -= coop_lobby.LAUNCH_SETTLE + 1.0
+check('... the screen still waiting after it (Enter did nothing): forgotten', not lob.launch_seen() and lob.launch_t is None)
+screen(outfit=False)
+check('... the screen left later (Return To Base): not launching', not lob.launch_seen())
+screen(outfit=True)
+lob.start_input(BTN, True)
+lob.start_input(BTN, False)
+screen(outfit=False)
+lob.launch_t -= coop_lobby.LAUNCH_MAX + 1.0
+check('a launch seen LAUNCH_MAX s ago and no mission: over', not lob.launch_seen())
+lob.ready = False
+screen(outfit=True)
+check('the guest not READY: the click kept, no launch', lob.start_input(BTN, True) is True and not lob.launch_seen())
+lob.start_input(BTN, False)
+check('a click elsewhere on the screen: no launch', lob.start_input(('C', 1, (100, 100)), True) is False and
+      not lob.launch_seen())
+
+# coop_guest.py Guest.lobby_step: 'launching' from host_state's LAUNCH, before the queued requests
+lob.ready, lob.launch_t = True, None
+screen(outfit=False)
+
+
+class Sock:
+    def sendto(self, pk, to):
+        pass
+
+
+hs_stub = types.SimpleNamespace(state=host_state.LAUNCH)
+gst = types.SimpleNamespace(host_state=hs_stub, lobby=lob, lobby_msgs=[{'act': 'leave'}], name='skw', remote=True,
+                            joined=True, versus=False, lobby_in=False, lobby_t=0.0, s=Sock())
+with redirect_stdout(io.StringIO()) as out:
+    coop_guest.Guest.lobby_step(gst, False)
+check('lobby_step with the host on LAUNCH: launching, his LEAVE refused (%s)' % out.getvalue().strip(),
+      lob.launching and 'refused' in out.getvalue() and lob.col == 2)
+with redirect_stdout(io.StringIO()):
+    coop_guest.Guest.lobby_step(gst, True)
+check('lobby_step in the mission: launching off', not lob.launching)
+hs_stub.state = host_state.OUTFIT
+gst.lobby_msgs = [{'act': 'leave'}]
+with redirect_stdout(io.StringIO()) as out:
+    coop_guest.Guest.lobby_step(gst, False)
+check('lobby_step on the outfitting screen: his LEAVE goes', not lob.launching and lob.col == 0)
+src = __import__('inspect').getsource(coop_guest.Guest.step)
+check('Guest.step: host_state.tick before lobby_step (launching read from this turn\'s state)',
+      0 <= src.find('host_state.tick(self)') < src.find('self.lobby_step('))
 
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

@@ -1600,6 +1600,15 @@ func _sky_in(now: int, off: Vector2, sway: int) -> void:
 		var ds := float(sway) - float(last[3])
 		if now - int(last[0]) > 1000 or dv.length() >= 8.0 or ds < 0.0 or ds >= 400000.0:
 			fresh = true                             # (a new mission, a loaded game, a long gap: afresh)
+		elif dv == Vector2.ZERO and ds == 0.0:
+			# The same offset again: the game's clock stood still (paused: the bridge sends it 10 times a second, the
+			# game moves it every mission frame). The speed of the 1.5 s before drove the sky on for up to 1.5 s and
+			# back. Now it stops there, its speed taken again from here once the game goes on. (A copy within 80 ms,
+			# or while our own clock is frozen, photo mode: nothing to learn, left out)
+			if now - int(last[0]) >= 80 and clock_stop < 0:
+				sky_hist = [[now, last[1], last[2], last[3]]]
+				sky_v = [0.0, 0.0, 0.0]
+			return
 		else:
 			sky_hist.append([now, float(last[1]) + dv.x, float(last[2]) + dv.y, float(sway)])
 	if fresh:

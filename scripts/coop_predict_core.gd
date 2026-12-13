@@ -25,14 +25,16 @@ extends RefCounted
 #    views' place only);
 #  - the time his inputs take measured against the host's game clock as it comes (a line through the pictures'
 #    arrivals, made continuous over the game's pauses, stalls and screens: c_shift), so a pause or a host's clock a few
-#    % slow is not a delay that varies; inputs sent before such a pause are no measure;
+#    % slow is not a delay that varies; inputs sent before such a pause are no measure. A picture only late on the link
+#    (the ones after it come as much early, within LATE_MS) is no pause: what was added for it is given back;
 #  - a set of keys learnt mid-way: his view glides to its lead (at most CORR_SPEED faster than his suit), forward;
 #  - a host's game clock slower than ours: his predicted pace as much slower (the game moves him by its clock);
 #  - the breaker: within BRK_WIN, BRK_BIG_N big corrections, an oscillation, an error that lasts or inputs whose delay
 #    varies too much: off until the mission ends (trip_reason says why). breaker_on false: never (bench only).
 # 13/12/2026, after the laptop's review: the delay against the pause-free clock, never a step back in every case (it
 # was only with the same keys held), the stop's time learnt, the wall, Stop as a stop, crouch, the leap at any frame
-# rate. Still unproven in a real game.
+# rate. Still unproven in a real game. Then: a jittery link's late pictures given back (they tripped the cut-off from
+# about 100 ms of jitter), and only a wall (eta under ETA_WALL) pulls the lead back, not a slope that slows him.
 # Mode 1: as above. Mode 2 ("views"): the lead from the views' own speed only, nothing guessed from his keys.
 # Everything that goes in is given by its caller; trace (when on) keeps each call, replay() runs them again.
 
@@ -86,10 +88,13 @@ const COLLAPSE_TAU := 0.08             # (s) a wall: the lead back to the views'
 const COLLAPSE_SPEED := 3.0            # units/s at most
 const BACK_SPEED := 0.15               # units/s back along his way: counted in step_backs (the status line)
 const PAUSE_MIN := 60.0                # game ms lost between two pictures: the game stood still (a pause, a stall)
+const LATE_MS := 1000.0                # (ms) ... unless the pictures after it come as much early within this: a late one
 const TAU_UP := 0.3
 const ETA_RATE := 8.0
 const ETA_LOW := 0.6
 const ETA_HIGH := 0.85
+const ETA_WALL := 0.25                 # (a wall or a unit: _stalled puts eta to none; a slope or a slide along a wall
+                                       # that only slows him stays predicted, at eta)
 const DEV_FREE := 0.3
 const LEARN_N := 3                     # steady measures of a set of keys before it is predicted
 const LEARN_KEEP := 7
@@ -142,6 +147,7 @@ var in_delay := 0.0                    # (game ms) an input sent at s lands at t
 var in_ok := false
 var c_shift := 0.0                     # game ms the host's game stood still since the clock was taken (added to it)
 var rebase_t := -100000.0              # (our ms) the last time it stood still: inputs sent before are no measure
+var lates: Array = []                  # [our ms, ms added to c_shift, ms given back, lateness since, rebase_t before]
 var ref_n := 0.0                       # the line through the pictures' arrivals: our ms, the game's (+ c_shift), slope
 var ref_c := 0.0
 var ref_k := 1.0
@@ -257,6 +263,7 @@ func _reset() -> void:
 	sent.clear()
 	in_ok = false
 	c_shift = 0.0
+	lates.clear()
 	rebase_t = -100000.0
 	taus.clear()
 	tau_down = TAU_DOWN0
@@ -285,6 +292,7 @@ func _forget() -> void:
 	gaps.clear()
 	arrivals.clear()
 	c_shift = 0.0
+	lates.clear()
 	anchor_ok = false
 	rel_t = -1.0
 
@@ -353,7 +361,25 @@ func view(now: float, clock: float, p: Vector2, flags: int, ack: int, who: int, 
 		# and neither its rate nor the inputs' delay jump)
 		if not arrivals.is_empty():
 			var lost := (now - float(arrivals[-1][0])) * rate - (clock + c_shift - float(arrivals[-1][1]))
+			# (a picture late on the link, the ones after it come as much early: not a pause. What was added for it is
+			# given back as they show it, from the pictures since it: the line stays straight with a jittery link)
+			while not lates.is_empty() and now - float(lates[0][0]) > LATE_MS:
+				lates.pop_front()
+			for k in range(lates.size() - 1, -1, -1):
+				var lt: Array = lates[k]
+				lt[3] = float(lt[3]) + lost
+				var g := clampf(-float(lt[3]), 0.0, float(lt[1])) - float(lt[2])
+				if g > 0.0:
+					lt[2] = float(lt[2]) + g
+					c_shift -= g
+					for e in arrivals:
+						if float(e[0]) >= float(lt[0]):
+							e[1] = float(e[1]) - g
+					if float(lt[2]) >= float(lt[1]) - 1e-3 and k == lates.size() - 1:
+						rebase_t = float(lt[4])                 # (all of it given back: no pause after all)
+						lates.pop_back()
 			if lost > PAUSE_MIN:
+				lates.append([now, lost, 0.0, 0.0, rebase_t])
 				c_shift += lost
 				rebase_t = now
 		picture_t = now
@@ -569,7 +595,7 @@ func _frame(now: float, a: Vector2, bits: int, yaw: float, clk_off: float, delay
 			if stale:
 				way = way_was                                   # (no new picture for a while: the lead as it was)
 			# (a wall, a unit: his keys say go, the views have him still)
-			var blocked := walking and mode == 1 and eta < ETA_LOW and known(bits) and not _halts(bits) and not stale
+			var blocked := walking and mode == 1 and eta < ETA_WALL and known(bits) and not _halts(bits) and not stale
 			if blocked:
 				way = Vector2.ZERO                              # (none into it)
 			var want := a + way

@@ -18,7 +18,7 @@
 #  - the error against where his suit really is when an input sent now lands (p95 under 0.1 on flat ground);
 #  - his stop learnt: let go, his drawn place no more than 0.03 past where his suit comes to rest;
 #  - a wall: the lead out of it within 0.35 s of the views showing it, never behind the views' place;
-#  - the cut-off stays closed on a clean walk, pauses, stalls and a slow clock, and trips on a truth that oscillates
+#  - the cut-off stays closed on a clean walk, pauses, stalls, a slow clock and a jittery link, and trips on a truth that oscillates
 #    and on inputs whose delay varies too much; the gates; Stop; crouch held; never NaN; the caps; coop_feel's walking
 #    lead none while the prediction moves him; the switch; the glue and its log; a trace replays within 0.0005.
 # No port opened, no window, no file kept (the glue's empty numbered moves fail on a socket with no address: the
@@ -186,6 +186,7 @@ func _sim(cfg: Dictionary) -> Dictionary:
 	var air: Array = cfg.get("air", [])                  # [[from ms, to ms]]: his suit in the air in the views
 	var pauses: Array = cfg.get("pauses", [])            # [[from ms, to ms, "P" or "H"]]: the host's game stands
 	var kicks: Array = cfg.get("kicks", [])              # [[ms, Vector2]]: the window's views' place on by this at once
+	var slow: Array = cfg.get("slow", [])                # [[from ms, to ms, share]]: his suit slower (a slope, a slide)
 	var warm := float(cfg.get("warm", WARM))
 	var yaw := float(cfg.get("yaw", 0.6))
 	var turn := float(cfg.get("turn", 0.0))              # rad/s of his mouse
@@ -254,6 +255,9 @@ func _sim(cfg: Dictionary) -> Dictionary:
 			h_clock += st
 			h_n += 1
 			var pace := _true_pace(h_bits, host)
+			for sl in slow:
+				if t >= float(sl[0]) and t < float(sl[1]):
+					pace *= float(sl[2])
 			var to := Core.fwd_of(h_yaw) * pace.x + Core.right_of(h_yaw) * pace.y
 			var r := _lag(h_vel, to, st / 1000.0, host)
 			h_vel = r[0]
@@ -595,6 +599,24 @@ func _all(quick: bool) -> void:
 				walk += 1
 				after += 1 if f[2] else 0
 		_check(walk == 0 or after > walk / 2, "host %s: predicting again after it (%d of %d walking frames)" % [pc[0], after, walk])
+	# a jittery link (each picture and move 0 to 60 / 100 ms late, in order): a late picture is no pause of the game
+	# (the pictures after it come as much early), so the inputs' delay stays steady and the cut-off closed
+	for jc in [[60.0, 80.0], [100.0, 80.0], [100.0, 160.0]]:
+		var nm := "jitter %d ms, link %d ms" % [jc[0], jc[1]]
+		var rj := _sim({"rtt": jc[1], "loss": 0.03, "jitter": jc[0], "seed": 11 + int(jc[0])})
+		_basic(nm, rj, 0.12)
+		_check(not rj["tripped"], "%s: the breaker stays closed %s" % [nm, rj["why"]])
+	# a slope or a slide along a wall: his suit at half his pace or a little more, or varying, is no wall (the lead
+	# goes on at that pace, not pulled back at once)
+	var slv := []
+	var srng := RandomNumberGenerator.new()
+	srng.seed = 4
+	for k in range(17000, 30000, 400):
+		slv.append([float(k), float(k + 400), srng.randf_range(0.45, 0.75)])
+	for sc in [["x0.5", [[17000.0, 30000.0, 0.5]]], ["x0.58", [[17000.0, 30000.0, 0.58]]], ["varying 0.45-0.75", slv]]:
+		var rsl := _sim({"rtt": 80.0, "loss": 0.03, "seed": 3, "slow": sc[1]})
+		_never_back("slope " + str(sc[0]), rsl)
+		_check(not rsl["tripped"], "slope %s: the breaker stays closed %s" % [sc[0], rsl["why"]])
 	# run (Shift with his launcher's Run): learnt as its own set
 	var rr := _sim({"rtt": 80.0, "loss": 0.03, "keys": _walk_keys(30000.0, [W, W | SHIFT | RUN, R]), "seed": 74})
 	_basic("running (Shift = run)", rr, 0.12)

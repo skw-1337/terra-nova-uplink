@@ -116,6 +116,7 @@ var pitch := -0.45
 var speed := 30.0
 var look := false
 var current := {}
+var load_pending := ""                     # the mission file _load is on its way to ("" none): asked twice, loaded once
 var env: Environment
 var sun: DirectionalLight3D
 var sky_root: Node3D
@@ -245,6 +246,8 @@ var mouse_sens := maxf(0.1, OS.get_environment("TN_MOUSE_SENS").to_float()) if O
 var invert_y := OS.get_environment("TN_INVERT_Y") == "1"    # the launcher's settings (its environment)
 var play_held := {}
 var play_started := false        # the first click in the window only takes the mouse
+var take_click := false           # ... its left button still down (its release is not sent either: "CLICK TO TAKE THE
+                                  # MOUSE AND PLAY" never fires, 13/12/2026)
 # live mode without coop: "Host online" (top left, while the mouse is free) turns this game into an online coop host,
 # as Coop online - host.bat does: coop_net.gd opens the Steam lobby, the bridge ('HOST') starts its coop module
 # (only with TN_COOP set: it needs the TN+ coop build, which the solo game does not run; the Coop launcher hosts with
@@ -735,9 +738,14 @@ func _load(index: int) -> void:
 	if editor and not editor.allow_load(index):   # (unsaved changes in the mission editor: asked first)
 		return
 	var entry: Dictionary = missions[index]
+	var f := String(entry["file"]).get_file().to_upper()
+	if f != "" and f == load_pending:              # (the same mission already on its way: the co-op guest's lobby and
+		return                                     # his map's follow both ask for it, coop_net.gd _follow_mission)
+	load_pending = f
 	info.text = "Loading %s..." % entry["label"]
 	await get_tree().process_frame
 	await get_tree().process_frame
+	load_pending = ""                              # (the rest runs in one go)
 	if entry.get("gallery", false):
 		_load_gallery()
 		return
@@ -7469,6 +7477,7 @@ func _play_release_all() -> void:
 		_play_send(PackedByteArray([0x42, bt, 0]))
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	play_started = false
+	take_click = false
 
 
 # In and out of the game's own screen (menus...): shown over everything, the mouse freed for the game's cursor (it is
@@ -7967,9 +7976,14 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseButton:
-		if not play_started:
+		if event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			take_click = false                                 # (a new press: that release went elsewhere)
+		if take_click and not event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			take_click = false                                 # (the release of the click that took the mouse: not the
+		elif not play_started:                                 # game's either; its press was never sent)
 			if event.pressed and event.button_index in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 				play_started = true
+				take_click = event.button_index == MOUSE_BUTTON_LEFT
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED   # this click takes the mouse (a left one only that)
 				if guest_win and event.button_index == MOUSE_BUTTON_RIGHT:
 					_play_send(_guest_lock_packet())                # coop guest: a right click is his lock, not lost

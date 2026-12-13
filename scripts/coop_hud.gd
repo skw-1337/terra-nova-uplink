@@ -151,7 +151,7 @@ var map_dirty := true
 var big_font := PackedByteArray()     # the game's small HUD letters, for the panel (the lock's lines)
 var letters: RefCounted               # ... made into pictures (game_letters.gd): every text of his cockpit's panels
 var note_font := PackedByteArray()    # the game's small letters (the map's written notes)
-var pal_map := ""                    # the map file the palette was taken with (another planet: other ground colours)
+var pal_map := ""                    # the mission file the palette was taken in (another planet: other ground colours)
 var map_from := Vector2i.ZERO        # its top left corner in the world, and the world units of a pixel
 var map_step := 1.0
 var map_marks := []                  # the marks the host's game would draw: [kind, palette colour, payload]
@@ -211,6 +211,20 @@ var specv: RefCounted = preload("res://scripts/coop_spec_view.gd").new()   # ...
 var ok_col := Color(0.35, 1.0, 0.45)
 var warn_col := Color(1.0, 0.75, 0.25)
 var bad_col := Color(1.0, 0.35, 0.3)
+# A new mission starts with nothing of the last one (13/12/2026: its clock, palette, squad names, weapon, map and
+# temperature showed 0.6 to 2 s, the new letters drawn over the old picture: two compass strips). Once the host's game
+# is out of its mission for OUT_S (host_state.gd 'HST'), everything the HUD keeps of it is dropped (_mission_reset) and
+# his cockpit is not shown again before the new mission's first cockpit picture ('GCK', sent at once as a mission
+# starts), CK_WAIT_S at most after its first 'GHD' (then the plain crosshair and bar, as before any cockpit).
+const HOST_OUT := [2, 3, 4, 5, 6, 7, 8, 11]  # host_state.gd MENU, SAVES, LOADING, BASE, BRIEFING, OUTFIT, LAUNCH, AFTER
+const OUT_S := 1.0
+const CK_WAIT_S := 4.0
+var host_state_node: Node
+var out_t := -1.0                      # (clock) since when the host's game is out of a mission (-1: in one, or not known)
+var mission_cleared := false           # this time out of a mission: done
+var ck_wait := false                   # a new mission: no cockpit shown before its own picture
+var ck_wait_t := -1.0                  # (clock) its first 'GHD'
+var map_seen := ""                     # the map file loaded in the viewer at the last look (another: the map redrawn)
 
 
 func _ready() -> void:
@@ -357,7 +371,10 @@ func _spec_place() -> void:
 	spec_label.text = t if full else SPEC_SHORT
 	spec_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER if full else HORIZONTAL_ALIGNMENT_LEFT
 	spec_label.size = Vector2(r.size.x - fs, fs * 1.6)
-	spec_label.position = Vector2(r.position.x + fs * 0.5, r.end.y - fs * 2.2)
+	# its bottom over the small box in the middle of the window's lower edge (the game's weapon box, or the rear view
+	# there: BOX, with its frame from 12 rows above it); it sat behind it, read only at its two ends (13/12/2026)
+	var low := minf(r.end.y - fs * 0.6, _g(0.0, BOX.position.y + reg_move[1].y - 12.0).y)
+	spec_label.position = Vector2(r.position.x + fs * 0.5, low - fs * 1.6)
 	spec_label.modulate.a = 0.8 if full else 0.45
 
 
@@ -458,6 +475,11 @@ func _process(delta: float) -> void:
 					indicator_at = Vector2i(pk.decode_s16(so + 17), pk.decode_s16(so + 19))
 					squad_health = pk.slice(so + 21, so + 24)
 					_map_packet(pk, so + 24)
+			var kept := squad_shown(squad, squad_health)       # (squadmates the game no longer lists: not shown)
+			squad = kept[0]
+			squad_health = kept[1]
+			if ck_wait and ck_wait_t < 0.0:
+				ck_wait_t = clock                                 # (the new mission's first 'GHD': CK_WAIT_S from now)
 			if pk.size() >= 52:
 				host_pos = Vector3(pk.decode_float(40), pk.decode_float(48) - 0.12, pk.decode_float(44))
 			if pk.size() >= 28:
@@ -486,7 +508,10 @@ func _process(delta: float) -> void:
 			last = clock
 			got = true
 			map_dirty = true
-	root.visible = clock - last < TIMEOUT
+	_mission_watch()
+	if ck_wait and (cockpit.texture != null or (ck_wait_t >= 0.0 and clock - ck_wait_t > CK_WAIT_S)):
+		ck_wait = false                                       # (its own cockpit came, or none: the plain crosshair)
+	root.visible = clock - last < TIMEOUT and not ck_wait
 	if clock - mark_want_t < 3.0 and clock - mark_sent_t > 0.4 and (own_mark - mark_want).length() > 0.05:
 		_mark_ask()                                           # (asked and not answered yet)
 	if not root.visible and own_mark.x != 0.0:
@@ -519,8 +544,8 @@ func _update() -> void:
 	down_text.visible = down_title.visible
 	down_title.text = "EVAC MODE" if state == 3 else "SUIT DESTROYED"
 	down_text.text = "your suit is being flown out..." if state == 3 else "switching to the next teammate..."
-	spec_label.visible = state == 2
-	if state == 2:
+	spec_label.visible = state == 2 and watch.shown(clock)    # (once the host's bridge has looked for a suit: coop_spec.gd)
+	if spec_label.visible:
 		_spec_place()
 	else:
 		spec_t = -1.0
@@ -541,6 +566,118 @@ func _update() -> void:
 	mate_label.text = "TEAMMATE #%d   %s" % [entity, WEAPONS[weapon_type] if weapon_type < WEAPONS.size() else ""]
 
 
+# The COMM panel's rows: the host's, then each squadmate the game still lists. A squadmate picked up by the dropship
+# keeps his suit a while, but his pilot record no longer names it (the bridge's pilot 255): the game's own COMM panel
+# lists the pilot records' suits only, so his line goes at once there. It read "#49" / "#51" here, no portrait, for 20
+# to 28 s, until the bridge's squad list let him go (13/12/2026, mission 15). [rows, their pilots' health], in step
+static func squad_shown(rows: Array, health: PackedByteArray) -> Array:
+	var out := []
+	var hp := PackedByteArray()
+	for i in rows.size():
+		if i > 0 and int(rows[i][2]) >= 33:
+			continue
+		out.append(rows[i])
+		if i < health.size():
+			hp.append(health[i])
+	return [out, hp]
+
+
+# host_state.gd's node, where the host's game is (null: none, a local co-op's HUD)
+func _host_state() -> Node:
+	if host_state_node == null or not is_instance_valid(host_state_node):
+		host_state_node = null
+		var vp := get_parent()
+		for n in (vp.get_children() if vp else []):
+			if "movie_node" in n and "state" in n and "last" in n and "clock" in n:
+				host_state_node = n
+				break
+	return host_state_node
+
+
+# the host's game out of its mission for OUT_S: the HUD of that mission dropped, once (see HOST_OUT)
+func _mission_watch() -> void:
+	var cur := ""
+	var vp := get_parent()
+	if vp and "current" in vp and not vp.current.is_empty():
+		cur = str(vp.current.get("map_path", ""))
+	if cur != map_seen:                                       # (another map loaded, in a mission too: his map panel
+		map_seen = cur                                        # drawn again from it, not only at the next 'GHD')
+		map_dirty = true
+	var hs := _host_state()
+	var s := int(hs.state) if hs != null and float(hs.clock) - float(hs.last) < 6.0 else -1
+	if not (s in HOST_OUT):
+		out_t = -1.0
+		if s == 9 or s == 10:                                 # (MISSION_ON, PAUSED: the next time out is another end)
+			mission_cleared = false
+		return
+	if out_t < 0.0:
+		out_t = clock
+	if not mission_cleared and clock - out_t >= OUT_S:
+		mission_cleared = true
+		_mission_reset()
+
+
+# everything the HUD keeps of a mission, dropped: its cockpit picture (with the host's panels and clock put in it),
+# palette and the pictures made in it, squad, marks, lock, map; the next cockpit shown is the next mission's own
+func _mission_reset() -> void:
+	print("coop: the host's game is out of its mission: the HUD of the last one dropped")
+	cockpit.texture = null
+	cockpit.visible = false
+	cockpit_img = null
+	cockpit_idx_img = null
+	cockpit_pal = PackedByteArray()
+	panel.visible = false
+	pal_map = ""                                              # (the next cockpit's palette taken whatever it is)
+	ground_of = ""
+	ground = null
+	map_img = null
+	map_dirty = true
+	squad = []
+	squad_health = PackedByteArray()
+	map_marks = []
+	map_told = false
+	gmk_marks = []
+	gmk_got = []
+	gmk_seq = -1
+	if info != null:
+		info.feed([])                                         # (its objectives and ranges: the last mission's)
+	lock = 0
+	lock_heard = 0
+	lock_info = PackedByteArray()
+	iff = []
+	health = -1
+	levels = PackedByteArray()
+	indicator_at = Vector2i(-1, -1)
+	weapon_state = 0
+	weapon_ammo = 0xFFFF
+	energy = 100
+	if own_mark.x != 0.0:
+		own_mark = Vector2.ZERO
+		if get_parent() and get_parent().has_method("mate_marker"):
+			get_parent().mate_marker(Vector2.ZERO)
+	mark_want = Vector2.ZERO
+	mark_want_t = -100.0
+	specv.leave(self)                                         # (the host's screen over his 3D: the last mission's)
+	spec_t = -1.0
+	ck_wait = true
+	ck_wait_t = -1.0
+
+
+# the mission the host's game is on as a cockpit picture comes (coop_net.gd map_target): its palette is that mission's.
+# It was tagged with the map loaded here: a picture of the new mission that came while the last map was still loaded
+# was taken as the last map's, and his map panel stayed black until the next picture, 15 s later (13/12/2026)
+func _pal_owner() -> String:
+	var vp := get_parent()
+	if vp == null:
+		return ""
+	for n in vp.get_children():
+		if n.has_method("map_target"):
+			var t: String = n.map_target()
+			if t != "":
+				return t
+	return str(vp.current["entry"]["file"]).get_file().to_upper() if "current" in vp and not vp.current.is_empty() else ""
+
+
 func _cockpit(pk: PackedByteArray) -> void:
 	# the game's 3D window: the viewer frames its view on it like the host's (off-centre frustum), the crosshair
 	# where that view looks, the window's middle (the viewer's _view_row)
@@ -552,7 +689,7 @@ func _cockpit(pk: PackedByteArray) -> void:
 	if vp and "hud_win" in vp:
 		vp.hud_win = Rect2i(win)
 	var pal := pk.slice(11, 11 + 768)
-	var map_now := str(vp.current.get("map_path", "")) if vp and "current" in vp else ""
+	var map_now := _pal_owner()                               # (the mission it belongs to, see _ground)
 	# (the game's palette changes with the planet; and a cockpit taken while the host's game faded, from an older
 	# host, brought a dark one: every picture made with it stayed dark for the whole mission. A palette of another
 	# brightness: again. The game turns a few of its colours all the time: the same brightness, kept)
@@ -765,8 +902,8 @@ func _ground() -> Image:
 		return null
 	var cur: Dictionary = vp.current
 	var path := str(cur.get("map_path", ""))
-	if path != pal_map:
-		return null                                          # (the palette of the map before: wait for this one's)
+	if cur.is_empty() or str(cur["entry"]["file"]).get_file().to_upper() != pal_map:
+		return null                                          # (the palette of another mission: wait for this one's)
 	if path == ground_of:
 		return ground
 	ground_of = path

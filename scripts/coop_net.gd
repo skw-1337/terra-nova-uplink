@@ -110,6 +110,16 @@ var resync_t := -100.0
 var clock := 0.0
 var mission_t := 0.0
 var msn_want := ""                   # guest: the host's mission last asked of the viewer (loading takes a while)
+# guest: the mission his map follows (coop_mission_pick.gd): the host's game's ('HST' number, custom flag), the host
+# window's ('MSN'), when it was asked of the viewer, and the map the last views were shown on
+const MissionPick = preload("res://scripts/coop_mission_pick.gd")
+var host_mission := 0
+var host_custom := false
+var msn_host := ""
+var msn_want_t := -100.0
+var view_map := ""
+var hold_said := ""                  # (the mission said missing from his files, once)
+var hold_on := false                 # (the views held, said once each way)
 var lock_btn: Button                 # host: locks the guest's column on the Mission Outfitting screen (coop_lobby.py)
 var lobby_mission := false           # host: the bridge's lobby state says the mission is on (the lock button hidden)
 var lobby_heard := false             # host: a lobby state came (the chat shows from then on)
@@ -434,6 +444,7 @@ func _process(delta: float) -> void:
 				_hello()
 			_pad()
 		_read(CH_VIEW)
+		_follow_mission()
 		for fl in fx_relay.tick(clock):                 # (a lightning or effects whose end was lost: ended)
 			udp_out.put_packet(fl)
 		if peer and view.waiting_decor() and clock - resync_t > 1.0:   # joined late: the decor again, please
@@ -539,17 +550,15 @@ func _read(ch: int) -> void:
 			elif tag == "HST" or tag == "TNB" or tag == "DBF":   # where the host's game is, his TN+ coop build (coop_build.py), his debriefing (coop_debrief.py):
 				if tag == "HST" and data.size() >= 5:     # to host_state.gd (host_state.py)
 					host_game = data[4]
+					if data.size() >= 16:                 # (and the mission his map follows: _follow_mission)
+						host_mission = data.decode_u16(5)
+						host_custom = data[15] & 2 != 0
 				if hst_out == null:
 					hst_out = PacketPeerUDP.new()
 					hst_out.set_dest_address("127.0.0.1", hst_out_port)
 				hst_out.put_packet(data)
-			elif data.size() > 3 and tag == "MSN":
-				var mf := data.slice(3).get_string_from_ascii()
-				var vp := get_parent()
-				if vp and mf != msn_want and (vp.current.is_empty() or str(vp.current["entry"]["file"]).get_file().to_upper() != mf):
-					msn_want = mf                           # once: not again every 2 s while it loads
-					_hello()                                # (the load holds this window a second or more: the host
-					vp._load_by_label(mf)                   # hears from it just before, not taken for a guest gone)
+			elif data.size() > 3 and tag == "MSN":           # the mission the host's VIEWER has (late between two
+				msn_host = data.slice(3).get_string_from_ascii()   # missions: the one before), see _follow_mission
 			elif tag == "WTH" and data.size() == 15:          # snow / rain (coop_guest.py weather)
 				var wf := "WTHR".to_ascii_buffer()
 				wf.append_array(data.slice(3))
@@ -595,6 +604,8 @@ func _read(ch: int) -> void:
 						_log("views from the host: %s" % ("first" if last_view < 0 else "again after %.1f s" % (clock - last_view)))
 					udp_out.put_packet(full)                   # the same packet as the local coop's
 					last_view = clock
+					if not _map_hold():                      # (the map they are shown on: _waiting)
+						view_map = _map_loaded()
 					var late: PackedByteArray = view.held()      # (a delta that came before this keyframe: after it)
 					if late.size() > 0:
 						udp_out.put_packet(late)
@@ -1337,8 +1348,13 @@ func _refresh() -> void:
 
 
 func _waiting() -> void:
-	var live := steam != null and peer != 0 and clock - last_view < 2.0
+	var held := steam != null and peer != 0 and clock - last_view < 2.0 and (_map_hold() or _hud_waits())
+	var live := steam != null and peer != 0 and clock - last_view < 2.0 and not held
 	var trouble := steam != null and peer != 0 and (link_err != "" or _link_lost())
+	if held != hold_on:                                  # (said once each way in the log)
+		hold_on = held
+		_log("the host's views %s (map here %s, his mission %s)" % ["held behind the waiting screen" if held else "shown",
+			_map_loaded(), map_target()])
 	wait_panel.visible = not live
 	if link_box:
 		link_box.visible = trouble and not live
@@ -1361,6 +1377,8 @@ func _waiting() -> void:
 	elif _link_lost():
 		wait_text.text = "The link with %s is lost: nothing from his PC for %d s.\nWaiting for it to come back%s  Retry, or Leave." % [
 			peer_name, int(clock - rx_t), dots]
+	elif held:
+		wait_text.text = "Connected to %s.\nLoading the mission%s" % [steam.getFriendPersonaName(peer), dots]
 	else:
 		wait_text.text = "Connected to %s.\n%s%s\nYou will drive the teammate nearest to the host: W/X/A/D, mouse, left button to fire,\nor a gamepad (left stick move, right stick look, right trigger fire). F6: next teammate, F8: objectives." % [
 			steam.getFriendPersonaName(peer), "The host is in a mission: his view is on its way" if host_game == 9 or host_game == 10
@@ -1492,6 +1510,9 @@ func _link_reset() -> void:
 	peer_name = steam.getFriendPersonaName(peer) if steam and peer else ""
 	if not host_mode:
 		host_game = -1
+		host_mission = 0                                 # (another host: his mission said again, _follow_mission)
+		host_custom = false
+		msn_host = ""
 	friends_t = -100.0                                   # (the invite / join list as it now is, at the next frame)
 	_link_buttons(false)
 
@@ -1503,6 +1524,78 @@ func _link_lost() -> bool:
 
 func _host_in_mission() -> bool:
 	return host_game == 9 or host_game == 10              # MISSION_ON, PAUSED (host_state.py)
+
+
+# ---------------------------------------------------------------- guest: the host's mission's map (coop_mission_pick.gd)
+# the mission file the host's game is on, as his map follows it ("" none known); coop_hud.gd tags his cockpit's
+# palette with it
+func map_target() -> String:
+	if host_mode:
+		return ""
+	var lob = null
+	var vp := get_parent()
+	for n in (vp.get_children() if vp else []):
+		var l = n.get("lobby")
+		if l is Object and "st" in l:
+			lob = l
+			break
+	var lf: String = str(lob.st.get("msnfile", "")) if lob != null and lob.st is Dictionary else ""
+	return MissionPick.target(host_game, host_mission, host_custom, lf, msn_host)
+
+
+# the mission file the viewer has loaded ("" none)
+func _map_loaded() -> String:
+	var vp := get_parent()
+	if vp == null or not ("current" in vp) or vp.current.is_empty():
+		return ""
+	return str(vp.current["entry"]["file"]).get_file().to_upper()
+
+
+# the host's mission's map asked of the viewer once (again if another map came in its place later): ahead, while the
+# host is still in his base, briefing or Mission Outfitting; never the one before ('MSN' late, see coop_mission_pick.gd)
+func _follow_mission() -> void:
+	var vp := get_parent()
+	var want := map_target()
+	if vp == null or want == "" or not vp.has_method("_load_by_label"):
+		return
+	var cur := _map_loaded()
+	if cur == want:
+		if msn_want == want:
+			msn_want = ""                                    # (there: asked again only if another map comes in its place)
+		return
+	if msn_want == want or str(vp.get("load_pending")) == want:
+		return                                               # (on its way, the lobby's or ours; or it failed: once)
+	if "missions" in vp and not MissionPick.listed(vp.missions, want):
+		if hold_said != want:
+			hold_said = want
+			_log("the host's mission %s is not in this game's files: his views on the map loaded here (%s)" % [want, cur])
+		return
+	msn_want = want
+	msn_want_t = clock
+	_log("map of the host's mission %s asked (his game: state %d, mission %d%s; loaded here: %s)" % [
+		want, host_game, host_mission, ", custom" if host_custom else "", cur if cur != "" else "none"])
+	_hello()                                                 # (the load holds this window a second or more: the host
+	vp._load_by_label(want)                                  # hears from it just before, not taken for a guest gone)
+
+
+# the host's views kept behind the waiting screen: the map here is not his mission's yet, or a newer one came after
+# the last views (coop_mission_pick.gd hold)
+func _map_hold() -> bool:
+	if host_mode:
+		return false
+	var vp := get_parent()
+	var want := map_target()
+	var loadable: bool = vp != null and "missions" in vp and MissionPick.listed(vp.missions, want)
+	return MissionPick.hold(want, _map_loaded(), loadable, clock - msn_want_t if msn_want == want else 0.0, host_game, view_map)
+
+
+# his HUD waits for the new mission's own cockpit picture (coop_hud.gd ck_wait, a few seconds at most): the view with it
+func _hud_waits() -> bool:
+	var vp := get_parent()
+	for n in (vp.get_children() if vp else []):
+		if "ck_wait" in n:                               # (only once its 'GHD' came: CK_WAIT_S from then at most)
+			return bool(n.ck_wait) and float(n.ck_wait_t) >= 0.0
+	return false
 
 
 # host: the state of our own game, from the bridge's 'HST' (it goes to the guest when one is connected)

@@ -2892,6 +2892,24 @@ var game_gait := OS.get_environment("TN_GAIT") != "old"
 var gait_full := OS.get_environment("TN_GAIT_DETAIL") == "full"
 
 
+# suit_gait.gd draws a suit more simply under detail 15 (knees, feet flat, arms hanging) and 6: a suit standing near that
+# distance went to and fro across it every few frames (the detail moves with the camera's bob and the game's own detail,
+# 4 a second), its limbs twitching and the whole suit hopping (its lowest toe changed): 13/12/2026, far standing soldiers
+# shaking. Two steps of margin each way (TN_LOD_HYST=0: as before).
+var lod_hyst := OS.get_environment("TN_LOD_HYST") != "0"
+
+
+func _lod_hyst(prev: int, raw: int) -> int:
+	if not lod_hyst:
+		return raw
+	for t in [15, 6]:
+		if prev > t and raw <= t and raw > t - 2:
+			return prev if prev <= t + 2 else t + 1
+		if prev <= t and raw > t and raw <= t + 2:
+			return prev if prev > t - 2 else t
+	return raw
+
+
 func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 	var gk: Array = node.get_meta("gk")
 	var now := _ticks()
@@ -2913,7 +2931,7 @@ func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 		sg.detail = 99
 	else:
 		var far := maxf(node.global_position.distance_to(camera.global_position), 0.5)
-		sg.detail = roundi(live_lod * (float(sg.torso) + float(sg.legtot)) / far)
+		sg.detail = _lod_hyst(sg.detail, roundi(live_lod * (float(sg.torso) + float(sg.legtot)) / far))
 	var v2 := _own_body_vel(node) if node.has_meta("own_vh") else _unit_velocity(node, now)   # (the guest's own: as drawn)
 	var vel: Vector2 = (st["vel"] as Vector2).lerp(v2, 1.0 - exp(-dt * 30.0))
 	if v2 == Vector2.ZERO and vel.length() < 0.02:

@@ -2709,13 +2709,14 @@ static partial class Uplink
         lock (ourUplink)
         {
             if (ourUplink.TryGetValue(p.Id, out b)) return b;
+            if (UnreadLately(p.Id)) return false;
             try
             {
                 using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + p.Id))
                     foreach (ManagementObject o in s.Get())
                     {
                         string cl = (string)o["CommandLine"];
-                        if (cl == null) { Elevated(p); return false; }       // (not kept: asked again next time)
+                        if (cl == null) { Elevated(p); return false; }       // (asked again UNREAD_MS later at most)
                         b = Regex.IsMatch(cl, Regex.Escape(UplinkDir) + "(?![^\\\\\" ])", RegexOptions.IgnoreCase);
                     }
             }
@@ -3907,13 +3908,14 @@ static partial class Uplink
         bool b;
         string key = p.Id + "|" + dir;
         if (ours.TryGetValue(key, out b)) return b;
+        if (UnreadLately(p.Id)) return false;
         try
         {
             using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + p.Id))
                 foreach (ManagementObject o in s.Get())
                 {
                     string cl = (string)o["CommandLine"];
-                    if (cl == null) { Elevated(p); return false; }           // (not kept: asked again next time)
+                    if (cl == null) { Elevated(p); return false; }           // (asked again UNREAD_MS later at most)
                     b = cl.IndexOf(dir + "\\", StringComparison.OrdinalIgnoreCase) >= 0;
                 }
         }
@@ -3922,15 +3924,27 @@ static partial class Uplink
     }
 
     // Windows gives no command line of a program run as administrator to a launcher that is not: such a DOSBox, TN+ or
-    // Uplink cannot be told ours (kept behind, closed, found again). Said once per program in the log, not guessed
+    // Uplink cannot be told ours (kept behind, closed, found again). Said once per program in the log, not guessed. Not
+    // kept for good (a program just started may not have it yet), but asked again UNREAD_MS later at most: another
+    // program run as administrator (a Godot editor, another DOSBox game) no longer costs a WMI query at every look
+    // (UplinkWindow every 100 ms, KeepGameBehind every 2 s)
     static HashSet<int> elevatedSaid = new HashSet<int>();
+    static Dictionary<int, DateTime> unreadAt = new Dictionary<int, DateTime>();
+    const int UNREAD_MS = 5000;
+
+    static bool UnreadLately(int pid)
+    {
+        DateTime t;
+        lock (unreadAt) return unreadAt.TryGetValue(pid, out t) && (DateTime.UtcNow - t).TotalMilliseconds < UNREAD_MS;
+    }
 
     static void Elevated(Process p)
     {
+        lock (unreadAt) unreadAt[p.Id] = DateTime.UtcNow;
         string n = "?";
         try { n = p.ProcessName; } catch { }
         lock (elevatedSaid) if (!elevatedSaid.Add(p.Id)) return;
-        Log(n + " pid " + p.Id + ": its command line can't be read (run as administrator?): start Steam, the game and Uplink the same way");
+        Log(n + " pid " + p.Id + ": its command line can't be read (run as administrator?). If it is the game or Uplink: start Steam, the game and Uplink the same way");
     }
 
     static Process Bridge(bool host, string dir, string sandbox = null)

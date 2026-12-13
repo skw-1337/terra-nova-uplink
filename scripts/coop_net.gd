@@ -1658,9 +1658,11 @@ func _map_hold() -> bool:
 	var vp := get_parent()
 	var want := map_target()
 	var loadable: bool = vp != null and "missions" in vp and MissionPick.listed(vp.missions, want)
-	if want == "" and clock - mission_in_t < MissionPick.STALE_MAX and MissionPick.stale(host_game, host_custom,
-			_lobby_file(), msn_host, msn_stale):
-		return true                                          # (a generated mission's late 'MSN': its own on its way)
+	# (a generated mission's late 'MSN': its own on its way. During LAUNCH, its loading, as long as it lasts: host_state.py
+	# ends it LOAD_HOLD s at most after the host's entity is in use; then STALE_MAX s from MISSION_ON at most)
+	if want == "" and (host_game == MissionPick.LAUNCH or clock - mission_in_t < MissionPick.STALE_MAX) \
+			and MissionPick.stale(host_game, host_custom, _lobby_file(), msn_host, msn_stale):
+		return true
 	return MissionPick.hold(want, _map_loaded(), loadable, clock - msn_want_t if msn_want == want else 0.0, host_game, view_map)
 
 

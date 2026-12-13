@@ -76,6 +76,7 @@ func _initialize() -> void:
 	_squad()
 	_hud_out()
 	_stale_hold()
+	_stale_launch()
 	_reconnect()
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)
@@ -259,6 +260,42 @@ func _stale_hold() -> void:
 	_check(vp.asked.is_empty() and cn._map_hold(), "late 'MSN' of the last generated mission: nothing asked, views held")
 	cn.clock += Pick.STALE_MAX
 	_check(not cn._map_hold(), "... not longer than STALE_MAX (the same mission again)")
+	vp.free()
+
+
+# the same with the lobby's LAUNCH (8) between Mission Outfitting and MISSION_ON (host_state.py: the launch video, then
+# the mission loading with his entity in use and his views coming, LOAD_HOLD s at most): held there too, not shown on
+# the last mission's map
+func _stale_launch() -> void:
+	var r := _net()
+	var vp: Viewer = r[0]
+	var hud: Hud = r[1]
+	var cn = r[2]
+	cn.host_custom = true
+	cn.msn_host = "MISSFLAT.RES"
+	hud.lobby.st = {"msnfile": ""}
+	vp.done("MISSFLAT.RES")
+	cn._hst_said(MISSION_ON)
+	cn.view_map = "MISSFLAT.RES"
+	cn.clock += 5.0
+	cn._hst_said(AFTER)
+	cn._hst_said(OUTFIT)
+	cn.clock += 5.0
+	_check(not cn._map_hold(), "LAUNCH case: Mission Outfitting, nothing held")
+	cn._hst_said(LAUNCH)                         # (the launch video, then the loading: views come, same 'MSN')
+	cn.clock += 12.0                             # (a long launch video: the hold has no clock of its own here)
+	cn._follow_mission()
+	_check(vp.asked.is_empty() and cn._map_hold(), "LAUNCH (loading), late 'MSN': nothing asked, views held")
+	cn.msn_host = "MISSHILL.RES"                 # (his window names the new one: no longer stale)
+	_check(not Pick.stale(LAUNCH, true, "", cn.msn_host, cn.msn_stale), "LAUNCH, its own 'MSN': not stale")
+	cn.msn_host = "MISSFLAT.RES"
+	cn.clock += 1.0
+	cn._hst_said(MISSION_ON)
+	_check(cn.mission_in_t == cn.clock and cn._map_hold(), "MISSION_ON after LAUNCH, 'MSN' still late: held")
+	cn.clock += Pick.STALE_MAX
+	_check(not cn._map_hold(), "... not longer than STALE_MAX from MISSION_ON")
+	_check(not Pick.stale(LAUNCH, false, "", "MISS3.RES", "MISS3.RES"), "LAUNCH of a campaign mission: never stale")
+	_check(not Pick.stale(LAUNCH, true, "MISS93.RES", "MISS93.RES", "MISS93.RES"), "LAUNCH, a lobby file: never stale")
 	vp.free()
 
 

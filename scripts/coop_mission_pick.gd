@@ -17,6 +17,8 @@
 extends RefCounted
 
 const IN_MISSION := [9, 10]           # host_state.gd MISSION_ON, PAUSED
+const LAUNCH := 8                     # host_state.gd LAUNCH: the launch video, then the mission loading (LOAD_HOLD s at
+                                      # most, the host's entity in use, his views already coming: stale)
 const NUMBER_STATES := [5, 6, 7, 8, 9, 10, 11]   # BASE, BRIEFING, OUTFIT, LAUNCH, MISSION_ON, PAUSED, AFTER: the
                                       # number is the mission's (on the main menu or the saves it may be any old one)
 const HOLD_MAX := 8.0                 # s: a map asked for and still not there is not waited for longer (it failed)
@@ -38,9 +40,9 @@ static func target(hst_state: int, hst_mission: int, custom: bool, lobby_file: S
 	return ""
 
 
-# a generated mission with no lobby file, its first seconds: the host's window still names the mission before
+# a generated mission with no lobby file, its loading and first seconds: the host's window still names the mission before
 static func stale(hst_state: int, custom: bool, lobby_file: String, msn_file: String, msn_stale: String) -> bool:
-	return (hst_state in IN_MISSION and custom and lobby_file.strip_edges() == "" and msn_stale != ""
+	return ((hst_state in IN_MISSION or hst_state == LAUNCH) and custom and lobby_file.strip_edges() == "" and msn_stale != ""
 		and msn_file.to_upper() == msn_stale.to_upper())
 
 

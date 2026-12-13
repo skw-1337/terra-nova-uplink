@@ -12,6 +12,8 @@
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_spec_yaw.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const YAW_OK := 0.05          # deg
 const YAW_OLD := 1.0
 const PLACE_OK := 0.002       # units
@@ -29,6 +31,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	for sc in ["abrupt", "mouse", "start", "walkstop", "own", "pause"]:
 		for jit in [2, 8, 30]:
 			for fix in [true, false]:

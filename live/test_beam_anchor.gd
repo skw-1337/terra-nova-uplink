@@ -14,6 +14,8 @@
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_beam_anchor.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const SPEED := Vector3(0.0, 20.0, 0.0)   # units/s (up: his jets, the owner's "in the air")
 const DELAY := 60.0                       # ms the eye / suit is drawn behind
 const STEP := 25.0                        # ms between two views (pictures)
@@ -34,6 +36,11 @@ func _check(ok: bool, what: String) -> void:
 
 
 var done := false
+
+
+func _initialize() -> void:
+	if TestGuard.stop(self):
+		done = true
 
 
 func _process(_delta: float) -> bool:              # (from the first frame: the camera then in the tree)

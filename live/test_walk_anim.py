@@ -2,11 +2,13 @@
 # entre hanche et cheville) n'apprennent rien ; les poses entieres si. Ecrit seulement sous %APPDATA% (le mettre sur un
 # dossier jetable) : le test le fait lui-meme, dans un dossier temporaire.
 #   python live/test_walk_anim.py
-import math, os, sys, tempfile
-os.environ['APPDATA'] = tempfile.mkdtemp(prefix='tn_walk_test_')   # never the player's real walk_anim.json
+import math, os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('walk_anim')
 import walk_anim
-assert walk_anim.CACHE.startswith(os.environ['APPDATA']), walk_anim.CACHE
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
+assert walk_anim.CACHE.startswith(test_guard.sandbox()), walk_anim.CACHE   # never the player's real walk_anim.json
 
 fails = 0
 

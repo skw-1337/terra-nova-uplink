@@ -20,6 +20,8 @@
 #   godot --headless --path . --script res://live/test_coop_rate_held.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const Rate := preload("res://scripts/coop_rate.gd")
 
 
@@ -46,6 +48,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	for sc in ["guest stall", "host stall", "both", "queue", "steady", "slow host queue", "slow host steady"]:
 		for fix in [true, false]:
 			_run(sc, fix)

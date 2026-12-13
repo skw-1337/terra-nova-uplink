@@ -6,6 +6,8 @@
 #   godot --headless --path . --script res://live/test_coop_names.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const HostState := preload("res://scripts/host_state.gd")
 const CoopNet := preload("res://scripts/coop_net.gd")
 const Lobby := preload("res://scripts/coop_lobby.gd")
@@ -22,6 +24,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	var hs = HostState.new()                         # (not in the tree: no port, no layer)
 	hs.names_read = true
 	var en := PackedStringArray()

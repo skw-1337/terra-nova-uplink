@@ -5,6 +5,10 @@
 # game wrote again itself is left alone; one emptied before the bytes before it were noted is treated as before.
 #   python live/test_cursor_restore.py
 import ast, contextlib, io, os, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('cursor_restore')
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 HERE = os.path.dirname(os.path.abspath(__file__))
 WANT = ('cursor_note', 'cursor_meme', 'cursor_restore')
 tree = ast.parse(open(os.path.join(HERE, 'live_bridge.py'), 'rb').read())

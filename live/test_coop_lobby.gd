@@ -8,8 +8,10 @@
 #   godot --headless --path . --script res://live/test_coop_lobby.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const Lobby := preload("res://scripts/coop_lobby.gd")
-const PORT := 47864
+const PORT := 48864                   # (off the app's ports, as test_coop_net.gd's)
 
 var lobby
 var rx := PacketPeerUDP.new()
@@ -19,10 +21,15 @@ var checks := 0
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	rx.bind(PORT, "127.0.0.1")
 	base = JSON.parse_string(FileAccess.get_file_as_string("res://live/test_coop_lobby_state.json"))
 	lobby = Lobby.new()
 	lobby.play_port = PORT
+	var own := OS.get_user_data_dir().path_join("test_coop_lobby")   # (never the player's coop_loadouts.json)
+	DirAccess.make_dir_recursive_absolute(own)
+	lobby.loadouts_file = own.path_join("coop_loadouts.json")
 	root.add_child(lobby)
 	_run.call_deferred()
 
@@ -208,16 +215,16 @@ func _run() -> void:
 	_feed(_with({"col": 1, "cols": cols2, "chat": [[1, "host", "ok go"], [2, "guest", "on y va ?"]]}))
 	await _wait()
 	_check(lobby.chat_log.text.contains("ok go") and lobby.chat_log.text.contains("on y va ?"), "chat shown")
-	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://coop_loadouts.json"))
+	DirAccess.remove_absolute(lobby.loadouts_file)
 	lobby.save_btns[1].pressed.emit()
 	await _wait()
-	_check(_sent().is_empty() and FileAccess.file_exists("user://coop_loadouts.json"), "SAVE 2 writes the file, sends nothing")
+	_check(_sent().is_empty() and FileAccess.file_exists(lobby.loadouts_file) and not FileAccess.file_exists(Lobby.LOADOUTS), "SAVE 2 writes the file, sends nothing")
 	lobby.load_btns[1].pressed.emit()
 	await _wait()
 	s = _sent()
 	var acts := s.map(func(x): return x["act"])
 	_check(acts.size() >= 3 and acts[0] == "suit" and acts.has("weapon") and acts[-1] == "asf", "LOAD 2 -> suit, weapons, ASF (%s)" % [acts])
-	DirAccess.remove_absolute(ProjectSettings.globalize_path("user://coop_loadouts.json"))
+	DirAccess.remove_absolute(lobby.loadouts_file)
 
 	# in a mission: hidden
 	_feed(_with({"col": 1, "mission": true, "outfit": false}))

@@ -5,7 +5,10 @@
 # python live/test_coop_sky_relay.py   (exit 0 = all passed)
 import os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('coop_sky_relay')
 import coop_guest as cg
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 fails = 0
 

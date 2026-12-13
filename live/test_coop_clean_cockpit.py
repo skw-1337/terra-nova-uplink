@@ -5,8 +5,11 @@
 # python live/test_coop_clean_cockpit.py
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('coop_clean_cockpit')
 import numpy as np
 import coop_guest as cg
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 fails = 0
 

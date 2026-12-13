@@ -12,12 +12,18 @@
 # With -- --legacy: a game whose DATA an earlier beta edited in place (MISS37 and its .uplink-original, a MISS18 of
 # its own): the editor's notice, its work seeded into the sandbox, the game's files put back after the confirm.
 # Not one of the stable channel's checks (it needs the game's data):
-#   set TN_GAME_DIR=<a FAKE game: a copy holding TNOVA\DATA and TNOVA\MAPS>     (never the game itself: it is written
-#                   by the refresh and legacy checks)
+#   python live/test_guard.py fake-game <the game> <a new folder under TEMP>     (a FAKE game: its TNOVA\DATA and
+#                   TNOVA\MAPS copied, with the fixtures' marker TNOVA\.uplink-test-fake; never the game itself: it is
+#                   written by the refresh and legacy checks)
+#   set TN_GAME_DIR=<that fake game>
 #   set TN_SANDBOX_DIR=<an empty folder, made fresh for each run>
+#   set APPDATA=<a temporary folder> (and LOCALAPPDATA)
 #   godot --headless --path . --script res://live/test_editor_session.gd [-- --legacy]
-# It refuses to run on a real game folder, and checks before every save that the file is inside the sandbox.
+# It refuses to run unless Godot's user folder is a temporary one and the game folder has the fixtures' marker
+# (live/test_guard.gd), and checks before every save that the file is inside the sandbox.
 extends SceneTree
+
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder nor a real game)
 
 const LGRes := preload("res://scripts/lgres.gd")
 const Mod := preload("res://scripts/mission_mod.gd")
@@ -45,13 +51,14 @@ func _check(ok: bool, what: String) -> void:
 
 
 static func _real(p: String) -> bool:
-	var low := p.to_lower()
-	return p == "" or low.contains("program files") or low.contains("steamapps") or low.contains("gog")
+	return p == "" or TestGuard.real_looking(p) or p.to_lower().contains("gog")
 
 
 func _initialize() -> void:
 	game = OS.get_environment("TN_GAME_DIR").replace("\\", "/").trim_suffix("/")
 	sandbox = OS.get_environment("TN_SANDBOX_DIR").replace("\\", "/").trim_suffix("/")
+	if TestGuard.stop(self, game):
+		return
 	if _real(game) or not FileAccess.file_exists(game.path_join("TNOVA/DATA/RESMISS.RES")):
 		print("TN_GAME_DIR must be a COPY of the game's data (TNOVA/DATA, TNOVA/MAPS), not the game: nothing done")
 		quit(2)
@@ -520,7 +527,7 @@ func _run() -> void:
 	await _tap(KEY_Z)
 	_check(ed.recs == fresh and ed.zones == ed.orig_zones, "undo: the import is gone")
 	# as a file
-	var out_dir := sandbox.get_base_dir().path_join("out")
+	var out_dir := OS.get_user_data_dir().path_join("test_editor_session_out")   # (the test's user folder, never beside the sandbox)
 	DirAccess.make_dir_recursive_absolute(out_dir)
 	var tn := out_dir.path_join("session." + Mod.EXT)
 	_check(ed.import_text(code) == "", "imported again")
@@ -1015,7 +1022,8 @@ func _mission_part() -> void:
 	_check(_find(babl2, "Half of them will do.".to_ascii_buffer()) and str(inst.summary(37)["objectives"][2]["what"]).begins_with("destroy 50 %"),
 		"the debriefing text is in RESBABL2.RES, with mission 37's own part beside it")
 	var m18 := FileAccess.get_file_as_bytes(p18)
-	var out_dir := sandbox.get_base_dir().path_join("out")
+	var out_dir := OS.get_user_data_dir().path_join("test_editor_session_out")   # (the test's user folder, never beside the sandbox)
+	DirAccess.make_dir_recursive_absolute(out_dir)
 	var tn := out_dir.path_join("mission18." + Mod.EXT)
 	_check(ed.export_file(tn) == "", "exported to %s" % tn.get_file())
 	# play this mission: without the launcher nothing can start the game on the sandbox, and no save is made anywhere

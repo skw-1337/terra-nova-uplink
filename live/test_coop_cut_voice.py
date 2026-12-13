@@ -7,8 +7,11 @@
 import os, struct, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('coop_cut_voice')
 import coop_guest as cg
 import subtitles as st
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 PILOTS, SLOTS = 0x391E50, 0x442920
 SAMPLE0 = 0x200000                                       # the driver's samples, 0x100 bytes each here

@@ -6,6 +6,8 @@
 #   godot --headless --path . --script res://live/test_mission_editor.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const LGRes := preload("res://scripts/lgres.gd")
 const Editor := preload("res://scripts/mission_editor.gd")
 const Mod := preload("res://scripts/mission_mod.gd")
@@ -208,6 +210,8 @@ func _creations() -> void:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	var dir := OS.get_user_data_dir().path_join("test_mission_editor")
 	DirAccess.make_dir_recursive_absolute(dir)
 	var src := dir.path_join("MISSTEST.RES")

@@ -21,6 +21,8 @@
 #   APPDATA=<temp folder> godot --headless --path . --script res://live/test_coop_keys.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 var Controls: GDScript                                    # (loaded after viewer.gd: its preloads first)
 
 var fails := 0
@@ -82,22 +84,8 @@ func _check(ok: bool, what: String) -> void:
 	print(("ok   " if ok else "FAIL ") + what)
 
 
-# Godot's user folder: a private one (APPDATA under TEMP / TMP), or a CI runner's
-static func _private_user_dir() -> bool:
-	if OS.get_environment("CI") != "":
-		return true
-	var ud := OS.get_user_data_dir().replace("\\", "/").to_lower()
-	for t in ["TEMP", "TMP"]:
-		var tmp := OS.get_environment(t).replace("\\", "/").to_lower().trim_suffix("/")
-		if tmp != "" and ud.begins_with(tmp + "/"):
-			return true
-	return false
-
-
 func _initialize() -> void:
-	if not _private_user_dir():
-		print("REFUSED: Godot's user folder is %s: run with APPDATA (and LOCALAPPDATA) set to a temporary folder" % OS.get_user_data_dir())
-		quit(2)
+	if TestGuard.stop(self):                              # (Godot's user folder: a private one under TEMP, or a CI runner's)
 		return
 	dir = OS.get_user_data_dir().path_join("test_coop_keys")
 	_rmtree(dir)

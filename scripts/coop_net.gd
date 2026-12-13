@@ -82,6 +82,7 @@ var udp_out := PacketPeerUDP.new()
 var hud_out := PacketPeerUDP.new()
 var hst_out: PacketPeerUDP = null      # guest: to host_state.gd ('HST': where the host's game is)
 const HST_OUT := 47836
+var hst_out_port := HST_OUT          # (moved by live/test_coop_net.gd, as the ports above)
 var label: Label
 var sent := 0
 var recv := 0
@@ -129,6 +130,8 @@ var friends_fold: Button
 var friends_folded := false
 var recent := {}                      # friend id -> unix time: invited or played with (user://coop_recent.json)
 const RECENT_FILE := "user://coop_recent.json"
+var recent_file := RECENT_FILE        # (and the session logs' folder: live/test_coop_net.gd points both at its own)
+var log_dir := "user://coop_logs"
 const STATE_NAMES := ["offline", "online", "busy", "away", "snooze", "online", "online"]
 var ok_col := Color(0.35, 1.0, 0.45)
 var warn_col := Color(1.0, 0.75, 0.25)
@@ -537,7 +540,7 @@ func _read(ch: int) -> void:
 					host_game = data[4]
 				if hst_out == null:
 					hst_out = PacketPeerUDP.new()
-					hst_out.set_dest_address("127.0.0.1", HST_OUT)
+					hst_out.set_dest_address("127.0.0.1", hst_out_port)
 				hst_out.put_packet(data)
 			elif data.size() > 3 and tag == "MSN":
 				var mf := data.slice(3).get_string_from_ascii()
@@ -687,7 +690,7 @@ func _held_again() -> void:
 # Steam's overlay (and its invite dialog) doesn't open in Uplink: the host invites from a list of his online friends,
 # the guest joins from a list of the friends who host one (their rich presence game is our lobby).
 func _build_friends() -> void:
-	var f := FileAccess.open(RECENT_FILE, FileAccess.READ)
+	var f := FileAccess.open(recent_file, FileAccess.READ)
 	if f:
 		var j = JSON.parse_string(f.get_as_text())
 		if j is Dictionary:
@@ -771,7 +774,7 @@ func _remember(id: int) -> void:
 	if id == 0:
 		return
 	recent[id] = int(Time.get_unix_time_from_system())
-	var f := FileAccess.open(RECENT_FILE, FileAccess.WRITE)
+	var f := FileAccess.open(recent_file, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(recent))
 	if steam and steam.has_method("setPlayedWith"):
@@ -1365,9 +1368,9 @@ func _ping_text() -> String:
 
 
 func _log_open() -> void:
-	DirAccess.make_dir_recursive_absolute("user://coop_logs")
+	DirAccess.make_dir_recursive_absolute(log_dir)
 	var role := "guest" if "--coop-guest" in OS.get_cmdline_user_args() else "host"
-	var path := "user://coop_logs/%s_%s.log" % [role, Time.get_datetime_string_from_system().replace(":", "-")]
+	var path := log_dir.path_join("%s_%s.log" % [role, Time.get_datetime_string_from_system().replace(":", "-")])
 	log_f = FileAccess.open(path, FileAccess.WRITE)
 	_log("Terra Nova Uplink coop %s, version %s, %s" % [role, COOP_VERSION, OS.get_name()])
 	_log("log file: %s" % ProjectSettings.globalize_path(path))

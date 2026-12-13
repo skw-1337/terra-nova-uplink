@@ -17,6 +17,8 @@
 # trip) cannot be brought under 0.1 with that cap: there the error is checked against the views alone less the cap.
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const Core = preload("res://scripts/coop_predict_core.gd")
 
 const W := Core.B_FWD
@@ -43,6 +45,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	var args := OS.get_cmdline_user_args()
 	var ri := args.find("--replay")
 	if ri >= 0 and ri + 1 < args.size():

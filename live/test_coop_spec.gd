@@ -7,6 +7,8 @@
 #   godot --headless --path . --script res://live/test_coop_spec.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const Spec := preload("res://scripts/coop_spec.gd")
 const LEFT := "NO TEAMMATE LEFT - watching the host"
 const NONE_HERE := "NO TEAMMATE IN THIS MISSION - watching the host"
@@ -17,6 +19,8 @@ var checks := 0
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	base = JSON.parse_string(FileAccess.get_file_as_string("res://live/test_coop_lobby_state.json"))
 	_run()
 	print("%d / %d checks passed" % [checks - fails, checks])

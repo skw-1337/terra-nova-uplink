@@ -13,6 +13,8 @@
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_guest_gun_pin.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 var GUN_F := -1.0                          # (coop_gun_flash.py's, read in _all)
 var SIDE := -1.0
 var GUN_UP := -1.0
@@ -29,6 +31,11 @@ func _check(ok: bool, what: String) -> void:
 
 
 var done := false
+
+
+func _initialize() -> void:
+	if TestGuard.stop(self):
+		done = true
 
 
 func _process(_delta: float) -> bool:

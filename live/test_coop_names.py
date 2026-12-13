@@ -14,14 +14,16 @@ import io
 import os
 import struct
 import sys
-import tempfile
 import types
 from contextlib import redirect_stdout
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('coop_names')
 import coop_lobby
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
-coop_lobby.UNDO = os.path.join(tempfile.mkdtemp(prefix='tn_names_'), 'undo.json')   # (never the bridge's own file)
+coop_lobby.UNDO = test_guard.path('undo.json')   # (never the bridge's own file; removed at exit)
 
 fails = []
 

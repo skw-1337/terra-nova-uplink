@@ -21,7 +21,10 @@ import bisect, math, os, random, statistics, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('guest_motion')
 import bridge_beat  # noqa: E402
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 VERBOSE = '-v' in sys.argv
 HZ = 120.0

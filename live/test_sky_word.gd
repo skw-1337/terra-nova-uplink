@@ -17,6 +17,8 @@
 #   godot --headless --path . --script res://live/test_sky_word.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const WIND := 0.003                    # texels a ms (3 a second, as mission 36)
 const FRAME := 4
 const SWAY := 45.0                     # the sway's phase a ms (+193 a tick), still while paused
@@ -33,6 +35,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	var r := _run(true, 200, -1, -1, false)
 	_check(r["frozen"] < 300, "word, offsets 5 a second: never still in play (longest %d ms)" % r["frozen"])
 	_check(absf(r["speed"] / WIND - 1.0) < 0.05, "word, offsets 5 a second: the wind's speed (%.2f of it)" % (r["speed"] / WIND))

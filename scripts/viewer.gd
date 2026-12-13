@@ -6894,6 +6894,7 @@ func _rec_badge_text() -> void:
 
 # ------------------------------------------------------------------ the modes' notice (mode_toast.gd)
 var mode_toast: Node = null
+var coop_task_box: Node = null       # co-op host: the guest's specialist task ('GTSK', coop_task.gd)
 
 
 func _mode_toast(text: String, watch_id := "", on := false, stale := false) -> void:
@@ -8312,6 +8313,12 @@ func _live_update() -> void:
 			_live_waypoint(Vector2(q.decode_float(4), q.decode_float(8)))
 		elif q.size() >= 13 and q.slice(0, 4).get_string_from_ascii() == "GNAV":
 			_mate_nav(q)                                    # co-op: the guest's map marker (coop_guest.py host_marker)
+		elif q.size() >= 12 and q.slice(0, 4).get_string_from_ascii() == "GTSK":
+			if coop_task_box == null:                       # co-op: the guest's specialist task (live/coop_task.py)
+				coop_task_box = load("res://scripts/coop_task.gd").new()
+				coop_task_box.host = true
+				add_child(coop_task_box)
+			coop_task_box.feed(q, 4)
 		elif q.size() == 8 and q.slice(0, 4).get_string_from_ascii() == "GFAC":
 			var fa := Vector2i(q.decode_s16(4), q.decode_s16(6))   # co-op: where the guest's face is on our screen
 			guest_face_t = _ticks()

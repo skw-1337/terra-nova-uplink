@@ -1166,8 +1166,7 @@ static partial class Uplink
         c = Card(pg, "TOOLS", COrange, null, 18 + CW + 12, ay, CW, 124);
         Key(c, X, 34, 123, 28, "Open the folder").Click += delegate { Process.Start("explorer.exe", "\"" + Root + "\""); };
         Key(c, X + 123 + 9, 34, 123, 28, "Repair").Click += delegate { Repair(); };
-        Key(c, X, 34 + 36, 123, 28, "Import TN+ keys").Click += delegate { ImportKeys(); };
-        toolsBtn = Key(c, X + 123 + 9, 34 + 36, 123, 28, "More…");
+        toolsBtn = Key(c, X, 34 + 36, 123 + 9 + 123, 28, "More…");
         toolsBtn.Click += delegate { ToolsMenu().Show(toolsBtn, new Point(0, toolsBtn.Height + 2)); };
         ay += 124 + 12;
 
@@ -1442,8 +1441,8 @@ static partial class Uplink
     }
 
     // A dump the player already has, in the likely places: the launcher's folder, the game's (a TN+ of his own kept
-    // there, in it or in a folder of it), the folder of the TN+ whose keys were imported, his desktop, downloads and
-    // documents (and their folders, one level). Only the name and the size are looked at.
+    // there, in it or in a folder of it), the folder of his own TN+ (tnplus_own: set by older launchers, which imported
+    // its keys; read, no longer set), his desktop, downloads and documents (and their folders, one level). Only the name and the size are looked at.
     static string AweLook(out string where)
     {
         List<string[]> at = new List<string[]> { new[] { Root, "the launcher's folder", "0" } };
@@ -3018,7 +3017,6 @@ static partial class Uplink
         ContextMenuStrip m = Menu();
         m.Items.Add("Open the folder", null, delegate { Process.Start("explorer.exe", "\"" + Root + "\""); });
         m.Items.Add("Check for updates now", null, delegate { UpdCheckNow(); });
-        m.Items.Add("Import keys from my Terra Nova Plus...", null, delegate { ImportKeys(); });
         DemoMenu(m);
         m.Items.Add("Repair (download everything again)", null, delegate { Repair(); });
         UpdToolsItems(m);
@@ -6562,8 +6560,6 @@ static partial class Uplink
         };
         Btn sticks = Key(pg, 18 + 178, 460, 150, 28, "Gamepad sticks...");
         sticks.Click += delegate { using (PadSticks d = new PadSticks()) d.ShowDialog(form); };
-        Btn adv = Key(pg, MW - 18 - 190, 460, 190, 28, "Advanced (Terra Nova Plus)...");
-        adv.Click += delegate { GameKeys(); };
     }
 
     // a key asked for, for a command
@@ -6975,47 +6971,12 @@ static partial class Uplink
         return true;
     }
 
-    // ------------------------------------------------------------------ the game's keys (TN+'s KEYBOARD page)
-    // TN+ changes the keys in the game itself (TNPlus.ini next to its exe: key_game_<id> = [SHIFT+|CTRL+|ALT+]scancode).
-    // "Game keys" opens that page of our TN+ (tnplus\, the one PLAY uses); the co-op build gets the same keys (SyncKeys),
-    // and a guest's keys are turned by Uplink from them (KeyMap). "Import" copies the keys of a TN+ already set up
-    static void GameKeys()
-    {
-        if (busy) return;
-        Background(delegate {
-            if (!File.Exists(TnpExe))
-            {
-                Missing("Terra Nova Plus");
-                Status("Downloading and building Terra Nova Plus (for its key settings)...", CAmber);
-                BuildTnp(false);
-                string tp = Get(Heads(), Head(TNPLUS_REPO, TNPLUS_BRANCH));
-                if (tp != null) Set("tnplus_sha", tp);
-                SaveCfg();
-            }
-            if (Game() != null) WriteTnpIni(TnpDir, Game());
-            Status("Set your keys in the window that opened, then click DONE.", CAmber);
-            Process p = Run(TnpExe, "--keys", TnpDir, null, false);
-            p.WaitForExit();
-            SyncKeys();
-            Status("Keys saved: " + KeysSummary(), CGreen);
-        });
-    }
-
+    // ------------------------------------------------------------------ the game's keys, the same in both TN+
+    // TN+ reads the game's keys in TNPlus.ini next to its exe (key_game_<id> = [SHIFT+|CTRL+|ALT+]scancode); Uplink's
+    // Controls page writes them there (ControlsSave). The co-op build gets the same keys (SyncKeys), and a guest's keys
+    // are turned by Uplink from them (KeyMap). TN+'s own key window and importing the keys of another TN+ are not
+    // offered by this launcher: Uplink's Controls page is the one place for keys
     static readonly string[] KEY_LINES = { "key_", "keys_", "mouse_", "invert_y" };
-
-    static void ImportKeys()
-    {
-        using (OpenFileDialog d = new OpenFileDialog())
-        {
-            d.Title = "Pick the TNPlus.ini of your Terra Nova Plus (next to its TNPlus.exe)";
-            d.Filter = "TNPlus.ini|TNPlus.ini|ini files|*.ini";
-            if (d.ShowDialog(form) != DialogResult.OK) return;
-            int n = CopyKeys(d.FileName, Path.Combine(TnpDir, "TNPlus.ini"));
-            Set("tnplus_own", Path.GetDirectoryName(d.FileName)); SaveCfg();    // (his own TN+: where his AWE32 ROM dump may be)
-            SyncKeys();
-            Status(n + " key and mouse settings imported: " + KeysSummary(), CGreen);
-        }
-    }
 
     // the key lines of one TNPlus.ini into another (its other settings kept)
     static int CopyKeys(string from, string to)
@@ -7409,13 +7370,6 @@ static partial class Uplink
             DialogResult = DialogResult.OK;
             return true;
         }
-    }
-
-    static string KeysSummary()
-    {
-        string ini = KeysIni();
-        int n = File.Exists(ini) ? new List<string>(File.ReadAllLines(ini)).FindAll(l => l.TrimStart().StartsWith("key_game_")).Count : 0;
-        return n == 0 ? "the game's own keys." : "your keys (" + n + " changed).";
     }
 
     // ------------------------------------------------------------------ install, update, repair

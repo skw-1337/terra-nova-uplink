@@ -41,13 +41,35 @@ HIST_STEP = 0.008                  # s: one kept at most this often (the game ma
 NEAR_EYE = 3.0                     # units: the beams looked at, an end this near his eye of now (his eye moves 1.5 at
                                    # most in HIST_S; the others are no piece of his gun, and cost nothing then)
 _hist = []                         # [(time, eye, heading, pitch)], the newest first
+# Review of 13/12/2026:
+# - the piece's gun end was his gun at the eye the chain was found from (up to HIST_S old), and his own window pins it
+#   at his gun in his camera of now (coop_motion.gd gun_beam): up to ~0.5 unit apart between the two screens while he
+#   jumps. Now on both his gun at his eye of now (the game's state the beams were read in, which his window's view
+#   and the host's window's suit of him show): 0.04 forward, 0.12 to the chain's side, 0.01 up, as coop_motion.gd
+#   GUN_AT. TN_COOP_GUN_NOW=0: his gun at the eye it was found from, as before.
+# - any beam of the game near his eyes was taken (some 37 of them, HIST_S back): a host's shot past his shoulder got a
+#   piece from his gun. Now only a chain of his own shot: its line through one of his own bolts (class 5, shooter his
+#   suit: own_bolts), ahead of its near end. TN_COOP_GUN_FLASH_OWN=0: any beam, as before.
+# - his eyes of before a suit change (F6: the next squadmate) or a jump across the map are dropped (reset, JUMP).
+GUN_NOW = os.environ.get('TN_COOP_GUN_NOW') != '0'
+OWN = os.environ.get('TN_COOP_GUN_FLASH_OWN') != '0'
+GUN_SIDE, GUN_UP = 0.12, 0.01      # his gun aside and up from his eye (coop_motion.gd GUN_AT)
+OWN_TOL = 0.08                     # units: a chain's line this near one of his bolts is his
+JUMP = 2.0                         # units: his eye this far from the last one kept: his old eyes dropped
+PROJ_N = 0x1E                      # bytes a projectile record (the game's table: coop_shot_log.PROJ; +6 the shooter)
+
+
+def reset():
+    """his eyes and pieces forgotten (another suit: coop_guest.py take)"""
+    _hist.clear()
+    _last.clear()
 
 
 def note(eye, heading, pitch, t=None):
     """his eye of this bridge turn (coop_guest.py step): eye x, y, z; heading, pitch in radians"""
     t = time.time() if t is None else t
-    if _hist and t < _hist[0][0]:
-        _hist.clear()              # (the clock went back: tests)
+    if _hist and (t < _hist[0][0] or math.dist(eye, _hist[0][1]) > JUMP):
+        _hist.clear()              # (the clock went back: tests; or he is elsewhere: another suit, a jump across)
     elif _hist and t - _hist[0][0] < HIST_STEP:
         return
     _hist.insert(0, (t, tuple(eye), heading, pitch))
@@ -99,8 +121,40 @@ def _dot(a, b):
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
 
-def add(pk, eye, heading, pitch, up=UP, now=None):
-    """the 'BEAM' packet with his gun's segments added (eye: x, y, z; heading, pitch in radians, + up; up: up_for)"""
+def own_bolts(tab, nent, proj, gid):
+    """his own shots now: [(x, y, z)] of the class 5 entities whose projectile record (proj: the game's table, PROJ_N
+    bytes a record) names his suit gid as the shooter. tab: the game's entity table (0x25 bytes an entity)"""
+    out = []
+    for i in range(1, nent):
+        o = 0x25 * i
+        if o + 0x1B > len(tab) or not tab[o] or tab[o + 1] != 5:
+            continue
+        rec = struct.unpack_from('<h', tab, o + 3)[0]
+        if 0 <= rec and PROJ_N * rec + 8 <= len(proj) and struct.unpack_from('<h', proj, PROJ_N * rec + 6)[0] == gid:
+            out.append(tuple(v / 65536 for v in struct.unpack_from('<3i', tab, o + 0x0F)))
+    return out
+
+
+def _his(a, b, bolts):
+    """the chain a-b is his shot's: its line passes within OWN_TOL of one of his bolts, ahead of the chain's end
+    nearer that bolt's way back (the bolt flies on from it)"""
+    d = [b[i] - a[i] for i in range(3)]
+    ln = math.sqrt(_dot(d, d))
+    if ln < 1e-6:
+        return False
+    d = [v / ln for v in d]
+    for p in bolts:
+        q = [p[i] - a[i] for i in range(3)]
+        t = _dot(q, d)
+        off = math.sqrt(max(_dot(q, q) - t * t, 0.0))
+        if off < OWN_TOL and (t > ln - OWN_TOL or t < OWN_TOL):   # (beyond either end, along the line)
+            return True
+    return False
+
+
+def add(pk, eye, heading, pitch, up=UP, now=None, bolts=None):
+    """the 'BEAM' packet with his gun's segments added (eye: x, y, z; heading, pitch in radians, + up; up: up_for;
+    bolts: own_bolts, his shots now: only their chains get a piece; None: any chain, as before)"""
     if len(pk) < 6:
         return pk
     n = struct.unpack_from('<H', pk, 4)[0]
@@ -111,7 +165,8 @@ def add(pk, eye, heading, pitch, up=UP, now=None):
     for k in range(n):
         ent, x0, y0, z0, x1, y1, z1, col = struct.unpack_from('<i6fB', pk, 6 + 29 * k)
         a, b = (x0, y0, z0), (x1, y1, z1)
-        if ent < GUN_ID and min(math.dist(a, eye), math.dist(b, eye)) < NEAR_EYE:
+        if ent < GUN_ID and min(math.dist(a, eye), math.dist(b, eye)) < NEAR_EYE and \
+                (not OWN or bolts is None or _his(a, b, bolts)):
             ks.append((a, b, col))
     tries = [(eye, heading, pitch, UP)] if ks else []
     if HIST and ks:
@@ -119,6 +174,10 @@ def add(pk, eye, heading, pitch, up=UP, now=None):
     if ks:
         tries.append((eye, heading, pitch, up))
     best, gun_there, f = {}, set(), None
+    f_now = (math.cos(heading) * math.cos(pitch), math.sin(heading) * math.cos(pitch), math.sin(pitch))
+    r_now = (math.sin(heading), -math.cos(heading), 0.0)
+    u_now = (r_now[1] * f_now[2] - r_now[2] * f_now[1], r_now[2] * f_now[0] - r_now[0] * f_now[2],
+             r_now[0] * f_now[1] - r_now[1] * f_now[0])   # (up: r is the game's (sin h, -cos h) side, his left)
     for e_, h_, p_, up_ in tries:
         best, gun_there, f = _scan(ks, e_, h_, p_, up_)
         if best or gun_there:
@@ -142,7 +201,10 @@ def add(pk, eye, heading, pitch, up=UP, now=None):
         back = -dot(d, f)          # how fast the line comes back towards his eye
         if back < 0.5:
             continue
-        gun = [near[i] + d[i] * (fw - GUN_F) / back for i in range(3)]
+        if GUN_NOW:                # (his gun of now: the same point on both screens, coop_motion.gd GUN_AT)
+            gun = [eye[i] + f_now[i] * GUN_F + r_now[i] * s * GUN_SIDE + u_now[i] * GUN_UP for i in range(3)]
+        else:
+            gun = [near[i] + d[i] * (fw - GUN_F) / back for i in range(3)]
         add_.append(struct.pack('<i6fB', GUN_ID + (1 if s > 0 else 2), *gun, *near, col))
         _last[s] = (now, add_[-1])
     if not add_:

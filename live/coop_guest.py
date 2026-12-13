@@ -1976,6 +1976,8 @@ class Guest:
                 self.laser_off(self.gid)                       # (the suit he leaves: its sound would never be stopped)
             except (OSError, struct.error):
                 pass
+        if gid != self.gid:
+            coop_gun_flash.reset()                             # (his eyes of the last suit: not this one's, coop_gun_flash.py)
         self.gid = gid
         if gid:
             g.write(G_TIM, bytes(16)); g.write(G_CTRL, bytes(0x28)); g.write(G_ID, struct.pack('<H', gid))
@@ -3018,8 +3020,12 @@ class Guest:
                 else:
                     vz = (eye[2] - lz[0]) / (now - lz[1]) if lz and 0.0 < now - lz[1] < 0.2 else 0.0
                 self.gf_z = (eye[2], now)
+                bolts = None                                   # (his own shots: only their chains, coop_gun_flash.OWN)
+                if coop_gun_flash.OWN:
+                    bolts = coop_gun_flash.own_bolts(self.g.read(self.master, 0x25 * self.nent) or b'', self.nent,
+                                                     self.g.read(coop_shot_log.PROJ, coop_gun_flash.PROJ_N * 400) or b'', self.gid)
                 pk = coop_gun_flash.add(pk, eye, self.u16(e + 0x1B) / 65536 * 2 * math.pi, self.pitch,
-                                        coop_gun_flash.up_for(vz))
+                                        coop_gun_flash.up_for(vz), bolts=bolts)
             except (OSError, struct.error):
                 pass
         if self.remote:

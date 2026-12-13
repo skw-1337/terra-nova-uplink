@@ -98,7 +98,7 @@ class ZonePlace:
         fine = struct.unpack_from('<2i', r, G_FINE)
         alone = r[G_COUNT] == 1
         key = (gu.gid, grp, r[G_STATE], alone)
-        moved = self.said is not None and key != self.said and r[G_STATE] >= 2   # (to a path: written once, whatever the drift)
+        moved = self.said is not None and key != self.said and r[G_STATE] >= 2   # (any change of key in state 2 and up, a path started or not: written once, whatever the drift)
         if key != self.said:
             first = self.said is None or self.said[:2] != key[:2] or self.said[3] != alone
             if not first:

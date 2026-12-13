@@ -102,14 +102,14 @@ def main():
         g.write(a + cz.G_PLACE, struct.pack('<2h2i', 100, 200, int(100.5 * 65536), int(200.25 * 65536)))
         z.tick()
         z.flips = 0                              # (the two state changes above are not the ones counted below)
+        g.write(a + cz.G_PLACE, struct.pack('<2h2i', 99, 199, 99 << 16, 199 << 16))   # (the game puts it a unit off)
         g.writes.clear()
     else:
         suit(g, e, 100.5, 200.25)
     z.tick()
     w = struct.unpack_from('<2h2i', g.read(a + cz.G_PLACE, 12))
     check(w == (100, 200, int(100.5 * 65536), int(200.25 * 65536)), 'place written whole: %r' % (w,))
-    if not cz.TOL:
-        check(len(g.writes) == 1 and g.writes[0][0] == a + cz.G_PLACE and len(g.writes[0][1]) == 12, 'one 12-byte write')
+    check(len(g.writes) == 1 and g.writes[0][0] == a + cz.G_PLACE and len(g.writes[0][1]) == 12, 'one 12-byte write')
     g.writes.clear()
     z.tick()
     check(not g.writes, 'nothing written when the place is already his suit')

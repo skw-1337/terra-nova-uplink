@@ -1,7 +1,8 @@
 # Offline check of coop_guest.py's cut_own_line (no game, no port): the AI radio line of the squad suit a co-op guest
 # drives is ended on the host's speakers through its driver sample only (position at its end, once a line), and
 # nothing is written for another suit's line, a sound that is not speech, a sample not playing or out of bounds, a
-# sample that would loop, nor with TN_COOP_CUT_OWN_VOICE=0.
+# sample that would loop, nor with TN_COOP_CUT_OWN_VOICE=0. With TN_COOP_MUTE_OWN_SUIT=0 (sounds): still cut, still
+# sent to his window, kept going there to its end; both off: nothing written.
 # python live/test_coop_cut_voice.py
 import os, struct, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,6 +53,54 @@ def setup(sound=st.SOUND0 + 275 * 5 + 93, status=4, length=40000, pos=5000, loop
     gu = cg.Guest.__new__(cg.Guest)
     gu.g, gu.gid, gu.talkers, gu.line_cut, gu.private_said = g, 26, s, None, set()
     return g, gu
+
+
+class Sock:
+    def __init__(self):
+        self.pk = []
+
+    def sendto(self, pk, to):
+        self.pk.append(pk)
+
+
+class Stub:                                              # (his own sounds, the world's, his voice: none here)
+    def __getattr__(self, name):
+        return lambda *a, **k: [] if name in ('packets', 'voices', 'tick') else None
+
+
+def run_sounds(gu, g):
+    """coop_guest.sounds() once on that memory, all else stubbed: the 'SND' packet's 'S' / 'E' / 'A' records"""
+    g.put(cg.VOICE_MAX, bytes([16]))
+    for k in range(16):                                  # (the free channels: no driver sample)
+        v = cg.VOICES + cg.VOICE_N * k
+        if g.read(v + 0x18, 2) == b'\0\0':
+            g.put(v, b'\xff')
+    gu.s = gu.s if hasattr(gu, 's') else Sock()
+    for name, val in (('snd_piece', False), ('squad', []), ('master', 0x300000), ('nent', 300), ('voices', {}),
+                      ('voice_said', {}), ('raw_voices', {}), ('looped', None), ('voices_t', 0.0), ('remote', False),
+                      ('state', cg.OK), ('step_ground', 0), ('line_kept', {}), ('world_snd', Stub()),
+                      ('own_snd', Stub()), ('tgt', Stub()), ('voice', Stub())):
+        if not hasattr(gu, name):
+            setattr(gu, name, val)
+    gu.suit = lambda e: 0x310000
+    gu.own_steps = lambda me: []
+    gu.voices_t = 0.0                                    # (the 'A' list each time)
+    gu.s.pk.clear()
+    gu.sounds(0)
+    rec = {'S': [], 'E': [], 'A': None}
+    for pk in gu.s.pk:
+        p, n = 5, pk[4]
+        for _ in range(n):
+            if pk[p] == 0x45:
+                rec['E'].append(pk[p + 1])
+                p += 2
+            elif pk[p] == 0x41:
+                rec['A'] = {pk[p + 2 + 3 * i]: struct.unpack_from('<H', pk, p + 3 + 3 * i)[0] for i in range(pk[p + 1])}
+                p += 2 + 3 * pk[p + 1]
+            else:
+                rec['S'].append(struct.unpack_from('<BH', pk, p + 1))
+                p += 21
+    return rec
 
 
 def pos_of(g, drv):
@@ -134,6 +183,43 @@ def main():
     r = subprocess.run([sys.executable, '-c', 'import coop_guest as c; print(c.CUT_OWN_VOICE)'], cwd=HERE, env=env,
                        capture_output=True, text=True)
     check(r.stdout.strip().endswith('False'), 'TN_COOP_CUT_OWN_VOICE=0: the switch off (%s)' % r.stdout.strip()[-20:])
+
+    # TN_COOP_MUTE_OWN_SUIT=0: the line is his to hear (sent to his window), still cut on the host's speakers
+    mute0, cut0 = cg.MUTE_OWN_SUIT, cg.CUT_OWN_VOICE
+    try:
+        cg.MUTE_OWN_SUIT = False
+        g, gu = setup()
+        rec = run_sounds(gu, g)
+        check(g.writes == [(SAMPLE0 + 0x300 + 0x18, struct.pack('<i', 40000 - 1024))],
+              'MUTE_OWN_SUIT off: his suit\'s line still cut on the host (%s)' % g.writes)
+        check((5, line) in rec['S'], 'MUTE_OWN_SUIT off: the line sent to his window (%s)' % rec['S'])
+        check(5 in gu.line_kept, 'MUTE_OWN_SUIT off: kept for his window (%s)' % gu.line_kept)
+        g.put(cg.VOICES + cg.VOICE_N * 5, b'\xff')      # (the game frees the channel once the cut sample ends)
+        g.writes.clear()
+        rec = run_sounds(gu, g)
+        check(not rec['E'] and rec['A'] and rec['A'].get(5) == line and not g.writes,
+              'channel freed on the host: no end sent, his window plays on (E %s, A %s)' % (rec['E'], rec['A']))
+        gu.line_kept[5] = (line, 0.0)                    # (its time is up)
+        rec = run_sounds(gu, g)
+        check(rec['E'] == [5] and 5 not in gu.line_kept, 'then ended on his window (E %s)' % rec['E'])
+        g, gu = setup()                                  # (he drives squadmate 2: Sara's line sent, not cut)
+        gu.gid = 27
+        rec = run_sounds(gu, g)
+        check((9, st.SOUND0 + 275 * 2 + 183) in rec['S'] and (5, line) in rec['S'],
+              'MUTE_OWN_SUIT off: his own and another squadmate\'s lines sent (%s)' % rec['S'])
+        check(g.writes == [(SAMPLE0 + 0x700 + 0x18, struct.pack('<i', 40000 - 1024))] and list(gu.line_kept) == [9],
+              '  only his own (squadmate 2) cut and kept (%s, %s)' % (gu.line_kept, g.writes))
+        g, gu = setup()
+        cg.CUT_OWN_VOICE = False
+        rec = run_sounds(gu, g)
+        check(not g.writes and (5, line) in rec['S'] and not gu.line_kept, 'both off: sent, nothing written, as before')
+        cg.MUTE_OWN_SUIT, cg.CUT_OWN_VOICE = True, True
+        g, gu = setup()
+        rec = run_sounds(gu, g)
+        check(len(g.writes) == 1 and (5, line) not in rec['S'] and not gu.line_kept,
+              'MUTE_OWN_SUIT on: cut, not sent, not kept (%s)' % rec['S'])
+    finally:
+        cg.MUTE_OWN_SUIT, cg.CUT_OWN_VOICE = mute0, cut0
     print('%d failure(s)' % fails)
     return 1 if fails else 0
 

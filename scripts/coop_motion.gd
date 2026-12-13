@@ -93,7 +93,7 @@ func capture() -> void:
 		var col := 0
 		if kind == 13 and int(idx) < 0:
 			# (his gun's beam: gun_beam; a beam drawn once after it went: from its picture, with anchor)
-			if not anchor or guns.has(idx) or -1 - int(idx) >= v.beam_flash.size():
+			if not anchor or (guns.has(idx) and int(guns[idx][3]) == int(v.live_seen)) or -1 - int(idx) >= v.beam_flash.size():
 				continue
 			var fb: Array = v.beam_flash[-1 - int(idx)][1]
 			to = [fb[0], fb[1]]
@@ -223,15 +223,18 @@ func _anchor_fresh(fresh: Array, keep: Dictionary, lag: Vector3, due: float, now
 
 
 # the gun a beam starts at: [how far its eye or suit is drawn from that picture's place now, that picture's due]
+# Its first end only, the game's start: in the hidden tests the host's gun piece never had its gun at the other end
+# (0 of about 40,000 drawn, 13/12/2026). Either end, an enemy's laser that hit the host or a squadmate in his middle
+# (0.15 from the gun height) was taken as his own and drawn by how far his suit is drawn behind: its shooter's end
+# off its gun, 1.2 units at 20 units/s (live/test_beam_foe.gd)
 func _match(to: Array, now: float):
 	var p0: Vector3 = to[0]
-	var p1: Vector3 = to[1]
 	var best = null
 	var bd := GUN_NEAR
 	for e in eyes:                                    # (the newest first; a picture the view is past: none of it)
 		if float(e[1]) <= now:
 			break
-		var dd := minf(p0.distance_to(e[0]), p1.distance_to(e[0]))
+		var dd := p0.distance_to(e[0])
 		if dd < bd:
 			bd = dd
 			best = [v.camera.position - (e[0] as Vector3), float(e[1])]
@@ -247,7 +250,7 @@ func _match(to: Array, now: float):
 				if float(x[1]) <= now:
 					break
 				var g: Vector3 = (x[0] as Vector3) + up
-				var dd := minf(p0.distance_to(g), p1.distance_to(g))
+				var dd := p0.distance_to(g)
 				if dd < bd:
 					bd = dd
 					best = [(node as Node3D).position - (x[0] as Vector3), float(x[1])]

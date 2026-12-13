@@ -64,6 +64,10 @@ var step_med := 0.0                # ms: the game's usual step between two pictu
 var clock_set := false             # the viewer's easing put on the game's clock here
 var stamped := false               # a stamp came (the host is a newer one)
 var hello_t := -100000             # (msec) an empty numbered move last sent to it
+# TEST ONLY (13/12/2026): TN_EASE_SKEW=<percent> takes the stamps' game clock as running that much slower than it does
+# (a host's game short of time, as measured 0.6 to 1.3 % on the hidden rig), to replay the easing's hold-and-snap at will
+var skew := float(OS.get_environment("TN_EASE_SKEW")) / 100.0 if OS.get_environment("TN_EASE_SKEW") != "" else 0.0
+var skew_c0 := -1
 
 
 # the stamp at the end of a view (coop_guest.py stamp), or {}
@@ -126,7 +130,12 @@ func view_in(pk: PackedByteArray) -> void:
 		return
 	stamped = true
 	if clock_on and int(st["flags"]) & 4:
-		_clock(int(st["clock"]))
+		var c := int(st["clock"])
+		if skew != 0.0:                                # (TEST ONLY: TN_EASE_SKEW)
+			if skew_c0 < 0:
+				skew_c0 = c
+			c = skew_c0 + int(floor(float(c - skew_c0) * (1.0 - skew)))
+		_clock(c)
 	if look_on and not int(st["flags"]) & 2 and Time.get_ticks_msec() - hello_t > 500:
 		hello_t = Time.get_ticks_msec()               # (a stamping host that has none of his moves yet: an empty one,
 		v._play_send(look_sent(PackedByteArray([0x4D, 0, 0, 0, 0]), 0, 0))   # his look his own from his first move)

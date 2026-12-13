@@ -53,6 +53,17 @@ NOTES = os.environ.get('TN_COOP_BOX_NOTES', '1') != '0'     # flags 16, 32, 64
 FRAME_AT = 0x370
 
 
+def campaign_no(mission):
+    """for the log: ' (campaign 29)' after the MISSn number it says (22), as the launcher and the guest's banner count
+    the missions ('' not a campaign mission). 'mission 22' read as stale on a host playing the campaign's Mission 29:
+    it is that mission's file, MISS22.RES"""
+    try:
+        from mission_play import CAMPAIGN
+        return ' (campaign %d)' % (CAMPAIGN.index(mission) + 1) if mission in CAMPAIGN else ''
+    except Exception:                   # (the log line only: never the host's state)
+        return ''
+
+
 class MovieFrame:
     """the frame the game's video shows: its Smacker structure found once a video (where it was last, else searched)"""
 
@@ -199,6 +210,9 @@ class HostState:
                 self.aborted, self.why = True, why
         if in_mission:
             st = PAUSED if menu_flag else MISSION_ON
+            # no video in a mission: the bridge's name is the last .SMK DOS opened, read while a game screen is over the
+            # 3D (its menu flag), so the briefing's or the base's ('SOPHTA' in the log while paused in another mission)
+            movie = ''
             if not self.was_in:
                 self.stale = dead                       # (set as this mission begins: the last one's death)
             elif not dead:
@@ -251,7 +265,8 @@ class HostState:
             if (key[:3] != was[:3] and st != self.state) or key[5:] != was[5:]:
                 note = ((' (the host is down: %s)' % self.why if self.why else ' (the host is down)') if self.down else
                         ' (the host aborted the mission: %s)' % self.why if self.aborted else '')
-                print('host state: %d mission %d video %r%s' % (st, mission, movie, note), flush=True)
+                camp = '' if self._u32(RSB) else campaign_no(mission)   # (a generated mission: no campaign number)
+                print('host state: %d mission %d%s video %r%s' % (st, mission, camp, movie, note), flush=True)
             self.said, self.seen_t, self.state = key, now, st
             if notes != was[7]:
                 print('host state: notes %d (16 a box waits, 32 photo mode, 64 objectives failed)' % notes, flush=True)

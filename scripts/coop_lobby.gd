@@ -428,6 +428,9 @@ func feed(pk: PackedByteArray) -> void:
 				built_sig = ""
 	st = j
 	last = clock
+	var hs := _host_state()
+	if hs and hs.has_method("host_name"):           # the mission's name in the host's language, for his banner
+		hs.host_name(str(st.get("msnfile", "")), str(st.get("op", "")))
 	_refresh()
 	_chat_refresh()
 	_mission_map()
@@ -466,21 +469,27 @@ var host_state_look := -100.0                        # (looked for once a second
 
 
 func _host_playing() -> bool:
+	var hs := _host_state()
+	if hs == null:
+		return false
+	return int(hs.state) in HOST_IN_MISSION and float(hs.clock) - float(hs.last) < 6.0
+
+
+# host_state.gd's node (null: none yet; looked for once a second meanwhile)
+func _host_state() -> Node:
 	if host_state_node == null or not is_instance_valid(host_state_node):
 		host_state_node = null
 		if clock - host_state_look < 1.0:
-			return false
+			return null
 		host_state_look = clock
 		var vp := _viewer()
 		if vp == null:
-			return false
+			return null
 		for n in vp.get_children():
 			if "movie_node" in n and "state" in n and "last" in n and "clock" in n:
 				host_state_node = n
 				break
-		if host_state_node == null:
-			return false
-	return int(host_state_node.state) in HOST_IN_MISSION and float(host_state_node.clock) - float(host_state_node.last) < 6.0
+	return host_state_node
 
 
 func _send(msg: Dictionary) -> void:
@@ -490,7 +499,8 @@ func _send(msg: Dictionary) -> void:
 func _refresh() -> void:
 	# twice a second the same state: rebuilt only when it changed (else an open drop-down would close)
 	var sig := JSON.stringify([st.get("cols"), st.get("col"), st.get("locked"), st.get("outfit"), st.get("pilots"),
-		st.get("suits"), st.get("weapons"), st.get("asf"), st.get("ready"), st.get("host_col"), st.get("op")])
+		st.get("suits"), st.get("weapons"), st.get("asf"), st.get("ready"), st.get("host_col"), st.get("op"),
+		st.get("squad")])
 	if sig == built_sig:
 		return
 	built_sig = sig
@@ -501,7 +511,9 @@ func _refresh() -> void:
 	title.text = "M I S S I O N   O U T F I T T I N G" + ("     " + op if op != "" else "")
 	brief_title.text = op
 	note_label.text = " ".join(str(st.get("note", "")).split("\n"))   # the game's line breaks: one paragraph
-	if not st.get("outfit", false):
+	if one_man(st):
+		info.text = "A one-man mission: no teammate's column to take.  You follow the host."
+	elif not st.get("outfit", false):
 		info.text = "Waiting for the host's Mission Outfitting screen.  You can already take a column."
 	elif col and locked:
 		info.text = "Column %d is yours.  The host has locked it." % (col + 1)
@@ -522,6 +534,13 @@ func _refresh() -> void:
 	picker.visible = true
 	_fill_picker(cols[col] if col > 0 and col < cols.size() else {}, locked, col > 0)
 	busy = false
+
+
+# a one-man mission, as the host's bridge says it ("squad": coop_lobby.py squad_size, the game's RESMISS 1702 table;
+# 0 or absent: not known, a generated mission or an older host). Not from the columns' flags: before the host's
+# outfitting screen they may all read off without the mission being a one-man one
+static func one_man(s: Dictionary) -> bool:
+	return int(s.get("squad", 0)) == 1
 
 
 func _column_card(i: int, c: Dictionary, mine: int, locked: bool, editing: bool) -> Control:

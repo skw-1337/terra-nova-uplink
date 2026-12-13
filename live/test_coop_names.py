@@ -50,8 +50,8 @@ class Mem:
 SIZES = [0] * 48
 for n in range(1, 48):
     SIZES[n] = 4
-for n in (14, 15, 37, 39, 46, 47):
-    SIZES[n] = 1
+for n in (14, 15, 18, 28, 37, 39, 46, 47):
+    SIZES[n] = 1                                           # (18, 28: as the game's table has them, no mission file)
 SIZES[38], SIZES[2], SIZES[3] = 2, 2, 3
 
 g = Mem()
@@ -141,6 +141,12 @@ check('MISS3: squad 3 said', st['squad'] == 3)
 check('MISS3: column 4 not joined', lob.request({'act': 'join', 'col': 3}, False) is None)
 check('MISS3: column 3 joined', lob.request({'act': 'join', 'col': 2}, False) is not None and lob.col == 2)
 
+for no in coop_lobby.EDITOR_SLOTS:                         # the mission editor's slots: their table byte (1) not theirs
+    mission(no)
+    screen(outfit=True)
+    st = lob.state(False)
+    check('MISS%d (mission editor slot): size not known, the game\'s table as before (N10)' % no,
+          st['squad'] == 0 and [c['on'] for c in st['cols']] == [1, 1, 1, 1] and lob.in_squad(3))
 mission(39, rsb=1)
 screen(outfit=True)
 check('generated mission: size not known, the game\'s table as before',

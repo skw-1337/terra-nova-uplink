@@ -19,7 +19,8 @@
 #                   MISS39 "Cold War", MISS14, MISS15, MISS37, the trainings). The guest was offered a column and
 #                   READY in MISS39 (13/12/2026): the squad table's slot flags (+0) did not say those slots are off
 #                   (left from the mission before?). The columns past that size are sent as off, never joined nor
-#                   written
+#                   written. Slots 18 and 28 (EDITOR_SLOTS) have no mission file in the game, only the mission
+#                   editor's (Uplink F6), which never writes this table: their byte (1) is not theirs, size not known
 #   redraw          the screen's task [0x36F4B4] waits for event 0x101: posting 0x0B there (as 0x2E809C does)
 #                   redraws every column, no click; the column the host clicked last: byte 0x35CF20
 #   host's screen   the guest's name: resource 364's offset for his pilot pointed at a string of ours (the coop
@@ -42,6 +43,7 @@ MISSION_NO, NOTE = ga(0x359708), ga(0x428BF0)
 RSB_FLAG, RSB_INDEX, RSB_FIRST = ga(0x35CD9C), ga(0x442F18), 0x21
 TASK, WAKE, REDRAW = ga(0x36F4B4), 0x101, 0x0B
 HOST_COL = ga(0x35CF20)
+EDITOR_SLOTS = (18, 28)                # MISSn numbers with no file in the game: the mission editor's (see above)
 OUTFIT_SIG = bytes.fromhex('9b1a14')   # the task's script position (+0x10) while the outfitting screen waits
 LASER = 4
 PALETTE = ga(0x44AE90)                 # the game's 256 colours (8 bits each): the portraits' on the outfitting screen
@@ -138,13 +140,15 @@ class Lobby:
 
     # ---- reading
     def squad_size(self, live=None):
-        """the mission's squad, the player included (1 to 4); 0 not known (a generated mission, no table, or the
-        mission number not yet the host's current one: see follow). live: True in a mission"""
+        """the mission's squad, the player included (1 to 4); 0 not known (a generated mission, no table, a mission
+        editor slot, or the mission number not yet the host's current one: see follow). live: True in a mission"""
         if not (self.size_live if live is None else live):
             return 0
         if struct.unpack('<I', self.g.read(RSB_FLAG, 4))[0]:
             return 0
         no = struct.unpack('<I', self.g.read(MISSION_NO, 4))[0]
+        if no in EDITOR_SLOTS:
+            return 0
         n = self.squad_sizes[no] if 0 < no < len(self.squad_sizes) else 0
         return n if 1 <= n <= 4 else 0
 

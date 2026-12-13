@@ -36,6 +36,11 @@ ON = os.environ.get('TN_COOP_ZONES') != '0'
 B_SQUARE, B_ENT = 0x0E, 0x0B              # a brain's map square (2 words), its entity (word)
 SQUARE = os.environ.get('TN_COOP_BRAIN_SQUARE') != '0'
 FINE = os.environ.get('TN_COOP_ZONES_FINE') != '0'
+# the 16.16 place written only when its whole units differ, or (state 2 and up: the game steers from the fraction) when
+# it is more than 0.05 unit off: an exact compare wrote it at almost every step (600 in 10 s walking, 250 standing), in
+# state 0 / 1 for nothing (the game copies the suit's place itself). TN_COOP_ZONES_TOL=0: the exact compare.
+TOL = os.environ.get('TN_COOP_ZONES_TOL') != '0'
+TOL_FINE = 0x0CCC                         # 0.05 unit in 16.16
 SUM_EVERY = 10.0
 
 
@@ -103,7 +108,12 @@ class ZonePlace:
                 grp, place[0], place[1], x, y, r[G_STATE], ': kept on his suit' if self.on and alone else ''))
         self.stale = off
         if self.on and alone:
-            if self.fine and (place != (x, y) or fine != (fx, fy)):
+            if self.fine and TOL:
+                drift = max(abs(fine[0] - fx), abs(fine[1] - fy)) > TOL_FINE
+                need = place != (x, y) or (r[G_STATE] >= 2 and drift)
+            else:
+                need = place != (x, y) or fine != (fx, fy)
+            if self.fine and need:
                 g.write(a + G_PLACE, struct.pack('<2h2i', x, y, fx, fy))   # (+0x12 .. +0x1D in one write)
                 self.writes += 1
             elif not self.fine and place != (x, y):

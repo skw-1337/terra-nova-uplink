@@ -5228,7 +5228,8 @@ static partial class Uplink
         foreach (string fx in new[] { "smoke", "mirror" }) env["TN_FX_" + fx.ToUpperInvariant()] = Cfg("fx_" + fx) == "0" ? "0" : "1";
         env["TN_FX_OWN_BODY"] = env["TN_FX_LOOK_DOWN"];        // (his legs and feet come with the deeper look: one switch)
         // co-op changes of 12/12/2026 not yet proven in a real game, each on by default; "= 0" in this launcher's
-        // settings ([launcher] in viewer.cfg) turns one off (live/coop_zones.py, coop_guest.py, scripts/coop_feel.gd...)
+        // settings (in this launcher's own TerraNovaUplink.ini, next to its exe, written with the launcher closed: SaveCfg
+        // rewrites it) turns one off (live/coop_zones.py, coop_guest.py, scripts/coop_feel.gd...)
         foreach (string[] sw in new[] {
             new[] { "coop_zones", "TN_COOP_ZONES" }, new[] { "coop_zones_fine", "TN_COOP_ZONES_FINE" }, new[] { "coop_walk_lead", "TN_COOP_WALK_LEAD" },
             new[] { "coop_beams_missed", "TN_COOP_BEAMS_MISSED" }, new[] { "coop_host_look_down", "TN_COOP_HOST_LOOK_DOWN" },
@@ -5239,8 +5240,19 @@ static partial class Uplink
             new[] { "coop_pause_rebase", "TN_COOP_PAUSE_REBASE" }, new[] { "coop_brain_square", "TN_COOP_BRAIN_SQUARE" },
             new[] { "coop_mute_own_suit", "TN_COOP_MUTE_OWN_SUIT" }, new[] { "coop_clean_cockpit", "TN_COOP_CLEAN_COCKPIT" },
             new[] { "coop_beam_follow", "TN_COOP_BEAM_FOLLOW" }, new[] { "coop_gun_flash_air", "TN_COOP_GUN_FLASH_AIR" },
-            new[] { "coop_host_face", "TN_COOP_HOST_FACE" }, new[] { "coop_gck_thread", "TN_COOP_GCK_THREAD" } })
+            new[] { "coop_host_face", "TN_COOP_HOST_FACE" }, new[] { "coop_gck_thread", "TN_COOP_GCK_THREAD" },
+            // (13/12/2026: coop-guards, far-lod, b5-fr, guest-keys, guest-sky, m22-fail, m38-eye)
+            new[] { "coop_x_guard", "TN_COOP_X_GUARD" }, new[] { "coop_scan_cache", "TN_COOP_SCAN_CACHE" },
+            new[] { "coop_zones_tol", "TN_COOP_ZONES_TOL" }, new[] { "lod_hyst", "TN_LOD_HYST" }, new[] { "steep_hyst", "TN_STEEP_HYST" },
+            new[] { "sky_glide", "TN_SKY_GLIDE" }, new[] { "coop_lead_settle", "TN_COOP_LEAD_SETTLE" },
+            new[] { "coop_cut_own_voice", "TN_COOP_CUT_OWN_VOICE" }, new[] { "coop_keys_ext", "TN_COOP_KEYS_EXT" },
+            new[] { "timer_1ms", "TN_TIMER_1MS" }, new[] { "turn_log", "TN_TURN_LOG" },
+            new[] { "coop_pose_place", "TN_COOP_POSE_PLACE" }, new[] { "coop_stuck_hold", "TN_COOP_STUCK_HOLD" }, new[] { "sky_steady", "TN_SKY_STEADY" },
+            new[] { "coop_beam_anchor", "TN_COOP_BEAM_ANCHOR" }, new[] { "coop_unit_settle", "TN_COOP_UNIT_SETTLE" },
+            new[] { "coop_eye_fresh", "TN_COOP_EYE_FRESH" }, new[] { "fail_box", "TN_FAIL_BOX" } })
             if (Cfg(sw[0]) == "0") env[sw[1]] = "0";
+        // off unless "key = 1": the guest's suit down only while his Crouch key is held (live/coop_crouch.py, host's bridge)
+        if (Cfg("coop_crouch_hold") == "1") env["TN_COOP_CROUCH_HOLD"] = "1";
         // online, views a second to the guest at most: 40 unless coop_view_hz says 41 to 120 (a fast link; off unless
         // set, unproven in a real session: live_bridge.py COOP_VIEW_HZ, scripts/coop_rate.gd)
         int viewHz;

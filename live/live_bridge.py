@@ -1576,6 +1576,29 @@ mods_jeu = set()                              # the Ctrl and Alt keys down in th
 hot_dit = [0.0]
 
 
+def entree_retenue(sc):
+    """Enter (or a key Terra Nova Plus gives the game as Enter) while one of the game's boxes waits in a mission: not
+    sent (the box's Yes: quit to DOS, abort the mission; fail_box.py). N, Esc and the clicks still answer it."""
+    if not (PLAY and globals().get('fail_box') and fail_box.NO_ENTER and globals().get('BOX_DIALOG')): return False
+    if not boite_attend(): return False
+    mapped = None
+    if sc < 0x80 and sc != 0x1C:
+        try:
+            if tnp_touches() and struct.unpack('<I', g.read(0x469A10, 4))[0]:
+                md = 3 if mods_jeu & {0x38, 0xE038} else 2 if mods_jeu & {0x1D, 0xE01D} else 1 if maj else 0
+                mapped = struct.unpack('<H', g.read(0x469B30 + 2 * (sc * 4 + md), 2))[0]
+        except BaseException:
+            mapped = None
+    if not fail_box.hold_enter(sc, (320, 400), True, mapped): return False
+    if time.time() - entree_dit[0] > 2.0:
+        entree_dit[0] = time.time()
+        print('game box: Enter not sent while the game\'s box waits (Esc or N answers No)', flush=True)
+    return True
+
+
+entree_dit = [0.0]
+
+
 def post_key(sc, down, rep=False):
     global alt
     if sc in (0x2A, 0x36):                    # Shift: held in the game itself, not through DOSBox
@@ -1591,6 +1614,8 @@ def post_key(sc, down, rep=False):
                 print('keys: %s + key %#x is a shortcut of DOSBox itself: not sent to the game'
                       % ('Ctrl + Alt' if ctrl_ and alt_ and sc == 0xE047 else 'Alt' if alt_ and sc in HOT_ALT else 'Ctrl', sc), flush=True)
             return
+    if down and sc not in (0x1D, 0xE01D, 0x38, 0xE038) and entree_retenue(sc):
+        return
     if not rep:
         if down: tenues.setdefault(sc, [time.time(), 0.0])
         else: tenues.pop(sc, None)
@@ -1793,6 +1818,30 @@ if PLAY: print('photo mode: pause flag %s' % ('%#x' % A_PAUSE if A_PAUSE else 'n
 import fail_box                           # the game's own "Abort Mission?" box, which TN+'s wide display hides (fail_box.py)
 FAIL_BOX = fail_box.find(code) if fail_box.ON else None
 if PLAY: print('fail box: %s' % (('%#x %#x' % FAIL_BOX) if FAIL_BOX else 'off' if not fail_box.ON else 'not found'), flush=True)
+BOX_DIALOG = fail_box.find_dialog(code) if fail_box.ON else None      # the game's Yes / No dialog waiting (fail_box.py)
+if PLAY: print('game boxes: screen rule %s, Enter held back %s, dialog %s' % ('on' if fail_box.GAME else 'off',
+               'on' if fail_box.NO_ENTER else 'off', ('%#x %#x %#x' % BOX_DIALOG) if BOX_DIALOG else 'not found'), flush=True)
+
+
+def en_mission_jeu():
+    """the player's (the host's) entity in use: a mission is being played"""
+    try:
+        gu = globals().get('guest')
+        pid = gu.host_id() if gu else struct.unpack('<H', g.read(A_PID + 2, 2))[0]
+        return g.read(A_MASTER + pid * 0x25, 2) == b'\x01\x01'
+    except BaseException:
+        return False
+
+
+def boite_attend():
+    """one of the game's Yes / No boxes waits for its answer over a mission (its 320 x 400 screen; the menus' and the
+    options page's are on their 640 x 480 screens, seen whole)"""
+    try:
+        mf = globals().get('m_frame')
+        return bool(PLAY and BOX_DIALOG and mf) and struct.unpack('<hh', g.read(mf, 4)) == (320, 400) \
+            and fail_box.dialog_waiting(g.read, BOX_DIALOG)
+    except BaseException:
+        return False
 
 
 def touche_du_jeu(sc):
@@ -3018,11 +3067,22 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
                 if nom:
                     tx.sendto(b'MIS' + struct.pack('<I', n) + nom.encode(), ('127.0.0.1', 47823))
             time.sleep(0.05); return last_c, last_t, mode, n, img_n, None, sent_t, mod_t, fw, fh
-        # the game's "Abort Mission?" box open in a mission: its own 320 x 400 screen, where the box is (fail_box.py)
-        box = fail_box.screen(g.read, FAIL_BOX, (fw, fh), PAL) if FAIL_BOX else None
+        # the game holds the mission itself (one of its boxes, its pause): its own 320 x 400 screen, where they are
+        # drawn (fail_box.py). Not the photo mode's pause; after 0.15 s (a short pause as the cockpit is set up again;
+        # counted again after the 3D ran in between). No pause flag in this exe: the fail box's own rule, as before
+        if fail_box.GAME and A_PAUSE:
+            box = fail_box.mission_screen(g.read, A_PAUSE, (fw, fh), PAL,
+                                          PLAY and not photo_tient(now) and en_mission_jeu())
+            if box is None: menu_step.box_t = 0.0
+            elif not getattr(menu_step, 'box_t', 0.0) or now - getattr(menu_step, 'box_vu', 0.0) > 0.5:
+                menu_step.box_t = now
+            if box is not None: menu_step.box_vu = now
+            if box is not None and now - menu_step.box_t < 0.15: box = None
+        else:
+            box = fail_box.screen(g.read, FAIL_BOX, (fw, fh), PAL) if FAIL_BOX else None
         if (box is not None) != getattr(menu_step, 'box_dit', False):
             menu_step.box_dit = box is not None
-            print('fail box: %s' % ('open, the game\'s own screen sent' if box is not None else 'closed'), flush=True)
+            print('game box: %s' % ('open, the game\'s own screen sent' if box is not None else 'closed'), flush=True)
         if box is not None:
             tw, th, ech = 320, 400, box
         else:
@@ -3376,32 +3436,70 @@ def jeu_data():
 # le visualiseur au premier plan : lance depuis TNPlus pendant que DOSBox a le focus, Windows le laissait derriere
 # (DOSBox en plein ecran gardait alors la souris, cachee) ; ramene devant chaque fois que DOSBox reprend le focus
 # (changement de mode video...), pas quand le joueur passe a une autre application
-devant_t, devant_hw = 0.0, None
+# + DOSBox's window raised over Uplink's without the focus (a video mode change, the game's boxes and pause; another
+# program restoring windows): put right under it again, never activated (keep_front.py)
+devant_t, devant_hw, devant_dos, devant_err = 0.0, None, None, [0.0]
+import keep_front
+garde_devant = keep_front.KeepFront(lambda m: print(m, flush=True))
+
+
+def fenetre_de(pid, titree=False):
+    """the first visible top-level window of the process pid (titree: with a title, not an IME's), or None"""
+    import ctypes, ctypes.wintypes as wt
+    u = tnre.u32
+    trouve = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, ctypes.c_void_p, ctypes.c_void_p)
+    def cb(h, _):
+        q = wt.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(q))
+        if q.value == pid and u.IsWindowVisible(h):
+            if titree:
+                t = ctypes.create_unicode_buffer(256); u.GetWindowTextW(h, t, 256)
+                if not t.value or 'IME' in t.value or 'MSCTF' in t.value: return True
+            trouve.append(h)
+        return True
+    u.EnumWindows(cb, 0)
+    return trouve[0] if trouve else None
 
 
 def devant():
-    global devant_t, devant_hw
+    global devant_t, devant_hw, devant_dos
     import ctypes, ctypes.wintypes as wt
     u = tnre.u32
+    u.GetWindow.restype = ctypes.c_void_p
+    u.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    u.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    u.IsWindow.argtypes = [ctypes.c_void_p]
+    u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
     devant_t = time.time()
     if devant_hw is None or not u.IsWindowVisible(devant_hw):
-        trouve = []
-
-        @ctypes.WINFUNCTYPE(wt.BOOL, ctypes.c_void_p, ctypes.c_void_p)
-        def cb(h, _):
-            q = wt.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(q))
-            if q.value == viewer.pid and u.IsWindowVisible(h): trouve.append(h)
-            return True
-        u.EnumWindows(cb, 0)
-        devant_hw = trouve[0] if trouve else None
+        devant_hw = fenetre_de(viewer.pid)
+    if devant_dos is None or not u.IsWindow(devant_dos):
+        devant_dos = fenetre_de(g.pid, True)
     fg = u.GetForegroundWindow()
-    if devant_hw is None or fg == devant_hw: return
+    if devant_hw is None: return
     q = wt.DWORD(); t_fg = u.GetWindowThreadProcessId(fg, ctypes.byref(q)) if fg else 0
-    if fg and q.value != g.pid: return                   # une autre application : on la laisse
-    t_moi = tnre.k32.GetCurrentThreadId()
-    if t_fg: u.AttachThreadInput(t_moi, t_fg, True)
-    u.BringWindowToTop(devant_hw); u.SetForegroundWindow(devant_hw)
-    if t_fg: u.AttachThreadInput(t_moi, t_fg, False)
+    # DOSBox's process has the focus (or nobody, as a window is being made again): Uplink's taken back. Another
+    # application in front: left alone
+    fg_dos = bool(fg) and fg != devant_hw and q.value == g.pid
+    dos_vu = devant_dos is not None and u.IsWindowVisible(devant_dos)
+    act = garde_devant.step(devant_t, devant_hw, devant_dos if dos_vu else None, fg_dos,
+                            dos_vu and keep_front.over(devant_hw, devant_dos, lambda h: u.GetWindow(h, 3)),   # (GW_HWNDPREV)
+                            dos_vu and bool(u.IsIconic(devant_dos)), bool(u.IsIconic(devant_hw)), not fg)
+    if 'restack' in act:                      # DOSBox right under Uplink, at its place: no move, no size, not activated
+        # (posted to DOSBox's thread, SWP_ASYNCWINDOWPOS: the bridge's loop never waits on DOSBox's window, busy
+        # resetting itself at a video mode change)
+        if u.GetWindowLongW(devant_dos, -20) & 8:                       # (DOSBox "always on top": not any more)
+            u.SetWindowPos(devant_dos, ctypes.c_void_p(keep_front.HWND_NOTOPMOST), 0, 0, 0, 0,
+                           0x0001 | 0x0002 | 0x0010 | 0x4000)
+        dessus = bool(u.GetWindowLongW(devant_hw, -20) & 8)             # (Uplink "always on top", barre_loop)
+        u.SetWindowPos(devant_dos, ctypes.c_void_p(keep_front.insert_after(devant_hw, dessus)), 0, 0, 0, 0,
+                       0x0001 | 0x0002 | 0x0010 | 0x4000)
+    if 'activate' in act:
+        t_moi = tnre.k32.GetCurrentThreadId()
+        if t_fg: u.AttachThreadInput(t_moi, t_fg, True)
+        u.BringWindowToTop(devant_hw); u.SetForegroundWindow(devant_hw)
+        if t_fg: u.AttachThreadInput(t_moi, t_fg, False)
 
 
 # Uplink's window over the taskbar while it fills its screen and is in front (see above: devant). Windows does not
@@ -4198,8 +4296,13 @@ while True:
         perf.tick(d32(COPIES), clk)
     if viewer is not None and viewer.poll() is not None:
         break
-    if viewer is not None and time.time() - devant_t > 0.5:
-        devant()
+    # (4 times a second while the game shows one of its boxes or its pause: its 320 x 400 screen sent, menu_step)
+    if viewer is not None and time.time() - devant_t > (0.25 if getattr(menu_step, 'box_dit', False) else 0.5):
+        try:
+            devant()
+        except Exception as ex:               # (a window gone meanwhile: next turn)
+            if time.time() - devant_err[0] > 10.0:
+                devant_err[0] = time.time(); print('in front: %r' % (ex,), file=sys.stderr, flush=True)
     fin_tour = time.time() + 1 / HZ          # (waiting: the gap after each of the game's pictures caught, guetter)
     while True:
         guetter()

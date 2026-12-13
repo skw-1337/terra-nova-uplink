@@ -1,0 +1,76 @@
+# Checks of keep_front.py (Uplink's window kept in front of the game's DOSBox window, live_bridge.py devant) against
+# made-up windows' orders: DOSBox raised over Uplink without the focus put right under it again and never activated,
+# DOSBox with the focus also Uplink brought back, another application in front left alone, a minimized DOSBox or
+# Uplink left alone, Uplink "always on top", the log line said at most once every 5 s.
+#   python live/test_keep_front.py        (exit 0 = all passed; no window, no game: offline)
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import keep_front
+
+fails = []
+
+
+def check(what, ok):
+    print(('ok    ' if ok else 'FAIL  ') + what)
+    if not ok: fails.append(what)
+
+
+def order(*hs):
+    """the windows' order, top first: prev(h) = the window just above h"""
+    up = {hs[i]: hs[i - 1] for i in range(1, len(hs))}
+    return lambda h: up.get(h, 0)
+
+
+UP, DOS, OTHER, BAR = 0x100, 0x200, 0x300, 0x400
+
+# the windows' order
+check('over: DOSBox just above Uplink', keep_front.over(UP, DOS, order(DOS, UP)))
+check('over: DOSBox above Uplink, another window between', keep_front.over(UP, DOS, order(BAR, DOS, OTHER, UP)))
+check('over: DOSBox under Uplink: no', not keep_front.over(UP, DOS, order(OTHER, UP, DOS)))
+check('over: Uplink at the top: no', not keep_front.over(UP, DOS, order(UP, OTHER, DOS)))
+check('over: no DOSBox window: no', not keep_front.over(UP, None, order(UP)))
+check('over: no Uplink window: no', not keep_front.over(None, DOS, order(DOS)))
+check('over: a loop in a broken order ends', not keep_front.over(UP, DOS, lambda h: UP, limit=50))
+check('insert_after: after Uplink\'s window', keep_front.insert_after(UP, False) == UP)
+check('insert_after: Uplink always on top: top of the ordinary windows',
+      keep_front.insert_after(UP, True) == keep_front.HWND_NOTOPMOST)
+
+said = []
+k = keep_front.KeepFront(said.append)
+# the laptop's case: the fail box's video mode, DOSBox raised over a windowed Uplink, Uplink keeps the focus
+a = k.step(10.0, UP, DOS, False, True)
+check('raised without the focus: put under Uplink, not activated', a == {'restack'})
+check('raised without the focus: said', len(said) == 1 and said[0].startswith('DOSBox came in front: put Uplink back'))
+# DOSBox with the focus: as before, plus put under
+a = k.step(10.2, UP, DOS, True, True)
+check('DOSBox with the focus: Uplink brought back and DOSBox put under', a == {'restack', 'activate'})
+check('said at most once every 5 s', len(said) == 1)
+for t in (11.0, 12.0, 13.0):
+    k.step(t, UP, DOS, False, True)
+k.step(15.0, UP, DOS, False, True)
+check('said again after 5 s, with the count of the quiet ones', len(said) == 2 and '(+4 since)' in said[1])
+# DOSBox under Uplink, Uplink in front: nothing
+n0 = len(said)
+check('in order: nothing done', k.step(30.0, UP, DOS, False, False) == set() and len(said) == n0)
+# another application in front, DOSBox under Uplink: left alone (no focus taken)
+check('another application in front: left alone', k.step(31.0, UP, DOS, False, False) == set())
+# another application in front and DOSBox over Uplink: DOSBox put under, never activated (the focus stays there)
+check('another application in front, DOSBox over Uplink: put under, not activated',
+      k.step(40.0, UP, DOS, False, True) == {'restack'})
+# a minimized DOSBox (the editions' own setting) is never over: nothing
+check('DOSBox minimized: nothing', k.step(50.0, UP, DOS, False, True, dos_iconic=True) == set())
+# Uplink minimized by the player: the windows' order left alone; DOSBox with the focus still gives it back (as before)
+check('Uplink minimized: order left alone', k.step(60.0, UP, DOS, False, True, up_iconic=True) == set())
+check('Uplink minimized, DOSBox with the focus: as before', k.step(61.0, UP, DOS, True, True, up_iconic=True) == {'activate'})
+# no window has the focus: Uplink takes it as before, not said
+n0 = len(said)
+check('nobody with the focus: Uplink activated, not said', k.step(70.0, UP, DOS, False, False, fg_none=True) == {'activate'}
+      and len(said) == n0)
+# no Uplink window (closing): nothing; no DOSBox window found: only the focus
+check('no Uplink window: nothing', k.step(80.0, None, DOS, True, True) == set())
+check('no DOSBox window, its process with the focus: Uplink activated', k.step(81.0, UP, None, True, False) == {'activate'})
+
+print('%d failed' % len(fails) if fails else 'all passed')
+sys.exit(1 if fails else 0)

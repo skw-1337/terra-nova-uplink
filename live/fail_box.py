@@ -10,11 +10,27 @@
 #   sets it. Open = shown 1 and answered 0, in a mission (the mouse's frame 320 x 400: the menus' dialogs use the same
 #   routine on their 640 x 480 screens, already photographed whole).
 #   TN_FAIL_BOX=0: as before (the window's photograph only).
+# The game's other screens that hold a mission (13/12/2026, ZONES_GRISES_jeu): its Yes / No boxes "Exit Terra Nova?"
+# (Alt+X) and "Abort Mission?" (Ctrl+Esc), and its own pause (P, "Paused"), are drawn in the same 320 x 400 screen, and
+# were not seen either. The general rule (mission_screen): in a mission, while the game itself holds it (its pause flag,
+# the photo mode's apart), in the mission's own video mode (0x8A: the help page H switches to another, 0x69, and its
+# 320 x 400 screen then holds leftovers; the options page O is 640 x 480), the game's screen is sent. It covers the fail
+# box too (the game pauses for it), so its "shown" flag, left set after a No, no longer matters.
+#   TN_GAME_BOX=0: the fail box's own rule only (as fe9f7a9).
+# A box waits for its answer (dialog_waiting): the dialog (EN 0x246094) puts its key handler (EN 0x245788: Y / Enter
+# Yes, N / Esc No, its two buttons) first in the game's list of handlers (EN 0x446EF0: next, ..., +0xD the handler; the
+# list's end is its own head + 8) and its answer takes it out (replaced by a do-nothing). The pause alone (P) has no
+# such handler. While a box waits in a mission the bridge does not pass Enter on (it is the game's Yes: Alt+X then
+# Enter quits to DOS, Ctrl+Esc then Enter aborts the mission, and Enter is also the key that calls the dropship).
+#   TN_BOX_ENTER=0: Enter passed on as before.
 import os
 import re
 import struct
 
 ON = os.environ.get('TN_FAIL_BOX', '1') != '0'
+GAME = ON and os.environ.get('TN_GAME_BOX', '1') != '0'      # the general rule (mission_screen)
+NO_ENTER = os.environ.get('TN_BOX_ENTER', '1') != '0'        # Enter held back while a box waits (dialog_waiting)
+MISSION_MODE = 0x8A                 # the BIOS video mode byte (0x449) in a mission's 3D (the help page: 0x69)
 SB = 0x46612C                       # TN+'s HD code: the game's 320 x 400 screen (640 bytes a row, the first 320 used)
 
 _SHOWN = re.escape(bytes.fromhex('c605')) + b'(....)' + re.escape(bytes.fromhex('01e8')) + b'....' + \
@@ -41,9 +57,8 @@ def is_open(read, adr, frame):
     return bool(adr) and tuple(frame) == (320, 400) and read(adr[0], 1) == b'\x01' and read(adr[1], 1) == b'\x00'
 
 
-def screen(read, adr, frame, pal_adr):
-    """the game's 320 x 400 screen in RGB (400 x 320 x 3, numpy) while the box is open, else None"""
-    if not ON or not is_open(read, adr, frame): return None
+def _sb(read, pal_adr):
+    """the game's 320 x 400 screen in RGB (400 x 320 x 3, numpy), or None (no HD screen)"""
     import numpy as np
     sb = struct.unpack('<i', read(SB, 4))[0]
     if not 0x100000 <= sb < 0x4000000: return None      # (no HD screen: the game's window shows the box itself)
@@ -52,3 +67,75 @@ def screen(read, adr, frame, pal_adr):
     if not px or len(px) < 640 * 400 or not pal or len(pal) < 768: return None
     scr = np.frombuffer(px, np.uint8).reshape(400, 640)[:, :320]
     return np.frombuffer(pal, np.uint8).reshape(256, 3)[scr]
+
+
+def screen(read, adr, frame, pal_adr):
+    """the game's 320 x 400 screen in RGB (400 x 320 x 3, numpy) while the box is open, else None"""
+    if not ON or not is_open(read, adr, frame): return None
+    return _sb(read, pal_adr)
+
+
+def held(read, pause_adr, frame):
+    """the general rule's game side: the mouse's frame 320 x 400, the game's pause flag set, the mission's video mode"""
+    try:
+        return bool(pause_adr) and tuple(frame) == (320, 400) and read(pause_adr, 1) not in (b'', b'\x00', None) \
+            and read(0x449, 1) == bytes([MISSION_MODE])
+    except Exception:
+        return False
+
+
+def mission_screen(read, pause_adr, frame, pal_adr, in_mission=True):
+    """the game's 320 x 400 screen while it holds a mission itself (a box, its pause), else None. in_mission: the
+    caller's own checks (a mission is being played, the photo mode's pause is not this)"""
+    if not GAME or not in_mission or not held(read, pause_adr, frame): return None
+    return _sb(read, pal_adr)
+
+
+_DIALOG = re.escape(b'\xb8') + b'(....)' + re.escape(bytes.fromhex('30ed31d231db882d')) + b'(....)' + re.escape(b'\x88\x2d') + \
+    b'(....)' + re.escape(bytes.fromhex('31c9e8')) + b'(....)'
+_HOOK = bytes.fromhex('5689c684c9740cb8')      # its handler's install: "push esi / mov esi, eax / test cl, cl / je / mov eax, [list]"
+
+
+def find_dialog(code, base=0x200000):
+    """(answer handler, answered flag, handlers' list head) of the game's Yes / No dialog, from its code read at base
+    (EN 0x245788, 0x35979E, 0x446EF0; FR 0x2457D4, 0x3597BA, 0x446FA0), or None: "mov eax, handler / xor ch, ch /
+    xor edx, edx / xor ebx, ebx / mov [answered], ch / mov [answered + n], ch / xor ecx, ecx / call install", the
+    install's "mov eax, list" """
+    for m in re.finditer(_DIALOG, code, re.S):
+        h, a, a2, rel = [struct.unpack('<I', b)[0] for b in m.groups()]
+        if not (0x200000 <= h < 0x340000 and 0x300000 <= a < 0x500000 and 0x300000 <= a2 < 0x500000): continue
+        o = (m.end() + rel) & 0xFFFFFFFF          # (the call's target, in code)
+        if o + 12 > len(code) or code[o:o + 8] != _HOOK: continue
+        head = struct.unpack('<I', code[o + 8:o + 12])[0]
+        if 0x300000 <= head < 0x500000: return h, a, head
+    return None
+
+
+def dialog_waiting(read, d):
+    """the game's Yes / No dialog waits for its answer: its key handler in the game's list (any screen: the caller
+    checks it is a mission's)"""
+    if not d: return False
+    h, ans, head = d
+    try:
+        if read(ans, 1) != b'\x00': return False
+        p = struct.unpack('<I', read(head, 4))[0]
+        for _ in range(32):
+            if p == head + 8 or not 0x1000 <= p < 0x4000000: return False
+            if struct.unpack('<I', read(p + 0xD, 4))[0] == h: return True
+            p = struct.unpack('<I', read(p, 4))[0]
+    except Exception:
+        return False
+    return False
+
+
+def is_enter(sc, mapped=None):
+    """Enter, the keypad's Enter, or a key Terra Nova Plus gives the game as Enter (mapped: its table's word for that key
+    with the modifiers held, 0x8000 | the game's key). (Not Ctrl+M: the game's own key table, EN 0x365708, has no Ctrl
+    character for M, so the box reads 'm', not 13)"""
+    return sc in (0x1C, 0xE01C) or mapped == 0x801C
+
+
+def hold_enter(sc, frame, waiting, mapped=None):
+    """the key is not sent to the game: Enter while one of its boxes waits for its answer over a mission (frame 320 x
+    400; waiting: dialog_waiting). The pause alone (P) has no box: Enter goes (the dropship's key)"""
+    return NO_ENTER and bool(waiting) and tuple(frame) == (320, 400) and is_enter(sc, mapped)

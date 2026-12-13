@@ -10,6 +10,10 @@
 # "Mission over: the host is on the debriefing" while the host's game played his death's video).
 # Flag 8 (a newer host): the host aborted the mission (Ctrl+Esc or the options, or he left the map). The game shows
 # the same menu as after his death, but he is alive (it read "Mission failed: the host is down." there).
+# Flags 16, 32, 64 (a newer host, host_state.py): one of the game's Yes / No boxes waits for the host's answer (it read
+# the same "paused" line as his options, the guest not knowing a question was open); the host's photo mode holds the
+# mission (it read nothing, the guest frozen); the mission's objectives failed (with 8: the host said Yes to the game's
+# own "Abort Mission?", it read "Mission aborted by the host.").
 # 'TNB' (a newer host, live/coop_build.py; online through coop_net.gd): the host's game runs an older TN+ coop build
 # than his Uplink expects. A short notice (NOTE_S s, once nothing plays over the window), once: again only when it
 # changes, or after the host said nothing of it for NOTE_AGAIN s (another session).
@@ -36,6 +40,9 @@ var movie := ""
 var custom := false
 var host_down := false                              # (flag 4: his suit burst, the mission failed)
 var host_aborted := false                           # (flag 8: he aborted the mission)
+var host_box := false                               # (flag 16: one of the game's boxes waits for his answer)
+var host_photo := false                             # (flag 32: his photo mode holds the mission)
+var host_failed := false                            # (flag 64: the mission's objectives failed)
 var last := -100.0
 var clock := 0.0
 var names := PackedStringArray()
@@ -91,6 +98,9 @@ func _process(delta: float) -> void:
 			custom = pk[15] & 2 != 0
 			host_down = pk[15] & 4 != 0
 			host_aborted = pk[15] & 8 != 0
+			host_box = pk[15] & 16 != 0
+			host_photo = pk[15] & 32 != 0
+			host_failed = pk[15] & 64 != 0
 			last = clock
 			movie_frame = -1
 			if pk.size() >= 18:
@@ -153,9 +163,16 @@ func _text() -> String:
 		LAUNCH:
 			return "Loading " + (m if m != "" else "the mission") + "..."
 		PAUSED:
-			return "The host's game is paused (a game screen: options, map, help)."
+			if host_box:
+				return ("Mission failed. " if host_failed else "") + "The host's game is asking him a question (Yes / No)."
+			if host_photo:
+				return "The host is in photo mode: his game is paused."
+			return "The host's game is paused (pause, options, map, help)."
 		AFTER:
 			return _ended("Mission over: the host is on the debriefing.")
+		MISSION_ON:
+			if host_photo:
+				return "The host is in photo mode: his game is paused."
 	return ""                                            # (in the mission: nothing in the way)
 
 
@@ -163,6 +180,8 @@ func _text() -> String:
 func _ended(otherwise: String) -> String:
 	if host_down:
 		return "Mission failed: the host is down."
+	if host_aborted and host_failed:
+		return "Mission failed: its objectives can no longer be met."
 	return "Mission aborted by the host." if host_aborted else otherwise
 
 

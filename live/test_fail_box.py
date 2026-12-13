@@ -155,6 +155,23 @@ for name, want in (('en', (0x245788, 0x35979E, 0x446EF0)), ('fr', (0x2457D4, 0x3
               fail_box.find_dialog(img[0x200000 - 0x1AB000:0x340000 - 0x1AB000]) == want)
         sh = fail_box.find(img[0x200000 - 0x1AB000:0x340000 - 0x1AB000])
         check('%s code image: fail box flags too' % name.upper(), sh is not None and sh[1] == want[1])
+        # (laptop review, B5: is Alt+X's or Ctrl+Esc's box another dialog, with another handler?) The game has one
+        # Yes / No routine (EN / FR 0x246094: the one find_dialog reads), and its handler is installed there only; its
+        # seven callers include the box after string 0x16F00B5 (Alt+X's, called from 12 key handlers) and the two
+        # after 0x16F00B9 (Ctrl+Esc's "Abort Mission?" and the failed mission's): the same handler for all of them
+        import re as _re
+        cc = img[0x200000 - 0x1AB000:0x340000 - 0x1AB000]
+        found = [mm for mm in _re.finditer(fail_box._DIALOG, cc, _re.S)
+                 if struct.unpack('<I', mm.group(1))[0] >= 0x200000]
+        start = cc.rfind(bytes.fromhex('535152565755'), found[0].start() - 0x200, found[0].start()) if found else -1
+        calls_ = [o for o in range(len(cc) - 5) if cc[o] == 0xE8 and
+                  (o + 5 + struct.unpack('<i', cc[o + 1:o + 5])[0]) == start] if start >= 0 else []
+        ids = {struct.unpack('<I', cc[o - 9:o - 5])[0] for o in calls_ if cc[o - 10] == 0xB8}
+        check('%s code image: one Yes / No dialog, one handler, for Alt+X (0x16F00B5) and Ctrl+Esc / fail (0x16F00B9) '
+              '(%d callers)' % (name.upper(), len(calls_)),
+              len(found) == 1 and struct.unpack('<I', found[0].group(1))[0] == want[0] and start + 0x200000 == 0x246094
+              and len(calls_) == 7 and {0x16F00B5, 0x16F00B9} <= ids
+              and cc.count(struct.pack('<I', want[0])) == 4)
 
 DLG = (0x245788, 0x35979E, 0x446EF0)
 HEAD = DLG[2]

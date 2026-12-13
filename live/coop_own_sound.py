@@ -17,7 +17,8 @@
 #     type: 1999, 2005, 2011...) + one of 3 at random, at volume 120 and the side's pan (the armour part hit: front
 #     and back in the middle, back at 100, left 0, right 127); pilot's health under 40 %: the next three (base + 3), at
 #     127 in the middle. The guest heard only the impact (2110). hurt() makes them from his armour going down.
-# These go to his window on voices 20-23 (an older window ignores them) with volume 255: "the sound's own volume";
+# These go to his window on voices 20-22, his shots on 23 (shot_now, an older window ignores them all) with volume
+# 255: "the sound's own volume";
 # a hit's pan goes in x (kind 0: an older window plays it in the middle). So does his suit's "... depleted" with TN+
 # coop6 (coop_target.py), as the suit's voice (kind 4) at the game's 0x4C.
 import random
@@ -28,6 +29,8 @@ W_SOUNDS, W_REC, W_TYPES = ga(0x395128), 0x24, 18          # weapon types 1-17: 
 MATE = 13                                               # the squadmates' variant of a shot sound (0x290694)
 JET_SOUND, SELECT_SOUND = 1940, 2023
 OWN_VOICE0, OWN_VOICES = 20, 4
+SHOT_VOICE = OWN_VOICE0 + OWN_VOICES - 1   # his shots' own voice (shot_now): each new one starts it again; the other
+                                           # sounds here take turns on the first three
 OWN_VOL = 255
 HIT_SOUNDS, HIT_KINDS = ga(0x359858), 34                    # the damaging projectile's type -> the hit's sound (0: none)
 HIT_SIDE = {0: (64, 120), 1: (0, 120), 2: (64, 100), 3: (127, 120)}   # armour part (front, left, back, right): pan, volume
@@ -73,6 +76,11 @@ class OwnSounds:
 
     def jets(self):
         self.queue.append(JET_SOUND)
+
+    def shot_now(self, sound):
+        """a shot of his (the player's sound): on his window's shot voice, which it starts again, as the game's player
+        path stops the suit's last shot sound and starts the new one (0x290524; coop_world_sound.py OWN_SHOTS)"""
+        self.queue.append(('shot', sound))
 
     def voice(self, sound, vol=0x4C):
         """his suit's voice message (coop_target.py: "... depleted"), as the game plays its player's: the speech kind
@@ -124,10 +132,16 @@ class OwnSounds:
     def packets(self):
         """'S' starts for the sounds made since the last update (not placed, own volume or a hit's, played once)"""
         out = []
+        shot = None
         for q in self.queue:                            # a sound, or (sound, kind, volume, pan: a hit's side in x)
+            if isinstance(q, tuple) and q[0] == 'shot':
+                shot = q[1]                             # (several in one update: the last one, the game's player
+                continue                                # path keeps only that one too)
             sound, kind, vol, pan = q if isinstance(q, tuple) else (q, 0, OWN_VOL, 0)
-            out.append(b'S' + struct.pack('<BHBBBH3f', OWN_VOICE0 + self.n % OWN_VOICES, sound, kind, 1, vol, 0,
+            out.append(b'S' + struct.pack('<BHBBBH3f', OWN_VOICE0 + self.n % (OWN_VOICES - 1), sound, kind, 1, vol, 0,
                                           float(pan), 0.0, 0.0))
             self.n += 1
+        if shot is not None:
+            out.append(b'S' + struct.pack('<BHBBBH3f', SHOT_VOICE, shot, 0, 1, OWN_VOL, 0, 0.0, 0.0, 0.0))
         self.queue = []
         return out

@@ -280,6 +280,7 @@ func frame() -> void:
 		else:
 			mi.position = p
 	_guns()
+	_own_frame()
 
 
 # his gun's beam drawn (viewer.gd _beam_flashes): its gun end kept on his gun as his view goes on
@@ -334,3 +335,217 @@ func _guns() -> void:
 					far = _at(s, now)[end]
 					break
 		v._live_beam(idx, [cam * (g[0] as Vector3), far, g[2]])
+
+
+# His own shot's flash (14/12/2026, his top complaint after the 13/12 game: "the laser does not fire straight and is
+# not smooth"). The host's log of that game: his shots went at the laser's full pace (up to 8 hits a second, 284 hits,
+# 237 on the unit he had locked): what the game does was right, what his window drew was not. The flash at his gun
+# was the gun piece (coop_gun_flash.py) from his gun, pinned in his camera of now (gun_beam), to the near end of the
+# game's first chain of that shot, left in the world where the cave fired it: his window turns with his mouse at once
+# (coop_feel.gd) while the game fired along his suit's heading of a round trip and a picture before (60 to 100 ms
+# online), and that chain is only 1 to 2 units ahead of his eye. Turning at 180 degrees a second, 18 degrees: the
+# chain's start half a unit aside in his view, the piece from his gun bent across the screen to it, then the chain
+# going off on another line ("not straight"). And the piece stood until the next view came (10 to 60 ms, as the views
+# came), not one picture of the game each time ("not smooth").
+# Now, for his own suit's shots only (the bridge's gun piece GUN_ID + side tells one, his window draws nothing of it
+# in the world): one straight line drawn every frame in his camera, from his gun (GUN_AT, the game's player beam)
+# towards what his crosshair is on (coop_fire_pick.gd: the same point his shot is aimed at, coop_aim.py), as long as
+# the game's first chain of that shot, for OWN_MS whatever his views do; the game's pieces of that first chain (the
+# ones end to end with the gun piece) are not drawn, the flash stands for them. The rest of his bolt's trail, the
+# impacts and the hits stay the game's, where the game has them. TN_COOP_OWN_BEAM=0: as before (gun_beam).
+# 14/12/2026, review: (1) with a unit locked within LOCK_KEEP of his view the bridge aims every shot at it, not along
+# his crosshair (coop_guest.py step: aim = target_pos(lock)): the flash goes there too, the lock as drawn here (its
+# node, coop_hud.gd _draw_lock), else along his crosshair. (2) Only the game's pieces within the flash's length are not
+# drawn, and only while the flash is: a longer chain, or a piece that outlives the flash, is drawn as the game has it.
+# (3) His gun and his crosshair in his suit's frame (yaw, pitch and the look down past the game's limit, as
+# coop_fire_pick.gd line() and _guns): free look turns his camera, not his gun nor where his shot goes. (4) Only the
+# pieces near his gun are looked at for the chain (a fight's hundreds of beams are not).
+const OWN_MS := 30                                # ms his shot's flash is drawn (the game: one picture; at least a frame)
+const OWN_LEN := Vector2(0.6, 6.0)                # units: its length (the game's first chain from his gun), least, most
+const OWN_FRESH := 150                            # ms: his crosshair's distance (coop_fire_pick.gd) taken this fresh
+const OWN_FAR := 150.0                            # ... else this far (coop_fire_pick.gd REACH)
+const OWN_NEAR := 1.0                             # units: a piece looked at for the chain within OWN_LEN.y + this
+const LOCK_KEEP := deg_to_rad(30.0)               # the bridge's: his lock aimed at within this much of his view across
+const LOCK_KEEP_V := deg_to_rad(60.0)             # ... and up or down (coop_guest.py LOCK_KEEP, LOCK_KEEP_V)
+const LOCK_UP := 0.35                             # its middle: this above its node (coop_guest.py target_pos, classes 1-3)
+var own_on := OS.get_environment("TN_COOP_OWN_BEAM") != "0"
+var owns := {}                                    # side (1, 2) -> [length, colour, msec born, frames drawn]
+var own_mi := {}                                  # side -> its ribbon (a child of the camera)
+var own_hide := {}                                # 6/28 entity -> [its two ends, msec until, side, msec born]: not drawn
+var own_hide_pieces := []                         # [its two ends, msec until, side, msec born]: a missed one ('BEAX')
+
+
+# his own shot's flash drawn by this file: while he drives his own suit (not watching the host)
+func own_ready() -> bool:
+	if not on or not own_on:
+		return false
+	var h = v.get("coop_hud_node")
+	return h != null and is_instance_valid(h) and int(h.state) == 0
+
+
+# the pieces end to end with near (transitively): their indexes in pool ([[a, b], ...]); each piece taken once
+static func chain(near: Vector3, pool: Array) -> Array:
+	var got := {}
+	var todo: Array = [near]
+	while not todo.is_empty():
+		var e: Vector3 = todo.pop_back()
+		for i in pool.size():
+			if got.has(i):
+				continue
+			if (pool[i][0] as Vector3).is_equal_approx(e):
+				got[i] = true
+				todo.append(pool[i][1])
+			elif (pool[i][1] as Vector3).is_equal_approx(e):
+				got[i] = true
+				todo.append(pool[i][0])
+	return got.keys()
+
+
+# his flash: from his gun g towards aim (both in the same frame), length long
+static func own_ends(g: Vector3, aim: Vector3, length: float) -> Array:
+	var d := aim - g
+	if d.length() < 1e-4:
+		d = Vector3(0.0, 0.0, -1.0)
+	return [g, g + d.normalized() * length]
+
+
+# his gun in his suit's frame, side 1 (the game's (sin h, -cos h): his left) or 2 (his right)
+static func own_gun(side: int) -> Vector3:
+	return Vector3(GUN_AT.x * (-1.0 if side == 1 else 1.0), GUN_AT.y, GUN_AT.z)
+
+
+# the angles (across, up or down) between the line dir and the direction d, as the bridge's off_aim
+static func off_aim(dir: Vector3, d: Vector3) -> Vector2:
+	var side := absf(Vector2(d.x, d.z).angle_to(Vector2(dir.x, dir.z)))
+	var up := absf(atan2(d.y, Vector2(d.x, d.z).length()) - atan2(dir.y, Vector2(dir.x, dir.z).length()))
+	return Vector2(side, up)
+
+
+# his suit's frame (the world): at his eye, turned by his view and his look down, not by free look (look_off)
+func _own_body() -> Transform3D:
+	var ld = v.get("look_dn")
+	var ex: float = float(ld.extra) if ld != null and is_instance_valid(ld) else 0.0
+	return Transform3D(Basis.from_euler(Vector3(float(v.pitch) + ex, float(v.yaw), 0.0)), v.camera.global_position)
+
+
+# a gun piece of his shot came (viewer.gd _beam_flashes, b: [his gun, the chain's near end, colour], the world): his
+# flash from it, the game's first chain of that shot hidden as far as the flash goes. False: not taken (as before)
+func own_shot(b: Array, side: int) -> bool:
+	if not own_ready() or (side != 1 and side != 2):
+		return false
+	var now: int = v._ticks()
+	var gun: Vector3 = b[0]
+	var reach := OWN_LEN.y + OWN_NEAR
+	var pool := []
+	var keys := []
+	for idx in v.beams:
+		if int(idx) >= 0 and int(idx) < int(v.GUN_FLASH_ID):
+			var a: Vector3 = v.beams[idx][0]
+			var c: Vector3 = v.beams[idx][1]
+			if minf(gun.distance_to(a), gun.distance_to(c)) <= reach:
+				pool.append([a, c])
+				keys.append(idx)
+	var nb: int = pool.size()
+	for f in v.beam_flash:                            # (the ones that came and went since his last view, not drawn yet)
+		if int(f[0]) >= int(v.BEAM_MISSED_ID) and not bool(f[3]):
+			var a: Vector3 = f[1][0]
+			var c: Vector3 = f[1][1]
+			if minf(gun.distance_to(a), gun.distance_to(c)) <= reach:
+				pool.append([a, c])
+				keys.append(null)
+	var got := chain(b[1], pool)
+	var far := gun.distance_to(b[1])
+	for i in got:
+		far = maxf(far, maxf(gun.distance_to(pool[i][0]), gun.distance_to(pool[i][1])))
+	var length := clampf(far, OWN_LEN.x, OWN_LEN.y)
+	for i in got:
+		var p: Array = pool[i]
+		if maxf(gun.distance_to(p[0]), gun.distance_to(p[1])) > length + 0.01:
+			continue                                  # (past the flash's end: the game's, drawn)
+		var h := [p[0], p[1], now + OWN_MS, side, now]
+		if int(i) < nb:
+			own_hide[keys[i]] = h
+		else:
+			own_hide_pieces.append(h)
+	owns[side] = [length, int(b[2]), now, 0]
+	return true
+
+
+# a hidden piece's flash still on: within OWN_MS of it, or that flash not drawn yet (at least a frame)
+func _own_hiding(h: Array, now: int) -> bool:
+	if now < int(h[2]):
+		return true
+	var o = owns.get(int(h[3]))
+	return o != null and int(o[2]) == int(h[4])
+
+
+# a 6/28 of the game his flash stands for (viewer.gd _live_beam): not drawn
+func own_hidden(idx: int) -> bool:
+	var h = own_hide.get(idx)
+	if h == null:
+		return false
+	var cur = v.beams.get(idx)
+	if not _own_hiding(h, v._ticks()) or cur == null or not (cur[0] as Vector3).is_equal_approx(h[0]) \
+			or not (cur[1] as Vector3).is_equal_approx(h[1]):
+		own_hide.erase(idx)                          # (over, or the entity another piece now)
+		return false
+	return true
+
+
+# a missed one ('BEAX', viewer.gd _beam_flashes) his flash stands for: not drawn
+func own_hidden_piece(b: Array) -> bool:
+	var now: int = v._ticks()
+	for h in own_hide_pieces:
+		if _own_hiding(h, now) and (b[0] as Vector3).is_equal_approx(h[0]) and (b[1] as Vector3).is_equal_approx(h[1]):
+			return true
+	return false
+
+
+# where his shot goes (the world): his lock as drawn while the bridge aims at it (within LOCK_KEEP of his view), else
+# what his crosshair is on (coop_fire_pick.gd: its distance along his crosshair's line), else OWN_FAR along that line
+func _own_aim(body: Transform3D) -> Vector3:
+	var origin := body.origin
+	var dir := -body.basis.z
+	var h = v.get("coop_hud_node")
+	var lk = h.get("lock") if h != null and is_instance_valid(h) else null
+	if lk != null and int(lk) != 0:
+		var n = h.call("_drawn", int(h.lock)) if h.has_method("_drawn") else null
+		var at: Vector3 = (n as Node3D).global_position + Vector3(0.0, LOCK_UP, 0.0) if n != null else h.lock_pos
+		var off := off_aim(dir, at - origin)
+		if off.x < LOCK_KEEP and off.y < LOCK_KEEP_V:
+			return at
+	var dist := OWN_FAR
+	var fp = h.get("fire_pick") if h != null and is_instance_valid(h) else null
+	if fp != null and is_instance_valid(fp) and Time.get_ticks_msec() - int(fp.aim_t) < OWN_FRESH:
+		dist = clampf(float(fp.aim_dist), 0.5, OWN_FAR)
+	return origin + dir * dist
+
+
+# every frame: his flashes, from his gun in his suit's frame, gone after OWN_MS (and a frame drawn)
+func _own_frame() -> void:
+	var now: int = v._ticks()
+	for s in owns.keys():
+		var o: Array = owns[s]
+		var mi = own_mi.get(s)
+		if (now - int(o[2]) >= OWN_MS and int(o[3]) >= 1) or not own_ready():
+			owns.erase(s)
+			if mi != null and is_instance_valid(mi):
+				mi.visible = false
+			continue
+		if mi == null or not is_instance_valid(mi):
+			mi = MeshInstance3D.new()
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.mesh = ImmediateMesh.new()
+			mi.layers = v.FX_LAYER
+			mi.extra_cull_margin = 4.0
+			v.camera.add_child(mi)
+			own_mi[s] = mi
+		var body := _own_body()
+		var gun: Vector3 = body * own_gun(int(s))
+		var e := own_ends(gun, _own_aim(body), float(o[0]))
+		v._beam_ribbon(mi, [e[0], e[1], int(o[1])], v.camera.global_transform.affine_inverse())
+		mi.transform = Transform3D.IDENTITY
+		mi.visible = true
+		o[3] = int(o[3]) + 1
+	if not own_hide_pieces.is_empty():
+		own_hide_pieces = own_hide_pieces.filter(func(h): return _own_hiding(h, now))

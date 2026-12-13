@@ -11069,10 +11069,27 @@ func _beam_flash_note(idx: int) -> void:
 func _beam_flashes() -> void:
 	var now := _ticks()
 	var keep := []
+	# (co-op guest: his own shot's flash drawn in his camera, coop_motion.gd own_shot; first, so that the game's pieces
+	# it stands for are known before any is drawn)
+	var own: bool = coop_motion != null and guest_win and coop_motion.own_ready()
+	if own:
+		for f in beam_flash:
+			if (int(f[0]) == GUN_FLASH_ID + 1 or int(f[0]) == GUN_FLASH_ID + 2) and not f[3]:
+				var c = beams.get(f[0])
+				if c != null and (c[0] as Vector3) == (f[1][0] as Vector3) and (c[1] as Vector3) == (f[1][1] as Vector3):
+					f[3] = coop_motion.own_shot(f[1], int(f[0]) - GUN_FLASH_ID)
 	for f in beam_flash:
 		var b: Array = f[1]
 		var cur = beams.get(f[0])
 		var same: bool = cur != null and (cur[0] as Vector3) == (b[0] as Vector3) and (cur[1] as Vector3) == (b[1] as Vector3)
+		if own and (int(f[0]) == GUN_FLASH_ID + 1 or int(f[0]) == GUN_FLASH_ID + 2):
+			if same:
+				keep.append(f)                              # (his flash stands for it: never in the world)
+			continue
+		if own and int(f[0]) >= BEAM_MISSED_ID and not f[3] and coop_motion.own_hidden_piece(b):
+			f[3] = true                                     # (a piece of his flash's first chain: not drawn)
+			keep.append(f)
+			continue
 		if same and int(f[0]) >= GUN_FLASH_ID and int(f[0]) < BEAM_MISSED_ID:
 			if not f[3] or now - int(f[2]) < beam_hold:   # (sent again while it lasts: drawn once, or held)
 				f[3] = true
@@ -11190,6 +11207,10 @@ func _live_beam(idx: int, b: Array) -> void:
 	if held_mi != null and held_mi.visible and _beam_at_gun(b):
 		return                                          # the held beam stands for it (_beam_held_shot)
 	var mi: MeshInstance3D = live_fx.get(idx)
+	if idx >= 0 and coop_motion != null and coop_motion.own_hide.has(idx) and coop_motion.own_hidden(idx):
+		if mi != null:                                  # (co-op guest: his own shot's flash stands for it, coop_motion.gd)
+			mi.visible = false
+		return
 	if mi == null or mi.get_meta("kind", -1) != 13:
 		if mi != null:
 			mi.queue_free()

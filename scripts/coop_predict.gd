@@ -44,6 +44,7 @@ var log_f: FileAccess
 var sum_t := -1.0
 var dy := 0.0
 var tripped_said := false
+var trip_logs := 0                   # (cut-offs written to the log: tests)
 var run := OS.get_environment("TN_RUN") == "1"
 var trace_f: FileAccess
 
@@ -185,7 +186,10 @@ func _update(a: Vector3, now: float) -> void:
 	_trace_out()
 	if core.tripped and not tripped_said:
 		tripped_said = true
+		trip_logs += 1
 		_log("cut off until the mission ends: " + core.trip_reason)
+	elif not core.tripped:
+		tripped_said = false                                # (the core started again by itself: a game clock far back)
 	if sum_t < 0.0:
 		sum_t = now
 	elif now - sum_t >= SUMMARY_S * 1000.0:

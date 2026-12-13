@@ -496,6 +496,7 @@ func _all(quick: bool) -> void:
 	_switch()
 	_glue()
 	_trace_replay()
+	_trip_said()
 	print("     (%.1f s)" % ((Time.get_ticks_msec() - t0) / 1000.0))
 
 
@@ -686,3 +687,37 @@ func _replay_file(path: String) -> void:
 	var text := FileAccess.get_file_as_string(path)
 	var d := _replay_text(text)
 	_check(d >= 0.0 and d < 0.0005, "replay of %s: offsets within %.6f" % [path, d])
+
+
+# the glue's log of the cut-off: once a trip, and again for a second trip after the core started again by itself (a
+# game clock far back) in the same mission. Its log goes to a temporary file, deleted when closed
+func _trip_said() -> void:
+	OS.set_environment("TN_COOP_PREDICT", "1")
+	var v = load("res://scripts/viewer.gd").new()
+	OS.unset_environment("TN_COOP_PREDICT")
+	v.guest_win = true
+	v.camera = Camera3D.new()
+	v.current = {"map_path": "test", "entry": 1}
+	v.smooth_clock = true
+	v.play_held = {}
+	v.play_udp = PacketPeerUDP.new()
+	v._coop_feel()
+	var pr = v._coop_predict()
+	pr.sum_t = 1e15
+	pr.log_f = FileAccess.create_temp(FileAccess.WRITE_READ, "tn_predict_test", "log")
+	var t := 1000.0
+	var said := []
+	for step in ["trip", "same", "restart", "trip"]:
+		if step == "trip":
+			pr.core._trip("test")
+		elif step == "restart":
+			pr.core._reset()
+		t += 16.0
+		v.ease_frame = t
+		v.camera.position = Vector3.ZERO
+		pr.apply()
+		said.append(pr.get("trip_logs"))
+	_check(said == [1, 1, 1, 2], "glue: each cut-off logged once, a second one after a restart too (%s)" % [said])
+	pr.log_f = null
+	v.camera.free()
+	v.free()

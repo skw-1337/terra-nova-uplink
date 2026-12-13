@@ -84,3 +84,22 @@ func _run() -> void:
 	var w = Spec.new()
 	_ghd(w, [0])
 	_check(w.text() == NONE_HERE, "a window started mid-mission with no suit -> IN THIS MISSION")
+
+	# the line waits until the host's bridge has looked for a suit for him (13/12/2026, mission 10: "IN THIS MISSION"
+	# for a moment before his suit came): said at once in a one-man mission, else after WAIT_S of watching
+	var q = Spec.new()
+	_lobby(q, false)
+	_check(not q.shown(100.0) and not q.shown(100.0 + Spec.WAIT_S - 0.1), "mission start, state 2, no suit yet: nothing said yet")
+	_ghd(q, [0, 71])
+	_check(q.shown(102.0), "his suit came: the line can be said (LEFT once he watches)")
+	var one = Spec.new()
+	var st1: Dictionary = base.duplicate(true)
+	st1["mission"] = false
+	st1["squad"] = 1
+	one.lobby(st1)
+	_check(one.shown(5.0) and one.text() == NONE_HERE, "a one-man mission: IN THIS MISSION at once")
+	var late = Spec.new()
+	_check(not late.shown(10.0) and late.shown(10.0 + Spec.WAIT_S), "no suit for him after WAIT_S: IN THIS MISSION said")
+	_lobby(late, true)
+	_lobby(late, false)
+	_check(not late.shown(50.0), "the next mission: waits again")

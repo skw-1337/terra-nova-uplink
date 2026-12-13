@@ -48,11 +48,23 @@ def unit(e, x, y):
     g.write(o + 0x21, bytes([BRAIN]))
 
 
-def bolt(e, rec, wtype, shooter):
+def bolt(e, rec, wtype, shooter, left=100):
     o = MASTER + 0x25 * e
     g.write(o, bytes([1, 5, wtype]) + struct.pack('<H', rec))
     g.write(o + 0x0F, struct.pack('<3i', 105 * 65536, 100 * 65536, 10 * 65536))
     g.write(ws.PROJ + ws.PROJ_N * rec + ws.SHOOTER, struct.pack('<h', shooter))
+    g.write(ws.PROJ + ws.PROJ_N * rec + ws.LEFT, struct.pack('<i', left))   # (its range left: going down as it flies)
+
+
+class Clock:                         # the module's time: each update 150 ms after the last (his machine gun's pace)
+    t = 1000.0
+
+    def time(self):
+        return self.t
+
+
+clock = Clock()
+real_time, ws.time = ws.time, clock
 
 
 def gone(e):
@@ -72,7 +84,8 @@ unit(GUEST, 101, 100)
 unit(GUEST2, 103, 100)
 
 
-def tick(gid=GUEST):
+def tick(gid=GUEST, dt=0.15):
+    clock.t += dt
     w.tick(HOST, gid, {}, [], True)
     shots = [x[1] for x in q.own_snd.queue if isinstance(x, tuple) and x[0] == 'shot']
     return shots
@@ -120,6 +133,45 @@ vs = [p[1] for p in pk]
 check(vs[:-1] == [20, 21, 22, 20] and vs[-1] == osd.SHOT_VOICE, 'cockpit sounds on 20-22, the shot on 23: %s' % vs)
 check(struct.unpack_from('<H', pk[-1], 2)[0] == 2047, 'two shots in one update: the last one')
 check(sum(1 for p in pk if p[1] == osd.SHOT_VOICE) == 1, 'one start of the shot voice an update')
+# a bullet of his ending as the next one is fired, between two updates: the same entity slot, type and record. Its
+# range left going up again tells the new one (renewed); going down is the same bullet flying on
+for e in range(10, 14):
+    gone(e)
+q.own_snd.queue = []
+tick()
+bolt(14, 6, 7, GUEST, left=100)
+check(tick() == [2049], 'a bullet of his in slot 14, record 6: a shot')
+q.own_snd.queue = []
+g.write(ws.PROJ + ws.PROJ_N * 6 + ws.LEFT, struct.pack('<i', 60))
+check(tick() == [], 'its range left going down: the same bullet, nothing')
+g.write(ws.PROJ + ws.PROJ_N * 6 + ws.LEFT, struct.pack('<i', 100))
+check(tick() == [2049], 'the next bullet in the same slot and record (range left up again): a shot (renewed)')
+check(any(r[1] == 7 for r in w.recent), 'and the last one counted as gone (its impact)')
+q.own_snd.queue = []
+g.write(ws.PROJ + ws.PROJ_N * 6 + ws.LEFT, struct.pack('<i', 100))
+check(tick() == [], 'range left the same: nothing')
+q.own_snd.queue = []
+# a second projectile of his an update after the first (a two-missile weapon): one sound; 150 ms on: a shot again
+bolt(15, 7, 7, GUEST)
+check(tick(dt=0.15) == [2049], 'a projectile of his: a shot')
+q.own_snd.queue = []
+bolt(16, 8, 7, GUEST)
+check(tick(dt=0.02) == [], 'another one 20 ms later: the same shot, not started again (OWN_GAP)')
+check(w.own_recent(2049), "and the game's start of that sound still recognised as his")
+bolt(17, 9, 7, GUEST)
+check(tick(dt=0.15) == [2049], '150 ms later: a shot again')
+q.own_snd.queue = []
+# a projectile type his suit's weapons do not fire (above 17): not read in his weapons' table, the old way
+g.write(ws.W_SOUNDS + ws.W_REC * 20 + 2, struct.pack('<H', 7))        # (junk there: no player's sound)
+for e in range(14, 18):
+    gone(e)
+tick()
+bolt(18, 10, 20, GUEST)
+check(tick() == [], 'projectile type 20 of his: no shot_now (only types 1-17)')
+check(not w.own_recent(7), '... and not taken as his shot sound')
+q.own_snd.queue = []
+gone(18)
+ws.time = real_time
 
 # coop_guest.py sounds: the game's start of his shot (the squadmates' 2062 at his suit) is held back when a projectile
 # of his made that shot's sound already (own_recent), sent as before otherwise; his laser's always as before
@@ -158,27 +210,45 @@ class World(Stub):
         return sound in self.recent
 
 
-def game_starts(sound, recent):
-    """the 'S' starts of one sounds() call: the game's voice 3 plays sound at his suit (entity 26)"""
+def game_starts(sound, recent, real=False, piece=True, bullet=True):
+    """the 'S' starts of one sounds() call: the game's voice 3 plays sound at his suit (entity 26). real: the real
+    WorldSounds (an update before without anything, then his machine gun bullet in the update the game starts it, the
+    host's suit 25), piece: TN+ coop's sound piece"""
     b = Big()
     b.write(cg.VOICE_MAX, bytes([16]))
     for k in range(16):
         b.write(cg.VOICES + cg.VOICE_N * k, b'\xff')
-    v = cg.VOICES + cg.VOICE_N * 3
-    b.write(v, b'\x02' + struct.pack('<I', 2))           # (driver sample 2; kind 2: at a unit)
-    b.write(v + 0x18, struct.pack('<HH', sound, 26))
     b.write(osd.W_SOUNDS + osd.W_REC * 7, struct.pack('<2H', 1989, 2049))
     b.write(osd.W_SOUNDS + osd.W_REC * 4, struct.pack('<2H', 1987, 2046))
     b.write(0x310000 + cg.SOUND, struct.pack('<i', -1))   # (his suit's own voice: none)
     gu = cg.Guest.__new__(cg.Guest)
     gu.g, gu.gid, gu.talkers, gu.line_cut, gu.private_said = b, 26, None, None, set()
-    gu.s, gu.snd_piece, gu.squad, gu.master, gu.nent = Sock(), True, [], 0x300000, 300
+    gu.s, gu.snd_piece, gu.squad, gu.master, gu.nent = Sock(), piece, [], 0x300000, 300
     gu.voices, gu.voice_said, gu.raw_voices, gu.looped, gu.voices_t, gu.remote = {}, {}, {}, None, 0.0, False
     gu.state, gu.step_ground, gu.line_kept, gu.fired_t, gu.laser_said = cg.OK, 0, {}, 0.0, None
     gu.world_snd, gu.own_snd, gu.tgt, gu.voice = World(recent), osd.OwnSounds(b), Stub(), Stub()
     gu.suit = lambda e: 0x310000
     gu.own_steps = lambda me: []
-    gu.sounds(0)
+    me = 0
+    if real:
+        me = 25
+        for e, x in ((25, 100), (26, 101)):               # the host's suit and his, of the player's side
+            b.write(0x300000 + 0x25 * e, bytes([1, 1, 0]) + struct.pack('<H', e))
+            b.write(0x300000 + 0x25 * e + 0x0F, struct.pack('<3i', x * 65536, 100 * 65536, 10 * 65536))
+            b.write(0x300000 + 0x25 * e + 0x21, bytes([5]))
+        b.write(ws.BRAIN_SIDE + ws.BRAIN_N * 5, b'\x01')
+        gu.world_snd = ws.WorldSounds(gu)
+        gu.sounds(me)                                      # (his suit at the last update: own_gid)
+        gu.s.pk = []
+        if bullet:
+            b.write(0x300000 + 0x25 * 40, bytes([1, 5, 7]) + struct.pack('<H', 3))
+            b.write(0x300000 + 0x25 * 40 + 0x0F, struct.pack('<3i', 102 * 65536, 100 * 65536, 10 * 65536))
+            b.write(ws.PROJ + ws.PROJ_N * 3 + ws.SHOOTER, struct.pack('<h', 26))
+            b.write(ws.PROJ + ws.PROJ_N * 3 + ws.LEFT, struct.pack('<i', 100))
+    v = cg.VOICES + cg.VOICE_N * 3
+    b.write(v, b'\x02' + struct.pack('<I', 2))           # (driver sample 2; kind 2: at a unit)
+    b.write(v + 0x18, struct.pack('<HH', sound, 26))
+    gu.sounds(me)
     out = []
     for pk in gu.s.pk:
         p = 5
@@ -196,6 +266,19 @@ def game_starts(sound, recent):
 check(game_starts(2062, {2049}) == [], "the game's start of his bullet's sound, made from his projectile: not sent")
 check(game_starts(2062, set()) == [(3, 2049)], 'no projectile of his made it (the SIR, a missed one): sent as before')
 check(game_starts(2059, {2046}) == [(3, 2046)], 'his laser: sent as before (looped by laser_off)')
+# the real order in sounds(): his bullet seen by WorldSounds.tick in the same call as the game's start of its sound
+# (the squadmates' 2062 at his suit): only his shot voice's start (the player's 2049) goes out
+r = game_starts(2062, None, real=True)
+check(r == [(osd.SHOT_VOICE, 2049)], "real WorldSounds: his bullet and the game's start in one update: voice %d only: %s"
+      % (osd.SHOT_VOICE, r))
+r = game_starts(2062, None, real=True, bullet=False)
+check(r == [(3, 2049)], "real WorldSounds, no projectile of his: the game's start sent as before: %s" % r)
+r = game_starts(2062, None, real=True, piece=False)
+check(r == [(3, 2049)], 'older TN+ coop (no sound piece): no shot voice, the game\'s start sent: %s' % r)
+ws.ON = False
+r = game_starts(2062, None, real=True)
+ws.ON = True
+check(r == [(3, 2049)], 'TN_COOP_WORLD_SOUNDS=0: nothing made from his projectiles, the game\'s start sent: %s' % r)
 
 print('all ok' if not fails else '%d FAILED' % fails)
 sys.exit(1 if fails else 0)

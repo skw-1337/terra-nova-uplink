@@ -401,13 +401,15 @@ CK_LIVE_GAP = 1.0
 # ... but the guest's cockpit picture itself goes every 15 s (GCK_SLOW 60 s on a full link): with his own suit, the
 # clock stepped only then (13/12/2026: 00:05, 01:38, 03:23, 03:31 over eight minutes online), 'GPN' going only while he
 # watches the host. With a suit of his, the clock alone goes as a 'GPN' tile (one) each time it changed, looked at
-# every CLOCK_CHECK s: its box is where the live part learnt (ck_live, grown) falls within CLOCK_NEAR of the COMM
-# region's corner (x0, y0, x1, y1 from it: the clock is above the COMM button, left of the panel; measured on the
-# game's screen at 9-33, 247-262 for the corner at 17, 276), the host hurt: his clean cockpit there with the live part
-# from ck_majority, as cockpit(). His window takes 'GPN' with a suit only in that box (coop_hud.gd CLOCK_ZONE, moved
-# with the COMM region); an older one takes none with a suit. A few hundred bytes a second. TN_COOP_CLOCK_TILE=0: none
+# every CLOCK_CHECK s: its box is the live part learnt (ck_live) within CLOCK_AREA (left of the map panel, above the
+# COMM panel), its biggest piece, grown as cockpit() grows it, never over the 3D window nor CLEAR's boxes. The clock is
+# not where the COMM region's corner says: digits at 65-84, 253-262 on the usual cockpit, 12-31, 250-260 on the
+# training suit's (measured on the host's screen, Uplink_audit_captures/27_laptop_test). The host hurt: his clean
+# cockpit there with the live part from ck_majority, as cockpit(). His window takes 'GPN' with a suit only inside that
+# area and outside its 3D window (coop_hud.gd CLOCK_ZONE); an older one takes none with a suit. A few hundred bytes a
+# second. TN_COOP_CLOCK_TILE=0: none
 CLOCK_TILE = os.environ.get('TN_COOP_CLOCK_TILE') != '0'
-CLOCK_NEAR, CLOCK_CHECK = (-17, -40, 28, -8), 0.25
+CLOCK_AREA, CLOCK_CHECK = (0, 236, 112, 276), 0.25
 # A map marker for each player. The host's is the game's own nav marker. The guest's is Uplink's: his window asks for
 # it ('W' + world x, y, floats; x = 0: none), the bridge keeps it (the game is not told: it has one marker only) and
 # says it back to both windows: to his in the marks of his map (M_MATE), to the host's as 'GNAV' + x, y (floats; x = 0:
@@ -2388,8 +2390,8 @@ class Guest:
                       flush=True)
 
     def clock_box(self, key, reg):
-        """the clock's box (x0, y0, x1, y1) on that cockpit: the live part learnt (ck_live, grown) within CLOCK_NEAR of
-        the COMM region's corner; None: nothing learnt there yet"""
+        """the clock's box (x0, y0, x1, y1) on that cockpit: the biggest piece of the live part learnt (ck_live) within
+        CLOCK_AREA, grown as cockpit() grows it, clear of the 3D window and of CLEAR's boxes; None: nothing learnt there"""
         import numpy as np
         m = self.ck_live.get(key)
         if m is None:
@@ -2397,14 +2399,38 @@ class Guest:
         n = int(m.sum())
         if self.clk_box is not None and self.clk_box[:2] == (key, n):
             return self.clk_box[2]
-        cx, cy = int(reg[0][0]), int(reg[0][1])
-        x0, y0 = max(0, cx + CLOCK_NEAR[0]), max(0, cy + CLOCK_NEAR[1])
-        x1, y1 = min(320, cx + CLOCK_NEAR[2]), min(400, cy + CLOCK_NEAR[3])
+        fx0, fy0, fw, fh = key[:4]
+        ax0, ay0, ax1, ay1 = CLOCK_AREA
+        live = self.ck_outside(m, reg, fx0, fy0, fw, fh)[ay0:ay1, ax0:ax1]
+        grown = self.ck_outside(self.ck_grow(m), reg, fx0, fy0, fw, fh)[ay0:ay1, ax0:ax1]
         box = None
-        if x1 > x0 and y1 > y0:
-            ys, xs = np.nonzero(self.ck_outside(self.ck_grow(m), reg, *key[:4])[y0:y1, x0:x1])
-            if len(ys):
-                box = (x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1)
+        if live.any():
+            h, w = grown.shape                                 # (its pieces, 4-joined: the grown part joins the digits)
+            lab = np.zeros((h, w), np.int32)
+            best, best_n, k = 0, 0, 0
+            for y, x in zip(*np.nonzero(grown)):
+                if lab[y, x]:
+                    continue
+                k += 1
+                lab[y, x], todo, cnt = k, [(y, x)], 0
+                while todo:
+                    cy, cx = todo.pop()
+                    cnt += bool(live[cy, cx])
+                    for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                        if 0 <= ny < h and 0 <= nx < w and grown[ny, nx] and not lab[ny, nx]:
+                            lab[ny, nx] = k
+                            todo.append((ny, nx))
+                if cnt > best_n:
+                    best, best_n = k, cnt
+            bad = [(fx0, fy0, fx0 + fw, fy0 + fh)] + [q for q, _, _ in self.clear_boxes(reg)]
+            for part in (lab == best, (lab == best) & live):   # (grown; else its live pixels alone)
+                ys, xs = np.nonzero(part)
+                if not len(ys):
+                    continue
+                b = (ax0 + int(xs.min()), ay0 + int(ys.min()), ax0 + int(xs.max()) + 1, ay0 + int(ys.max()) + 1)
+                if not any(b[0] < q[2] and q[0] < b[2] and b[1] < q[3] and q[1] < b[3] for q in bad):
+                    box = b
+                    break
         self.clk_box = (key, n, box)
         return box
 

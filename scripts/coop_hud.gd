@@ -191,9 +191,10 @@ var win := Rect2()                   # the game's 3D window (320 x 400 units), f
 const REG_HOME: Array[Vector2] = [Vector2(17, 276), Vector2(118, 264), Vector2(217, 264), Vector2(33, 6)]
 var reg_move: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
 # With a suit of his (state 0), 'GPN' brings only the host's mission clock (coop_guest.py clock_tile: its cockpit picture
-# goes every 15 to 60 s, the clock stepped only then): taken only inside this box (the usual cockpit's, above the COMM
-# button; moved with the COMM region). TN_COOP_CLOCK_TILE=0: none taken with a suit
-const CLOCK_ZONE := Rect2i(0, 236, 45, 32)
+# goes every 15 to 60 s, the clock stepped only then): taken only inside this box (the bridge's CLOCK_AREA: left of the
+# map panel, above the COMM panel, where the usual and the training cockpits have their clock) and clear of the 3D
+# window. TN_COOP_CLOCK_TILE=0: none taken with a suit
+const CLOCK_ZONE := Rect2i(0, 236, 112, 40)
 var clock_tiles := OS.get_environment("TN_COOP_CLOCK_TILE") != "0"
 var lobby: CanvasLayer               # the Mission Outfitting lobby ('GLB' packets, coop_lobby.gd)
 var sound: Node                      # the game's sounds at his place ('SND' packets, coop_sound.gd)
@@ -618,7 +619,6 @@ func _cockpit(pk: PackedByteArray) -> void:
 func _panels_live(pk: PackedByteArray) -> void:
 	if (state == 0 and not clock_tiles) or cockpit_img == null or cockpit_pal.size() < 768 or not (cockpit.texture is ImageTexture):
 		return
-	var zone := Rect2i(CLOCK_ZONE.position + Vector2i(reg_move[0]), CLOCK_ZONE.size)
 	var took := false
 	var n: int = pk[3]
 	var at := 4 + 8 * n
@@ -633,7 +633,7 @@ func _panels_live(pk: PackedByteArray) -> void:
 		var h := pk.decode_s16(10 + 8 * k)
 		if w <= 0 or h <= 0 or x0 < 0 or y0 < 0 or x0 + w > 320 or y0 + h > 400 or o + w * h > raw.size():
 			return
-		if state == 0 and not zone.encloses(Rect2i(x0, y0, w, h)):
+		if state == 0 and (not CLOCK_ZONE.encloses(Rect2i(x0, y0, w, h)) or win.intersects(Rect2(x0, y0, w, h))):
 			o += w * h                                       # (with his suit: the clock only)
 			continue
 		took = true

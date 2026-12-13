@@ -3584,6 +3584,12 @@ def barre_loop():
     u.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
     u.GetWindow.restype = ctypes.c_void_p
     u.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    u.GetShellWindow.restype = ctypes.c_void_p
+
+    def bureau(h):                                      # (explorer's desktop: never put Uplink under it, keep_front.py)
+        c = ctypes.create_unicode_buffer(64)
+        u.GetClassNameW(h, c, 64)
+        return h == u.GetShellWindow() or c.value in keep_front.DESKTOP_CLASSES
 
     class MI(ctypes.Structure):
         _fields_ = [('cbSize', wt.DWORD), ('rcMonitor', wt.RECT), ('rcWork', wt.RECT), ('dwFlags', wt.DWORD)]
@@ -3609,7 +3615,8 @@ def barre_loop():
             autre = fg if fg and q.value not in (g.pid, viewer.pid) else None
             # (no move, no size, never activated; its flag read and set under devant's lock: keep_front.py)
             # (and every turn while that window is under Uplink: a turn on the Alt+Tab switcher had left it over)
-            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre, prev=lambda h: u.GetWindow(h, 3))
+            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre, prev=lambda h: u.GetWindow(h, 3),
+                                   desk=bureau)
         except Exception:
             pass
 

@@ -90,7 +90,7 @@ check('state: column 2 fixed (red), the others not', [c.get('fixed') for c in st
 # 1. the red pilot: the guest takes his column (allowed), but can't put another pilot there
 check('join the red column: allowed', lob.request({'act': 'join', 'col': 1}, False) == 'joined column 2')
 r = lob.request({'act': 'pilot', 'row': 7}, False)
-check('another pilot on the red column: refused (%r)' % r, r is not None and r.startswith('pilot refused'))
+check('another pilot on the red column: refused (%r)' % r, r is not None and r.startswith('pilot refused: the mission placed'))
 check('... B. ap Io still there', g.read(SQ + N * 1 + 6, 1) == b'\x01')
 check('his loadout still his to pick there', lob.request({'act': 'suit', 'id': 2}, False) == 'suit 2')
 check('a free column: another pilot taken', lob.request({'act': 'join', 'col': 2}, False) == 'joined column 3'
@@ -139,7 +139,10 @@ check('the byte compared signed, as the game does (sar 24)', lob.fixed(3))
 g.u32(coop_lobby.MISSION_NO, 32)
 g.write(coop_lobby.BUILT, bytes([32]))
 screen(outfit=False)
-check('built for 32 but neither its screen nor its mission seen: not read', not lob.fixed(3))
+check('built for 32, neither its screen nor its mission seen (a retry\'s debriefing): its locks still read', lob.fixed(3))
+lob.request({'act': 'join', 'col': 3}, False)
+r = lob.request({'act': 'pilot', 'row': 8}, False)
+check('... the guest\'s pilot change on that column refused there (%r)' % r, r.startswith('pilot refused: the mission placed'))
 log = screen(played=True)
 check('in mission 32: its locks read', lob.fixed(3))
 

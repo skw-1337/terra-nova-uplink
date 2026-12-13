@@ -414,6 +414,19 @@ func _test_far_walk_lag() -> void:
 		too_late[j] = (too_late[j] as Vector3) + Vector3(-0.2, 0.0, 0.0)
 	_check(not Viewer.pose_far_walk(too_late, PackedFloat32Array(), Vector3(2.0, 0.0, 0.0)),
 			"behind but 0.23 at 2 units a second (over its move in 0.05 s): not the walk")
+	# a slow suit on a slow host: 1 unit a second, the game at 12 pictures a second, its knees 0.083 behind (more than its
+	# move in 0.05 s, under FAR_WALK_LAG: read as the walk before the direction rule, and still)
+	for c in [["walking, 12 pictures a second", Vector2(1.0, 0.0)], ["sideways, 12 pictures a second", Vector2(0.0, 1.0)]]:
+		var slow: Array = _lagged_poses(14, c[1], 0.0, PackedFloat32Array(), 1.0 / 12.0)
+		var n_slow := 0
+		for p in slow:
+			n_slow += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(), Vector3(c[1].x, 0.0, c[1].y)) else 0
+		_check(n_slow == slow.size(), "%s with its velocity: read as the walk on %d of %d (the FAR_WALK_LAG floor kept)" % [c[0], n_slow, slow.size()])
+		var slow_full: Array = _lagged_poses(99, c[1], 0.0, PackedFloat32Array(), 1.0 / 12.0)
+		var n_sf := 0
+		for p in slow_full:
+			n_sf += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(), Vector3(c[1].x, 0.0, c[1].y)) else 0
+		_check(n_sf == 0, "%s, drawn in full: never the walk (%d of %d)" % [c[0], n_sf, slow_full.size()])
 
 
 # 1g. (v55-walk-glide) real poses: walking suits as the bridge sent them on the stress scene's tape (11/12/2026,

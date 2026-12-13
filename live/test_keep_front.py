@@ -243,5 +243,19 @@ z.SetWindowPos = lambda *a: (moves.append(a[0]), z_set(*a))[1]
 keep_front.set_topmost(z, UP, False, fg=None, prev=lambda h: z.z[z.z.index(h) - 1] if z.z.index(h) else 0)
 check('the game\'s or Uplink\'s own window in front (fg None): Uplink not moved (devant() deals with those)', moves == [])
 
+# the desktop in front (a click on the wallpaper: explorer's Progman / WorkerW, the bottom window, "ordinary"): Uplink
+# never put after it (it went behind the wallpaper), whether its flag goes off this turn or was off already
+DESK = 0x600
+desk = lambda h: h == DESK
+z = Z([UP, LAUNCHER, DOS, DESK], {UP: True})
+keep_front.set_topmost(z, UP, False, fg=DESK, prev=lambda h: z.z[z.z.index(h) - 1] if z.z.index(h) else 0, desk=desk)
+check('off the top, the desktop in front: Uplink not put under the desktop (%s)' % [hex(h) for h in z.z],
+      z.z.index(UP) < z.z.index(DESK) and not z.top[UP])
+z = Z([LAUNCHER, UP, DOS, DESK], {})
+n0 = list(z.z)
+keep_front.set_topmost(z, UP, False, fg=DESK, prev=lambda h: z.z[z.z.index(h) - 1] if z.z.index(h) else 0, desk=desk)
+check('the desktop in front, every turn: nothing moved (%s)' % [hex(h) for h in z.z], z.z == n0)
+check('the desktop\'s classes: Progman, WorkerW', set(keep_front.DESKTOP_CLASSES) == {'Progman', 'WorkerW'})
+
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

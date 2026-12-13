@@ -2939,7 +2939,8 @@ func _far_note_pose(node: Node3D, p: Array, now: int) -> void:
 # second half its poses were over 0.1, and 4 units a second at 35 pictures a second is 0.11: they glided again).
 # vel (laptop review, 13/12/2026): the suit's velocity in the pose's own axes (right, up, forward: pose_velocity). The
 # lag is a late picture's: behind the suit, along its velocity (lag . direction < 0, within FAR_WALK_LAG_DIR of it), at
-# most its move in FAR_WALK_LAG_S. Under FAR_WALK_LAG_STILL any lag passes (a slow suit's, and a speed read a little
+# most FAR_WALK_LAG or its move in FAR_WALK_LAG_S, as before (a slow suit on a host under 20 pictures a second is more
+# than its 0.05 s move late: 1 unit a second at 12 pictures, 0.083). Under FAR_WALK_LAG_STILL any lag passes (a slow suit's, and a speed read a little
 # late). A pose drawn in full with both knees bent the same way (a symmetric bent knee standing, a crouch-run with its
 # knees ahead) has an equal offset too, but not behind the move: before, read as the walk and replaced. vel null (the
 # tape's poses: no direction): the fixed FAR_WALK_LAG cap alone, as before.
@@ -2976,7 +2977,7 @@ static func pose_far_walk(p: Array, aim: PackedFloat32Array = PackedFloat32Array
 		var v3: Vector3 = vel
 		var vh := Vector2(v3.x, v3.z)
 		var lh := Vector2(lag.x, lag.z)
-		if lag.length() > FAR_WALK_LAG_S * vh.length() or vh.length() < 0.01 or \
+		if lag.length() > maxf(FAR_WALK_LAG, FAR_WALK_LAG_S * vh.length()) or vh.length() < 0.01 or \
 				-lh.dot(vh.normalized()) < FAR_WALK_LAG_DIR * lh.length():
 			return false
 	for arm in [[10, 12, 14, 2], [11, 13, 15, 5]]:

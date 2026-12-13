@@ -29,8 +29,12 @@
 #                   0x279C00): byte 0x43E637 (FR 0x43E6E7) holds the number it was built for; another mission number
 #                   there: cleared (0x27934E), column 0 set (0x27935F), the placed pilots set (0x2794F7; 0x279A79 sets
 #                   them too, never clears). Until the next mission's screen is set up it is the last mission's: read
-#                   only when that byte (signed, as the game compares it) is the mission number and the outfitting
-#                   screen or the mission is seen (locks_live), so a lock of the mission before never refuses a pilot
+#                   only when that byte (signed, as the game compares it) is the mission number (locks_live), so a
+#                   lock of the mission before never refuses a pilot once the number is the next one's. Between two
+#                   screens (debriefing, briefing) the number alone can't tell a retry of the same mission (its locks
+#                   current: the game does not build them again) from the next one with the number not yet moved on:
+#                   read there as before v5.5 (a mission's red pilot is never replaced; a refusal there lasts until
+#                   its outfitting screen is set up)
 #   redraw          the screen's task [0x36F4B4] waits for event 0x101: posting 0x0B there (as 0x2E809C does)
 #                   redraws every column, no click; the column the host clicked last: byte 0x35CF20
 #   host's screen   the guest's name: resource 364's offset for his pilot pointed at a string of ours (the coop
@@ -188,10 +192,9 @@ class Lobby:
         return {'on': r[0], 'pilot': r[6], 'suit': r[8], 'w': list(r[9:13]), 'asf': r[13]}   # on 0: no such slot here
 
     def locks_live(self):
-        """the lock table is the current mission's: built for its number (BUILT, compared signed as the game does) and
-        its outfitting screen or the mission seen (size_live, follow)"""
-        if not self.size_live:
-            return False
+        """the lock table is the current mission's: built for its number (BUILT, compared signed as the game does). Not
+        tied to size_live: off the outfitting screen and the mission (a retry's debriefing and briefing) the table
+        of the same number is still the game's for it (it is built again only for another number)"""
         built = struct.unpack('<b', self.g.read(BUILT, 1))[0]
         return built == struct.unpack('<i', self.g.read(MISSION_NO, 4))[0]
 

@@ -29,7 +29,9 @@
 # a turn that lands while the Alt+Tab switcher or the taskbar is in front ("always on top", explorer's: Uplink not put
 # after it) left Uplink at the top of the ordinary windows, and the next turn, the launcher in front, saw the flag
 # already off: Uplink stayed over the launcher (laptop review, 13/12/2026). Now every turn, an ordinary window of
-# another application in front and below Uplink: Uplink put right under it.
+# another application in front and below Uplink: Uplink put right under it. Never under the desktop (a click on the
+# wallpaper makes explorer's Progman / WorkerW the window in front, and it is the bottom one: Uplink put after it went
+# behind the wallpaper; desk(h): that window).
 #   A move Windows refuses (DOSBox run as administrator: a program can't move a more privileged one's windows) or
 # that never holds: after TRIES turns in a row with DOSBox still over Uplink, the moves stop for BACKOFF s (doubled
 # each time, to BACKOFF_MAX), said once each time; the 'activate' (Uplink given the focus back) goes on.
@@ -65,11 +67,16 @@ def restack(u, dos, up, ptr=lambda v: v, lock=ORDER_LOCK):
     return ok
 
 
-def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK, fg=None, prev=None):
+DESKTOP_CLASSES = ('Progman', 'WorkerW')     # (explorer's desktop: its wallpaper and icons, the bottom window)
+
+
+def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK, fg=None, prev=None, desk=None):
     """Uplink's window "always on top" or not (barre_loop), its flag read and set under the lock. fg: the window in
     front, another application's (None: none, or the game's or Uplink's own): Uplink taken off the top goes right
     under it, not over it; and every turn while Uplink is not wanted on top and that window is an ordinary one below
-    Uplink (prev: GetWindow(h, GW_HWNDPREV), see over)"""
+    Uplink (prev: GetWindow(h, GW_HWNDPREV), see over). desk(h): h is the desktop (never put under it)"""
+    if fg and desk is not None and desk(fg):
+        fg = None
     with lock:
         top = bool(u.GetWindowLongW(hw, -20) & 8)
         if top != want:

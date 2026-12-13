@@ -175,9 +175,10 @@ static partial class Uplink
         if (args.Length > 2 && args[1] == "--can-host")    // checks: HOST A GAME on that game folder (exit 0 = it hosts there)
         {
             string d = args[2], fr = FrenchHostHow(d);
-            Console.WriteLine("exe=" + (IsEnglish(d) ? "English" : IsFrench(d) ? "French" : "other") + "\ncanhost=" + (CanHost(d) ? "1" : "0") +
-                "\nmayhost=" + (FrenchMayHost(d) ? "1" : "0") + (fr != null ? "\nsays=" + fr : ""));
-            Environment.Exit(CanHost(d) ? 0 : 1);
+            bool can = CanHost(d);
+            Console.WriteLine("exe=" + (IsEnglish(d) ? "English" : IsFrench(d) ? "French" : "other") + "\ncanhost=" + (can ? "1" : "0") +
+                "\nmayhost=" + (FrenchMayHost(d) ? "1" : "0") + (fr != null && !can ? "\nsays=" + fr : ""));
+            Environment.Exit(can ? 0 : 1);
         }
         if (args.Length > 3 && args[1] == "--roundtrip")   // checks: an LG Res file read and written back
         { Res.Load(args[2]).Save(args[3]); Environment.Exit(0); }

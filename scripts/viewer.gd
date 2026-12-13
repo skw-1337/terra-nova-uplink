@@ -1586,7 +1586,7 @@ var sky_hist: Array = []               # [our ms, x, y, sway] unwrapped (floats:
 var sky_wrapped := Vector2.ZERO        # the last offset as it came
 var sky_v := [0.0, 0.0, 0.0]           # x, y, sway a millisecond
 var sky_draw := [0.0, 0.0, 0.0]        # where it is drawn, unwrapped
-var sky_draw_ms := -1
+var sky_draw_ms := -1.0
 
 
 func _sky_in(now: int, off: Vector2, sway: int) -> void:
@@ -1606,7 +1606,7 @@ func _sky_in(now: int, off: Vector2, sway: int) -> void:
 		sky_hist = [[now, float(off.x), float(off.y), float(sway)]]
 		sky_v = [0.0, 0.0, 0.0]
 		sky_draw = [float(off.x), float(off.y), float(sway)]
-		sky_draw_ms = now
+		sky_draw_ms = float(now)
 	sky_wrapped = off
 	while sky_hist.size() > 2 and now - int(sky_hist[1][0]) >= SKY_SPAN_MS:
 		sky_hist.pop_front()
@@ -1622,12 +1622,12 @@ func _sky_in(now: int, off: Vector2, sway: int) -> void:
 func _sky_steady() -> void:
 	if sky_hist.is_empty():
 		return
-	var now := _ticks()
-	var last: Array = sky_hist[-1]
-	var dt := float(clampi(now - sky_draw_ms, 0, 100))
+	var now := _ticks_usec() / 1000.0                # (to the microsecond: whole ms made the frames' steps a quarter
+	var last: Array = sky_hist[-1]                   # longer or shorter at 250 frames a second, some none)
+	var dt := clampf(now - sky_draw_ms, 0.0, 100.0)
 	sky_draw_ms = now
-	var since := now - int(last[0])
-	var ahead := float(clampi(since, 0, 400))        # (nothing new for 0.4 s: it waits there)
+	var since := now - float(last[0])
+	var ahead := clampf(since, 0.0, 400.0)           # (nothing new for 0.4 s: it waits there)
 	var far := false
 	for k in 3:
 		if since < 400:

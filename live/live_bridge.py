@@ -6,6 +6,18 @@
 #   --live et le pilote jusqu'a sa fermeture.   (TNRE_PID = DOSBox du jeu s'il y en a plusieurs)
 import math, os, re, select, socket, struct, sys, threading, time, zlib
 import tnre
+
+# Windows gives a process waits of 15.6 ms unless it asks for finer ones: the loop below asks for 1 ms at a time and got
+# 15.6, 65 turns a second against a game at 100 pictures (the laptop of 13/12/2026: everything on screen in steps, host
+# and co-op guest; the tower had 90 to 200 turns, some other program's request counting for all before Windows 10 2004
+# rules, or its own). 1 ms for this process, given back when it ends. TN_TIMER_1MS=0: as before.
+if os.name == 'nt' and os.environ.get('TN_TIMER_1MS') != '0':
+    try:
+        import ctypes, atexit as _atexit
+        if ctypes.windll.winmm.timeBeginPeriod(1) == 0:
+            _atexit.register(ctypes.windll.winmm.timeEndPeriod, 1)
+    except Exception:
+        pass
 import hazing
 
 g = tnre.Guest()

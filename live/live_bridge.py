@@ -1406,7 +1406,7 @@ def cap_cle():
         kb = d32(KB_PTR)
         st = [g.read(kb + 0x410 + sc, 1)[0] & 1 for sc in turn_cause.TURN_KEYS] if 0 < kb < 0x400000 else []
         return turn_cause.turn_key(list(tenues) + list(joueur), word, st)
-    except BaseException:
+    except Exception:                         # (not BaseException: a SystemExit / Ctrl+C goes through)
         return ''
 
 

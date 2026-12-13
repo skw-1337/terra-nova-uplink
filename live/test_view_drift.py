@@ -202,5 +202,30 @@ T[0] += 0.005
 got = h2.take(5, where, (0.019, 0.0, 0.283))
 check(got == (0.019, 0.0, 0.283), 'within FOLLOW, a new value read twice: taken at once (%r)' % (got,))
 
+# (laptop review, 7b) live_bridge.py cap_cle (the turn's cause for the phantom turn log), its own code (ast): a read
+# that fails gives '' (no cause), but a SystemExit / Ctrl+C goes through (it caught BaseException)
+import ast
+BRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'live_bridge.py')
+tree = ast.parse(open(BRIDGE, encoding='utf-8').read())
+mod = ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'cap_cle'], type_ignores=[])
+
+
+class Boom:
+    def __init__(self, ex): self.ex = ex
+    def read(self, a, n): raise self.ex
+
+
+env = dict(struct=struct, turn_cause=turn_cause, tnp_touches=lambda: True, KB_TNP_ON=0x469A10, KB_TNP_ACT=0x469B30,
+           KB_PTR=0x100, d32=lambda a: 0, tenues={}, joueur=set())
+exec(compile(mod, BRIDGE, 'exec'), env)
+env['g'] = Boom(OSError('read failed'))
+check(env['cap_cle']() == '', 'cap_cle: a read that fails: no cause')
+env['g'] = Boom(SystemExit(3))
+try:
+    env['cap_cle']()
+    check(False, 'cap_cle: a SystemExit goes through (not swallowed)')
+except SystemExit:
+    check(True, 'cap_cle: a SystemExit goes through (not swallowed)')
+
 print('%s (%d failed)' % ('all passed' if not fails else 'FAILED', fails))
 sys.exit(1 if fails else 0)

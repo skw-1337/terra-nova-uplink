@@ -151,6 +151,7 @@ PTS_FAST = 1100               # online: the shots' dust with each view while its
 GCK_AGAIN, GCK_SLOW = 5.0, 60.0
 # online: the bridge's packets about the picture relayed to the guest (relay), and their least gap (s): the sky's
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
+X_GUARD = os.environ.get('TN_COOP_X_GUARD') != '0'
 RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1,
              b'HLDN': 0.05}
 KEYS = {0x11, 0x1F, 0x1E, 0x20, 0x39}   # the only keys a guest can hold: W S A D, Space (network input is filtered)
@@ -520,6 +521,7 @@ class Guest:
         self.shots, self.hits, self.retire = {}, [], []      # versus: the guest's projectiles (last spot), hits to send
         self.squad, self.state, self.down_t, self.hud_t, self.amax, self.next = [], OK, 0.0, 0.0, 1, False
         self.down_gid = 0                                      # the suit he lost (EVAC: the game may fly it out after)
+        self.x_t = -1e9                                        # his last 'X' (a packet late after it is not a join)
         self.left_gid, self.left_t = 0, 0.0                    # the suit he had when he left or stopped answering ('X')
         self.tag, self.name = NameTag(g), os.environ.get('TN_GUEST_NAME', 'Player 2')   # his name on the host's HUD
         self.face = None                                      # and his Steam avatar (21 x 27 RGB) as the portrait
@@ -2491,12 +2493,18 @@ class Guest:
                     self.joined = False
                     print('guest: left', flush=True)
                 self.let_go()
+                self.x_t = time.time()
                 self.hz_cap, self.hz_low_t = None, -1e9        # (the view rate his link carried goes with him)
                 continue
             if pk[:3] == b'VHZ' and len(pk) >= 4:              # the view rate his link carries (the host's coop_net.gd)
                 self.view_rate(pk[3])
                 continue
             if not self.joined:
+                # after his 'X' (he closed, or the host's lobby changed), a mouse or pad packet sent before it can come
+                # after it (not ordered over Steam): it took his teammate back for a second (13/12/2026). A real return
+                # starts with the host window's 'R' (each accepted HELLO). TN_COOP_X_GUARD=0: as before.
+                if X_GUARD and pk[:1] != b'R' and time.time() - self.x_t < 3.0:
+                    continue
                 self.joined = True
                 print('guest: joined', flush=True)
             self.resync(pk)

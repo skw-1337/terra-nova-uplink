@@ -22,6 +22,7 @@
 #                   up) offset for his pilot pointed at a raw 64 x 64 picture written over two portraits no
 #                   campaign pilot has (31, 32). Both put back when he leaves, the mission starts or the bridge ends.
 import atexit, base64, json, os, struct, time
+SCAN_CACHE = os.environ.get('TN_COOP_SCAN_CACHE') != '0'
 from game_addr import ga
 
 SQUAD, SQUAD_N = ga(0x391E50), 0x32
@@ -368,14 +369,19 @@ class Lobby:
         self._undo_save()
 
     def _find_names(self):
-        """resource 364 (pilot names) in memory: the start of its strings, as coop_name.py finds it"""
+        """resource 364 (pilot names) in memory: the start of its strings, as coop_name.py finds it (the place found
+        last is tried first: a scan of 12 MB cost about 90 ms of the bridge's loop at each change of the lobby)"""
         first = b'N. ap Io\x00B. ap Io\x00'
+        old = getattr(self, 'names_at', 0)
+        if old and SCAN_CACHE and self.g.read(old + 0x3A2, len(first)) == first and self.u16(old) > 230:
+            return old
         for chunk in range(0x400000, 0x1000000, 0x100000):
             m = self.g.read(chunk, 0x100000 + 32)
             i = m.find(first) if m else -1
             if i >= 0:
                 base = chunk + i - 0x3A2
                 if self.u16(base) > 230 and struct.unpack('<I', self.g.read(base + 2, 4))[0] == 0x3A2:
+                    self.names_at = base
                     return base
         return 0
 
@@ -383,10 +389,14 @@ class Lobby:
         """RESBASE 215 in memory (loaded while the outfitting screen is up), by its first bytes on disk"""
         if len(self.faces_file) < 64:
             return 0
+        old = getattr(self, 'faces_at', 0)              # (the place found last first: see _find_names)
+        if old and SCAN_CACHE and self.g.read(old, 64) == self.faces_file[:64]:
+            return old
         for chunk in range(0x400000, 0x2000000, 0x100000):
             m = self.g.read(chunk, 0x100000 + 64)
             i = m.find(self.faces_file[:64]) if m else -1
             if i >= 0:
+                self.faces_at = chunk + i
                 return chunk + i
         return 0
 

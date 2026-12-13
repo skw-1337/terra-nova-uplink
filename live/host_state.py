@@ -51,6 +51,19 @@ SEND_EVERY_VIDEO = 0.25                 # (while a video plays: the guest's wind
 MEMSIZE = 29 * 1024 * 1024
 NOTES = os.environ.get('TN_COOP_BOX_NOTES', '1') != '0'     # flags 16, 32, 64
 FRAME_AT = 0x370
+# Mission Outfitting left for a moment (13/12/2026, launcher (7).log): the script's position is off the screen's while the
+# game redraws it (each pick of the host's, each redraw of the bridge's lobby), and the last video opened is still the
+# briefing's: it read BRIEFING (6) a dozen times on that screen, the guest's banner saying "the host is watching the
+# briefing, you join when he picks the squad" while he picked it, and once more as the launch began. Off that screen
+# (and not in a mission) with the video last opened as it was there: still OUTFIT (a redraw, a box of that screen);
+# another video opened since (Outfit Complete: the launch's own): LAUNCH. A launch with no video of its own reads
+# OUTFIT until the mission begins (the guest's lobby takes no change from the launch on: coop_lobby.py launching).
+# The mission loading after the launch: the host's entity in use while the bridge's menu flag still says a game screen
+# (the 3D not running yet) read PAUSED (10) for about a second between LAUNCH and MISSION_ON (launcher (7).log
+# 23:10:59, 23:13:14): the guest read "The host's game is paused" over the launch. Come from Mission Outfitting and
+# before the mission has run once (MISSION_ON seen), for LOAD_HOLD s at most: LAUNCH. (A bridge started with the host
+# paused in a mission: PAUSED as before.)
+LOAD_HOLD = 5.0
 
 
 def campaign_no(mission):
@@ -127,6 +140,8 @@ class HostState:
         self.fail_open = False                  # in this mission, a box seen open while the failed mission's "shown"
         self.fail_no = False                    # flag is set ... and answered No: a later abort (Ctrl+Esc, the
                                                 # options) is the host's own, not a Yes to the failed mission's box
+        self.outfit_mov = ''                    # the video last opened while Mission Outfitting was seen
+        self.in_t, self.played = 0.0, False     # this mission's start; it has run once (LOAD_HOLD)
 
     def _u16(self, a):
         return struct.unpack('<H', self.g.read(a, 2))[0]
@@ -219,7 +234,8 @@ class HostState:
             f |= 64
         return f
 
-    def read(self, menu_flag=False, movie=''):
+    def read(self, menu_flag=False, movie='', now=None):
+        now = time.time() if now is None else now
         g = self.g
         me = __import__('coop_guest').host_entity(g, self.pid_addr)   # (never the guest's suit: coop_guest)
         in_mission = me < 0x1000 and g.read(self.master + me * 0x25, 2) == b'\x01\x01'
@@ -233,7 +249,11 @@ class HostState:
             if why:                                     # from the loading picture on, the guest reads it)
                 self.aborted, self.why = True, why
         if in_mission:
-            st = PAUSED if menu_flag else MISSION_ON
+            if not self.was_in:                         # (come from Mission Outfitting: its launch, the mission
+                self.in_t, self.played = now, not self.outfitted   # loading; else as before)
+            if not menu_flag:
+                self.played = True
+            st = MISSION_ON if not menu_flag else PAUSED if self.played or now - self.in_t > LOAD_HOLD else LAUNCH
             # no video in a mission: the bridge's name is the last .SMK DOS opened, read while a game screen is over the
             # 3D (its menu flag), so the briefing's or the base's ('SOPHTA' in the log while paused in another mission)
             movie = ''
@@ -259,7 +279,10 @@ class HostState:
                 self.fail_open = self.fail_no = False
                 self.why = ''                           # host down)
             if st == OUTFIT:
-                self.outfitted = True
+                self.outfitted, self.outfit_mov = True, movie
+        elif self.outfitted:
+            st = LAUNCH if movie != self.outfit_mov else OUTFIT   # Outfit Complete: its video, the mission loading;
+                                                                  # else a redraw of that screen
         elif movie.startswith('BRIEF'):
             st = BRIEFING
         elif movie in ('LGA', 'OPENERA'):
@@ -270,8 +293,6 @@ class HostState:
             if not self.down and (dead or (pos == DEATH_MENU and not self.aborted)):   # (or his death: no debriefing,
                 self.down = True                        # his death's video, then the game's death menu; that menu
                 self.why = 'the death camera' if dead else "the game's death menu"   # also ends an abort)
-        elif self.outfitted:
-            st = LAUNCH                                 # Outfit Complete: its video, the mission loading
         else:
             st = self.state if self.state != NONE else LOADING
         return st, mission, movie

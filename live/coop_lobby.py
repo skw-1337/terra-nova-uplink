@@ -108,6 +108,12 @@ READY_GUARD = os.environ.get('TN_COOP_READY_GUARD', '1') != '0'
 OUTFIT_BUTTON = (440, 426, 592, 464)   # x0, y0, x1, y1 (included) on the game's 640 x 480: the button, a few pixels around
 START_KEYS = (0x1C, 0xE01C)            # Enter, the keypad's Enter
 REFUSE_SAY = 4.0
+# The guest's choices once the host's mission is launching (Outfit Complete went: host_state.py LAUNCH, its video and the
+# mission loading; coop_guest.py lobby_step sets 'launching'): refused, the chat only. His window's lobby stayed under
+# the launch video (which lets the clicks through): a click there to skip the video was a click on LEAVE or READY.
+# Twice on 13/12/2026 (launcher (7).log 22:40:59 'not ready', 22:54:54 'left the squad'): READY lost as the mission
+# began, and his column too: he got the squad's first suit (entity 38 of [38, 39, 40]) for the Gomez he had taken. His
+# window keeps its lobby from those clicks now (coop_lobby.gd); this is the host's own side of it.
 
 
 def on_outfit_button(pos):
@@ -179,6 +185,8 @@ class Lobby:
         self.hold = ''                   # why Outfit Complete is refused now (start_hold, each tick; '' it is not)
         self.refused, self.refused_t = 0, -1e9   # how many host's starts were refused, the last said in the chat
         self.kept_down = set()           # the host's presses kept from the game ('C', 1) / ('K', sc): their release too
+        self.launching = False           # the host's mission is launching (coop_guest.py lobby_step): no change of his
+        self.note_of = None              # the mission (_mission_key) the screen's note was read in
         self._load(data_dir)
         self._undo_old_run()
         atexit.register(self.untag)
@@ -336,6 +344,7 @@ class Lobby:
                 extra['pal'] = base64.b64encode(pal).decode('ascii')
             if not self.was_outfit:                    # just came in: the screen's note
                 self.note = (self.g.read(NOTE, 600) or b'').split(b'\0')[0].replace(b'\x01', b'\n').decode('cp850', 'replace')
+                self.note_of = self._mission_key()
         self.was_outfit = outfit
         no = struct.unpack('<I', self.g.read(MISSION_NO, 4))[0]
         op = self.opnames[no - 1] if 0 < no <= len(self.opnames) else ''
@@ -358,7 +367,7 @@ class Lobby:
                 'hold': self.hold if outfit else '', 'refused': self.refused,
                 'guard': READY_GUARD and not self.versus,   # (off: the host's window warns as before, coop_net.gd)
                 'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
-                'op': op, 'note': self.note, 'squad': self.squad_size(),
+                'op': op, 'note': self.note if self.note_of == self._mission_key() else '', 'squad': self.squad_size(),
                 'msnfile': msnfile, 'chat': self.chat[-12:],
                 'cols': cols, 'pilots': self.pilots(),
                 'suits': [[s, self.snames.get(s, 'Suit %d' % s), self.suit_spec(s)] for s in suits],
@@ -367,6 +376,12 @@ class Lobby:
                 'asf': [[a, self.anames.get(a, '#%d' % a), self.amask.get(a, 0xFF)] for a in asf],
                 'names': inames,
                 'fixed_asf': {'Demolitions': self.anames.get(0, ''), 'Repair': self.anames.get(1, '')}}
+
+    def _mission_key(self):
+        """the mission the screens are on (its number, the generator's flag and index): the outfitting screen's note is
+        that mission's only. It was sent on until the next outfitting screen: the guest's briefing panel showed the
+        next mission's name over the last one's note (13/12/2026, six times in the evening)"""
+        return (self.g.read(MISSION_NO, 4), self.g.read(RSB_FLAG, 4), self.u8(RSB_INDEX))
 
     def packet(self, in_mission):
         return b'GLB' + json.dumps(self.state(in_mission), separators=(',', ':')).encode('utf-8')
@@ -677,6 +692,8 @@ class Lobby:
             return 'chat'
         if in_mission:
             return None
+        if self.launching:
+            return '%s refused: the mission is launching' % act
         if act == 'ready':
             self.ready = bool(msg.get('on')) and self.col > 0 and self.in_squad(self.col)
             return 'ready' if self.ready else 'not ready'

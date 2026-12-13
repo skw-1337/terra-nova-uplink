@@ -1,10 +1,12 @@
 # Test hors jeu de walk_anim.py (TN_FARWALK=1) : les poses simplifiees du jeu (armures lointaines, genoux a mi-chemin
 # entre hanche et cheville) n'apprennent rien ; les poses entieres si. Ecrit seulement sous %APPDATA% (le mettre sur un
-# dossier jetable).
+# dossier jetable) : le test le fait lui-meme, dans un dossier temporaire.
 #   python live/test_walk_anim.py
-import math, os, sys
+import math, os, sys, tempfile
+os.environ['APPDATA'] = tempfile.mkdtemp(prefix='tn_walk_test_')   # never the player's real walk_anim.json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import walk_anim
+assert walk_anim.CACHE.startswith(os.environ['APPDATA']), walk_anim.CACHE
 
 fails = 0
 

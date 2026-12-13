@@ -1790,6 +1790,9 @@ PAUSE_KEY = 0x19                          # the game's own key for it: P
 photo = {'want': False, 'ours': False, 'key': None, 'n': 0, 'hold': 0.0, 'was': False, 'fail': False, 'end': 0.0,
          'said': None, 'said_t': 0.0}
 if PLAY: print('photo mode: pause flag %s' % ('%#x' % A_PAUSE if A_PAUSE else 'not found'), flush=True)
+import fail_box                           # the game's own "Abort Mission?" box, which TN+'s wide display hides (fail_box.py)
+FAIL_BOX = fail_box.find(code) if fail_box.ON else None
+if PLAY: print('fail box: %s' % (('%#x %#x' % FAIL_BOX) if FAIL_BOX else 'off' if not fail_box.ON else 'not found'), flush=True)
 
 
 def touche_du_jeu(sc):
@@ -3015,12 +3018,20 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
                 if nom:
                     tx.sendto(b'MIS' + struct.pack('<I', n) + nom.encode(), ('127.0.0.1', 47823))
             time.sleep(0.05); return last_c, last_t, mode, n, img_n, None, sent_t, mod_t, fw, fh
-        im = grab()
-        if im is None:
-            time.sleep(0.1); return last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw, fh
-        H, W = im.shape[:2]
-        tw, th = (fw, fh) if fw >= 640 and fh >= 400 else (W // 2, H // 2)   # (en mission en pause : moitie de la fenetre)
-        ech = im[((np.arange(th) + 0.5) * H / th).astype(int)][:, ((np.arange(tw) + 0.5) * W / tw).astype(int)]
+        # the game's "Abort Mission?" box open in a mission: its own 320 x 400 screen, where the box is (fail_box.py)
+        box = fail_box.screen(g.read, FAIL_BOX, (fw, fh), PAL) if FAIL_BOX else None
+        if (box is not None) != getattr(menu_step, 'box_dit', False):
+            menu_step.box_dit = box is not None
+            print('fail box: %s' % ('open, the game\'s own screen sent' if box is not None else 'closed'), flush=True)
+        if box is not None:
+            tw, th, ech = 320, 400, box
+        else:
+            im = grab()
+            if im is None:
+                time.sleep(0.1); return last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw, fh
+            H, W = im.shape[:2]
+            tw, th = (fw, fh) if fw >= 640 and fh >= 400 else (W // 2, H // 2)   # (en mission en pause : moitie de la fenetre)
+            ech = im[((np.arange(th) + 0.5) * H / th).astype(int)][:, ((np.arange(tw) + 0.5) * W / tw).astype(int)]
         if PLAY and (tw, th) == (fw, fh):
             cursor_hide(ech, tx, now)
             if curseur['own'] != getattr(menu_step, 'own_dit', None):

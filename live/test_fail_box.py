@@ -2,7 +2,9 @@
 # French code, the game's screen sent only while the box is open in a mission, TN_FAIL_BOX=0 as before; the general
 # rule (the game's pause flag in the mission's video mode: its boxes, its pause; not the help page, not the options
 # page, not the photo mode), the Yes / No dialog's handler found and seen waiting, Enter held back only then, and the
-# switches TN_GAME_BOX, TN_BOX_ENTER.
+# switches TN_GAME_BOX, TN_BOX_ENTER; Enter held to its release (EnterGuard), the log's words on the screen held
+# (describe), the game's boxes answering presses only (in the code images when given); and the bridge's own post_key,
+# entree_retenue, boite_attend and menu_step run on stand-ins (their code from live_bridge.py, not searched as text).
 #   python live/test_fail_box.py [snapshot .bin.gz taken with the box open ...] [--closed snapshot ...]
 #   (exit 0 = all passed; the game's code images en_img.bin / fr_img.bin, base 0x1AB000: TN_CODE_IMAGES=dir)
 # A snapshot (the game's first 0x1D00000 bytes, gzip) is also checked: box found, open, and its picture in the screen;
@@ -201,17 +203,164 @@ r = subprocess.run([sys.executable, '-c', 'import sys; sys.path.insert(0, %r); i
                    capture_output=True, text=True)
 check('TN_FAIL_BOX=0 (the master switch): the general rule off too', r.stdout.strip() == 'False')
 
-# ---- the bridge: Enter filtered in post_key before the key is posted; the rule in menu_step (read in its source)
-src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'live_bridge.py'), encoding='utf-8').read()
-pk = src[src.index('def post_key('):src.index('def ordre_mods(')]
-check('bridge: post_key asks entree_retenue before posting', 'entree_retenue(sc)' in pk and
-      pk.index('entree_retenue(sc)') < pk.index('PostMessageW'))
-ms = src[src.index('def menu_step('):]
-check('bridge: menu_step uses the general rule, not in the photo mode', 'fail_box.mission_screen(' in ms and
-      'not photo_tient(now)' in ms[ms.index('fail_box.mission_screen('):ms.index('fail_box.mission_screen(') + 200])
-check('bridge: no pause flag in the exe: the fail box\'s own rule still', 'if fail_box.GAME and A_PAUSE:' in ms and
-      'fail_box.screen(g.read, FAIL_BOX' in ms[ms.index('if fail_box.GAME and A_PAUSE:'):][:900])
-check('bridge: its 0.15 s counted again after the 3D ran between', "menu_step.box_vu = now" in ms)
+# ---- EnterGuard: Enter held back press by press, its repeats and its release with it; the box looked at only for Enter
+calls = []
+
+
+def waiting_now(v):
+    def f():
+        calls.append(1)
+        return v[0]
+    return f
+
+
+box_on = [True]
+eg = fail_box.EnterGuard()
+w = waiting_now(box_on)
+check('guard: Enter down while a box waits: held', eg.key(ENTER, True, w))
+check('guard: its repeats held', eg.key(ENTER, True, w) and eg.key(ENTER, True, w))
+check('guard: its release held too (the game never had its press)', eg.key(ENTER, False, w) and not eg.held)
+calls.clear()
+check('guard: other keys go, down and up, and the box is not looked at for them (35 reads a key)',
+      not any(eg.key(k, d, w) for k in (N_, ESC, Y_, P_, 0x11) for d in (True, False)) and not calls)
+check('guard: a key TN+ gives the game as Enter: held (the box looked at once)',
+      eg.key(0x2F, True, w, lambda: 0x801C) and len(calls) == 1)
+eg.key(0x2F, False, w)
+box_on[0] = False
+check('guard: no box: Enter goes, down and up', not eg.key(ENTER, True, w) and not eg.key(ENTER, False, w))
+box_on[0] = True
+check('guard: Enter pressed before the box came, released while it waits: the release goes (not left down)',
+      not eg.key(KP_ENTER, False, w))
+eg.key(ENTER, True, w)
+box_on[0] = False                                   # (the box answered by N or a click, Enter still held)
+check('guard: the box closed mid-press: its repeats still held (no new press reaches the game: the dropship\'s key)',
+      eg.key(ENTER, True, w))
+check('guard: ... and its release', eg.key(ENTER, False, w))
+check('guard: the next press, no box: goes', not eg.key(ENTER, True, w))
+eg.key(ENTER, False, w)
+fail_box.NO_ENTER = False
+box_on[0] = True
+calls.clear()
+check('guard: TN_BOX_ENTER=0: Enter goes, the box not looked at', not eg.key(ENTER, True, w) and not calls)
+fail_box.NO_ENTER = True
+
+# ---- the game's code: its boxes answer a key's press only (D5), checked in the code images when given
+for name, poster, handler in (('en', 0x2E382E, 0x245788), ('fr', 0x2E396E, 0x2457D4)):
+    f = os.path.join(cimg, '%s_img.bin' % name) if cimg else ''
+    if f and os.path.exists(f):
+        img = open(f, 'rb').read()
+        at = lambda a, n: img[a - 0x1AB000:a - 0x1AB000 + n]
+        # mov eax, [esp + 0x20] / xor eax, esi (0x100) / mov edx, eax / test ah, 1 / je / mov eax, 0x200 / jmp / mov eax, esi
+        check('%s: key events 0x100 a press, 0x200 a release' % name.upper(),
+              at(poster, 22) == bytes.fromhex('8b44242031f089c2f6c4017407b800020000eb0289f0'))
+        h = at(handler, 0x60)
+        check('%s: the dialog\'s handler answers events 0x100 only (no 0x200)' % name.upper(),
+              (bytes.fromhex('3d00010000') in h or bytes.fromhex('81fa00010000') in h) and bytes.fromhex('00020000') not in h)
+
+# ---- the bridge itself: its own post_key, entree_retenue, boite_attend and menu_step run on stand-ins (no game, no
+# window): their code taken from live_bridge.py as it is (ast), the module's other names given here
+import ast
+import threading
+import types
+BRIDGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'live_bridge.py')
+tree = ast.parse(open(BRIDGE, encoding='utf-8').read())
+
+
+def bridge(names, env):
+    mod = ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names], type_ignores=[])
+    exec(compile(mod, BRIDGE, 'exec'), env)
+    return env
+
+
+posted = []
+
+
+class U32:
+    def MapVirtualKeyW(self, sc, k): return sc
+    def PostMessageW(self, win, msg, vk, lp): posted.append((msg, vk))
+
+
+import ctypes
+import re
+import time
+frame = [320, 400]
+gm2 = bytearray(0x1000000)
+gm2[:] = m
+FRAME_AT = 0x3F0000
+
+
+class G2:
+    def read(self, a, n):
+        if a == FRAME_AT: return struct.pack('<hh', *frame)
+        return bytes(gm2[a:a + n])
+
+
+env = dict(struct=struct, time=time, sys=sys, ctypes=ctypes, fail_box=fail_box, PLAY=True, BOX_DIALOG=DLG, g=G2(),
+           m_frame=FRAME_AT, maj={}, maj_tenir=lambda sc, d: None, mods_jeu=set(), HOT_ALT={0x3E, 0x3F, 0x58, 0x1C, 0xE01C},
+           HOT_CTRL=set(), hot_dit=[0.0], tenues={}, alt=False, u32w=U32(), win=1, tnp_touches=lambda: False,
+           entree_dit=[0.0], entree_garde=fail_box.EnterGuard(), print=lambda *a, **k: None)
+bridge({'post_key', 'entree_retenue', 'boite_attend'}, env)
+pkey = env['post_key']
+
+
+def box_waits(on):
+    hs_ = (0x245788, 0x275AB4) if on else (0x275AB4,)
+    nodes = [0xA00000 + 0x40 * i for i in range(len(hs_))]
+    gm2[HEAD:HEAD + 4] = struct.pack('<I', nodes[0])
+    for i, (nd, h) in enumerate(zip(nodes, hs_)):
+        gm2[nd:nd + 4] = struct.pack('<I', nodes[i + 1] if i + 1 < len(nodes) else HEAD + 8)
+        gm2[nd + 0xD:nd + 0x11] = struct.pack('<I', h)
+    gm2[DLG[1]] = 0
+
+
+box_waits(True)
+posted.clear()
+pkey(ENTER, True); pkey(ENTER, True, True); pkey(ENTER, False)
+check('bridge post_key: Enter down, a repeat, up while a box waits: nothing posted', posted == [])
+pkey(N_, True); pkey(N_, False)
+check('bridge post_key: N goes (down and up)', [mm for mm, _ in posted] == [0x100, 0x101])
+posted.clear()
+pkey(ENTER, True)
+box_waits(False)                                    # (answered meanwhile)
+pkey(ENTER, True, True); pkey(ENTER, False)
+check('bridge post_key: the box closed mid-press: the repeat and the release not posted', posted == [])
+pkey(ENTER, True); pkey(ENTER, False)
+check('bridge post_key: no box: Enter posted, down and up', [mm for mm, _ in posted] == [0x100, 0x101])
+posted.clear()
+pkey(ENTER, True)
+box_waits(True)
+pkey(ENTER, False)
+check('bridge post_key: Enter down before the box, its release goes (not left down in the game)',
+      [mm for mm, _ in posted] == [0x100, 0x101])
+posted.clear()
+frame[:] = [640, 480]
+pkey(ENTER, True); pkey(ENTER, False)
+check('bridge post_key: the menus\' boxes (640 x 480): Enter posted', [mm for mm, _ in posted] == [0x100, 0x101])
+frame[:] = [320, 400]
+looks = []
+real_bw = env['boite_attend']
+env['boite_attend'] = lambda: looks.append(1) or real_bw()
+posted.clear()
+for k in (0x11, 0x1F, 0x1E, 0x20, 0x39):
+    pkey(k, True); pkey(k, True, True); pkey(k, False)
+check('bridge post_key: other keys (down, repeat, up) never look at the box (B3)', not looks and len(posted) == 15)
+pkey(ENTER, True)
+check('bridge post_key: Enter looks at it', len(looks) == 1)
+pkey(ENTER, False)
+env['boite_attend'] = real_bw
+
+
+class Boom:
+    def read(self, a, n): raise SystemExit(3)
+
+
+env['g'] = Boom()
+try:
+    env['boite_attend']()
+    check('bridge boite_attend: a SystemExit goes through (not swallowed)', False)
+except SystemExit:
+    check('bridge boite_attend: a SystemExit goes through (not swallowed)', True)
+env['g'] = G2()
 
 closed = False
 for path in sys.argv[1:]:

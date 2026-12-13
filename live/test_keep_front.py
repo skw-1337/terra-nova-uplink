@@ -1,7 +1,9 @@
 # Checks of keep_front.py (Uplink's window kept in front of the game's DOSBox window, live_bridge.py devant) against
 # made-up windows' orders: DOSBox raised over Uplink without the focus put right under it again and never activated,
 # DOSBox with the focus also Uplink brought back, another application in front left alone, a minimized DOSBox or
-# Uplink left alone, Uplink "always on top", the log line said at most once every 5 s.
+# Uplink left alone, Uplink "always on top", the log line said at most once every 5 s; its main window picked (not a
+# console, not a popup), the order and barre_loop's "always on top" under one lock, moves that never hold or are
+# refused kept off a while.
 #   python live/test_keep_front.py        (exit 0 = all passed; no window, no game: offline)
 import os
 import sys

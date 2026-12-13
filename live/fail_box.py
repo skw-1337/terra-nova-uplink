@@ -139,3 +139,33 @@ def hold_enter(sc, frame, waiting, mapped=None):
     """the key is not sent to the game: Enter while one of its boxes waits for its answer over a mission (frame 320 x
     400; waiting: dialog_waiting). The pause alone (P) has no box: Enter goes (the dropship's key)"""
     return NO_ENTER and bool(waiting) and tuple(frame) == (320, 400) and is_enter(sc, mapped)
+
+
+class EnterGuard:
+    """Enter held back while a box waits, press by press (the bridge's post_key: entree_retenue). The game's boxes act
+    on a key's press only: its key events are 0x100 for a press, 0x200 for a release (EN 0x2E382E, FR 0x2E396E), and the
+    dialog's handler (EN 0x245788, FR 0x2457D4) answers 0x100 only (checked in the code images, 13/12/2026). A press
+    held back is held to its release: its repeats (a box answered meanwhile by N, Esc or a click: Enter still down
+    would have reached the game as a new press, the dropship's key) and its release (the game never had its press).
+    A release of a press that went (before the box came) goes: the game's key is not left down. Cheap first: the box is
+    looked at (waiting(), ~35 reads of the game) only for an Enter key (mapped(): TN+'s word for the key, a few reads)"""
+
+    def __init__(self):
+        self.held = set()
+
+    def key(self, sc, down, waiting, mapped=lambda: None):
+        """True: not sent to the game"""
+        if not down:
+            if sc in self.held:
+                self.held.discard(sc)
+                return True
+            return False
+        if sc in self.held:
+            return True                                     # (a repeat of a press held back)
+        if not NO_ENTER:
+            return False
+        m = mapped() if sc < 0x80 and sc != 0x1C else None
+        if not is_enter(sc, m) or not waiting():
+            return False
+        self.held.add(sc)
+        return True

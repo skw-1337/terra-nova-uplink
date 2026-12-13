@@ -1583,27 +1583,29 @@ mods_jeu = set()                              # the Ctrl and Alt keys down in th
 hot_dit = [0.0]
 
 
-def entree_retenue(sc):
+def entree_retenue(sc, down=True):
     """Enter (or a key Terra Nova Plus gives the game as Enter) while one of the game's boxes waits in a mission: not
-    sent (the box's Yes: quit to DOS, abort the mission; fail_box.py). N, Esc and the clicks still answer it."""
+    sent (the box's Yes: quit to DOS, abort the mission; fail_box.py), its repeats and its release with it
+    (fail_box.EnterGuard). N, Esc and the clicks still answer it. The box looked at only for an Enter key"""
     if not (PLAY and globals().get('fail_box') and fail_box.NO_ENTER and globals().get('BOX_DIALOG')): return False
-    if not boite_attend(): return False
-    mapped = None
-    if sc < 0x80 and sc != 0x1C:
+
+    def mapped():
         try:
             if tnp_touches() and struct.unpack('<I', g.read(0x469A10, 4))[0]:
                 md = 3 if mods_jeu & {0x38, 0xE038} else 2 if mods_jeu & {0x1D, 0xE01D} else 1 if maj else 0
-                mapped = struct.unpack('<H', g.read(0x469B30 + 2 * (sc * 4 + md), 2))[0]
-        except BaseException:
-            mapped = None
-    if not fail_box.hold_enter(sc, (320, 400), True, mapped): return False
-    if time.time() - entree_dit[0] > 2.0:
+                return struct.unpack('<H', g.read(0x469B30 + 2 * (sc * 4 + md), 2))[0]
+        except Exception:
+            pass
+        return None
+    if not entree_garde.key(sc, down, boite_attend, mapped): return False
+    if down and time.time() - entree_dit[0] > 2.0:
         entree_dit[0] = time.time()
         print('game box: Enter not sent while the game\'s box waits (Esc or N answers No)', flush=True)
     return True
 
 
 entree_dit = [0.0]
+entree_garde = None                       # (fail_box.EnterGuard, made once fail_box is imported below)
 
 
 def post_key(sc, down, rep=False):
@@ -1621,8 +1623,8 @@ def post_key(sc, down, rep=False):
                 print('keys: %s + key %#x is a shortcut of DOSBox itself: not sent to the game'
                       % ('Ctrl + Alt' if ctrl_ and alt_ and sc == 0xE047 else 'Alt' if alt_ and sc in HOT_ALT else 'Ctrl', sc), flush=True)
             return
-    if down and sc not in (0x1D, 0xE01D, 0x38, 0xE038) and entree_retenue(sc):
-        return
+    if sc not in (0x1D, 0xE01D, 0x38, 0xE038) and entree_retenue(sc, down):
+        return                                # (Enter held back to its release: fail_box.EnterGuard)
     if not rep:
         if down: tenues.setdefault(sc, [time.time(), 0.0])
         else: tenues.pop(sc, None)
@@ -1823,6 +1825,7 @@ photo = {'want': False, 'ours': False, 'key': None, 'n': 0, 'hold': 0.0, 'was': 
          'said': None, 'said_t': 0.0}
 if PLAY: print('photo mode: pause flag %s' % ('%#x' % A_PAUSE if A_PAUSE else 'not found'), flush=True)
 import fail_box                           # the game's own "Abort Mission?" box, which TN+'s wide display hides (fail_box.py)
+entree_garde = fail_box.EnterGuard()
 FAIL_BOX = fail_box.find(code) if fail_box.ON else None
 if PLAY: print('fail box: %s' % (('%#x %#x' % FAIL_BOX) if FAIL_BOX else 'off' if not fail_box.ON else 'not found'), flush=True)
 BOX_DIALOG = fail_box.find_dialog(code) if fail_box.ON else None      # the game's Yes / No dialog waiting (fail_box.py)
@@ -1836,7 +1839,7 @@ def en_mission_jeu():
         gu = globals().get('guest')
         pid = gu.host_id() if gu else struct.unpack('<H', g.read(A_PID + 2, 2))[0]
         return g.read(A_MASTER + pid * 0x25, 2) == b'\x01\x01'
-    except BaseException:
+    except Exception:                         # (not BaseException: a SystemExit / Ctrl+C goes through)
         return False
 
 
@@ -1847,7 +1850,7 @@ def boite_attend():
         mf = globals().get('m_frame')
         return bool(PLAY and BOX_DIALOG and mf) and struct.unpack('<hh', g.read(mf, 4)) == (320, 400) \
             and fail_box.dialog_waiting(g.read, BOX_DIALOG)
-    except BaseException:
+    except Exception:                         # (not BaseException: a SystemExit / Ctrl+C goes through)
         return False
 
 

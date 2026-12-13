@@ -8410,7 +8410,7 @@ func _pose_stuck(node: Node3D, j: Array, now: int) -> bool:
 	var sep := Vector2((j[4] as Vector3).distance_to(j[5]), (j[2] as Vector3).distance_to(j[3]))
 	var was: Vector2 = node.get_meta("knees", Vector2(-1.0, -1.0))
 	node.set_meta("knees", sep)
-	if not stuck_hold:
+	if not stuck_hold or not guest_win:              # (a film as before: the hold was measured on the guest only)
 		return was.distance_to(sep) < 0.0002 and _unit_velocity(node, now).length() > 0.3
 	if was.distance_to(sep) >= 0.0002:
 		node.set_meta("knees_t", now)

@@ -8921,6 +8921,23 @@ var clk_off := INF                                   # our time less the game's 
 var clock_pause_ms := 150.0                           # (ms)
 var clock_pause_on := OS.get_environment("TN_COOP_PAUSE_REBASE") != "0"
 var clk_last_t := -1                                 # (our ms) when clk_last came
+# The co-op guest's window held each state, then jumped to it, for whole sessions (13/12/2026, hidden co-op rig): a
+# host's game clock slower than ours by more than CLOCK_DRIFT a state (DOSBox short of time: 1 % slower, 0.2 ms a state
+# at 45 states a second) left clk_off behind the real lateness by 0.1 ms more at every state, without end; coop_feel.gd's
+# delay followed it up to its DELAY_MAX (120 ms) in about 25 s, then every state was due before it came and was taken
+# in 1 ms (cam_due = now + 1), the camera standing still until the next (56-87 % of his frames). Nothing set it right:
+# only a pause of the game starts the clock afresh. Here clk_off goes up towards the least lateness of the last
+# CLOCK_FOLLOW_WIN ms as well, at most CLOCK_FOLLOW_PCT of each step faster. TN_COOP_CLOCK_FOLLOW=0: as before.
+var clock_follow_on := OS.get_environment("TN_COOP_CLOCK_FOLLOW") != "0"
+const CLOCK_FOLLOW_WIN := 2000                       # ms
+const CLOCK_FOLLOW_PCT := 0.04                       # of the game's step (the view 4 % slower while it catches up)
+var lat_win: Array = []                              # [our ms, lateness]: the least lateness of the window first
+# What clk_off went up by on top of CLOCK_DRIFT is let go again at most CLOCK_FOLLOW_FALL of each step (the view 2 %
+# faster, as coop_feel.gd's DELAY_DOWN), not at once: views later for a few seconds (a slower route, a busy Wi-Fi)
+# then on time again had the view thrown forward by all of it in one go (+80 ms for 6 s: 82 ms of the game in 10
+# states, 27 ms before; review of 13/12/2026). clk_base: clk_off as CLOCK_DRIFT alone has it (the old one).
+const CLOCK_FOLLOW_FALL := 0.02
+var clk_base := INF
 var state_due := 0.0                                 # when the state last received is due (our ms; 0: by its arrival)
 var state_new := false                               # ... and it is a new picture of the game (its clock moved)
 var cam_due := 0.0                                   # when the camera is due at cam_to
@@ -8954,10 +8971,38 @@ func _state_clock(now: int) -> void:
 	clk_last_t = now
 	if not ok:
 		clk_off = INF
+		clk_base = INF
 		state_due = 0.0
+		lat_win.clear()
+		if ease_path != "":
+			_ease_log("S", now, step, -1.0)
 		return
-	clk_off = minf(clk_off + CLOCK_DRIFT, float(now) - float(gt_clock))
+	var late := float(now) - float(gt_clock)
+	var rise := CLOCK_DRIFT
+	if clock_follow_on and guest_win:
+		# (TN_COOP_CLOCK_FOLLOW) the least lateness of the last CLOCK_FOLLOW_WIN ms, reached at most CLOCK_FOLLOW_PCT of
+		# the step faster than CLOCK_DRIFT: the view at most that much slower meanwhile, as coop_feel.gd's delay grows.
+		# (the first state after a fresh start is in the window too: without it the next ones, a little later by
+		# chance, pulled clk_off up to them at once)
+		while not lat_win.is_empty() and now - int(lat_win[0][0]) > CLOCK_FOLLOW_WIN:
+			lat_win.pop_front()
+		while not lat_win.is_empty() and float(lat_win[-1][1]) >= late:
+			lat_win.pop_back()                           # (a min queue: each kept one less late than all after it)
+		lat_win.append([now, late])
+		var floor_l := float(lat_win[0][1])
+		if clk_off < INF and floor_l > clk_off + CLOCK_DRIFT:
+			rise = minf(floor_l - clk_off, CLOCK_DRIFT + CLOCK_FOLLOW_PCT * float(step))
+		var base := minf(clk_base + CLOCK_DRIFT, late)
+		var off := minf(clk_off + rise, late)
+		if clk_off < INF and clk_off > clk_base:         # (some of it the follow's own: let go slowly; never so
+			off = maxf(off, base + maxf(clk_off - clk_base - CLOCK_FOLLOW_FALL * float(step), 0.0))   # otherwise)
+		clk_base = base
+		clk_off = off
+	else:
+		clk_off = minf(clk_off + rise, late)
 	state_due = float(gt_clock) + clk_off + clock_delay
+	if ease_path != "":
+		_ease_log("S", now, step, rise)
 
 
 func _cam_target(p: Vector3, y: float, pt: float) -> void:
@@ -8988,6 +9033,8 @@ func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	cam_t0 = nowf
 	cam_due = maxf(state_due, nowf + 1.0) if state_due > 0.0 else nowf + sm_int
 	cam_lead = true
+	if ease_path != "":
+		_ease_log("T", now, 0, 0.0)
 
 
 # The co-op guest's camera goes on past its last view while the next is late (coop_feel.gd amax). A new picture of
@@ -9222,6 +9269,8 @@ func _cam_a(nowf: float) -> float:
 func _live_smooth() -> void:
 	var now := _ticks()
 	var a := _cam_a(_now_ease())
+	if ease_path != "":
+		_ease_log("E", now, 0, 0.0)
 	yaw = lerp_angle(cam_from[1], cam_to[1], a)
 	pitch = lerpf(cam_from[2], cam_to[2], a)
 	if not photo_on:                                  # (the photo mode flies its own camera, _photo_update)
@@ -11731,6 +11780,41 @@ var jit_path := OS.get_environment("TN_JITTER_LOG")
 var jit_f: FileAccess
 var jit_cloud := Vector2.ZERO
 var jit_n := 0
+
+
+# TEST ONLY (13/12/2026): TN_EASE_LOG=<file> writes the easing on the game's clock (TN_SMOOTH=2 / co-op guest): a line
+# S per new state (our usec, unix time, our ms, its game clock, its step, clk_off, the lateness now - clock, clk_off's
+# rise (-1: started afresh), clock_delay, state_due - now), T when the camera takes it (cam_due - now: 1 = taken at
+# once) and E per frame (a, cam_due - now, amax, branch: ease / hold (at the state, waiting) / lead (on past it)).
+# Changes nothing drawn. Unset: nothing.
+var ease_path := OS.get_environment("TN_EASE_LOG")
+var ease_f: FileAccess
+var ease_n := 0
+
+
+func _ease_log(kind: String, now: int, step: int, rise: float) -> void:
+	if ease_f == null:
+		ease_f = FileAccess.open(ease_path + ("_guest.log" if guest_win else "_host.log"), FileAccess.WRITE)
+		if ease_f == null:
+			ease_path = ""
+			return
+	var s := ""
+	if kind == "S":
+		s = "S %d %.4f %d %d %d %.2f %.2f %.3f %.2f %.2f" % [_ticks_usec(), Time.get_unix_time_from_system(), now, gt_clock, step,
+				clk_off if clk_off < INF else -1.0, float(now) - float(gt_clock), rise, clock_delay,
+				state_due - float(now) if state_due > 0.0 else -9999.0]
+	elif kind == "T":
+		s = "T %d %.3f %.3f" % [_ticks_usec(), cam_due - cam_t0, state_due]
+	else:
+		var nowf := _now_ease()
+		var a := _cam_a(nowf)
+		var am: float = coop_feel.amax(cam_due - cam_t0) if coop_feel != null else 1.0
+		var br := "ease" if a < 1.0 else ("lead" if a > 1.0 else "hold")
+		s = "E %d %.4f %.3f %.3f %s" % [_ticks_usec(), a, cam_due - nowf, am, br]
+	ease_f.store_line(s)
+	ease_n += 1
+	if ease_n % 200 == 0:
+		ease_f.flush()
 
 
 func _jit_log() -> void:

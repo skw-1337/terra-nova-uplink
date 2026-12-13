@@ -6816,7 +6816,7 @@ static partial class Uplink
             if (l > 0) { names.Add(CS_PRESETS[l - 1] + ", co-op guest"); presetIds.Add(PRESET_CS + l - 1); }
         }
         names.Add("Custom"); presetIds.Add(PRESET_CUSTOM);
-        keyPreset = new Drop { Text = "Key layout", Items = names, Location = new Point(MW - 18 - 286, 460), Size = new Size(286, 28) };
+        keyPreset = new Drop { Text = "Key layout", Items = names, Location = new Point(MW - 18 - 276, 460), Size = new Size(276, 28) };
         keyPreset.Changed += delegate {
             int p = presetIds[keyPreset.Selected];
             if (presetQuiet || cmds.Count == 0) return;

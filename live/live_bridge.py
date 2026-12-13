@@ -524,6 +524,13 @@ def cadres():
 OEIL = 0x38FBCC if FR else 0x38FB1C    # hauteur de l'oeil ajoutee par le jeu (16.16)
 vues = {}                                 # panneau -> (temps, entite, x, y, z, cap)
 nuages_t = 0.0
+# SKYO's 17th byte, to an online co-op guest only: 1 the game stands still (its pause flag A_PAUSE, or its clock not
+# moved for SKY_STILL s: a pause, one of its screens over the mission), 0 it runs. The viewer holds its sky on it
+# (viewer.gd sky_flag): a co-op guest online only had his views' stamp and the offsets, relayed every 2 s while they do
+# not change (coop_guest.py relay), and his clouds stopped in play and went on through a real pause (13/12/2026). An
+# older viewer reads 16 bytes. The host's window and a local guest get the 16 bytes as before.
+SKY_STILL = 0.25
+clk_vu, clk_vu_t, nuages_fixe = None, 0.0, None
 # grenade fumigene : a l'impact le jeu cree une entite 6/29 (la meme que la poussiere d'un tir laser) qui ne bouge pas
 # et vit ~17 s ; le nuage est un systeme de particules du moteur (dessin : routine 0x29DF38 puis 0x2A56A8 de l'exe
 # anglais). Fiche n = mot a +3 de l'entree : FUM_REC + n * 0x2C, poignee (int32) a +0xA (-1 : aucune). Variables du
@@ -3714,6 +3721,8 @@ while True:
         if d32(A_CLOCK) == clk:
             break
     stamp = (pic[0], pic[1], clk)             # ('GTIM')
+    if clk != clk_vu:
+        clk_vu, clk_vu_t = clk, time.time()   # (the game's clock last moved: SKYO's still byte)
     eye = oeil(e, z)
     # cap de la vue principale = cap du joueur + tete, comme le jeu le calcule : la variable cap camera sert aussi aux
     # vues laterales (triple camera, cockpit) et la lire au mauvais moment faisait sauter la vue de 52 deg
@@ -4235,9 +4244,18 @@ while True:
                 print('curseur :', repr(ex), file=sys.stderr, flush=True)
     if time.time() - nuages_t > 0.1:
         nuages_t = time.time()
+        try:
+            fixe = bool(A_PAUSE and g.read(A_PAUSE, 1)[0]) or nuages_t - clk_vu_t >= SKY_STILL
+        except Exception:
+            fixe = nuages_t - clk_vu_t >= SKY_STILL
         pk = b'SKYO' + struct.pack('<2f', *(v / 65536 for v in struct.unpack('<2i', g.read(NUAGES, 8)))) + g.read(NUAGES - 0xC, 4)
         s.sendto(pk, ('127.0.0.1', 47821))    # (+ the desert clouds' sway phase, +193 a tick)
-        if guest: guest.relay(pk)              # (the coop guest's window too: his sky, waypoint, haze; not the IR view)
+        if guest:                              # (the coop guest's window too: his sky, waypoint, haze; not the IR view.
+            if guest.remote:                   # Online only, the still byte (SKY_STILL), at once when it changes: the
+                guest.relay(pk + bytes([1 if fixe else 0]), fixe != nuages_fixe)   # host's window and a local guest
+            else:                              # have the game's clock 10 times a second and keep their rules)
+                guest.relay(pk)
+        nuages_fixe = fixe
         s.sendto(b'IRVW' + bytes([1 if g.read(VISION, 1)[0] in (1, 2) else 0]), ('127.0.0.1', 47821))
         skyp(True)
         if LOOK_DOWN:                          # (Uplink's look past the game's limit, look_down.gd: the head's pitch)

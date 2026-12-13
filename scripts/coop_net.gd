@@ -1011,6 +1011,8 @@ func _on_lobby_joined(id: int, _permissions: int, _locked: int, response: int) -
 	for n in get_parent().get_children():                   # the host's name now, his avatar when Steam has it
 		if n.has_method("set_mate"):
 			n.set_mate(steam.getFriendPersonaName(peer), null)
+	face_for = 0                                            # (his face just cleared: the next one taken whatever its
+	face_size = 0                                           # size, the same host's medium one too on joining again)
 	if steam.has_method("getPlayerAvatar"):
 		steam.getPlayerAvatar(2, peer)
 		steam.getPlayerAvatar(2, steam.getSteamID())          # ours too: the lobby shows both players

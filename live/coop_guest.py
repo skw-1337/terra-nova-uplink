@@ -3021,7 +3021,7 @@ class Guest:
                     vz = (eye[2] - lz[0]) / (now - lz[1]) if lz and 0.0 < now - lz[1] < 0.2 else 0.0
                 self.gf_z = (eye[2], now)
                 bolts = None                                   # (his own shots: only their chains, coop_gun_flash.OWN)
-                if coop_gun_flash.OWN:
+                if coop_gun_flash.OWN and len(pk) >= 6 and struct.unpack_from('<H', pk, 4)[0]:   # (no beam: no read)
                     bolts = coop_gun_flash.own_bolts(self.g.read(self.master, 0x25 * self.nent) or b'', self.nent,
                                                      self.g.read(coop_shot_log.PROJ, coop_gun_flash.PROJ_N * 400) or b'', self.gid)
                 pk = coop_gun_flash.add(pk, eye, self.u16(e + 0x1B) / 65536 * 2 * math.pi, self.pitch,

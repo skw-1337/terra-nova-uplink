@@ -13,6 +13,10 @@
 #  - (review) "slow host queue": our window at 5 frames a second (200 ms each) and the same real queue: the rate must
 #    still be cut (every answer read after a frame over HELD_MS was dropped: it never came down);
 #  - (review) "slow host steady": 5 frames a second, no queue: 40 all through.
+#  - (second review) "far host hitch": a link of 70 ms each way, ours standing still 0.4 s twice, each 20 ms after a
+#    ping went: that answer, read after the long frame, must not lower the link's own round trip (its round trip less
+#    the frame is only 14 ms: taken as the link's own, every later answer looked 130 ms over it and cut the rate);
+#  - (second review) "slow host far steady": 5 frames a second on that 70 ms link, no queue: 40 all through.
 # Checks: with TN_COOP_RATE_HELD on (held_on) the stalls never cut the rate (40 all through, no ping counted lost), the
 # queue still does, steady stays; off, the old way: his stalls cut it (to make sure the test sees what it tests; a stall
 # of ours alone never did: a fresh ping goes right after it).
@@ -50,14 +54,16 @@ func _check(ok: bool, what: String) -> void:
 func _initialize() -> void:
 	if TestGuard.stop(self):
 		return
-	for sc in ["guest stall", "host stall", "both", "queue", "steady", "slow host queue", "slow host steady"]:
+	for sc in ["guest stall", "host stall", "both", "queue", "steady", "slow host queue", "slow host steady", "far host hitch",
+			"slow host far steady"]:
 		for fix in [true, false]:
 			_run(sc, fix)
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)
 
 
-# a stall of his: [start, end] (ms); of ours: [from, length] (ms): it starts right after the first ping that goes from then
+# a stall of his: [start, end] (ms); of ours: [from, length(, after)] (ms): it starts right after the first ping that goes
+# from then (or that many ms after it)
 func _stalls(sc: String) -> Dictionary:
 	match sc:
 		"guest stall":
@@ -66,6 +72,8 @@ func _stalls(sc: String) -> Dictionary:
 			return {"guest": [], "host": [[10000, 1500]]}
 		"both":
 			return {"guest": [[10000, 11200]], "host": [[14200, 1000]]}
+		"far host hitch":
+			return {"guest": [], "host": [[10000, 400, 20], [16000, 400, 20]]}
 	return {"guest": [], "host": []}
 
 
@@ -87,7 +95,7 @@ func _run(sc: String, fix: bool) -> void:
 	net.link = r
 	var frame := 200 if sc.begins_with("slow host") else 7
 	var st := _stalls(sc)
-	var one_way := 3
+	var one_way := 70 if sc in ["far host hitch", "slow host far steady"] else 3
 	var pings: Array = []          # [our ms it went, its stamp]
 	var answers: Array = []        # [our ms the answer reaches us, stamp]
 	var got: Array = []            # read this frame
@@ -109,7 +117,7 @@ func _run(sc: String, fix: bool) -> void:
 		if t - pnh_t >= 250:       # (coop_net.gd: _link_tick before _read)
 			pnh_t = t
 			if not host_spans.is_empty() and t >= int(host_spans[0][0]):
-				stall_at = t
+				stall_at = t + (int(host_spans[0][2]) if host_spans[0].size() > 2 else 0)
 				stall_len = int(host_spans[0][1])
 				host_spans.pop_front()
 			var wait := 0
@@ -155,6 +163,10 @@ func _run(sc: String, fix: bool) -> void:
 			_check((lowest == 40 and lost <= 0.0) if fix else lowest < 40, name)
 		"host stall":               # (a stall of ours alone cut nothing before either: a fresh ping goes right after it,
 			_check(lowest == 40 and lost <= 0.0, name)   # its answer the least of the second; held only keeps it out)
+		"far host hitch":
+			_check(lowest == 40 and lost <= 0.0 if fix else true, name)
+		"slow host far steady":     # (its last ping's answer read after the end at 5 frames a second: 0.04 lost)
+			_check(lowest == 40 if fix else true, name)
 		"queue":
 			_check(lowest < 40, name)
 		"slow host queue":

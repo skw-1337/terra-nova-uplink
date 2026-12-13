@@ -78,6 +78,11 @@ var on := OS.get_environment("TN_COOP_RATE") != "0"
 # host under ~7 frames a second never had one and his rate never came down, whatever the queue. Such an answer came
 # at most that frame's length before we read it: its round trip less the frame is taken now (a queue still shows: it
 # adds far more), and only the answers whose pings went HELD_MS apart (his stall) are left out.
+# That round trip less the frame is only what went before our frame began (anything from 0 to the real one): as the
+# link's own (the least of BASE_SPAN, and what a spell learns) it took a link of 140 ms down to 14 after one 0.4 s
+# hitch of ours, and every answer after it looked a queue (cut to 20, second review of 13/12/2026). Now it counts
+# for a queue only (rts, the least of WINDOW: never above the real one, so never a queue that is not there); the
+# link's own takes the whole wait instead (never below the real one).
 const HELD_MS := 150
 var held_on := OS.get_environment("TN_COOP_RATE_HELD") != "0"
 var helds := 0                    # (for the log) answers held by a stall, not taken as round trips
@@ -142,24 +147,26 @@ func base() -> float:
 
 
 # a round trip (ms): fast = our ping answered ('PNR'), else the guest's own ping as his 'PNG' says it; sent_ms: how
-# long ago that ping went (ms, when not the round trip itself: answers read late, see answers)
+# long ago that ping went (ms, when not the round trip itself: answers read late, see answers; then also the most
+# its round trip can be, for the link's own: mins and hist)
 func sample(t: float, ms: float, fast: bool, sent_ms: float = -1.0) -> void:
 	if ms <= 0.0 or ms > 5000.0 or (not fast and t - fast_t < SLOW_AGE):
 		return
+	var own := ms if sent_ms < 0.0 else maxf(ms, sent_ms)   # (the link's own: never under the real round trip)
 	if fast:
 		fast_t = t
 		answered.append(t - (ms if sent_ms < 0.0 else sent_ms) / 1000.0)
 		while not answered.is_empty() and t - float(answered[0]) > HIST_SPAN:
 			answered.pop_front()
 	if mins.is_empty() or t - float(mins[-1][0]) >= 5.0:
-		mins.append([t, ms])
+		mins.append([t, own])
 	else:
-		mins[-1][1] = minf(float(mins[-1][1]), ms)
+		mins[-1][1] = minf(float(mins[-1][1]), own)
 	while not mins.is_empty() and t - float(mins[0][0]) > BASE_SPAN:
 		mins.pop_front()
 	rtt = ms
 	rts.append([t, ms])
-	hist.append([t, ms])
+	hist.append([t, own])
 	while not hist.is_empty() and t - float(hist[0][0]) > HIST_SPAN:
 		hist.pop_front()
 	samples += 1

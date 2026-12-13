@@ -8700,18 +8700,24 @@ func _cam_target(p: Vector3, y: float, pt: float) -> void:
 # brings it back from where it is drawn, by that picture's time, and no further. TN_COOP_LEAD_SETTLE=0: as before.
 var cam_lead := true                                 # (false: the camera eased back to cam_to, never past it)
 var lead_settle := OS.get_environment("TN_COOP_LEAD_SETTLE") != "0"
+# Such a picture that comes before the camera is past cam_to: no lead from then on (the easing to cam_to as it was),
+# so it never goes past at all. And a game that stands still (paused, a game screen: the same picture again, its clock
+# stopped, clock_pause_ms on) right after a turn, with no new picture in between: brought back over STILL_EASE ms.
+const STILL_EASE := 100.0                            # ms
 func _cam_settle() -> void:
-	if not lead_settle or not cam_lead or not state_new or not smooth_clock or state_due <= 0.0 or not smooth or photo_on:
+	if not lead_settle or not cam_lead or not smooth_clock or state_due <= 0.0 or not smooth or photo_on:
+		return
+	if not state_new and not (clk_last_t >= 0 and float(_ticks() - clk_last_t) > clock_pause_ms):
 		return
 	var nowf := _now_ease()
 	var a := _cam_a(nowf)
+	cam_lead = false
 	if a <= 1.0:
 		return
 	cam_from = [(cam_from[0] as Vector3).lerp(cam_to[0], a), lerp_angle(cam_from[1], cam_to[1], a), lerpf(cam_from[2], cam_to[2], a)]
 	cam_t = _ticks()
 	cam_t0 = nowf
-	cam_due = maxf(state_due, nowf + 1.0)
-	cam_lead = false
+	cam_due = maxf(state_due, nowf + 1.0) if state_new else nowf + STILL_EASE
 
 
 # The view's own body with its camera. The co-op guest's camera is eased from one view of the host to the next

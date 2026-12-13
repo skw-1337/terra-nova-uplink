@@ -1,7 +1,10 @@
 # Checks, without the game, of what the co-op guest is told of the host's mission (13/12/2026 session):
 #   coop_lobby.py   a one-man mission (RESMISS 0x6A6 squad size 1, MISS39 "Cold War") sends its teammates' columns as
 #                   off, his column as none and not ready, refuses a join, a READY and a pick there; a 4-man mission and
-#                   a generated one (no number: as the game's table says) as before
+#                   a generated one (no number: as the game's table says) as before; his column kept over missions and
+#                   retries but READY cleared at each (he confirms his loadout again); the number trusted only on the
+#                   outfitting screen or in the mission; a locked column the next squad lacks holds him not; the
+#                   mission editor's slots 18 / 28 size not known
 #   host_state.py   in a mission (played or paused) no video name is sent (the last .SMK opened stayed: 'SOPHTA' in the
 #                   log while paused in another mission); out of it as before; the log says the campaign's number
 #                   after the MISSn number (MISS22 = the campaign's Mission 29)
@@ -56,6 +59,7 @@ for c in range(4):
     g.write(coop_lobby.SQUAD + coop_lobby.SQUAD_N * c, bytes([1]))   # the game's slot flags all on (as seen live)
 lob = coop_lobby.Lobby(g)
 lob.squad_sizes = list(SIZES)
+TASK_AT = 0x470000                                         # the outfitting screen's task, as on_screen finds it
 
 
 def mission(no, rsb=0):
@@ -63,29 +67,64 @@ def mission(no, rsb=0):
     g.u32(coop_lobby.RSB_FLAG, rsb)
 
 
+def screen(outfit=False, played=False):
+    """the host's game: on the outfitting screen (its task waiting there), in the mission, or in the menus between
+    (base, briefing); one turn of the bridge's lobby (tick)"""
+    g.u32(coop_lobby.TASK, TASK_AT if outfit else 0)
+    g.write(TASK_AT + 0x24, struct.pack('<H', coop_lobby.WAKE))
+    g.write(TASK_AT + 0x10, coop_lobby.OUTFIT_SIG)
+    if not outfit:
+        lob.outfit_t = 0.0                                 # (its 3 s grace over)
+    with redirect_stdout(io.StringIO()):
+        lob.tick(played)
+
+
 mission(22)
+screen(outfit=True)
 check('MISS22: 4 men', lob.squad_size() == 4 and all(lob.in_squad(c) for c in range(4)))
 check('MISS22: column 2 joined', lob.request({'act': 'join', 'col': 2}, False) is not None and lob.col == 2)
 lob.request({'act': 'ready', 'on': True}, False)
 st = lob.state(False)
 check('MISS22: his column and ready sent, all columns on', st['col'] == 2 and st['ready'] and
       [c['on'] for c in st['cols']] == [1, 1, 1, 1])
+screen(outfit=True)
+check('MISS22: READY kept while the screen stays', lob.state(False)['ready'])
 
+# a retry: the mission played, then its outfitting screen again (same number): column kept, READY to confirm again
+screen(played=True)
+check('MISS22 played: READY cleared at its start', not lob.ready)
+screen(outfit=True)
+st = lob.state(False)
+check('MISS22 retry: his column kept, not ready (he confirms his loadout again)', st['col'] == 2 and not st['ready'])
+lob.request({'act': 'ready', 'on': True}, False)
+check('MISS22 retry: READY again when he says it', lob.state(False)['ready'])
+
+# a new mission without one played between (a saved game loaded): READY cleared too
+mission(23)
+screen(outfit=True)
+check('MISS23 (another number on the screen): column kept, not ready', lob.col == 2 and not lob.ready)
+lob.request({'act': 'ready', 'on': True}, False)
+screen(played=True)
 mission(39)
+screen(played=True)
+screen(outfit=True)
 st = lob.state(False)
 check('MISS39 (one man): teammates\' columns off', [c['on'] for c in st['cols']] == [1, 0, 0, 0])
 check('MISS39: his column from the last mission sent as none, not ready', st['col'] == 0 and not st['ready'])
-check('MISS39: his column kept for the next mission', lob.col == 2)
+check('MISS39: not ready underneath either (no READY carried to the next mission)', not lob.ready)
+check('MISS39: his column kept for the next mission (to confirm there)', lob.col == 2)
 check('MISS39: squad 1 said to the guest', st['squad'] == 1)
 check('MISS39: no READY', lob.request({'act': 'ready', 'on': True}, False) == 'not ready' and not lob.ready)
 check('MISS39: no pick written', lob.request({'act': 'suit', 'id': 1}, False) is None)
-lob.request({'act': 'leave'}, False)
-check('MISS39: no join', lob.request({'act': 'join', 'col': 1}, False) is None and lob.col == 0)
+check('MISS39: no join', lob.request({'act': 'join', 'col': 1}, False) is None and lob.col == 2)
 with redirect_stdout(io.StringIO()):
     lob.tick(False)
 check('MISS39: nothing of his on the host\'s screen', lob.tag is None)
 
+
 mission(3)
+screen(outfit=True)
+
 st = lob.state(False)
 check('MISS3 (3 men): column 4 off, 2 and 3 on', [c['on'] for c in st['cols']] == [1, 1, 1, 0])
 check('MISS3: squad 3 said', st['squad'] == 3)
@@ -93,12 +132,15 @@ check('MISS3: column 4 not joined', lob.request({'act': 'join', 'col': 3}, False
 check('MISS3: column 3 joined', lob.request({'act': 'join', 'col': 2}, False) is not None and lob.col == 2)
 
 mission(39, rsb=1)
+screen(outfit=True)
 check('generated mission: size not known, the game\'s table as before',
       lob.squad_size() == 0 and [c['on'] for c in lob.state(False)['cols']] == [1, 1, 1, 1])
 mission(0)
+screen(outfit=True)
 check('no mission number: as before', lob.squad_size() == 0 and lob.in_squad(3))
 lob.squad_sizes = []
 mission(39)
+screen(outfit=True)
 check('no table (RESMISS not read): as before', lob.squad_size() == 0 and lob.in_squad(3))
 
 for d in sys.argv[1:]:

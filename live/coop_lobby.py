@@ -95,6 +95,7 @@ class Lobby:
         self.redraws = 0                 # (tests: how many were posted)
         self.mine = None                 # the guest's column as he left it (pilot .. ASF): the host may not change it
         self.kept = 0                    # (tests: how many host changes to it were put back)
+        self.seen = None                 # (in a mission, which mission) last seen: a new one or a retry clears READY
         self._load(data_dir)
         self._undo_old_run()
         atexit.register(self.untag)
@@ -147,6 +148,14 @@ class Lobby:
         """column c is one this mission has (not known: as the game's table says)"""
         n = self.squad_size()
         return c < n if n else True
+
+    def follow(self, in_mission):
+        """the host's mission as it goes: a mission begun (a new one or a retry) or another mission number on the
+        screens: his READY cleared (he confirms his loadout again; his column kept)"""
+        now = (bool(in_mission), self.g.read(MISSION_NO, 4), self.g.read(RSB_FLAG, 4), self.u8(RSB_INDEX))
+        if self.seen is not None and now != self.seen and (now[0] or now[1:] != self.seen[1:]):
+            self.ready, self.mine = False, None
+        self.seen = now
 
     def column(self, c):
         r = self.g.read(SQUAD + SQUAD_N * c, SQUAD_N)
@@ -316,6 +325,7 @@ class Lobby:
     def tick(self, in_mission):
         """the guest on the host's screen (his name and face on his column), kept up to date; and the redraw"""
         want = None
+        self.follow(in_mission)
         mine = self.col and self.in_squad(self.col)    # (a column this mission has: else none of his on the screen)
         if mine and self.outfit_up(in_mission):
             want = (self.column(self.col)['pilot'], self.guest_name, self.ready, self.guest_face)

@@ -562,7 +562,7 @@ static partial class Uplink
         Link openCopy = new Link { Text = "Open the copy", Ink = CBlue, Location = new Point(42, 62), Size = new Size(84, 18) };
         openCopy.Click += delegate { OpenSandbox(); };
         ed.Controls.Add(openCopy);
-        Link resetCopy = new Link { Text = "Reset the copy...", Ink = CDim, Location = new Point(42 + 84 + 12, 62), Size = new Size(96, 18) };
+        Link resetCopy = new Link { Text = "Reset the copy…", Ink = CDim, Location = new Point(42 + 84 + 12, 62), Size = new Size(96, 18) };
         resetCopy.Click += delegate { ResetSandbox(); };
         ed.Controls.Add(resetCopy);
         pg.Look = delegate(Graphics g) { Hero(g, heroes[2]); if (!mapBtn.Stop) Glow(g, Rectangle.Round(Logical(mapBtn)), CBlue); };
@@ -1166,8 +1166,7 @@ static partial class Uplink
         c = Card(pg, "TOOLS", COrange, null, 18 + CW + 12, ay, CW, 124);
         Key(c, X, 34, 123, 28, "Open the folder").Click += delegate { Process.Start("explorer.exe", "\"" + Root + "\""); };
         Key(c, X + 123 + 9, 34, 123, 28, "Repair").Click += delegate { Repair(); };
-        Key(c, X, 34 + 36, 123, 28, "Import TN+ keys").Click += delegate { ImportKeys(); };
-        toolsBtn = Key(c, X + 123 + 9, 34 + 36, 123, 28, "More…");
+        toolsBtn = Key(c, X, 34 + 36, 123 + 9 + 123, 28, "More…");
         toolsBtn.Click += delegate { ToolsMenu().Show(toolsBtn, new Point(0, toolsBtn.Height + 2)); };
         ay += 124 + 12;
 
@@ -1442,8 +1441,8 @@ static partial class Uplink
     }
 
     // A dump the player already has, in the likely places: the launcher's folder, the game's (a TN+ of his own kept
-    // there, in it or in a folder of it), the folder of the TN+ whose keys were imported, his desktop, downloads and
-    // documents (and their folders, one level). Only the name and the size are looked at.
+    // there, in it or in a folder of it), the folder of his own TN+ (tnplus_own: set by older launchers, which imported
+    // its keys; read, no longer set), his desktop, downloads and documents (and their folders, one level). Only the name and the size are looked at.
     static string AweLook(out string where)
     {
         List<string[]> at = new List<string[]> { new[] { Root, "the launcher's folder", "0" } };
@@ -1734,7 +1733,7 @@ static partial class Uplink
     {
         List<string> l = new List<string> { "Unlimited", "60", "120", "144", "240" };
         if (capValue > 0 && !l.Contains(capValue.ToString())) l.Add(capValue.ToString());
-        l.Add("Other...");
+        l.Add("Other…");
         bool was = loading;
         loading = true;
         capBox.Items = l;
@@ -1747,9 +1746,9 @@ static partial class Uplink
         if (loading) return;
         string s = capBox.Items[capBox.Selected];
         int v = 0;
-        if (s == "Other...")
+        if (s == "Other…")
         {
-            using (NumAsk d = new NumAsk("Frame limit", "Pictures a second, 20 to 1000:", capValue > 0 ? capValue.ToString() : "90"))
+            using (NumAsk d = new NumAsk("Frame limit", "Frames per second, 20 to 1000:", capValue > 0 ? capValue.ToString() : "90"))
                 v = d.ShowDialog(form) == DialogResult.OK && int.TryParse(d.Value.Trim(), out v) && v > 0 ? Math.Max(20, Math.Min(1000, v)) : capValue;
         }
         else int.TryParse(s, out v);
@@ -2870,7 +2869,7 @@ static partial class Uplink
     {
         SemVer v = SemVer.Parse(installed);
         bool beta = channel == "beta" || (v != null && v.IsPre);
-        return "https://github.com/" + UPLINK_REPO + "/blob/" + (beta ? "beta" : "main") + "/COOP" + (lang == "fr" && frGuide ? ".fr" : "") + ".md";
+        return "https://github.com/" + UPLINK_REPO + "/blob/" + (beta ? "beta" : UPLINK_BRANCH) + "/COOP" + (lang == "fr" && frGuide ? ".fr" : "") + ".md";
     }
 
     // what changed, version by version (WHATSNEW.txt of the installed Uplink: a version number alone on its line, then
@@ -3018,12 +3017,11 @@ static partial class Uplink
         ContextMenuStrip m = Menu();
         m.Items.Add("Open the folder", null, delegate { Process.Start("explorer.exe", "\"" + Root + "\""); });
         m.Items.Add("Check for updates now", null, delegate { UpdCheckNow(); });
-        m.Items.Add("Import keys from my Terra Nova Plus...", null, delegate { ImportKeys(); });
         DemoMenu(m);
         m.Items.Add("Repair (download everything again)", null, delegate { Repair(); });
         UpdToolsItems(m);
         m.Items.Add(new ToolStripSeparator());
-        m.Items.Add("Uninstall...", null, delegate { Uninstall(); });
+        m.Items.Add("Uninstall…", null, delegate { Uninstall(); });
         return m;
     }
 
@@ -3424,7 +3422,7 @@ static partial class Uplink
         string t;
         try { t = File.ReadAllText(Path.Combine(UplinkDir, "live", "coop_build.py")); } catch { return null; }
         if (d == null || !IsFrench(d) || !Regex.IsMatch(t, @"(?m)^FRENCH_SITE\s*=")) return null;
-        return "Your game is the French one: it can host with the co-op build of Terra Nova Plus 1.2.3-coop9.1 or later in " + TnpCoopDir + ".";
+        return "Your game is the French one: the co-op build of Terra Nova Plus in " + TnpCoopDir + " cannot host on it yet.";
     }
 
     static string Game()
@@ -3709,7 +3707,7 @@ static partial class Uplink
         if (!Preflight(host, out running) || (host && !SteamUp())) return;
         if (sandbox == null && !host && Procs("Name = 'dosbox-staging.exe'").Exists(p => Mine(p) && p.Cmd.IndexOf("uplink_sandbox.conf", StringComparison.OrdinalIgnoreCase) >= 0))
         {   // a game left on the sandbox copy runs its edited files: Uplink would read the game's own
-            if (!Ask("The game is running on your sandbox copy. Close it and start it again on the game's own files?"))
+            if (!Ask("The game is running on the mission editor's copy. Close it and start it again on the game's own files?"))
             { Status("Close the game first.", CRed); return; }
             CloseOurGame();
             if (Procs("Name = 'dosbox-staging.exe'").Exists(p => Mine(p)))
@@ -3724,13 +3722,13 @@ static partial class Uplink
             // Another DOSBox can't be: TN+ would only attach to it, and the mission would run on the game's own files
             List<Proc> dos = Procs("Name = 'dosbox-staging.exe'");
             if (dos.Exists(p => !Mine(p)))
-            { Status("A game started outside Uplink is running (DOSBox): close it, then " + (demoRun != null ? "choose the demo again" : "press Play this mission again") + ".", CRed); return; }
+            { Status("A game started outside Uplink is running (DOSBox): close it, then " + (demoRun != null ? "choose the demo again" : "click Play this mission again") + ".", CRed); return; }
             if (dos.Count > 0)
             {
-                if (!Ask(demoRun != null ? "Close the game and start it again for the demo?" : "Close the game and start mission " + playMission + " on your sandbox copy?")) return;
+                if (!Ask(demoRun != null ? "Close the game and start it again for the demo?" : "Close the game and start mission " + playMission + " on the mission editor's copy?")) return;
                 CloseOurGame();
                 if (Procs("Name = 'dosbox-staging.exe'").Count > 0)
-                { Status("The game could not be closed: close it, then " + (demoRun != null ? "choose the demo again" : "press Play this mission again") + ".", CRed); return; }
+                { Status("The game could not be closed: close it, then " + (demoRun != null ? "choose the demo again" : "click Play this mission again") + ".", CRed); return; }
             }
             running = false;
             attachPid = 0;
@@ -3754,7 +3752,7 @@ static partial class Uplink
             string conf = null;
             if (sandbox != null && (conf = SandboxPlay(playMission, sandbox)) == null) return;    // (said why)
             if (sandbox == null && demoRun != null && (conf = DemoPlay(demoRun)) == null) return;
-            Status("Starting the game (Terra Nova Plus" + (host ? ", co-op build" : "") + (sandbox != null ? ", on your sandbox copy" : "") + ")...", CAmber);
+            Status("Starting the game (Terra Nova Plus" + (host ? ", co-op build" : "") + (sandbox != null ? ", on the mission editor's copy" : "") + ")...", CAmber);
             if (host) Session("Starting the game...", CAmber);
             if (conf == null)
             {
@@ -3784,7 +3782,7 @@ static partial class Uplink
             if ((DateTime.Now - t0).TotalMinutes > 5)
             {   // (a game on the sandbox copy is not left behind: a later PLAY would attach to it)
                 if (sandbox != null && tnp != null) CloseOurGame();
-                Status("The game didn't load in 5 minutes: see the log (Help, Show the log).", CRed); return;
+                Status("The game didn't load in 5 minutes: see the log (Help > Show the log).", CRed); return;
             }
             Thread.Sleep(3000);
             if (stopping) break;
@@ -3828,9 +3826,9 @@ static partial class Uplink
                 if (starter.ExitCode == 0)
                     Status(demoRun != null ? (demoRun.Mode == "rec" ? "Recording: play the mission, then STOP (or the game's Exit). Your game's folder is not changed." :
                         demoRun.Mode == "bench" ? "Benchmark running: hands off until the result shows." : "The demo is playing: you get the controls back when it ends.") :
-                        "Mission " + playMission + (sandbox != null ? " started on your sandbox copy (your game is not changed)." : " started.") + (playMission == 18 || playMission == 28 ?
+                        "Mission " + playMission + (sandbox != null ? " started on the mission editor's copy (your game is not changed)." : " started.") + (playMission == 18 || playMission == 28 ?
                         " (In a mission of your own the game drops the player alone, in a standard suit.)" : ""), CGreen);
-                else Status(playError != "" ? playError : "The mission could not be started: see the log (Help, Show the log).", CRed);
+                else Status(playError != "" ? playError : "The mission could not be started: see the log (Help > Show the log).", CRed);
                 starter = null;
             }
             if (sandbox != null && PlayAgain(sandbox)) { again = true; break; }
@@ -4242,7 +4240,7 @@ static partial class Uplink
                 SandboxArgs(sandbox), UplinkDir, penv, true);
             if (!mp.WaitForExit(60000)) { try { mp.Kill(); } catch { } throw new Exception("live\\mission_play.py did not answer"); }
             mp.WaitForExit();                                   // (its last lines read)
-            if (mp.ExitCode != 0) throw new Exception(playError != "" ? playError : "live\\mission_play.py failed, see the log (Help, Show the log)");
+            if (mp.ExitCode != 0) throw new Exception(playError != "" ? playError : "live\\mission_play.py failed, see the log (Help > Show the log)");
 
             step = "the game's conf";
             return OverlayConf(game, play);
@@ -4314,7 +4312,7 @@ static partial class Uplink
         Process mp = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", script) + "\" " + args, UplinkDir, penv, true);
         if (!mp.WaitForExit(wait)) { try { mp.Kill(); } catch { } throw new Exception("live\\" + script + " did not answer"); }
         mp.WaitForExit();
-        if (mp.ExitCode != 0) throw new Exception(playError != "" ? playError : what + " failed, see the log (Help, Show the log)");
+        if (mp.ExitCode != 0) throw new Exception(playError != "" ? playError : what + " failed, see the log (Help > Show the log)");
     }
 
     // before the game starts: the overlay emptied, the recorder asked for (or the demo laid in), our save made in it
@@ -4489,9 +4487,9 @@ static partial class Uplink
             Match sec = Regex.Match(j, "\"seconds\"\\s*:\\s*([0-9.]+)");
             string len = sec.Success ? TimeSpan.FromSeconds(double.Parse(sec.Groups[1].Value, CultureInfo.InvariantCulture)).ToString("m\\:ss") + ", " : "";
             info.Text = Path.GetFileName(dir) + "\n" +
-                (clip(dir) ? "Clip: a film of what Uplink showed (no sound). Watch it." : "Demo: the game plays it again (Play in game), or Watch its film.") + "\n" +
+                (clip(dir) ? "Clip: a video of what Uplink showed (no sound). Watch it." : "Demo: the game plays it again (Play in game), or Watch its video.") + "\n" +
                 len + Bytes(DirBytes(dir)) +
-                (writing(dir) ? (busy ? "\nBeing recorded." : "\nNot saved yet.") : !clip(dir) && !File.Exists(Path.Combine(dir, "tape.gz")) ? "\nNo film yet: play it once to keep one." : "") +
+                (writing(dir) ? (busy ? "\nBeing recorded." : "\nNot saved yet.") : !clip(dir) && !File.Exists(Path.Combine(dir, "tape.gz")) ? "\nNo video yet: play it once to keep one." : "") +
                 (pic.Image == null ? "\nNo preview (recorded before Uplink kept one)." : "");
         };
         Action fill = delegate {
@@ -4509,7 +4507,7 @@ static partial class Uplink
                 list.Items.Add((clip(dir) ? "Clip" : "Demo").PadRight(6) + nm.PadRight(37) + Bytes(n).PadLeft(10));
                 dirs.Add(dir);
             }
-            total.Text = dirs.Count == 0 ? "No recordings yet. A clip: the Record key in a mission (" + KeyName(RecordKey()) + "). A demo: More…, Demos and benchmark." :
+            total.Text = dirs.Count == 0 ? "No recordings yet. A clip: the Record key in a mission (" + KeyName(RecordKey()) + "). A demo: More… > Demos and benchmark." :
                 dirs.Count + (dirs.Count == 1 ? " recording, " : " recordings, ") + Bytes(all) + " in all. Deleted ones go to the Recycle Bin.";
             if (dirs.Count > 0) list.SelectedIndex = 0; else show(-1);
         };
@@ -4532,7 +4530,7 @@ static partial class Uplink
         button("Play in game", CButton, CButtonLine).Click += delegate {
             string dir = pick();
             if (dir == null) return;
-            if (clip(dir)) { MessageBox.Show(d, "A clip is a film of what Uplink showed: Watch it. Only a demo is played by the game.", "Recordings"); return; }
+            if (clip(dir)) { MessageBox.Show(d, "A clip is a video of what Uplink showed: Watch it. Only a demo is played by the game.", "Recordings"); return; }
             d.Close(); DemoStart("play", dir);
         };
         Color r0 = Color.FromArgb(110, 34, 30), r1 = Color.FromArgb(150, 54, 46);
@@ -4633,7 +4631,7 @@ static partial class Uplink
                 Directory.CreateDirectory(DemosDir);
                 DemoPy("demo.py", "collect --overlay \"" + play + "\" --demos \"" + DemosDir + "\" --mission " + d.Mission + " --uplink " + VERSION +
                     " --routes " + d.Routes, "live\\demo.py", 300000);
-                Status("Demo saved: Settings, Recordings (to watch it, play it or delete it).", CGreen);
+                Status("Demo saved: Settings > Recordings (to watch it, play it or delete it).", CGreen);
             }
             catch (Exception e) { Log("demo not kept: " + e); Status("The demo could not be kept: " + e.Message.TrimEnd('.') + ".", CRed); }
         }
@@ -4644,9 +4642,9 @@ static partial class Uplink
             {
                 if (!File.Exists(gz) && File.Exists(raw) && new FileInfo(raw).Length > 100000)
                 {
-                    Status("Keeping the demo's film...", CAmber);
+                    Status("Keeping the demo's video...", CAmber);
                     DemoPy("demo_tape.py", "pack --raw \"" + raw + "\" --out \"" + gz + "\"", "live\\demo_tape.py", 300000);
-                    Status("The demo's film is kept: Settings, Recordings, Watch.", CGreen);
+                    Status("The demo's video is kept: Settings > Recordings > Watch.", CGreen);
                 }
             }
             catch (Exception e) { Log("film not kept: " + e); }
@@ -4654,7 +4652,7 @@ static partial class Uplink
         else if (d.Mode == "bench")
         {
             string s = BenchLine();
-            if (s != null) Status("Benchmark: " + s + " (Settings, Results).", CGreen);
+            if (s != null) Status("Benchmark: " + s + " (Settings > Results).", CGreen);
             else if (!statusRed) Status("Benchmark not finished: the game was closed before the demo ended.", CAmber);
         }
     }
@@ -4666,7 +4664,7 @@ static partial class Uplink
         if (stopper != null && stopper.IsAlive) { Status("Still stopping: click again in a moment.", CAmber); return; }
         DemoRun d = DemoRead(dir, "play") ?? ClipRead(dir);
         string gz = Path.Combine(dir, "tape.gz");
-        if (d == null || !File.Exists(gz)) { Status("This demo has no film yet: play it once (Play a demo), its film is kept then.", CAmber); return; }
+        if (d == null || !File.Exists(gz)) { Status("This demo has no video yet: play it once (Play a demo), its video is kept then.", CAmber); return; }
         AdoptNow();
         SaveOptions();
         sessionName = sessionPing = "";
@@ -4676,10 +4674,10 @@ static partial class Uplink
             Dictionary<string, string> env = Env();
             env["PYTHONIOENCODING"] = "utf-8";
             env["PYTHONUNBUFFERED"] = "1";
-            Status("Opening the demo's film...", CAmber);
+            Status("Opening the demo's video...", CAmber);
             Process p = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "demo_tape.py") + "\" play --tape \"" + gz + "\" --res " + Cfg("window") +
                 " --mission MISS" + d.Mission + ".RES", UplinkDir, env, true);
-            Status("The demo's film is open in Uplink: Space pauses, the bar at the bottom moves in time. No sound: the game is not running.", CGreen);
+            Status("The demo's video is open in Uplink: Space pauses, the bar at the bottom moves in time. No sound: the game is not running.", CGreen);
             while (!stopping && !p.HasExited) Thread.Sleep(300);
             if (!stopping) Status("Closed.", CText);
         });
@@ -4758,7 +4756,7 @@ static partial class Uplink
                 {
                     said = true;
                     string s = BenchLine();
-                    if (s != null) Status("Benchmark: " + s + " (Settings, Results).", CGreen);
+                    if (s != null) Status("Benchmark: " + s + " (Settings > Results).", CGreen);
                     Ui(delegate { RefreshUi(); });
                 }
             }
@@ -4865,7 +4863,7 @@ static partial class Uplink
                 }
                 string[] names = { "1 % LOW", "0.1 % LOW", "SLOWEST FRAME", "THE GAME ITSELF" };
                 string[] vals = { Val(J, "fps_low1"), Val(J, "fps_low01"), Val(J, "ms_worst") + " ms", film ? "–" : Val(J, "game_fps") };
-                string[] notes = { "frames a second", "frames a second", "once in the run", film ? "not running in this one" : "pictures a second" };
+                string[] notes = { "frames a second", "frames a second", "once in the run", film ? "not running in this one" : "fps" };
                 if (Ref != null)
                 {
                     notes[0] = "pinned: " + Val(Ref, "fps_low1");
@@ -4972,7 +4970,7 @@ static partial class Uplink
         BenchKeep();
         List<string> files = new List<string>();
         try { if (Directory.Exists(BenchHistDir)) files.AddRange(Directory.GetFiles(BenchHistDir, "*.json")); } catch { }
-        if (files.Count == 0) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nSettings, Run the benchmark.", TITLE); return; }
+        if (files.Count == 0) { MessageBox.Show(form, "No benchmark has been run yet.\r\n\r\nSettings > Run the benchmark.", TITLE); return; }
         files.Sort(StringComparer.OrdinalIgnoreCase);
         files.Reverse();                                  // (their names start with the date: the newest first)
         const int LW = 250;
@@ -6560,16 +6558,15 @@ static partial class Uplink
             padSticks = new Dictionary<string, string>();
             ControlsSave(); PadSave(); ControlsLoad(); keyList.Invalidate(); Status("Every key is as it comes.", CGreen);   // (read again: the old school look's three companions follow its key)
         };
-        Btn sticks = Key(pg, 18 + 178, 460, 150, 28, "Gamepad sticks...");
+        Btn sticks = Key(pg, 18 + 178, 460, 150, 28, "Gamepad sticks…");
         sticks.Click += delegate { using (PadSticks d = new PadSticks()) d.ShowDialog(form); };
-        Btn adv = Key(pg, MW - 18 - 190, 460, 190, 28, "Advanced (Terra Nova Plus)...");
-        adv.Click += delegate { GameKeys(); };
     }
 
     // a key asked for, for a command
     static void AskControl(Cmd c)
     {
-        using (KeyAsk d = c.Id == "order" ? new KeyAsk(c.Name.ToLowerInvariant(), KeyLabel(c.Sc, c.Mods), true) : new KeyAsk(c.Name.ToLowerInvariant(), KeyLabel(c.Sc, c.Mods)))
+        using (KeyAsk d = c.Id == "order" ? new KeyAsk(c.Name.ToLowerInvariant(), KeyLabel(c.Sc, c.Mods), true) : c.Kind == "tnplus" ? new KeyAsk(c.Name.ToLowerInvariant(), KeyLabel(c.Sc, c.Mods)).NoMods(KeyLabel(c.Sc, c.Mods))
+                                          : new KeyAsk(c.Name.ToLowerInvariant(), KeyLabel(c.Sc, c.Mods)))
         {
             if (d.ShowDialog(form) != DialogResult.OK) return;
             int[] k = d.Spec == "" ? new[] { c.DefSc, c.DefMods } : KeyParse(d.Spec);
@@ -6975,47 +6972,12 @@ static partial class Uplink
         return true;
     }
 
-    // ------------------------------------------------------------------ the game's keys (TN+'s KEYBOARD page)
-    // TN+ changes the keys in the game itself (TNPlus.ini next to its exe: key_game_<id> = [SHIFT+|CTRL+|ALT+]scancode).
-    // "Game keys" opens that page of our TN+ (tnplus\, the one PLAY uses); the co-op build gets the same keys (SyncKeys),
-    // and a guest's keys are turned by Uplink from them (KeyMap). "Import" copies the keys of a TN+ already set up
-    static void GameKeys()
-    {
-        if (busy) return;
-        Background(delegate {
-            if (!File.Exists(TnpExe))
-            {
-                Missing("Terra Nova Plus");
-                Status("Downloading and building Terra Nova Plus (for its key settings)...", CAmber);
-                BuildTnp(false);
-                string tp = Get(Heads(), Head(TNPLUS_REPO, TNPLUS_BRANCH));
-                if (tp != null) Set("tnplus_sha", tp);
-                SaveCfg();
-            }
-            if (Game() != null) WriteTnpIni(TnpDir, Game());
-            Status("Set your keys in the window that opened, then click DONE.", CAmber);
-            Process p = Run(TnpExe, "--keys", TnpDir, null, false);
-            p.WaitForExit();
-            SyncKeys();
-            Status("Keys saved: " + KeysSummary(), CGreen);
-        });
-    }
-
+    // ------------------------------------------------------------------ the game's keys, the same in both TN+
+    // TN+ reads the game's keys in TNPlus.ini next to its exe (key_game_<id> = [SHIFT+|CTRL+|ALT+]scancode); Uplink's
+    // Controls page writes them there (ControlsSave). The co-op build gets the same keys (SyncKeys), and a guest's keys
+    // are turned by Uplink from them (KeyMap). TN+'s own key window and importing the keys of another TN+ are not
+    // offered by this launcher: Uplink's Controls page is the one place for keys
     static readonly string[] KEY_LINES = { "key_", "keys_", "mouse_", "invert_y" };
-
-    static void ImportKeys()
-    {
-        using (OpenFileDialog d = new OpenFileDialog())
-        {
-            d.Title = "Pick the TNPlus.ini of your Terra Nova Plus (next to its TNPlus.exe)";
-            d.Filter = "TNPlus.ini|TNPlus.ini|ini files|*.ini";
-            if (d.ShowDialog(form) != DialogResult.OK) return;
-            int n = CopyKeys(d.FileName, Path.Combine(TnpDir, "TNPlus.ini"));
-            Set("tnplus_own", Path.GetDirectoryName(d.FileName)); SaveCfg();    // (his own TN+: where his AWE32 ROM dump may be)
-            SyncKeys();
-            Status(n + " key and mouse settings imported: " + KeysSummary(), CGreen);
-        }
-    }
 
     // the key lines of one TNPlus.ini into another (its other settings kept)
     static int CopyKeys(string from, string to)
@@ -7381,9 +7343,15 @@ static partial class Uplink
             if (b == null) return;
             Spec = b; DialogResult = DialogResult.OK;
         }
+        // a key that takes no Shift, Ctrl or Alt (TN+'s): the line does not offer them
+        public KeyAsk NoMods(string now)
+        {
+            foreach (Control c in Controls) if (c.Text.StartsWith("Now: ")) c.Text = "Now: " + now + ".";
+            return this;
+        }
         public KeyAsk(string what, string now)
         {
-            Text = "Uplink's keys"; ClientSize = new Size(420, 150); FormBorderStyle = FormBorderStyle.FixedDialog;
+            Text = "Set a key"; ClientSize = new Size(420, 150); FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent; BackColor = CBack; ForeColor = CText;
             Font = form.Font; ShowInTaskbar = false; KeyPreview = true;
             Controls.Add(new Label { Text = "Press the key for " + what + ".", Location = new Point(16, 18), Size = new Size(388, 22),
@@ -7409,13 +7377,6 @@ static partial class Uplink
             DialogResult = DialogResult.OK;
             return true;
         }
-    }
-
-    static string KeysSummary()
-    {
-        string ini = KeysIni();
-        int n = File.Exists(ini) ? new List<string>(File.ReadAllLines(ini)).FindAll(l => l.TrimStart().StartsWith("key_game_")).Count : 0;
-        return n == 0 ? "the game's own keys." : "your keys (" + n + " changed).";
     }
 
     // ------------------------------------------------------------------ install, update, repair

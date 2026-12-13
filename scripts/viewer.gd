@@ -1629,6 +1629,39 @@ var sky_flag := -1                       # the bridge's word (-1: none)
 var sky_flag_t := -100000                # (our ms) when it came
 
 
+# a SKYO packet (the game's cloud offset, its sway phase, the bridge's still byte: live_bridge.py), come at our ms
+# sky_now (apart for test_sky_word.gd: the packets as they come, byte for byte)
+func _sky_live(q: PackedByteArray, sky_now: int) -> void:
+	var sky_new := Vector2(q.decode_float(4), q.decode_float(8))   # the game's wind offset of its clouds
+	var sway_new := q.decode_u32(12) if q.size() >= 16 else cloud_sway   # its cloud sway's phase ([0x427DB0], +193 a tick)
+	var sky_dt := sky_now - cloud_live_t
+	if cloud_live_t > 0 and sky_dt >= 30 and sky_dt <= 1000:
+		var dv := sky_new - cloud_net
+		dv = Vector2(fposmod(dv.x + 128.0, 256.0) - 128.0, fposmod(dv.y + 128.0, 256.0) - 128.0)   # (it wraps at 256)
+		var ds := float(sway_new - cloud_net_sway)
+		if dv.length() < 8.0 and ds >= 0.0 and ds < 400000.0:   # (a jump: a new mission, a loaded game)
+			cloud_vel = dv / float(sky_dt)
+			cloud_sway_vel = ds / float(sky_dt)
+		else:
+			cloud_vel = Vector2.ZERO
+			cloud_sway_vel = 0.0
+	elif sky_dt > 1000 or cloud_live_t <= 0:
+		cloud_vel = Vector2.ZERO
+		cloud_sway_vel = 0.0
+	if sky_dt >= 30 or cloud_live_t <= 0:        # (the same offset twice in a frame: the speed's base stays)
+		cloud_net = sky_new
+		cloud_net_sway = sway_new
+		cloud_live_t = sky_now
+	if q.size() >= 17:                          # (the bridge's word on its game: sky_flag)
+		sky_flag = 1 if q[16] == 1 else 0
+		sky_flag_t = sky_now
+	if cloud_steady:
+		_sky_in(sky_now, sky_new, q.decode_u32(12) if q.size() >= 16 else -1)
+	else:
+		cloud_base = sky_new
+		cloud_sway = sway_new
+
+
 func _sky_reset() -> void:
 	sky_hist = []
 	sky_v = [0.0, 0.0, 0.0]
@@ -7994,35 +8027,7 @@ func _live_update() -> void:
 				if mate_view != null:
 					mate_view.queue_redraw()
 		elif q.size() >= 12 and q.slice(0, 4).get_string_from_ascii() == "SKYO":
-			var sky_now := _ticks()
-			var sky_new := Vector2(q.decode_float(4), q.decode_float(8))   # the game's wind offset of its clouds
-			var sway_new := q.decode_u32(12) if q.size() >= 16 else cloud_sway   # its cloud sway's phase ([0x427DB0], +193 a tick)
-			var sky_dt := sky_now - cloud_live_t
-			if cloud_live_t > 0 and sky_dt >= 30 and sky_dt <= 1000:
-				var dv := sky_new - cloud_net
-				dv = Vector2(fposmod(dv.x + 128.0, 256.0) - 128.0, fposmod(dv.y + 128.0, 256.0) - 128.0)   # (it wraps at 256)
-				var ds := float(sway_new - cloud_net_sway)
-				if dv.length() < 8.0 and ds >= 0.0 and ds < 400000.0:   # (a jump: a new mission, a loaded game)
-					cloud_vel = dv / float(sky_dt)
-					cloud_sway_vel = ds / float(sky_dt)
-				else:
-					cloud_vel = Vector2.ZERO
-					cloud_sway_vel = 0.0
-			elif sky_dt > 1000 or cloud_live_t <= 0:
-				cloud_vel = Vector2.ZERO
-				cloud_sway_vel = 0.0
-			if sky_dt >= 30 or cloud_live_t <= 0:        # (the same offset twice in a frame: the speed's base stays)
-				cloud_net = sky_new
-				cloud_net_sway = sway_new
-				cloud_live_t = sky_now
-			if q.size() >= 17:                          # (the bridge's word on its game: sky_flag)
-				sky_flag = 1 if q[16] == 1 else 0
-				sky_flag_t = sky_now
-			if cloud_steady:
-				_sky_in(sky_now, sky_new, q.decode_u32(12) if q.size() >= 16 else -1)
-			else:
-				cloud_base = sky_new
-				cloud_sway = sway_new
+			_sky_live(q, _ticks())
 		elif q.size() == 16 and q.slice(0, 4).get_string_from_ascii() == "SKYP":
 			sky_view = Vector3(q.decode_float(4), q.decode_float(8), q.decode_float(12))   # (_sky_items_place)
 		else:

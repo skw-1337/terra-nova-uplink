@@ -163,6 +163,9 @@ GCK_AGAIN, GCK_SLOW = 5.0, 60.0
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
 RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1,
              b'HLDN': 0.05}
+# ... and sent again unchanged every RELAY_KEEP s (else 2 s): SKYO goes unreliable (coop_net.gd send_fast), a lost one
+# (the still byte's change among them) is replaced within 0.5 s
+RELAY_KEEP = {b'SKYO': 0.5}
 X_GUARD = os.environ.get('TN_COOP_X_GUARD') != '0'   # (read_input: a packet late after his 'X' is not a join)
 KEYS = {0x11, 0x1F, 0x1E, 0x20, 0x39}   # the only keys a guest can hold: W S A D, Space (network input is filtered)
 if STOP_ON:
@@ -2952,7 +2955,7 @@ class Guest:
         """What the bridge sends the host's window about his picture and the guest's needs as well: the sky's drift
         and sway (SKYO), the waypoint (WAYP), the haze (HAZE), the soldiers' bone lengths, arms and walks (SLEN, ARMS,
         GAIT), a building's pieces (DEBR). Local: as it is. Online: 'LIV' + the packet (coop_net.gd hands the listed
-        ones to his viewer), when it changes, at most RELAY_GAP a second, and every 2 s."""
+        ones to his viewer), when it changes, at most RELAY_GAP a second, and every 2 s (RELAY_KEEP)."""
         if not self.remote:
             self.s.sendto(pk, ('127.0.0.1', LIVE_PORT))
             return
@@ -2961,7 +2964,7 @@ class Guest:
         if gap is None:
             return
         last, t = self.relayed.get(tag, (b'', 0.0))
-        if (pk != last and (now - t >= gap or force)) or now - t >= 2.0:
+        if (pk != last and (now - t >= gap or force)) or now - t >= RELAY_KEEP.get(tag, 2.0):
             self.relayed[tag] = (pk, now)
             self.s.sendto(b'LIV' + pk, ('127.0.0.1', REMOTE_VIEW))
 

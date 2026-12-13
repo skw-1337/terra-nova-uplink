@@ -6,6 +6,12 @@
 # steps back nor jumps (the game's offset still or moving during the pause, its sway phase drawn ahead); without the byte (an older bridge, a
 # guest without the views' clock), the rules as before: offsets every 2 s stop it 1.8 s in each 2 s, and a pause
 # whose offsets move is not held (what was seen live on 13/12/2026).
+# The packets are the bridge's own bytes (SKYO + 2 floats + the sway word + the 17th byte, 16 bytes without it) fed to
+# viewer.gd's _sky_live as they come; the relay as coop_guest.py's (RELAY_GAP 0.2 s, RELAY_KEEP 0.5 s, at once when
+# the byte changes), and the way to the guest as coop_net.gd sends it: SKYO unreliable (send_fast), so a stall of the
+# reliable channel (the cockpit's picture, a keyframe) loses some and never holds the others back; sent reliable as
+# before, they all came at once after the stall and the sky stepped back (shown as the old way); offsets bunched by
+# the network, or none for 3 s, never take it back; coop_net.gd send_fast takes LIV SKYO only.
 # No port, no window, no file written.
 #   godot --headless --path . --script res://live/test_sky_word.gd
 extends SceneTree
@@ -42,6 +48,21 @@ func _initialize() -> void:
 		_check(r["sway_back"] < 1.0 and r["sway_step"] < 400.0, "%s: its sway never back nor a jump (%.1f back, largest step %.1f)" % [what, r["sway_back"], r["sway_step"]])
 		_check(r["frozen_after"] < 700, "%s: on again after it (still %d ms)" % [what, r["frozen_after"]])
 	_check(_sway_ahead(), "word, a pause: the sway drawn ahead of the game's (late offsets) is no new start (no jump)")
+	r = _run(true, 200, -1, -1, false, 500, [[8000, 11000], [20000, 23000]])
+	_check(r["back"] < 0.01, "unreliable (send_fast), two 3 s stalls of the reliable channel (half the offsets lost meanwhile): never back (%.3f texels)" % r["back"])
+	_check(r["step_max"] < 0.2, "... no jump (largest step %.3f texels)" % r["step_max"])
+	_check(absf(r["speed"] / WIND - 1.0) < 0.05, "... the wind's speed (%.2f of it)" % (r["speed"] / WIND))
+	r = _run(true, 200, -1, -1, false, 500, [[8000, 11000]], "reliable")
+	_check(r["back"] > 1.0, "(sent reliable as before: they all came at the stall's end, the sky stepped back %.1f texels)" % r["back"])
+	r = _run(true, 200, -1, -1, false, 500, [[8000, 8400], [12000, 12300]], "bunch")
+	_check(r["back"] < 0.01 and r["step_max"] < 0.2, "offsets bunched by the network (0.4 s, 0.3 s at once): never back nor a jump (%.3f back, step %.3f)" % [r["back"], r["step_max"]])
+	r = _run(true, 200, -1, -1, false, 500, [[8000, 11000]], "cut")
+	_check(r["back"] < 0.01, "the link cut 3 s (nothing comes): never back (%.3f texels)" % r["back"])
+	r = _run(true, 200, 15000, 25000, true, 500, [[14900, 15200]], "cut")
+	_check(r["pause_move"] < 0.01, "the byte's change lost (link cut as the pause began): the sky held through the pause from 0.3 s (%.3f texels)" % r["pause_move"])
+	r = _run(true, 200, -1, -1, false, 2000, [[8000, 11000]])
+	_check(r["back"] < 0.01, "(relay every 2 s as before, unreliable, a stall: never back either, %.3f texels)" % r["back"])
+	_check(_send_fast(), "coop_net.gd send_fast: LIV SKYO unreliable, the other LIV tags reliable, deltas as before")
 	r = _run(false, 2000, -1, -1, false)
 	_check(r["frozen"] >= 1500, "no word, offsets every 2 s: still 1.8 s in each 2 s as before (%d ms)" % r["frozen"])
 	r = _run(false, 200, 15000, 25000, true)
@@ -51,13 +72,19 @@ func _initialize() -> void:
 
 
 # word: the bridge sends the still byte; gap: the relay's least gap (ms; 2000: only its every-2-s); p0, p1: a pause
-# (ms, -1 none); moving: the game's offset goes on during the pause
-func _run(word: bool, gap: int, p0: int, p1: int, moving: bool) -> Dictionary:
+# (ms, -1 none); moving: the game's offset goes on during the pause; keep: the relay's resend of an unchanged offset
+# (ms); stalls: [from, to] ms; way: in them, "unreliable" every other SKYO lost (the reliable channel held up by a big
+# message, the link full), "reliable" each waits for the stall's end (SKYO before send_fast), "bunch" each held and
+# all given at once at its end (the network's jitter), "cut" all lost (no link: the word goes stale if long)
+func _run(word: bool, gap: int, p0: int, p1: int, moving: bool, keep := 2000, stalls := [],
+		way := "unreliable") -> Dictionary:
 	var v = load("res://scripts/viewer.gd").new()
+	v.cloud_steady = true
 	var off := 100.0
 	var sway := 1000.0
 	var last_pk := []
 	var last_sent := -100000
+	var sent_in := 0
 	var queue := []                                     # [arrival ms, offset, byte]
 	var prev := NAN
 	var frozen := 0
@@ -83,16 +110,30 @@ func _run(word: bool, gap: int, p0: int, p1: int, moving: bool) -> Dictionary:
 			var still := 1 if paused else 0
 			var pk := [snappedf(off, 0.0001), still, int(sway)]
 			var force := not last_pk.is_empty() and int(last_pk[1]) != still
-			if (pk != last_pk and (t - last_sent >= gap or force)) or t - last_sent >= 2000:
+			if (pk != last_pk and (t - last_sent >= gap or force)) or t - last_sent >= keep:
 				last_pk = pk
 				last_sent = t
-				queue.append([t + 6, fposmod(float(pk[0]), 256.0), still, int(pk[2])])
+				var bytes := "SKYO".to_ascii_buffer()     # (live_bridge.py: offsets / 65536 as floats, the sway word)
+				bytes.resize(17 if word else 16)
+				bytes.encode_float(4, fposmod(float(pk[0]), 256.0))
+				bytes.encode_float(8, 0.0)
+				bytes.encode_u32(12, int(pk[2]))
+				if word:
+					bytes[16] = still
+				var at := t + 6
+				var lost := false
+				for st in stalls:
+					if t >= int(st[0]) and t < int(st[1]):
+						sent_in += 1
+						if way == "cut" or (way == "unreliable" and sent_in % 2 == 1):
+							lost = true
+						elif way == "reliable" or way == "bunch":
+							at = int(st[1]) + 6
+				if not lost:
+					queue.append([at, bytes])
 		while not queue.is_empty() and int(queue[0][0]) <= t:
 			var q: Array = queue.pop_front()
-			if word:                                      # (viewer.gd's SKYO: the byte, then the offset)
-				v.sky_flag = int(q[2])
-				v.sky_flag_t = t
-			v._sky_in(t, Vector2(float(q[1]), 0.0), int(q[3]))
+			v._sky_live(q[1], t)                          # (viewer.gd's own SKYO reading, byte for byte)
 		v._sky_steady_at(float(t))
 		var x := float(v.sky_draw[0])
 		if t >= 3000 and not is_nan(prev):                # (the first offsets: its speed being learnt)
@@ -160,3 +201,20 @@ func _sway_ahead() -> bool:
 		t += FRAME
 	v.free()
 	return ok
+
+
+# coop_net.gd's choice of the way: LIV + SKYO unreliable (no delay), the other LIV tags reliable as before, a delta
+# unreliable, a keyframe reliable, nothing over the unreliable limit
+func _send_fast() -> bool:
+	var net = load("res://scripts/coop_net.gd")
+	var liv := func(t: String, n := 17) -> PackedByteArray:
+		var b := ("LIV" + t).to_ascii_buffer()
+		b.resize(3 + n)
+		return b
+	var big := "VDL".to_ascii_buffer()
+	big.resize(net.UNRELIABLE_MAX + 1)
+	return net.send_fast(liv.call("SKYO")) and not net.send_fast(liv.call("WAYP", 16)) \
+			and not net.send_fast(liv.call("DEBR", 40)) and net.send_fast("VDL1234".to_ascii_buffer()) \
+			and net.send_fast("GHD1234".to_ascii_buffer()) and not net.send_fast("VKF1234".to_ascii_buffer()) \
+			and not net.send_fast("GPW1234".to_ascii_buffer()) and not net.send_fast(big) \
+			and not net.send_fast("LIV".to_ascii_buffer())

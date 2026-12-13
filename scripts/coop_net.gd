@@ -317,6 +317,21 @@ func _lobby_arg() -> int:
 
 
 # the lobby of "+connect_lobby <id>" (or --connect-lobby) in a command line's words, 0 if none
+# a packet for the guest sent unreliable, no delay (see _process): each one replaces the last, a lost one breaks
+# nothing, and reliable it waited behind the big reliable messages. (Not GPW: its tiles are changes, a lost one stayed
+# on his screen.) 'LIV' + SKYO, the sky's offset with the bridge's still byte: it came 2.6 s or more late behind them,
+# and the guest's sky snapped, or fell back to the rule without the byte (the clouds stopped in play); the relay sends
+# one at least every 0.5 s (coop_guest.py RELAY_KEEP), a lost one is soon replaced. The other LIV tags stay reliable
+# (sent when they change: a lost one stayed). An older guest reads both ways alike on the channel
+static func send_fast(pk: PackedByteArray) -> bool:
+	if pk.size() < 3 or pk.size() > UNRELIABLE_MAX:
+		return false
+	var tag := pk.slice(0, 3).get_string_from_ascii()
+	if tag == "LIV":
+		return pk.size() >= 7 and pk.slice(3, 7).get_string_from_ascii() == "SKYO"
+	return tag in ["VDL", "VDP", "BMS", "BMX", "SBV", "PTS", "GHD", "GMK", "SND", "MUS", "ANM", "BLT"]
+
+
 static func lobby_in(a: PackedStringArray) -> int:
 	for i in a.size() - 1:
 		if a[i] == "+connect_lobby" or a[i] == "--connect-lobby":
@@ -365,8 +380,7 @@ func _process(delta: float) -> void:
 				# (PTS: the shots' dust, with each view: the next replaces a lost one; ANM, BLT: effects' frames, lightning)
 				if not peer_fx and tag in FX_TAGS:
 					continue                                   # (an older guest: he drops them)
-				var fast := (tag == "VDL" or tag == "VDP" or tag == "BMS" or tag == "BMX" or tag == "SBV" or tag == "PTS" or tag == "GHD" or tag == "GMK" or tag == "SND" or tag == "MUS"
-						or tag == "ANM" or tag == "BLT") and pk.size() <= UNRELIABLE_MAX   # (not GPW: its tiles are changes, a lost one stayed on his screen)
+				var fast := send_fast(pk)
 				if tag == "GHD" and pk.size() >= 40:
 					guest_pos = Vector3(pk.decode_float(28), pk.decode_float(36) - 0.12, pk.decode_float(32))
 					if pk[3] != 0:                         # (no suit of his: destroyed, flown out in EVAC MODE, the

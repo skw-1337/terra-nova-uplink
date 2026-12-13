@@ -10,7 +10,8 @@
 #   - the jets: 1940 each time their thrust starts again (0x289241: the player's suit, its thrust word +0xA8 going from
 #     0 to more): 200 ms after the suit leaves the ground (0x288EF0: its ignition), at once when Space is pressed
 #     again in the air (the ignition is not run again), never for the ground kicks; letting Space go puts the thrust
-#     back to 0. coop_guest.py jets says when.
+#     back to 0. coop_guest.py jets says when: once a press or a take-off, not at its Space-up blips (skw heard the
+#     game's 1940 once while Space is held in solo, the guest's again at each blip: 13/12/2026).
 #   - a weapon key: 2023, then the new weapon's selection sound (table word +0), when the slot changes (0x28aa30).
 #   - hit (0x287D38 -> 0x287110 -> 0x248FBC, the player's suit only): a sound of the projectile's type (0x359858 + 2 x
 #     type: 1999, 2005, 2011...) + one of 3 at random, at volume 120 and the side's pan (the armour part hit: front

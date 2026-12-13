@@ -356,8 +356,14 @@ func _window_title(args: PackedStringArray) -> void:
 		base_title += " (lab)"
 	get_window().title = base_title
 
+
+# Sprites and effects seen from high up lean back towards the eye (steep_face.gdshaderinc; TN_STEEP_SPRITES=0: off)
+var steep_sprites := OS.get_environment("TN_STEEP_SPRITES") != "0"
+
+
 func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_sky_rows)
+	RenderingServer.global_shader_parameter_set("tn_steep_face", 1.0 if steep_sprites else 0.0)
 	_build_scene()
 	_build_ui()
 	var cfg := ConfigFile.new()
@@ -11101,6 +11107,7 @@ func _anim_mat(typ: int, fd: Dictionary) -> bool:
 	for c in [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]:
 		st.set_uv(c)
 		st.add_vertex(Vector3(c.x * w - a.x, a.y - c.y * h, 0.0))
+	am.set_shader_parameter("mid_y", a.y - h * 0.5)        # (its middle: steep_face.gdshaderinc, from high up)
 	anim_mats[typ] = [am, st.commit(), 0.0 if fd["loop"] else frames / fps]
 	return true
 

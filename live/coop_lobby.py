@@ -21,6 +21,10 @@
 #                   (left from the mission before?). The columns past that size are sent as off, never joined nor
 #                   written. Slots 18 and 28 (EDITOR_SLOTS) have no mission file in the game, only the mission
 #                   editor's (Uplink F6), which never writes this table: their byte (1) is not theirs, size not known
+#   pilot locks     4 bytes 0x390320, one per column (0: free; column 0 always 1): the game sets it for a pilot the
+#                   mission places itself (RESMISS 1703 value 5), draws his name red (0x2BB663) and refuses another
+#                   pilot there (0x2B9A35). Mission 31 checks pilot 1 (B. ap Io) for its fuel dome (0x2706FE): the guest
+#                   could put another there from his window (13/12/2026); refused now, 'fixed' sent per column
 #   redraw          the screen's task [0x36F4B4] waits for event 0x101: posting 0x0B there (as 0x2E809C does)
 #                   redraws every column, no click; the column the host clicked last: byte 0x35CF20
 #   host's screen   the guest's name: resource 364's offset for his pilot pointed at a string of ours (the coop
@@ -43,6 +47,7 @@ MISSION_NO, NOTE = ga(0x359708), ga(0x428BF0)
 RSB_FLAG, RSB_INDEX, RSB_FIRST = ga(0x35CD9C), ga(0x442F18), 0x21
 TASK, WAKE, REDRAW = ga(0x36F4B4), 0x101, 0x0B
 HOST_COL = ga(0x35CF20)
+LOCKS = ga(0x390320)                   # the game's red pilot locks, one byte per column (see above)
 EDITOR_SLOTS = (18, 28)                # MISSn numbers with no file in the game: the mission editor's (see above)
 OUTFIT_SIG = bytes.fromhex('9b1a14')   # the task's script position (+0x10) while the outfitting screen waits
 LASER = 4
@@ -165,12 +170,19 @@ class Lobby:
         self.size_live = bool(in_mission) or self.outfit_up(in_mission)
         now = (bool(in_mission), self.g.read(MISSION_NO, 4), self.g.read(RSB_FLAG, 4), self.u8(RSB_INDEX))
         if self.seen is not None and now != self.seen and (now[0] or now[1:] != self.seen[1:]):
+            if now[0] and not self.seen[0] and self.col and self.in_squad(self.col, True) and not self.ready:
+                print('lobby: the host started the mission with the guest NOT READY (column %d)' % (self.col + 1),
+                      flush=True)              # (allowed: the host decides; his window warned him on that screen)
             self.ready, self.mine = False, None
         self.seen = now
 
     def column(self, c):
         r = self.g.read(SQUAD + SQUAD_N * c, SQUAD_N)
         return {'on': r[0], 'pilot': r[6], 'suit': r[8], 'w': list(r[9:13]), 'asf': r[13]}   # on 0: no such slot here
+
+    def fixed(self, c):
+        """the game placed column c's pilot itself (red on its screen): no other pilot there"""
+        return c > 0 and self.u8(LOCKS + c) != 0
 
     def pilots(self):
         rows = self.g.read(LIST, 16)
@@ -227,7 +239,7 @@ class Lobby:
             pid = col['pilot']
             spec = self.u8(ROWS + ROW_N * self.u8(ID2ROW + pid) + 5)
             cols.append(dict(col, name=self.names.get(pid, '#%d' % pid), spec=SPECS.get(spec, ''),
-                             who='host' if c == 0 else 'guest' if c == self.col else 'ai'))
+                             who='host' if c == 0 else 'guest' if c == self.col else 'ai', fixed=int(self.fixed(c))))
         outfit = self.outfit_up(in_mission)
         extra = {}
         if outfit:                                     # the portraits' colours, when they changed or every 5 s
@@ -245,6 +257,16 @@ class Lobby:
             k = RSB_FIRST + self.u8(RSB_INDEX)
             f = self.rsb_files[k].strip().upper() if k < len(self.rsb_files) else ''
             op, msnfile = '', f if f.startswith('MISS') and f.endswith('.RES') else ''
+        # names of what the columns carry that this mission's lists lack (the host's pirate suit and weapons in a
+        # one-man mission read "Suit 3, #15, #16, #17" on the guest's screen)
+        inames = {'s': {}, 'w': {}}
+        for col in cols:
+            if col['on']:
+                if col['suit'] not in suits and col['suit'] in self.snames:
+                    inames['s'][str(col['suit'])] = self.snames[col['suit']]
+                for w in col['w']:
+                    if w and w not in weapons and w in self.wnames:
+                        inames['w'][str(w)] = self.wnames[w]
         return {**extra, 'outfit': outfit, 'mission': in_mission, 'col': self.col if here else 0,
                 'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
                 'op': op, 'note': self.note, 'squad': self.squad_size(),
@@ -254,6 +276,7 @@ class Lobby:
                 'weapons': [[w, self.wnames.get(w, '#%d' % w), self.wmask.get(w, 0xFF), 1 if self.two_slot(w) else 0,
                              self.weapon_spec(w)] for w in weapons],
                 'asf': [[a, self.anames.get(a, '#%d' % a), self.amask.get(a, 0xFF)] for a in asf],
+                'names': inames,
                 'fixed_asf': {'Demolitions': self.anames.get(0, ''), 'Repair': self.anames.get(1, '')}}
 
     def packet(self, in_mission):
@@ -527,6 +550,8 @@ class Lobby:
         suits, weapons, asf = self.items()
         if act == 'pilot':
             row = int(msg.get('row', -1))
+            if self.fixed(self.col):
+                return 'pilot refused: the mission placed him (red)'
             if row not in [p['row'] for p in self.pilots() if p['status'] == 0]:
                 return 'pilot refused'
             pid = self.u8(ROWS + ROW_N * row)

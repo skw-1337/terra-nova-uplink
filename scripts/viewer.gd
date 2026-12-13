@@ -779,6 +779,8 @@ func _load(index: int) -> void:
 	mis_params = mis.get("params", {})
 	cloud_base = Vector2.ZERO
 	cloud_set = Vector2(-1.0, -1.0)
+	if cloud_steady:                                     # (the last map's offsets and speed: not this one's)
+		_sky_reset()
 	_limb_light(m)
 	sky_ref_y = TNData.height_at(m, _drop_zone(mis).x, _drop_zone(mis).y) + SKY_EYE
 	far_ground = _mean_ground(m, pl)
@@ -1587,6 +1589,41 @@ var sky_wrapped := Vector2.ZERO        # the last offset as it came
 var sky_v := [0.0, 0.0, 0.0]           # x, y, sway a millisecond
 var sky_draw := [0.0, 0.0, 0.0]        # where it is drawn, unwrapped
 var sky_draw_ms := -1.0
+# A paused game: its clock (gt_clock: 'GTIM' to the host's window, the views' stamp to a guest's) still for SKY_PAUSE_MS.
+# Two equal offsets 80 ms apart were taken for it, and below 10 pictures a second (5 to a guest) that is play: the sky
+# stopped and went on. No clock (an older bridge or host): that rule still. Paused, the sky holds where it is drawn
+# (eased back to the last offset, it went back), and for SKY_SPAN_MS after it never steps against the wind.
+const SKY_PAUSE_MS := 250                # (a step of the game's clock this long is a pause to _state_clock too)
+var sky_clk := -1                        # the game's clock last seen, and when it moved (our ms)
+var sky_clk_t := 0
+var sky_still := false                   # (no clock) two equal offsets 80 ms apart: paused till a new one
+var sky_held := false
+var sky_unheld := -100000.0              # (our ms) when the hold ended
+
+
+func _sky_reset() -> void:
+	sky_hist = []
+	sky_v = [0.0, 0.0, 0.0]
+	sky_draw = [0.0, 0.0, 0.0]
+	sky_draw_ms = -1.0
+	sky_still = false
+	sky_held = false
+	sky_unheld = -100000.0
+	cloud_net = Vector2.ZERO
+	cloud_vel = Vector2.ZERO
+	cloud_net_sway = 0
+	cloud_sway_vel = 0.0
+	cloud_live_t = 0
+
+
+# 1 the game is paused, 0 it runs, -1 no clock to tell
+func _sky_paused(now: int) -> int:
+	if gt_c < 0:
+		return -1
+	if gt_clock != sky_clk:
+		sky_clk = gt_clock
+		sky_clk_t = now
+	return 1 if now - sky_clk_t >= SKY_PAUSE_MS else 0
 
 
 func _sky_in(now: int, off: Vector2, sway: int) -> void:
@@ -1598,20 +1635,36 @@ func _sky_in(now: int, off: Vector2, sway: int) -> void:
 		var dv := off - sky_wrapped
 		dv = Vector2(fposmod(dv.x + 128.0, 256.0) - 128.0, fposmod(dv.y + 128.0, 256.0) - 128.0)   # (it wraps at 256)
 		var ds := float(sway) - float(last[3])
-		if now - int(last[0]) > 1000 or dv.length() >= 8.0 or ds < 0.0 or ds >= 400000.0:
-			fresh = true                             # (a new mission, a loaded game, a long gap: afresh)
-		elif dv == Vector2.ZERO and ds == 0.0:
-			# The same offset again: the game's clock stood still (paused: the bridge sends it 10 times a second, the
-			# game moves it every mission frame). The speed of the 1.5 s before drove the sky on for up to 1.5 s and
-			# back. Now it stops there, its speed taken again from here once the game goes on. (A copy within 80 ms,
-			# or while our own clock is frozen, photo mode: nothing to learn, left out)
-			if now - int(last[0]) >= 80 and clock_stop < 0:
+		var same := dv == Vector2.ZERO and ds == 0.0
+		if same and (sky_held or _sky_paused(now) == 1):
+			# The same offset, the game paused: the speed of the 1.5 s before drove the sky on for up to 1.5 s and
+			# back. Now it stops there, its speed taken again from here once the game goes on. (While our own clock
+			# is frozen, photo mode: nothing to learn, left out. Online the guest gets it every 2 s: no long gap)
+			if clock_stop < 0:
 				sky_hist = [[now, last[1], last[2], last[3]]]
 				sky_v = [0.0, 0.0, 0.0]
 			return
+		if now - int(last[0]) > 1000 or dv.length() >= 8.0 or ds < 0.0 or ds >= 400000.0:
+			fresh = true                             # (a new mission, a loaded game, a long gap: afresh)
+		elif same:
+			# (the game's clock runs: a picture slower than the offsets, nothing new. No clock: 80 ms apart, paused)
+			if _sky_paused(now) < 0 and now - int(last[0]) >= 80 and clock_stop < 0:
+				sky_hist = [[now, last[1], last[2], last[3]]]
+				sky_v = [0.0, 0.0, 0.0]
+				sky_still = true
+			return
 		else:
 			sky_hist.append([now, float(last[1]) + dv.x, float(last[2]) + dv.y, float(sway)])
-	if fresh:
+	sky_still = false
+	var dh := off - sky_wrapped
+	dh = Vector2(fposmod(dh.x + 128.0, 256.0) - 128.0, fposmod(dh.y + 128.0, 256.0) - 128.0)
+	if fresh and sky_held and not sky_hist.is_empty() and dh.length() < 8.0 and sway >= int(float(sky_hist[-1][3])) \
+			and sway - int(float(sky_hist[-1][3])) < 400000:
+		# (a long gap that was a pause, online: its speed afresh, the sky on from where it holds, not set back)
+		var lh: Array = sky_hist[-1]
+		sky_hist = [[now, float(lh[1]) + dh.x, float(lh[2]) + dh.y, float(sway)]]
+		sky_v = [0.0, 0.0, 0.0]
+	elif fresh:
 		sky_hist = [[now, float(off.x), float(off.y), float(sway)]]
 		sky_v = [0.0, 0.0, 0.0]
 		sky_draw = [float(off.x), float(off.y), float(sway)]
@@ -1635,9 +1688,19 @@ func _sky_steady() -> void:
 	var last: Array = sky_hist[-1]                   # longer or shorter at 250 frames a second, some none)
 	var dt := clampf(now - sky_draw_ms, 0.0, 100.0)
 	sky_draw_ms = now
+	var p := _sky_paused(_ticks())
+	var hold := (p == 1 or (p < 0 and sky_still)) and clock_stop < 0
+	if hold != sky_held:
+		sky_held = hold
+		if not hold:
+			sky_unheld = now
 	var since := now - float(last[0])
 	var ahead := clampf(since, 0.0, 400.0)           # (nothing new for 0.4 s: it waits there)
+	var after := now - sky_unheld < SKY_SPAN_MS
 	for k in 3:
+		if hold:
+			break                                    # (paused: where it is drawn)
+		var was := float(sky_draw[k])
 		if since < 400:
 			sky_draw[k] = float(sky_draw[k]) + float(sky_v[k]) * dt
 		var to := float(last[k + 1]) + float(sky_v[k]) * ahead
@@ -1648,6 +1711,8 @@ func _sky_steady() -> void:
 			sky_draw[k] = to
 		else:
 			sky_draw[k] = float(sky_draw[k]) + err * minf(1.0, dt / SKY_EASE_MS)
+			if after and (float(sky_draw[k]) - was) * float(sky_v[k]) <= 0.0 and float(sky_draw[k]) != was:
+				sky_draw[k] = was                    # (just after a pause it waits for the offsets to catch up)
 	cloud_base = Vector2(fposmod(float(sky_draw[0]), 256.0), fposmod(float(sky_draw[1]), 256.0))
 	cloud_sway = int(float(sky_draw[2]))
 var ripple_img: Image

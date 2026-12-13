@@ -186,7 +186,7 @@ JET_KICK, JET_FREE, AIR = 150, 200, 0x4000   # the ground kick, free airtime (ms
 # with the key's repeats as Windows makes them; now and then one is skipped); that update its thrust drops to 0 and
 # the next one restarts it, with the game's 1940 each time (3 or 4 in a 2 s hold). His Space never goes through the
 # game's keyboard: the same drops here, the first one in his jets' ignition as mostly for the host's
-# (TN_COOP_JET_BLIPS=0: none)
+# (TN_COOP_JET_BLIPS=0: none). His 1940 is not played again at these: once a press or a take-off (jet_snd)
 JET_BLIP0, JET_BLIP = 270, 500
 JET_BLIPS = os.environ.get('TN_COOP_JET_BLIPS') != '0'
 # The ground under him: the game's height map (English exe: pointer at 0x36F50A, 513 x 513 points of 3 bytes, the
@@ -548,6 +548,7 @@ class Guest:
         self.step_ground, self.step_speed = 4, 0.0
         self.jet_paid = False
         self.jet_lit = self.jet_ignited = False                # (jets: the game's thrust on; its ignition done)
+        self.jet_snd = False                                   # (the jets' 1940 played for this press / take-off)
         self.jet_press, self.jet_blip = 0, JET_BLIP0           # (jets: when Space was pressed, the next drop)
         self.steps_heard, self.step_due, self.step_n, self.step_at = 0, 0, 0, None   # (own_steps)
         self.ghd_max = 0                                       # the biggest 'GHD' sent (logged)
@@ -1132,7 +1133,7 @@ class Guest:
                 self.jets(self.suit(self.gid), c, dt)
             else:
                 self.jet_n = self.jet_air = None
-                self.jet_lit = False                           # (Space let go: the game's thrust back to 0)
+                self.jet_lit = self.jet_snd = False            # (Space let go: the game's thrust back to 0)
         self.flush()
 
     def jets(self, s, c, dt):
@@ -1153,7 +1154,7 @@ class Guest:
             if self.jet_air is not None:
                 self.jet_n = 0                                 # back from the air: the game kicks at once (0x288EF0)
             self.jet_air = None
-            self.jet_ignited = False                           # (the game's ignition again at the next take-off)
+            self.jet_ignited = self.jet_snd = False            # (the game's ignition again at the next take-off)
             if self.jet_n % 2 == 0:
                 self.kick(0, 0, JET_KICK << 16)
             return
@@ -1170,9 +1171,11 @@ class Guest:
             pool = self.i32(s + EN_CUR)
             if pool < cost:
                 return                                         # too little energy: nothing this update
-            if not self.jet_lit:                               # the thrust starts again: the game's 1940 (coop_own_sound)
+            if not self.jet_lit:                               # the thrust starts again
                 self.jet_lit = True
-                self.own_snd.jets()
+                if not self.jet_snd:                           # the game's 1940 (coop_own_sound), once a press or a
+                    self.jet_snd = True                        # take-off: not again at the blips (skw 13/12/2026:
+                    self.own_snd.jets()                        # solo plays it once while Space is held)
             burn = ((((struct.unpack_from('<H', r, 0)[0] // 15) << 9) * dt) >> 16) & 0xFF
             if self.i32(s + J_HALF) == 4:
                 burn >>= 1
@@ -1987,7 +1990,7 @@ class Guest:
             self.amax, self.state, self.taken_t = self.armour_max(gid), OK, time.time()
             self.pal_ok, self.pal_lvl, self.gck_lvl = None, None, None
             self.pending, self.jet_n, self.jet_air = [0, 0, 0], None, None
-            self.jet_lit = self.jet_ignited = False
+            self.jet_lit = self.jet_ignited = self.jet_snd = False
             self.steps, self.feet, self.stance, self.at, self.walk = 0, None, None, None, 0
             print('guest: entity %d' % gid, flush=True)
             self.tag.put(gid, self.name, self.face)

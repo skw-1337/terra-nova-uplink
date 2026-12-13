@@ -943,9 +943,58 @@ func _map_image(size: Vector2i, step: float, centre: Vector2, nbit: int) -> Arra
 					for k in 64:
 						_dot(img, roundi((p.x + q.x) / 2.0 + r * cos(k * TAU / 64.0)), roundi((p.y + q.y) / 2.0 + r * sin(k * TAU / 64.0)), c)
 				else:
-					_write(img, p, d.slice(8), c)
+					_write(img, p, own_text(d, _own_notes()), c)
 	info.paint_map(img, fr, step)                            # (his F9-F11: names, sensor and weapon rings)
 	return [img, fr]
+
+
+# The mission's notes come with the host's text, in his language ("POINT DE RÉCUPÉRATION" on an English guest's map,
+# 13/12/2026). They are the mission file's (resource 175, 55 bytes each: +0 kind, 0 a text; +5 x, +9 y, +13 width,
+# +17 height, 16.16; +25 the text), which his own files have in his language: a text note at the same place and size
+# takes his file's text. None there (a note of the game's own, his file missing): the host's
+var own_notes := []                  # [box (8 bytes, as the marks have it), his text] of his mission file
+var own_notes_of := "-"
+
+
+func _own_notes() -> Array:
+	var vp := get_parent()
+	var f := ""
+	if vp != null and "current" in vp and vp.current.get("entry") is Dictionary:
+		f = str(vp.current["entry"].get("file", ""))
+	if f == own_notes_of:
+		return own_notes
+	own_notes_of = f
+	own_notes = []
+	var m = LGRes.open(f) if f != "" and FileAccess.file_exists(f) else null
+	if m != null and m.has(175):
+		own_notes = notes_of(LGRes.frames(m.data(175)))
+	return own_notes
+
+
+# the text notes of a mission file's resource 175 (its records): [box, text], the box in the marks' words (coop_guest.py
+# map_block: 16.16 >> 10, 0 to 0xFFFF), the text cut as there (24 bytes)
+static func notes_of(records: Array) -> Array:
+	var out := []
+	for r: PackedByteArray in records:
+		if r.size() < 26 or r[0] != 0:
+			continue
+		var box := PackedByteArray()
+		box.resize(8)
+		for k in 4:
+			box.encode_u16(2 * k, clampi(r.decode_s32(5 + 4 * k) >> 10, 0, 0xFFFF))
+		var t := r.slice(25)
+		var z := t.find(0)
+		out.append([box, (t.slice(0, z) if z >= 0 else t).slice(0, 24)])
+	return out
+
+
+# a text note's letters (d: its box, then the host's text): his own file's for that box, else the host's
+static func own_text(d: PackedByteArray, notes: Array) -> PackedByteArray:
+	var box := d.slice(0, 8)
+	for n in notes:
+		if n[0] == box:
+			return n[1]
+	return d.slice(8)
 
 
 # a note's letters in the game's small font (RESHLMHI.RES 503: first and last letter at +36, +38, the bits at the

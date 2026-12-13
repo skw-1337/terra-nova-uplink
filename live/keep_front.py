@@ -1,0 +1,61 @@
+# Uplink's window kept in front of the game's DOSBox window (live_bridge.py devant), the rules apart from Windows so
+# they can be checked offline (test_keep_front.py).
+#   The launcher keeps DOSBox restored right under Uplink's window (KeepGameBehind: the bridge photographs the game's
+# menus from it, PrintWindow, which a minimized window can't give). The bridge used to put Uplink back only when
+# DOSBox had the keyboard focus. A DOSBox window raised without the focus (SDL resetting its window at a video mode
+# change, such as the game's 320 x 400 screen of its boxes and pause, or another program restoring windows) then stayed
+# over a windowed Uplink: the launcher leaves it there too (it only moves it when minimized or out of place), and the
+# player saw the game's "Abort Mission?" box in DOSBox's window, over Uplink's (laptop host, 13/12/2026). A fullscreen
+# Uplink in front is "always on top" (barre_loop), so DOSBox could not come over it there.
+#   Now: DOSBox above Uplink in the windows' order: put right under it again, never activated (the focus stays where
+# it is, another application's too); DOSBox with the focus: also Uplink brought back in front, as before. Said in the
+# log, at most once every LOG_EVERY s.
+LOG_EVERY = 5.0
+HWND_NOTOPMOST = -2
+
+
+def over(up, dos, prev, limit=4000):
+    """True when the window dos is above the window up in the windows' order (prev(h): the window just above h, 0 or
+    None at the top: GetWindow(h, GW_HWNDPREV))"""
+    if not up or not dos or up == dos: return False
+    h = prev(up)
+    while h and limit > 0:
+        if h == dos: return True
+        h = prev(h)
+        limit -= 1
+    return False
+
+
+def insert_after(up, up_topmost):
+    """where DOSBox goes to be right under Uplink: after Uplink's window; Uplink "always on top": at the top of the
+    ordinary windows (after a topmost window, DOSBox would become topmost itself)"""
+    return HWND_NOTOPMOST if up_topmost else up
+
+
+class KeepFront:
+    def __init__(self, log, every=LOG_EVERY):
+        self.log, self.every = log, every
+        self.said_t, self.quiet = None, 0
+        self.n = 0                            # (times put back, for the tests and the log)
+
+    def step(self, now, up, dos, fg_is_dos, dos_over, dos_iconic=False, up_iconic=False, fg_none=False):
+        """what to do this turn: a set of 'restack' (DOSBox right under Uplink, not activated) and 'activate' (Uplink
+        brought in front with the focus). up / dos: the windows (None: not found); fg_is_dos: DOSBox's process has the
+        focus; dos_over: DOSBox above Uplink (over); a minimized DOSBox is never over. Uplink minimized by the player: the
+        windows' order is left alone (a minimized window is at the bottom: everything is over it). fg_none: no window
+        has the focus (as a window is being made again): Uplink takes it, as before, not said"""
+        act = set()
+        if not up: return act
+        if fg_none: act.add('activate')
+        if fg_is_dos: act.add('activate')
+        if dos and not dos_iconic and not up_iconic and (fg_is_dos or dos_over): act.add('restack')
+        if fg_is_dos or 'restack' in act:
+            self.n += 1
+            why = 'it had the focus' if fg_is_dos else 'over Uplink\'s window'
+            if self.said_t is None or now - self.said_t >= self.every:
+                more = ' (+%d since)' % self.quiet if self.quiet else ''
+                self.log('DOSBox came in front: put Uplink back (%s)%s' % (why, more))
+                self.said_t, self.quiet = now, 0
+            else:
+                self.quiet += 1
+        return act

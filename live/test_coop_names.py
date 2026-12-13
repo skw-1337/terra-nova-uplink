@@ -132,8 +132,21 @@ mission(22)
 screen(outfit=True)
 check('... its outfitting screen (dword 22): 4 men', lob.state(False)['squad'] == 4)
 
+# a locked column the next squad doesn't have: not a trap (N4)
+check('MISS22: column 4 joined', lob.request({'act': 'join', 'col': 3}, False) is not None and lob.col == 3)
+lob.locked = True
+check('MISS22 locked: join refused', lob.request({'act': 'join', 'col': 1}, False) == 'join refused: locked')
+check('MISS22 locked: leave refused', lob.request({'act': 'leave'}, False) == 'leave refused: locked' and lob.col == 3)
+screen(played=True)
 mission(3)
 screen(outfit=True)
+check('MISS3 (3 men): his locked column 4 sent as none', lob.state(False)['col'] == 0)
+check('MISS3: locked column 4 gone, column 2 joined', lob.request({'act': 'join', 'col': 1}, False) == 'joined column 2'
+      and lob.col == 1)
+check('MISS3: column 2 locked again: held there', lob.request({'act': 'leave'}, False) == 'leave refused: locked')
+lob.locked = False
+lob.request({'act': 'leave'}, False)
+check('MISS3 unlocked: left', lob.col == 0)
 
 st = lob.state(False)
 check('MISS3 (3 men): column 4 off, 2 and 3 on', [c['on'] for c in st['cols']] == [1, 1, 1, 0])

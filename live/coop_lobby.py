@@ -511,12 +511,12 @@ class Lobby:
             c = int(msg.get('col', 0))
             if c not in (1, 2, 3) or not self.column(c)['on'] or not self.in_squad(c):
                 return None
-            if self.locked and self.col:
-                return 'join refused: locked'
+            if self.locked and self.col and self.in_squad(self.col):
+                return 'join refused: locked'          # (a locked column this mission doesn't have holds him not)
             self.col, self.ready, self.mine = c, False, None
             return 'joined column %d' % (c + 1)
         if act == 'leave':
-            if self.locked:
+            if self.locked and self.col and self.in_squad(self.col):
                 return 'leave refused: locked'
             self.col, self.ready, self.mine = 0, False, None
             return 'left the squad'

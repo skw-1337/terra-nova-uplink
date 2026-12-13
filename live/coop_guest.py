@@ -132,6 +132,16 @@ FACE_AREA = (0, 240, 140, 400)                     # x0, y0, x1, y1 of the game'
 # His window then turns his view as he moves his mouse, without waiting for the view that has the move in it, and
 # places each picture of the game at the game's own time (scripts/coop_feel.gd). TN_COOP_STAMP=0: no stamp (as before)
 STAMP_ON = os.environ.get('TN_COOP_STAMP') != '0'
+# The game moves a suit a little after its clock ticks (0.5 ms, up to 4: measured 13/12/2026 on the hidden rig, mission
+# 38, on 99 % of its steps), so the bridge's table read with the clock unchanged around it (live_bridge.py) still had
+# his suit at its place of the step before on 16 % of his views: his view then stood still for a step of the game and
+# made up two at the next (felt as his camera stepping while he walks). His own place is read again here, later: when
+# the clock has not moved since the table's, that read is the step's settled place (100 % of 4205 views measured), and
+# his view is placed there. TN_COOP_EYE_FRESH=0: his place from the table only, as before
+EYE_FRESH = os.environ.get('TN_COOP_EYE_FRESH') != '0'
+# TEST ONLY (13/12/2026): TN_JITTER_EYE=<file>: one line a view of his own suit (the clocks around the reads of his
+# place and eye, his place, the eye's parts, the eye sent, his place in the table of the stamp's clock)
+EYE_LOG = open(os.environ['TN_JITTER_EYE'], 'w', buffering=1 << 16) if os.environ.get('TN_JITTER_EYE') else None
 LOOK_PITCH = 0.003            # his pitch: radians per mouse count down (read_input), within +-PITCH_LIM (an older window)
 # ... as the host's own look turns the game's head (live_bridge.py SENS_Y: 8 of its 65536 a count; across, SENS_X 12, as
 # TN+'s freelook), for a window that says its look takes the pitch a count from the views' stamp (bit 0 of the 16th
@@ -1594,6 +1604,8 @@ class Guest:
             off = [(a + (((a - c) * k) >> 16)) / 65536 - q for a, c, q in zip(j9, j8, p)]   # imul / shrd 16
             if 0.15 < off[2] < 1.2 and math.hypot(off[0], off[1]) < 0.2:
                 self.eyes[e] = off
+            if EYE_LOG:
+                self.eye_dbg = (p[2], j9[2] / 65536, off[2])
         off = self.eyes.get(e, (0.0, 0.0, self.eye))
         z = off[2] + (self.i32(self.oeil) / 65536 if self.oeil else 0.0)
         return (p[0] + off[0], p[1] + off[1], p[2] + z)
@@ -2359,11 +2371,13 @@ class Guest:
         struct.pack_into('<ii', c, 0, int(fwd * 0x10000), int(side * 0x10000))
         g.write(G_CTRL, bytes(c))
         self.push(0x39 in self.keys or bool(p and p.lt > 64) or pad_jets)   # Space / left trigger
+        c0 = self.clock() if EYE_LOG or (EYE_FRESH and clock is not None) else -1
         gx, gy, gz = (self.i32(eg + o) / 65536 for o in (0x0F, 0x13, 0x17))
         gh = self.u16(eg + 0x1B) / 65536 * 2 * math.pi
         # aim: 30 units along the guest's view, or his locked target; held = a request every frame (the weapon's
         # reload sets the pace)
         eye = (gx, gy, self.game_eye(self.gid)[2])         # (the game's eye is up to 0.04 ahead: left out)
+        c1 = self.clock() if c0 >= 0 else -2
         view = (math.cos(gh) * math.cos(self.pitch), math.sin(gh) * math.cos(self.pitch), math.sin(self.pitch))
         if coop_shot_log.PATH:                                 # (tests: TN_COOP_SHOTLOG, coop_shot_log.py)
             coop_shot_log.views(cam or self.host_cam(me), (*eye, gh, self.pitch))
@@ -2441,7 +2455,15 @@ class Guest:
                 # after the index: the height of the feet in the world (the game's entity height minus its 0.12)
                 joints = joints + [struct.pack('<if', me, self.i32(M + 0x25 * me + 0x17) / 65536 - 0.12) + pose]
         dv = self.equip.camera((*eye, gh, self.pitch))         # his view through his drone: from it, the drone hidden
-        ceye = self.picture_eye(body, eye, gz) if STAMP_ON else eye
+        fresh = EYE_FRESH and clock is not None and c0 == c1 == clock & 0xFFFFFFFF   # (his place read after the table's,
+        ceye = eye if fresh else self.picture_eye(body, eye, gz) if STAMP_ON else eye   # in the same step of the game)
+        if EYE_LOG:                                            # (test only: TN_JITTER_EYE)
+            bz = [struct.unpack_from('<3f', r, 16) for r in body if r[:4] == struct.pack('<i', self.gid)]
+            EYE_LOG.write('E %.6f %d %d %d %.5f %.5f %.5f %s %.5f %.5f %.5f %s %.5f %.5f\n' % (
+                time.perf_counter(), clock if clock is not None else -1, c0, c1, gx, gy, gz,
+                '%.5f %.5f %.5f' % getattr(self, 'eye_dbg', (0.0, 0.0, 0.0)), self.eyes.get(self.gid, (0, 0, -1))[2],
+                eye[2], ceye[2], '%.5f %.5f %.5f' % bz[0] if bz else '0 0 0', ceye[0], ceye[1]))
+            self.eye_dbg = (0.0, 0.0, 0.0)
         view = (struct.pack('<6f2i', *(dv[:5] if dv else (*ceye, gh, self.pitch)), (self.fov_rest or self.fov_now)(), len(body), self.gid) +
                 b''.join(body) + struct.pack('<i', len(joints)) + b''.join(joints) +
                 struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<2i', dv[5] if dv else self.gid, 1 if alarm else 0) +

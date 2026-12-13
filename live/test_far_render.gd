@@ -355,17 +355,65 @@ func _test_far_walk_lag() -> void:
 	var n_fixed := 0
 	var n_fast_full := 0
 	for p in fast:
-		n_fast += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(), 4.5) else 0
+		n_fast += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(), Vector3(4.5, 0.0, 0.0)) else 0
 		n_fixed += 1 if Viewer.pose_far_walk(p) else 0
 	for p in fast_full:
-		n_fast_full += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(), 4.5) else 0
+		n_fast_full += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(), Vector3(4.5, 0.0, 0.0)) else 0
 	_check(n_fast == fast.size(), "running 4.5 units a second, the game at 30 pictures a second: read as the walk on %d of %d (a fixed %.2f cap: %d)" % [
 			n_fast, fast.size(), Viewer.FAR_WALK_LAG, n_fixed])
 	_check(n_fast_full == 0, "the same drawn in full: never the simplified walk (%d of %d)" % [n_fast_full, fast_full.size()])
 	var crouch: Array = p0.duplicate()
 	for j in [4, 5]:
 		crouch[j] = (crouch[j] as Vector3) + Vector3(0.0, 0.0, Viewer.FAR_WALK_LAG + 0.03)
-	_check(not Viewer.pose_far_walk(crouch, PackedFloat32Array(), 1.0), "both knees off further than a walking suit's picture: still not the walk")
+	_check(not Viewer.pose_far_walk(crouch, PackedFloat32Array(), Vector3(1.0, 0.0, 0.0)), "both knees off further than a walking suit's picture: still not the walk")
+	# (laptop review) the knees' lag must be the suit's move of a picture: behind it, along its velocity. A pose drawn in
+	# full with both knees bent the same way (standing, or a crouch-run at speed) was read as the walk (its symmetric
+	# offset taken for the lag, the cap 0.05 s x speed: 0.4 at 8 units a second)
+	for c in [["walking", Vector2(1.0, 0.0), 0.0, 1.0 / 60.0], ["running", Vector2(3.0, 0.0), 0.0, 1.0 / 60.0],
+			["sideways", Vector2(0.0, 1.2), 0.0, 1.0 / 60.0], ["walking and turning", Vector2(1.0, 0.0), 1.0, 1.0 / 60.0],
+			["backwards and sideways", Vector2(-2.0, 1.0), 0.0, 1.0 / 60.0], ["sprinting, 30 pictures a second", Vector2(8.0, 0.0), 0.0, 1.0 / 30.0]]:
+		var walk_v: Array = _lagged_poses(14, c[1], c[2], PackedFloat32Array(), c[3])
+		var n_v := 0
+		for p in walk_v:
+			n_v += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(), Vector3(c[1].x, 0.0, c[1].y)) else 0
+		_check(n_v == walk_v.size(), "%s with its velocity: the late knees read as the walk on %d of %d" % [c[0], n_v, walk_v.size()])
+		var full_v: Array = _lagged_poses(99, c[1], c[2], PackedFloat32Array(), c[3])
+		var n_fv := 0
+		for p in full_v:
+			n_fv += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(), Vector3(c[1].x, 0.0, c[1].y)) else 0
+		_check(n_fv == 0, "%s with its velocity, drawn in full: never the walk (%d of %d)" % [c[0], n_fv, full_v.size()])
+	# the viewer's own axes: a suit turned (node basis about UP by -heading, as viewer.gd sets it) moving along its
+	# forward (+X of the node): in its pose's axes, straight forward
+	var h := 0.8
+	var bas := Basis(Vector3.UP, -h)
+	var fwd_world: Vector3 = bas * Vector3(1.0, 0.0, 0.0)
+	var pv := Viewer.pose_velocity(bas, Vector2(fwd_world.x, fwd_world.z) * 2.0)
+	_check(pv.distance_to(Vector3(0.0, 0.0, 2.0)) < 1e-4, "pose_velocity: a turned suit moving along its facing: forward in its pose (%s)" % pv)
+	var right_world: Vector3 = bas * Vector3(0.0, 0.0, 1.0)
+	pv = Viewer.pose_velocity(bas, Vector2(right_world.x, right_world.z))
+	_check(pv.distance_to(Vector3(1.0, 0.0, 0.0)) < 1e-4, "pose_velocity: moving to its right: right in its pose (%s)" % pv)
+	var still: Array = _lagged_poses(14, Vector2.ZERO, 0.0)[40]
+	var bent_still: Array = still.duplicate()
+	for j in [4, 5]:
+		bent_still[j] = (bent_still[j] as Vector3) + Vector3(0.0, 0.0, 0.06)
+	_check(not Viewer.pose_far_walk(bent_still, PackedFloat32Array(), Vector3.ZERO),
+			"standing, both knees bent 0.06 the same way (a full-detail pose): not the walk (no move to be late on)")
+	var run8: Array = _lagged_poses(14, Vector2(8.0, 0.0), 0.0)[40]
+	var crouch_run: Array = run8.duplicate()
+	for j in [4, 5]:
+		crouch_run[j] = (crouch_run[j] as Vector3) + Vector3(0.3, 0.0, 0.0)   # (knees bent forward, the way it runs)
+	_check(not Viewer.pose_far_walk(crouch_run, PackedFloat32Array(), Vector3(8.0, 0.0, 0.0)),
+			"a crouch-run at 8 units a second, knees bent forward 0.3: not the walk (its offset ahead, not behind)")
+	var crouch_side: Array = run8.duplicate()
+	for j in [4, 5]:
+		crouch_side[j] = (crouch_side[j] as Vector3) + Vector3(0.0, 0.0, 0.3)
+	_check(not Viewer.pose_far_walk(crouch_side, PackedFloat32Array(), Vector3(8.0, 0.0, 0.0)),
+			"knees bent 0.3 across the run: not the walk (not along its velocity)")
+	var too_late: Array = _lagged_poses(14, Vector2(2.0, 0.0), 0.0)[40]
+	for j in [4, 5]:
+		too_late[j] = (too_late[j] as Vector3) + Vector3(-0.2, 0.0, 0.0)
+	_check(not Viewer.pose_far_walk(too_late, PackedFloat32Array(), Vector3(2.0, 0.0, 0.0)),
+			"behind but 0.23 at 2 units a second (over its move in 0.05 s): not the walk")
 
 
 # 1g. (v55-walk-glide) real poses: walking suits as the bridge sent them on the stress scene's tape (11/12/2026,

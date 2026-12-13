@@ -2914,7 +2914,7 @@ func _far_note_pose(node: Node3D, p: Array, now: int) -> void:
 		return
 	var gk: Array = node.get_meta("gk")
 	if pose_far_walk(p, gk[6] if gk.size() > 6 and gk[6] is PackedFloat32Array else PackedFloat32Array(),
-			_unit_velocity(node, now).length()):
+			pose_velocity(node.global_transform.basis, _unit_velocity(node, now))):
 		node.set_meta("far_walk", now)                   # (a near one on its own steps too: far_near_walk)
 	else:
 		node.set_meta("far_game", now)                   # (kept only with far_keep: far_kept)
@@ -2937,9 +2937,26 @@ func _far_note_pose(node: Node3D, p: Array, now: int) -> void:
 # offset at most FAR_WALK_LAG, or the suit's move in FAR_WALK_LAG_S (speed: its units a second, _unit_velocity): a picture
 # of the game is ~15 ms on that tape, but a slower host or a running suit moves further (review: at 6 to 10 units a
 # second half its poses were over 0.1, and 4 units a second at 35 pictures a second is 0.11: they glided again).
+# vel (laptop review, 13/12/2026): the suit's velocity in the pose's own axes (right, up, forward: pose_velocity). The
+# lag is a late picture's: behind the suit, along its velocity (lag . direction < 0, within FAR_WALK_LAG_DIR of it), at
+# most its move in FAR_WALK_LAG_S. Under FAR_WALK_LAG_STILL any lag passes (a slow suit's, and a speed read a little
+# late). A pose drawn in full with both knees bent the same way (a symmetric bent knee standing, a crouch-run with its
+# knees ahead) has an equal offset too, but not behind the move: before, read as the walk and replaced. vel null (the
+# tape's poses: no direction): the fixed FAR_WALK_LAG cap alone, as before.
 const FAR_WALK_LAG := 0.1
 const FAR_WALK_LAG_S := 0.05                   # s: the game at 20 pictures a second
-static func pose_far_walk(p: Array, aim: PackedFloat32Array = PackedFloat32Array(), speed := 0.0) -> bool:
+const FAR_WALK_LAG_STILL := 0.02               # a lag this small passes whatever the move (1 to 2 units a second)
+const FAR_WALK_LAG_DIR := 0.7                  # cos 45 degrees: the lag's direction against the suit's move
+
+
+# the suit's velocity (world x, z a second: _unit_velocity) in its pose's axes (right, up, forward), its node's basis
+# turning the pose's axes as _node_axes (forward = +X, up = +Y, right = +Z)
+static func pose_velocity(basis: Basis, v: Vector2) -> Vector3:
+	var l := basis.orthonormalized().inverse() * Vector3(v.x, 0.0, v.y)
+	return Vector3(l.z, l.y, l.x)
+
+
+static func pose_far_walk(p: Array, aim: PackedFloat32Array = PackedFloat32Array(), vel = null) -> bool:
 	if p.size() < 16:
 		return false
 	var off: Array[Vector3] = []
@@ -2950,8 +2967,18 @@ static func pose_far_walk(p: Array, aim: PackedFloat32Array = PackedFloat32Array
 		tol.append(FAR_WALK_TOL * maxf(hip.distance_to(ank), 0.05))
 		off.append((p[leg[1]] as Vector3) - (hip + ank) * 0.5)
 	var lag := (off[0] + off[1]) * 0.5
-	if lag.length() > maxf(FAR_WALK_LAG, FAR_WALK_LAG_S * speed) or off[0].distance_to(lag) > tol[0] or off[1].distance_to(lag) > tol[1]:
+	if off[0].distance_to(lag) > tol[0] or off[1].distance_to(lag) > tol[1]:
 		return false
+	if vel == null:
+		if lag.length() > FAR_WALK_LAG:
+			return false
+	elif lag.length() > FAR_WALK_LAG_STILL:
+		var v3: Vector3 = vel
+		var vh := Vector2(v3.x, v3.z)
+		var lh := Vector2(lag.x, lag.z)
+		if lag.length() > FAR_WALK_LAG_S * vh.length() or vh.length() < 0.01 or \
+				-lh.dot(vh.normalized()) < FAR_WALK_LAG_DIR * lh.length():
+			return false
 	for arm in [[10, 12, 14, 2], [11, 13, 15, 5]]:
 		if aim.size() >= 6 and aim[arm[3]] > 0.0:
 			continue                                 # (lifted to its aim: _aim)

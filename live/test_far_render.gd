@@ -16,6 +16,9 @@
 #     viewer), the guest's window decides as the host's (distance from the host's suit), the walks' cost measured and
 #     capped (FAR_OWN_HZ); rolled past 90 degrees ~87 down the sprites' across axis does not turn about; the sky's rows
 #     turn smoothly through straight down (no snap at |r| < 1e-3).
+#  v55-walk-glide: the simplified walk read with its knees a picture late (as the bridge reads a suit the game moves by
+#     its cheap update), on real poses of the stress scene's tape (live/testdata/far_walk_tape.json), and near suits
+#     the game poses in that walk (behind its player) on their own steps (far_near_walk, TN_FAR_POSE_NEAR).
 # No port, no window, no file written.
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_far_render.gd
 extends SceneTree
@@ -51,6 +54,9 @@ func _process(_delta: float) -> bool:
 	_test_far_pose()
 	_test_far_walk_read()
 	_test_far_keep()
+	_test_far_walk_lag()
+	_test_far_walk_tape()
+	_test_far_near()
 	_test_far_cost()
 	_test_steep_roll()
 	_test_sky_vertical()
@@ -282,6 +288,120 @@ func _test_far_keep() -> void:
 	_check(not h._far_simple(s3) and not g._far_simple(s4), "a suit near the host, far from the guest: the game's pose in both windows")
 	h.free()
 	g.free()
+
+
+# 1f. (v55-walk-glide) the knees one picture late. A suit the game draws under 4 of its pixels (beyond ~35 units) is
+# moved by its cheap update (suit_gait.gd _cheap: hips and feet put back under the body, its feet together) and its
+# knees, shoulders, elbows and hands written only by its draw after: the bridge reads in between (the stress scene's
+# tape: knees at their middles on 15 % of such poses, on 90 % of the stepping ones). The game's walk read that way
+# (after its update, before its draw) is still that walk, walking, running, sideways, turning; drawn in full it never
+# is; a knee off on its own, or both further off than a picture's move, is not.
+func _lagged_poses(detail: int, vel: Vector2, turn: float, aim := PackedFloat32Array()) -> Array:
+	var sg := SuitGait.new()
+	sg.ground = func(_x: float, _y: float) -> float: return 0.0
+	sg.glances = false
+	sg.detail = detail
+	if aim.size() == 6:
+		sg.aim = aim.duplicate()
+	var out := []
+	var t := 0.0
+	var dt := 1.0 / 60.0
+	for i in 180:
+		t += dt
+		sg.step(t * vel.x, t * vel.y, sg.zoff, 0.3 + turn * t, dt, t, 0.9, 0.0, 0, vel)
+		if i >= 30:
+			out.append(_pose_of(sg))                     # (read between the update and the draw)
+		sg.pose()
+		if detail < 15:
+			sg.lod = 3                                   # (drawn under 4 pixels: its next update the cheap one)
+	return out
+
+
+func _test_far_walk_lag() -> void:
+	for c in [["walking", Vector2(1.0, 0.0), 0.0], ["running", Vector2(3.0, 0.0), 0.0], ["sideways", Vector2(0.0, 1.2), 0.0],
+			["turning on the spot", Vector2.ZERO, 2.0], ["walking and turning", Vector2(1.0, 0.0), 1.0]]:
+		var far: Array = _lagged_poses(14, c[1], c[2])
+		var full: Array = _lagged_poses(99, c[1], c[2])
+		var n_far := 0
+		var n_full := 0
+		for p in far:
+			n_far += 1 if Viewer.pose_far_walk(p) else 0
+		for p in full:
+			n_full += 1 if Viewer.pose_far_walk(p) else 0
+		_check(n_far == far.size(), "%s, the far walk with its knees a picture late: read as that walk on %d of %d" % [c[0], n_far, far.size()])
+		_check(n_full == 0, "%s, drawn in full, a picture late: never the simplified walk (%d of %d)" % [c[0], n_full, full.size()])
+	var aim := PackedFloat32Array([0.4, -0.1, 0.7, 0.4, -0.1, 0.0])
+	var aimed: Array = _lagged_poses(14, Vector2(1.0, 0.0), 0.0, aim)
+	var n_aim := 0
+	for p in aimed:
+		n_aim += 1 if Viewer.pose_far_walk(p, aim) else 0
+	_check(n_aim == aimed.size(), "aiming as it walks, a picture late: read as the walk on %d of %d" % [n_aim, aimed.size()])
+	var p0: Array = _lagged_poses(14, Vector2(1.0, 0.0), 0.0)[40]
+	var one: Array = p0.duplicate()
+	one[4] = (one[4] as Vector3) + Vector3(0.0, 0.0, 0.03)
+	_check(not Viewer.pose_far_walk(one), "one knee 0.03 off on its own: not the simplified walk")
+	var both: Array = p0.duplicate()
+	for j in [4, 5]:
+		both[j] = (both[j] as Vector3) + Vector3(0.0, 0.0, Viewer.FAR_WALK_LAG + 0.03)
+	_check(not Viewer.pose_far_walk(both), "both knees further off than a picture's move (a crouch drawn its own way): not the walk")
+	var fall := []
+	var pivot: Vector3 = ((p0[2] as Vector3) + (p0[3] as Vector3)) * 0.5
+	for w in p0:
+		fall.append(pivot + ((w as Vector3) - pivot).rotated(Vector3.RIGHT, deg_to_rad(60.0)))
+	_check(not Viewer.pose_far_walk(fall), "a fall from a late pose: not the simplified walk, the game's pose kept")
+
+
+# 1g. (v55-walk-glide) real poses: walking suits as the bridge sent them on the stress scene's tape (11/12/2026,
+# live/testdata/far_walk_tape.json, sampled at random). Far ones (beyond 35 units) and mid ones (12 to 35) are the
+# game's simplified walk (read as it: 6 and 30 of 50 before); near ones behind the player too (2 of 30 before); near
+# ones ahead of him (drawn in full) never.
+func _test_far_walk_tape() -> void:
+	var d = JSON.parse_string(FileAccess.get_file_as_string("res://live/testdata/far_walk_tape.json"))
+	_check(d is Dictionary and d.has("groups"), "far_walk_tape.json read")
+	if not (d is Dictionary and d.has("groups")):
+		return
+	var want := {"far": 0.95, "mid": 0.95, "near_behind": 0.85, "near_ahead": 0.0}
+	for g in want:
+		var poses: Array = d["groups"][g]
+		var n := 0
+		for e in poses:
+			var f: Array = e["pose"]
+			var p := []
+			for j in 16:
+				p.append(Vector3(f[3 * j], f[3 * j + 1], f[3 * j + 2]))
+			n += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(e["aim"])) else 0
+		var share := float(n) / maxf(poses.size(), 1.0)
+		if g == "near_ahead":
+			_check(n == 0, "tape, %s (drawn in full): never read as the simplified walk (%d of %d)" % [g, n, poses.size()])
+		else:
+			_check(share >= float(want[g]), "tape, %s walking: read as the simplified walk on %d of %d (want %d %%)" % [
+					g, n, poses.size(), roundi(100.0 * float(want[g]))])
+
+
+# 1h. (v55-walk-glide) the viewer: a suit near the game's player that it poses in its simplified walk (behind him) walks
+# on its own steps; drawn in full, or after FAR_KEEP_MS without that walk, it keeps the game's pose; TN_FAR_POSE_NEAR=0:
+# as before (the game's pose under the size's cutoff)
+func _test_far_near() -> void:
+	var v = _viewer(false, Vector3.ZERO, Vector3.ZERO)
+	var s := _suit(Vector3(0.0, 0.0, 3.0))
+	_check(not v._far_simple(s), "a suit 3 units from the game's player, no pose yet: the game's pose")
+	var walk: Array = _lagged_poses(14, Vector2(1.0, 0.0), 0.0)[40]
+	var full: Array = _lagged_poses(99, Vector2(1.0, 0.0), 0.0)[40]
+	var now: int = v._ticks()
+	v._far_note_pose(s, walk, now)
+	_check(v._far_simple(s), "posed in the simplified walk (behind the player) 3 units away: on its own steps")
+	v.far_near = false
+	_check(not v._far_simple(s), "TN_FAR_POSE_NEAR=0: the game's pose (as before)")
+	v.far_near = true
+	v._far_note_pose(s, full, now)
+	_check(not v._far_simple(s), "then drawn in full: the game's pose")
+	v._far_note_pose(s, walk, now)
+	s.set_meta("far_walk", now - v.FAR_KEEP_MS - 10)
+	s.set_meta("far_game", -100000)
+	_check(not v._far_simple(s), "no simplified walk for FAR_KEEP_MS: the game's pose")
+	_check(Viewer.far_near_walk(1000, 900, 800) and not Viewer.far_near_walk(1000, 900, 950) and
+			not Viewer.far_near_walk(1000 + Viewer.FAR_KEEP_MS, 900, 800), "far_near_walk: the last pose the walk, under FAR_KEEP_MS")
+	v.free()
 
 
 # 1e. the cost of a far suit's own steps in full (13/12 review: 60 a second each), and with the cap (FAR_OWN_HZ)

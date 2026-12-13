@@ -2864,7 +2864,26 @@ func _far_simple(node: Node3D) -> bool:
 	var on := far_simple_size(live_lod, v[0] + v[18], node.global_position.distance_to(_far_eye()), held)
 	if on != held:
 		node.set_meta("far_own", on)
-	return on and not far_kept(far_keep, _ticks(), int(node.get_meta("far_game", -100000)))
+	var now := _ticks()
+	var game_t := int(node.get_meta("far_game", -100000))
+	if not on and far_near:
+		on = far_near_walk(now, int(node.get_meta("far_walk", -100000)), game_t)
+	return on and not far_kept(far_keep, now, game_t)
+
+
+# Near suits the game poses in its simplified walk (TN_FAR_POSE_NEAR=0: off). The game poses a suit out of its view
+# (behind its player) as a far one: knees half way, arms hanging, and once it is not drawn at all its feet stand under
+# its hips as it moves (suit_gait.gd _cheap). Uplink's window shows them all the same, the co-op guest's above all (he
+# looks at the squad from elsewhere than the host): they glided. Measured on the stress scene's tape (11/12/2026): of the
+# walking suits under 8.5 units of the player, 95 % of the poses of those behind him are that walk, their feet together
+# on 90 % (those ahead of him: 6 %, the rest solved in full). A suit read as that walk on its last pose (and under
+# FAR_KEEP_MS ago) walks on its own steps at any distance.
+var far_near := far_take and OS.get_environment("TN_FAR_POSE_NEAR") != "0"
+
+
+# (static: test_far_render.gd) its last pose of the game was the simplified walk, under FAR_KEEP_MS ago
+static func far_near_walk(now: int, walk_t: int, game_t: int) -> bool:
+	return now - walk_t < FAR_KEEP_MS and walk_t >= game_t
 
 
 # the game's own pose kept: one not its simplified walk came under FAR_KEEP_MS ago (static: test_far_render.gd)
@@ -2891,11 +2910,13 @@ func _far_eye() -> Vector3:
 
 # a pose the game has just drawn (the joints loop): not its simplified walk, so a far suit keeps it (FAR_KEEP_MS)
 func _far_note_pose(node: Node3D, p: Array, now: int) -> void:
-	if not far_take or not far_keep or not node.has_meta("gk"):
+	if not far_take or not (far_keep or far_near) or not node.has_meta("gk"):
 		return
 	var gk: Array = node.get_meta("gk")
-	if not pose_far_walk(p, gk[6] if gk.size() > 6 and gk[6] is PackedFloat32Array else PackedFloat32Array()):
-		node.set_meta("far_game", now)
+	if pose_far_walk(p, gk[6] if gk.size() > 6 and gk[6] is PackedFloat32Array else PackedFloat32Array()):
+		node.set_meta("far_walk", now)                   # (a near one on its own steps too: far_near_walk)
+	else:
+		node.set_meta("far_game", now)                   # (kept only with far_keep: far_kept)
 
 
 # The game's simplified walk (suit_gait.gd _knee and _arms at detail 15 or less), read back from a pose (right, up,
@@ -2906,15 +2927,27 @@ func _far_note_pose(node: Node3D, p: Array, now: int) -> void:
 # aim: the suit's arms' aim (gk[6]: yaw, pitch, share for each arm, as the bridge sends it): the game lifts an arm to
 # its aim after the walk's arms at any size (suit_gait.gd _aim), so an arm with a share is not read (its knees tell):
 # else every far suit aiming as it walked (most of a fight) kept the game's stiff legs (second review, 13/12/2026).
+# The knees one picture late: the game writes them when it draws the suit, its hips and ankles every picture, and the
+# bridge reads in between: both knees off their middles by the same step, the suit's move of a picture (the stress
+# scene's tape, 11/12/2026: the two offsets equal within 0.2 % of the leg on 90 % of the poses; their mean 0.005 standing,
+# 0.019 at 1-2 units a second, 0.036 at 3-5, 0.09 at most). Read against the middle, a walking suit's poses were not
+# that walk 85 % of the time beyond 35 units, 44 % from 12 to 35: it kept the game's pose (FAR_KEEP_MS each time), its
+# feet still under it, and glided (seen by skw in 2.8 and v5.4). Each knee now against the middle moved by the two knees' mean offset, that
+# offset at most FAR_WALK_LAG.
+const FAR_WALK_LAG := 0.1
 static func pose_far_walk(p: Array, aim: PackedFloat32Array = PackedFloat32Array()) -> bool:
 	if p.size() < 16:
 		return false
+	var off: Array[Vector3] = []
+	var tol: Array[float] = []
 	for leg in [[6, 4, 2], [7, 5, 3]]:
 		var hip: Vector3 = p[leg[0]]
 		var ank: Vector3 = p[leg[2]]
-		var tol := FAR_WALK_TOL * maxf(hip.distance_to(ank), 0.05)
-		if (p[leg[1]] as Vector3).distance_to((hip + ank) * 0.5) > tol:
-			return false
+		tol.append(FAR_WALK_TOL * maxf(hip.distance_to(ank), 0.05))
+		off.append((p[leg[1]] as Vector3) - (hip + ank) * 0.5)
+	var lag := (off[0] + off[1]) * 0.5
+	if lag.length() > FAR_WALK_LAG or off[0].distance_to(lag) > tol[0] or off[1].distance_to(lag) > tol[1]:
+		return false
 	for arm in [[10, 12, 14, 2], [11, 13, 15, 5]]:
 		if aim.size() >= 6 and aim[arm[3]] > 0.0:
 			continue                                 # (lifted to its aim: _aim)

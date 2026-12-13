@@ -1102,6 +1102,14 @@ joints_net = None                         # (table, {entite: articulations brute
 # by its arrival, the eased view sped up and slowed down by a third from one frame to the next.
 A_CLOCK = 0x446B98 if FR else 0x446AE8    # (the GOG / Steam executables: Terra Nova Plus's aClock)
 pic = [-1, 0.0]
+# A posed suit was put where the last clean read of its joints found it (tab_j), with the state's clock of now (clk_tab):
+# that read is up to REPRISE old when the bridge's waits are coarse (15.6 ms steps: 0.3 clean reads a tick), so the
+# suit stood still in the state for up to 150 ms and then leapt, the co-op guest's own camera with it (coop_guest.py
+# picture_eye), and its speed in the guest's window flickered (13/12/2026, hidden rig: the guest's suit not moving on
+# 57 % of the game's steps it walked, posed enemies at 25-50 units placed 20-30 times a second, backward steps). Now
+# put there only when the read is the table's own picture; otherwise on the table, with its clock (a stale pose slides
+# for as long, its place no longer does). TN_COOP_POSE_PLACE=0: as before.
+POSE_PLACE = os.environ.get('TN_COOP_POSE_PLACE') != '0'
 
 
 def pic_watch(c):
@@ -3544,6 +3552,7 @@ while True:
         tab = g.read(A_MASTER, 0x25 * NENT)
         if not guest or d32(A_CLOCK) == clk_tab:
             break
+    pic_tab = d32(COPIES)                     # (the game's picture of tab: POSE_PLACE)
     fx = sortes_29(tab)
     if fx != fx_prev:
         pk = b'FX29' + struct.pack('<H', len(fx)) + b''.join(struct.pack('<iB', *f) for f in fx)
@@ -3744,7 +3753,7 @@ while True:
         sol = min(w[2] * sg for w in q[:4])
         pose = [c for w in q for c in (w[0] * dr[0] + w[1] * dr[1], w[2] * sg - sol, w[0] * av[0] + w[1] * av[1])]
         joints.append(struct.pack('<if48f', i, sol * sg, *pose))
-        if i != pid and i in body_at and tab_j is not tab:
+        if i != pid and i in body_at and tab_j is not tab and (not POSE_PLACE or joints_net[3] == pic_tab):
             # the suit where its pose was read (the same picture): a pose from a read before, on the entity's place
             # now, slid its planted feet forward until the next read
             bx, by, bz = struct.unpack_from('<iii', tab_j, o + 0x0F)

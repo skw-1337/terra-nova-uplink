@@ -2031,7 +2031,9 @@ def suit_en_jeu(e):
 
 # The host can't start the mission while his co-op guest is not READY (coop_lobby.py start_hold): his left click on the
 # game's Outfit Complete button, and Enter, kept from the game while the guard holds (their release with them), the
-# refusal said to both windows (the lobby state, at once). Nothing without an online guest joined.
+# refusal said to both windows (the lobby state, at once). Nothing without an online guest joined. True: kept; False:
+# it goes; (x, y): a left release on the button whose press went (pressed beside it, dragged onto it), sent there
+# instead, off the button
 def depart_refuse(what, down):
     if guest is None or getattr(guest, 'lobby', None) is None:
         return False
@@ -2040,8 +2042,8 @@ def depart_refuse(what, down):
     except Exception as ex:                       # (never a host's click lost to a fault of the guard: it goes)
         print('lobby: Outfit Complete guard: %r' % (ex,), flush=True)
         return False
-    if kept and down:
-        guest.lobby_t = 0.0                       # (both windows told now: the lobby state's 'refused', its chat)
+    if kept is True and down:
+        guest.lobby_t = 0.0                      # (both windows told now: the lobby state's 'refused', its chat)
     return kept
 
 
@@ -2082,7 +2084,7 @@ def handle_input():
                 # (an order's keys are going: a Ctrl or an Alt waits for their end, see ordre_mods; an F1 - F7 of his
                 # own would be a choice in the COMM menu they have open: not sent. Enter while the co-op guest is not
                 # READY on the outfitting screen: kept, see depart_refuse)
-                if depart_refuse(('K', sc), down):
+                if depart_refuse(('K', sc), down) is True:
                     pass
                 elif not (down and mods_pris[0] and (sc in MODS or 0x3B <= sc <= 0x41)):
                     post_key(sc, bool(down))
@@ -2149,8 +2151,9 @@ def handle_input():
             glisse['du'][0] = glisse['du'][1] = 0     # (a hold begins or ends there: nothing left of the last one)
             glisse['ecrit'] = None
             if btn == 2: glisse['ancre'], glisse['tenu'] = (bytes(pk[3:7]) if down else None), None
-            if btn == 1 and depart_refuse(('C', btn, pos), down): pass   # (Outfit Complete, the guest not READY)
-            elif btn == 1: mouse_evt(2 if down else 4, 1 if down else 0, pos)
+            garde = depart_refuse(('C', btn, pos), down) if btn == 1 else False   # (Outfit Complete, guest not READY)
+            if garde is True: pass
+            elif btn == 1: mouse_evt(2 if down else 4, 1 if down else 0, garde or pos)
             elif btn == 2: mouse_evt(8 if down else 16, 2 if down else 0, pos)
         elif pk in (b'HOST', b'HOSTV') and guest is None:   # the viewer's "Host online" button: its coop_net.gd opens the lobby
             import coop_guest

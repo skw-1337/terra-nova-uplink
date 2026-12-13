@@ -1281,15 +1281,27 @@ static func lobby_line(j: Dictionary) -> String:
 	if int(j.get("squad", 0)) == 1:
 		return "Player 2: no column (one-man mission), he follows you"
 	if guest_not_ready(j):
+		if not guard_on(j):                  # (TN_COOP_READY_GUARD=0, versus: the host may start, warned as before)
+			return "Player 2: column %d  ·  GUEST NOT READY (Outfit Complete takes him as he is)" % (col + 1)
 		if str(j.get("hold", "")) == "column":
 			return "Player 2: no column yet  ·  NOT READY: Outfit Complete waits for him to take one and press READY"
 		return "Player 2: column %d  ·  NOT READY: Outfit Complete waits for him to press READY" % (col + 1)
 	return "Player 2: " + ("column %d%s" % [col + 1, "  ·  READY" if j.get("ready", false) else "  ·  choosing"] if col else "no column yet")
 
 
-# host: Outfit Complete is held for the guest now (the bridge's 'hold': "ready" or "column")
+# host: Outfit Complete is held for the guest now (the bridge's 'hold': "ready" or "column"). The guard off (the
+# state's 'guard' false: TN_COOP_READY_GUARD=0, versus; or a bridge with no 'hold' at all): the warning as before,
+# his column and not READY
 static func guest_not_ready(j: Dictionary) -> bool:
-	return bool(j.get("outfit", false)) and str(j.get("hold", "")) != "" and not bool(j.get("mission", false))
+	if not bool(j.get("outfit", false)) or bool(j.get("mission", false)):
+		return false
+	if not guard_on(j):
+		return int(j.get("col", 0)) > 0 and not bool(j.get("ready", false))
+	return str(j.get("hold", "")) != ""
+
+
+static func guard_on(j: Dictionary) -> bool:
+	return bool(j.get("guard", j.has("hold")))
 
 
 # host: the toast when his Outfit Complete was refused

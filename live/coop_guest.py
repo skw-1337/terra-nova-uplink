@@ -2027,6 +2027,7 @@ class Guest:
                 self.lobby_t = 0.0
         self.lobby.guest_name = self.name
         self.lobby.joined = bool(self.remote and self.joined)   # (the guard on Outfit Complete: an online guest only)
+        self.lobby.versus = bool(self.versus)                   # (versus: no guard, his column means nothing there)
         self.lobby.tick(in_mission)
         # the mission begins (or ends): his window told at once. It heard it with the next state, every 3 s in a mission:
         # the outfitting screen stayed over his first view of the mission for 1.5 to 2.5 s

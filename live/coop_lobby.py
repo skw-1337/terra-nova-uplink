@@ -92,14 +92,18 @@ POPUP = ga(0x447090)
 # (or gone), starts the mission as always. The guard holds only while (start_hold):
 #   - an online guest is joined (coop_net.gd's 'X' when he leaves or stops answering: lifted at once; the local
 #     coop test on one PC has no guard: no host window lobby line either),
-#   - the outfitting screen is up, and the mission has a column for him: his column (one of this mission's) and he
-#     is not READY; or no column of his yet in a mission for more than one with a column he can take. A one-man
-#     mission (he follows the host), a squad not known (a generated mission, an editor slot: their table may be
-#     stale) with no column of his: no guard.
+#   - the outfitting screen is up, and the mission has a column for him: his column (one of this mission's; squad not
+#     known: on in the game's table, col_counts) and he is not READY; or no column of his yet in a mission for more
+#     than one with a column he can take. A one-man mission (he follows the host), a squad not known (a generated
+#     mission, an editor slot: their table may be stale) with no column of his: no guard. Versus: no guard.
+# A left press beside the button dragged onto it: its release goes to the game off the button (off_outfit_button;
+# whether the game's buttons go on the press or the release is not known). A press kept whose release never came is
+# forgotten at the next press of that key or button (start_input): never a later press eaten for it.
 # READY is cleared as before (another column, the mission begun or retried, another mission number: follow); a locked
 # column still lets him press READY (request). Refused: said in the bridge's log, in the lobby chat (both windows,
 # once each REFUSE_SAY s), and 'refused' (a count) and 'hold' in the lobby state: the host's window shows why, the
-# guest's window that the host waits for him. TN_COOP_READY_GUARD=0: as before (the warning only).
+# guest's window that the host waits for him. TN_COOP_READY_GUARD=0: as before (the warning only: the state's
+# 'guard' false, coop_net.gd warns from his column and READY as it did).
 READY_GUARD = os.environ.get('TN_COOP_READY_GUARD', '1') != '0'
 OUTFIT_BUTTON = (440, 426, 592, 464)   # x0, y0, x1, y1 (included) on the game's 640 x 480: the button, a few pixels around
 START_KEYS = (0x1C, 0xE01C)            # Enter, the keypad's Enter
@@ -110,6 +114,19 @@ def on_outfit_button(pos):
     """(x, y) of the game's 640 x 480 outfitting screen is on its Outfit Complete button"""
     x0, y0, x1, y1 = OUTFIT_BUTTON
     return pos is not None and x0 <= pos[0] <= x1 and y0 <= pos[1] <= y1
+
+
+def off_outfit_button(pos):
+    """where a left release on the button goes to the game while the guard holds and its press was not kept: just right
+    of the button, at its height (the frame's edge there: Return To Base is above, the text box on the left)"""
+    return (min(639, OUTFIT_BUTTON[2] + 16), pos[1])
+
+
+def col_counts(squad, col, in_squad, on):
+    """the guest's column counts as one of this mission's: squad known (squad_size), one of its columns; not known (a
+    generated mission, an editor slot), the game's table must have it on (a column left from the mission before may
+    be none of this one's: no guard for it, the host never held for nothing)"""
+    return bool(col) and bool(in_squad) and (squad > 0 or bool(on))
 
 
 def start_hold(joined, outfit, squad, col, col_in_squad, ready, open_col, on=None):
@@ -158,6 +175,7 @@ class Lobby:
         self.seen = None                 # (in a mission, which mission) last seen: a new one or a retry clears READY
         self.size_live = False           # the mission number is the host's current one (outfitting screen / mission)
         self.joined = False              # an online guest is joined (coop_guest.py lobby_step): the guard's first need
+        self.versus = False              # versus (coop_guest.py lobby_step): no guard (his column means nothing there)
         self.hold = ''                   # why Outfit Complete is refused now (start_hold, each tick; '' it is not)
         self.refused, self.refused_t = 0, -1e9   # how many host's starts were refused, the last said in the chat
         self.kept_down = set()           # the host's presses kept from the game ('C', 1) / ('K', sc): their release too
@@ -231,8 +249,9 @@ class Lobby:
                 # (the guard keeps Outfit Complete from the game while he is not READY: start_hold. Said if a start got
                 # by: the guard off, the guest gone a moment, the game's own window clicked, a key of the game's)
                 print('lobby: the host started the mission with the guest NOT READY (column %d)%s' % (
-                    self.col + 1, '' if READY_GUARD and self.joined else ' (no guard: %s)' % (
-                        'TN_COOP_READY_GUARD=0' if not READY_GUARD else 'no online guest joined')), flush=True)
+                    self.col + 1, '' if READY_GUARD and self.joined and not self.versus else ' (no guard: %s)' % (
+                        'TN_COOP_READY_GUARD=0' if not READY_GUARD else 'versus' if self.versus else
+                        'no online guest joined')), flush=True)
             self.ready, self.mine = False, None
         self.seen = now
 
@@ -337,6 +356,7 @@ class Lobby:
                         inames['w'][str(w)] = self.wnames[w]
         return {**extra, 'outfit': outfit, 'mission': in_mission, 'col': self.col if here else 0,
                 'hold': self.hold if outfit else '', 'refused': self.refused,
+                'guard': READY_GUARD and not self.versus,   # (off: the host's window warns as before, coop_net.gd)
                 'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
                 'op': op, 'note': self.note, 'squad': self.squad_size(),
                 'msnfile': msnfile, 'chat': self.chat[-12:],
@@ -453,9 +473,12 @@ class Lobby:
         self._hold_step(in_mission)
 
     def _hold_step(self, in_mission):
-        """the guard on Outfit Complete (start_hold), for this tick; its changes said in the log"""
+        """the guard on Outfit Complete (start_hold), for this tick; its changes said in the log. Versus: no guard (his
+        suit is one of the other side's, coop_guest.py pick: a teammate's column means nothing there)"""
         up = self.outfit_up(in_mission)
-        hold = start_hold(self.joined, up, self.squad_size(), self.col, bool(self.col) and self.in_squad(self.col),
+        squad = self.squad_size()
+        hold = start_hold(self.joined and not self.versus, up, squad, self.col,
+                          col_counts(squad, self.col, self.in_squad(self.col), self.column(self.col)['on']),
                           self.ready, up and any(self.column(c)['on'] and self.in_squad(c) for c in (1, 2, 3)))
         if hold != self.hold:
             print('lobby: Outfit Complete %s' % (
@@ -467,16 +490,28 @@ class Lobby:
         """one of the host's clicks (('C', btn, (x, y)): on the game's screen) or keys (('K', sc)) on its way to the
         game: True when it is kept from it. A left click on Outfit Complete, or Enter, while the guard holds (and the
         outfitting screen waits, or was seen waiting within the second: a redraw of ours keeps it busy a moment);
-        the release of a press kept, whatever the guard is by then"""
+        the release of a press kept, whatever the guard is by then. A left release on the button whose press was not
+        kept (pressed beside it, dragged onto it) while the guard holds: (x, y) returned, the place off the button it
+        goes to the game at (whether the game's buttons go on the press or on the release is not known: neither
+        starts the mission then).
+        A press kept whose release never came here (the window left with Enter down, the cursor captured meanwhile:
+        its release a 'B', a packet lost) is forgotten at the next press of the same key or button: that press is
+        weighed again as any other (kept only on the button / Enter while the guard holds), never kept for the stale
+        entry alone"""
         now = time.time() if now is None else now
         key = tuple(what[:2])
         if not down:
             if key in self.kept_down:
                 self.kept_down.discard(key)
                 return True
+            if (self.hold and what[0] == 'C' and what[1] == 1 and on_outfit_button(what[2])
+                    and (now - self.outfit_t < 1.0 or self.on_screen())):
+                return off_outfit_button(what[2])
             return False
-        if not self.hold or key in self.kept_down:
-            return key in self.kept_down               # (a repeat of a key kept: kept)
+        repeat = key in self.kept_down                 # (a key held: Windows repeats its press)
+        self.kept_down.discard(key)
+        if not self.hold:
+            return False
         if what[0] == 'C':
             if what[1] != 1 or not on_outfit_button(what[2]):
                 return False
@@ -485,6 +520,8 @@ class Lobby:
         if not (now - self.outfit_t < 1.0 or self.on_screen()):
             return False
         self.kept_down.add(key)
+        if repeat:
+            return True                                # (a repeat of a key kept: kept, not counted or said again)
         self.refused += 1
         who = self.guest_name or 'Player 2'
         why = ('%s to press READY' % who) if self.hold == 'ready' else ('%s to take a column and press READY' % who)

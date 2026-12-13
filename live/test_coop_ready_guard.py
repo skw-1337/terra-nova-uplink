@@ -53,6 +53,17 @@ check('his column, squad not known, not READY: held', H(True, True, 0, 2, True, 
 check('a column of the mission before (not this squad\'s): as none', H(True, True, 2, 3, False, False, True, on=True) == 'column')
 check('guard off (TN_COOP_READY_GUARD=0): free', H(True, True, 4, 2, True, False, True, on=False) == '')
 
+C = coop_lobby.col_counts
+#        squad col in_sq on
+check('his column, squad known, one of its columns: counts', C(4, 2, True, False) and C(4, 2, True, True))
+check('his column, squad known, not one of its columns: does not', not C(2, 3, False, True))
+check('squad not known, his column on in the game\'s table: counts', C(0, 3, True, True))
+check('squad not known, his column off (left from the mission before): does not', not C(0, 3, True, False))
+check('no column: never', not C(4, 0, True, True) and not C(0, 0, True, True))
+off = coop_lobby.off_outfit_button((500, 445))
+check('a release dragged onto the button goes off it, at its height (%r)' % (off,),
+      not coop_lobby.on_outfit_button(off) and off[1] == 445 and 0 <= off[0] <= 639)
+
 B = coop_lobby.on_outfit_button
 check('Outfit Complete: mission_play.py\'s click (515, 445) and its corners on it',
       B((515, 445)) and B((447, 432)) and B((583, 457)))
@@ -168,7 +179,9 @@ check('READY: the state says no hold', lob.state(False).get('hold') == '')
 lob.request({'act': 'ready', 'on': False}, False)
 screen(outfit=True)
 check('not READY again: held again', lob.hold == 'ready' and click() and click(down=False))
-check('a release whose press went before the guard came: goes', lob.start_input(('C', 1, BTN), False) is False)
+r = lob.start_input(('C', 1, BTN), False)
+check('a release whose press went before the guard came: goes, off the button (%r)' % (r,),
+      isinstance(r, tuple) and not coop_lobby.on_outfit_button(r))
 
 # another column: READY cleared, held
 lob.request({'act': 'ready', 'on': True}, False)
@@ -235,6 +248,11 @@ check('generated mission, no column of his: no guard', lob.hold == '')
 lob.request({'act': 'join', 'col': 3}, False)
 screen(outfit=True)
 check('generated mission, his column, not READY: held', lob.hold == 'ready')
+columns(3)                                               # (his column 4, left from the mission before, off in its table)
+screen(outfit=True)
+check('generated mission, his column off in the game\'s table: no guard (%r)' % lob.hold,
+      lob.hold == '' and not click() and not click(down=False))
+columns(4)
 g.u32(coop_lobby.RSB_FLAG, 0)
 
 # no column he could take (every teammate's slot off in a mission for 4): never held (no way to be READY)
@@ -259,10 +277,53 @@ check('the screen busy a moment (seen 0 s ago): still kept', click() and click(d
 lob.outfit_t -= 2.0
 check('not seen waiting for 2 s: goes', not click() and not click(down=False))
 
+# a press kept whose release never came (window left with Enter down, cursor captured, a packet lost): never a later
+# press eaten for it
+screen(outfit=True)
+lob.request({'act': 'ready', 'on': False}, False)
+screen(outfit=True)
+check('held again for the stale-press checks (%r)' % lob.hold, lob.hold == 'ready')
+check('Enter kept, its release never comes', key(0x1C))
+check('a left click kept, its release never comes', click())
+check('... a click elsewhere meanwhile: goes (not eaten for the stale press)', not click(ELSE) and not click(ELSE, False))
+lob.request({'act': 'ready', 'on': True}, False)
+screen(outfit=True)
+check('... READY: the next Enter goes, its release too', lob.hold == '' and not key(0x1C) and not key(0x1C, False))
+check('... the next left click goes, its release too', not click() and not click(down=False))
+lob.request({'act': 'ready', 'on': False}, False)
+screen(outfit=True)
+key(0x1C)                                               # (kept, its release lost)
+screen(played=True)
+check('... in the mission (no guard): the stale Enter forgotten at the next press', not key(0x1C) and not key(0x1C, False))
+screen(outfit=True)
+n = lob.refused
+check('a held Enter\'s repeats: kept, counted once', key(0x1C) and key(0x1C) and key(0x1C) and key(0x1C, False)
+      and lob.refused == n + 1)
+
+# a press beside the button dragged onto it: the release goes off the button
+check('a left press beside the button: goes', click(ELSE) is False)
+r = click(down=False)
+check('... its release on the button: sent off the button (%r)' % (r,), isinstance(r, tuple)
+      and not coop_lobby.on_outfit_button(r))
+lob.request({'act': 'ready', 'on': True}, False)
+screen(outfit=True)
+check('... READY: a release on the button goes as it is', click(ELSE) is False and click(down=False) is False)
+
+# versus: no guard (his column means nothing there), the host's window warned as before (the state's 'guard' false)
+lob.request({'act': 'ready', 'on': False}, False)
+lob.versus = True
+screen(outfit=True)
+check('versus: no guard, the click goes (%r)' % lob.hold, lob.hold == '' and not click() and not click(down=False)
+      and lob.state(False).get('guard') is False)
+lob.versus = False
+screen(outfit=True)
+check('not versus: held again, the state says the guard is on', lob.hold == 'ready' and lob.state(False).get('guard') is True)
+
 # the guard turned off
 coop_lobby.READY_GUARD = False
 screen(outfit=True)
-check('TN_COOP_READY_GUARD=0: free, the click goes', lob.hold == '' and not click() and not click(down=False))
+check('TN_COOP_READY_GUARD=0: free, the click goes', lob.hold == '' and not click() and not click(down=False)
+      and lob.state(False).get('guard') is False)
 coop_lobby.READY_GUARD = True
 
 # the log line of a start that got by (no guard) keeps its words (test_coop_lobby_fixed.py reads them)

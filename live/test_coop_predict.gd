@@ -553,18 +553,20 @@ func _walk_lead() -> void:
 	v.free()
 
 
-# TN_COOP_PREDICT unset / 0 / anything else: no object, nothing loaded; 1 / views: made
+# TN_COOP_PREDICT unset / 0 / anything else: no object, nothing loaded; 1 / true / on / views (spaces and case aside):
+# made
 func _switch() -> void:
 	var was := OS.get_environment("TN_COOP_PREDICT")
-	for e in ["", "0", "yes", "true", "1", "views"]:
+	var on_ := {"1": 1, " 1": 1, "1 ": 1, "true": 1, "TRUE": 1, "on": 1, " On ": 1, "views": 2, " Views": 2, "VIEWS": 2}
+	for e in ["", "0", " 0 ", "yes", "off", "false", "2", "view", "1", " 1", "1 ", "true", "TRUE", "on", " On ", "views", " Views", "VIEWS"]:
 		OS.set_environment("TN_COOP_PREDICT", e)
 		var v = load("res://scripts/viewer.gd").new()
 		v.guest_win = true
 		var made = v._coop_predict()
-		var want: bool = e in ["1", "views"]
+		var want: bool = on_.has(e)
 		_check((made != null) == want, "switch \"%s\": %s" % [e, "made" if want else "nothing made"])
 		if made != null:
-			_check(int(made.core.mode) == (2 if e == "views" else 1), "switch \"%s\": mode %d" % [e, made.core.mode])
+			_check(int(made.core.mode) == int(on_.get(e, 0)), "switch \"%s\": mode %d" % [e, made.core.mode])
 		v.guest_win = false
 		v.coop_predict = null
 		v.coop_predict_env = "1"

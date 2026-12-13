@@ -4741,6 +4741,7 @@ func _hud_update() -> void:
 						else:
 							menu_tex.update(menu_img)
 						menu_fresh = true                               # (shown by _menu_fade)
+						menu_img_t = Time.get_ticks_msec()
 						var px := menu_img.get_data()
 						menu_remnant = px.size() - px.count(0) < px.size() / 50
 				menu_parts.clear()
@@ -4782,6 +4783,7 @@ func _hud_update() -> void:
 					hud_img.set_data(320, 400, false, Image.FORMAT_RG8, buf)
 					hud_tex.update(hud_img)
 					hud_version += 1
+					hud_t = Time.get_ticks_msec()
 					hud_cam = hud_cams.get(frame, hud_cam)
 					hud_marks = hud_marks_q.get(frame, [])
 					cv_scan()
@@ -4809,6 +4811,7 @@ func _hud_update() -> void:
 			hud_img.set_data(320, 400, false, Image.FORMAT_RG8, raw)
 			hud_tex.update(hud_img)
 			hud_version += 1
+			hud_t = Time.get_ticks_msec()
 			hud_cam = hud_cams.get(last_huz.decode_u32(3))
 			hud_marks = hud_marks_q.get(last_huz.decode_u32(3), [])
 			cv_game = cv_seen.get(last_huz.decode_u32(3), cv_game)
@@ -7694,6 +7697,16 @@ var menu_fresh := false
 const MENU_REMNANT_MS := 5000
 var menu_remnant := false
 var menu_mode_t := 0
+# The game's own picture of its running 3D, caught as one of its screens: as a mission starts again (Replay Mission,
+# after Abort Mission or a death) the bridge reads the game's window for a moment while the game already draws its
+# cockpit over its own low-resolution 3D (the last map's view, or bare green ground), and that picture was shown full
+# screen, then faded out: the game seemed frozen ("comme si le jeu avait crashé", seen in his captures of 12/12/2026,
+# 21:01, 21:05, 21:07). A screen not at the game's own screen size (the bridge's half-window grab) is not shown
+# while the game sends its cockpit pictures, or when it came with them (it draws its 3D: no menu); the black stays.
+# (Its own pause, cockpit pictures stopped: shown as before.)
+const MENU_GAME3D_MS := 400
+var menu_img_t := -100000                        # (real clock: the game's own stops in its pauses)
+var hud_t := -100000
 # The game's own fade to black (a mission that ends, the death screen: its palette, bridge 'FAD', 1 = as in play): the
 # black follows it over the whole window, and the 3D stays as it was (no removal, no unloading) until the game's
 # screen comes. The fade used to start only once the game had left its mission: the player saw its objects and its
@@ -7783,6 +7796,10 @@ func _menu_fade() -> void:
 	if menu_mode and menu_tex != null and (menu_fresh or _ticks() - menu_mode_t > 600) \
 			and not (menu_remnant and _ticks() - menu_mode_t < MENU_REMNANT_MS):
 		want = 1.0
+	var game3d := _menu_is_game3d()
+	if game3d:
+		want = 0.0
+		menu_fade = 0.0                                      # (cut, not faded: it is not a screen of the game's)
 	var step := get_process_delta_time() / MENU_FADE_S
 	var now := _ticks()
 	if game_fade < 1.0 and now - game_fade_t > 2000:
@@ -7804,6 +7821,14 @@ func _menu_fade() -> void:
 	(menu_rect.material as ShaderMaterial).set_shader_parameter("fade", menu_fade)   # (its shader writes COLOR: no modulate)
 	menu_bg.visible = menu_veil > 0.0
 	menu_bg.modulate.a = menu_veil
+
+
+func _menu_is_game3d() -> bool:
+	if menu_img == null or menu_img.get_size() == menu_frame or menu_img.get_size() == Vector2i(320, 400):
+		return false                                  # (320 x 400: the game's own Abort Mission box, fail_box.py)
+	if menu_frame == Vector2i(640, 480):              # (its menus' mouse frame still, the picture already its 3D's)
+		return true
+	return Time.get_ticks_msec() - hud_t < MENU_GAME3D_MS or absi(menu_img_t - hud_t) < MENU_GAME3D_MS
 
 
 # a mission back in the game's 3D is ready to be seen: its map loaded (the one the bridge names) and its objects placed

@@ -46,6 +46,7 @@ func _check(ok: bool, what: String) -> void:
 
 func _initialize() -> void:
 	if TestGuard.stop(self):
+		done = true                                     # (refused: no "stopped on an error" line after it)
 		return
 	var args := OS.get_cmdline_user_args()
 	var ri := args.find("--replay")

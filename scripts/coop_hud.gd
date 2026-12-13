@@ -215,10 +215,14 @@ var bad_col := Color(1.0, 0.35, 0.3)
 # temperature showed 0.6 to 2 s, the new letters drawn over the old picture: two compass strips). Once the host's game
 # is out of its mission for OUT_S (host_state.gd 'HST'), everything the HUD keeps of it is dropped (_mission_reset) and
 # his cockpit is not shown again before the new mission's first cockpit picture ('GCK', sent at once as a mission
-# starts), CK_WAIT_S at most after its first 'GHD' (then the plain crosshair and bar, as before any cockpit).
+# starts), CK_WAIT_S at most after its first 'GHD' in the mission (then the plain crosshair and bar, as before any
+# cockpit; a cockpit packet of the host's full view, not shown, ends the wait too). AFTER is read from his entity's
+# record not in use (host_state.py): a reading of it in a live mission must last OUT_AFTER_S, not OUT_S, to count.
 const HOST_OUT := [2, 3, 4, 5, 6, 7, 8, 11]  # host_state.gd MENU, SAVES, LOADING, BASE, BRIEFING, OUTFIT, LAUNCH, AFTER
 const OUT_S := 1.0
+const OUT_AFTER_S := 3.0
 const CK_WAIT_S := 4.0
+var pilot_seen := {}                   # the suits that had a pilot in this mission (squad_shown)
 var host_state_node: Node
 var out_t := -1.0                      # (clock) since when the host's game is out of a mission (-1: in one, or not known)
 var mission_cleared := false           # this time out of a mission: done
@@ -475,11 +479,12 @@ func _process(delta: float) -> void:
 					indicator_at = Vector2i(pk.decode_s16(so + 17), pk.decode_s16(so + 19))
 					squad_health = pk.slice(so + 21, so + 24)
 					_map_packet(pk, so + 24)
-			var kept := squad_shown(squad, squad_health)       # (squadmates the game no longer lists: not shown)
+			var kept := squad_shown(squad, squad_health, pilot_seen)   # (squadmates the game no longer lists: not shown)
 			squad = kept[0]
 			squad_health = kept[1]
-			if ck_wait and ck_wait_t < 0.0:
-				ck_wait_t = clock                                 # (the new mission's first 'GHD': CK_WAIT_S from now)
+			if ck_wait and ck_wait_t < 0.0 and _host_state_now() in [9, 10]:
+				ck_wait_t = clock                                 # (the new mission's first 'GHD' in it: CK_WAIT_S from
+				                                                  # now; the debriefing's own 'GHD' do not count)
 			if pk.size() >= 52:
 				host_pos = Vector3(pk.decode_float(40), pk.decode_float(48) - 0.12, pk.decode_float(44))
 			if pk.size() >= 28:
@@ -569,12 +574,17 @@ func _update() -> void:
 # The COMM panel's rows: the host's, then each squadmate the game still lists. A squadmate picked up by the dropship
 # keeps his suit a while, but his pilot record no longer names it (the bridge's pilot 255): the game's own COMM panel
 # lists the pilot records' suits only, so his line goes at once there. It read "#49" / "#51" here, no portrait, for 20
-# to 28 s, until the bridge's squad list let him go (13/12/2026, mission 15). [rows, their pilots' health], in step
-static func squad_shown(rows: Array, health: PackedByteArray) -> Array:
+# to 28 s, until the bridge's squad list let him go (13/12/2026, mission 15). Only a suit that had a pilot earlier in
+# this mission (seen: entity -> true, filled here, emptied by _mission_reset): the versus mode's squad is the suits
+# with no pilot record at all (coop_guest.py enemies_now), pilot 255 all along, and they stay. [rows, their health]
+static func squad_shown(rows: Array, health: PackedByteArray, seen: Dictionary) -> Array:
 	var out := []
 	var hp := PackedByteArray()
 	for i in rows.size():
-		if i > 0 and int(rows[i][2]) >= 33:
+		var e := int(rows[i][0])
+		if int(rows[i][2]) < 33:
+			seen[e] = true
+		elif i > 0 and seen.has(e):
 			continue
 		out.append(rows[i])
 		if i < health.size():
@@ -594,6 +604,17 @@ func _host_state() -> Node:
 	return host_state_node
 
 
+# where the host's game is (host_state.gd's state; -1 not known: no node, or nothing from it for 6 s)
+func _host_state_now() -> int:
+	var hs := _host_state()
+	return int(hs.state) if hs != null and float(hs.clock) - float(hs.last) < 6.0 else -1
+
+
+# the host's game out of its mission long enough (out_for s, in state s) to drop its HUD: OUT_S, AFTER OUT_AFTER_S
+static func out_long(s: int, out_for: float) -> bool:
+	return s in HOST_OUT and out_for >= (OUT_AFTER_S if s == 11 else OUT_S)
+
+
 # the host's game out of its mission for OUT_S: the HUD of that mission dropped, once (see HOST_OUT)
 func _mission_watch() -> void:
 	var cur := ""
@@ -603,8 +624,7 @@ func _mission_watch() -> void:
 	if cur != map_seen:                                       # (another map loaded, in a mission too: his map panel
 		map_seen = cur                                        # drawn again from it, not only at the next 'GHD')
 		map_dirty = true
-	var hs := _host_state()
-	var s := int(hs.state) if hs != null and float(hs.clock) - float(hs.last) < 6.0 else -1
+	var s := _host_state_now()
 	if not (s in HOST_OUT):
 		out_t = -1.0
 		if s == 9 or s == 10:                                 # (MISSION_ON, PAUSED: the next time out is another end)
@@ -612,7 +632,7 @@ func _mission_watch() -> void:
 		return
 	if out_t < 0.0:
 		out_t = clock
-	if not mission_cleared and clock - out_t >= OUT_S:
+	if not mission_cleared and out_long(s, clock - out_t):
 		mission_cleared = true
 		_mission_reset()
 
@@ -634,6 +654,7 @@ func _mission_reset() -> void:
 	map_dirty = true
 	squad = []
 	squad_health = PackedByteArray()
+	pilot_seen = {}
 	map_marks = []
 	map_told = false
 	gmk_marks = []
@@ -683,6 +704,8 @@ func _cockpit(pk: PackedByteArray) -> void:
 	# where that view looks, the window's middle (the viewer's _view_row)
 	var w := Rect2(pk.decode_s16(3), pk.decode_s16(5), pk.decode_s16(7), pk.decode_s16(9))
 	if views and not views.take(w):
+		if ck_wait and _host_state_now() in [9, 10]:
+			ck_wait = false                                  # (his cockpit came, in his full view: nothing to wait for)
 		return                                               # (the host's full view: not his cockpit, coop_views.gd)
 	win = w
 	var vp := get_parent()

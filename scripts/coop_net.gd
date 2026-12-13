@@ -120,6 +120,8 @@ var msn_want_t := -100.0
 var view_map := ""
 var hold_said := ""                  # (the mission said missing from his files, once)
 var hold_on := false                 # (the views held, said once each way)
+var msn_stale := ""                  # ('MSN' as the host's game left its last mission: late in the next one's start)
+var mission_in_t := -100.0           # (clock) the host's game back in a mission
 var lock_btn: Button                 # host: locks the guest's column on the Mission Outfitting screen (coop_lobby.py)
 var lobby_mission := false           # host: the bridge's lobby state says the mission is on (the lock button hidden)
 var lobby_heard := false             # host: a lobby state came (the chat shows from then on)
@@ -549,7 +551,7 @@ func _read(ch: int) -> void:
 				hud_out.put_packet(data)                   # HUD packet: to coop_hud.gd as it is (not zlib)
 			elif tag == "HST" or tag == "TNB" or tag == "DBF":   # where the host's game is, his TN+ coop build (coop_build.py), his debriefing (coop_debrief.py):
 				if tag == "HST" and data.size() >= 5:     # to host_state.gd (host_state.py)
-					host_game = data[4]
+					_hst_said(data[4])
 					if data.size() >= 16:                 # (and the mission his map follows: _follow_mission)
 						host_mission = data.decode_u16(5)
 						host_custom = data[15] & 2 != 0
@@ -1513,6 +1515,12 @@ func _link_reset() -> void:
 		host_mission = 0                                 # (another host: his mission said again, _follow_mission)
 		host_custom = false
 		msn_host = ""
+		msn_want = ""                                    # (a map asked of the last host, even one that failed: asked
+		msn_want_t = -100.0                              # again; the last views' map, not this host's)
+		view_map = ""
+		hold_said = ""
+		msn_stale = ""
+		mission_in_t = -100.0
 	friends_t = -100.0                                   # (the invite / join list as it now is, at the next frame)
 	_link_buttons(false)
 
@@ -1532,15 +1540,18 @@ func _host_in_mission() -> bool:
 func map_target() -> String:
 	if host_mode:
 		return ""
-	var lob = null
+	var lf := _lobby_file()
+	return MissionPick.target(host_game, host_mission, host_custom, lf, msn_host, msn_stale)
+
+
+# the lobby's mission file ("msnfile", coop_lobby.py; "" none)
+func _lobby_file() -> String:
 	var vp := get_parent()
 	for n in (vp.get_children() if vp else []):
 		var l = n.get("lobby")
 		if l is Object and "st" in l:
-			lob = l
-			break
-	var lf: String = str(lob.st.get("msnfile", "")) if lob != null and lob.st is Dictionary else ""
-	return MissionPick.target(host_game, host_mission, host_custom, lf, msn_host)
+			return str(l.st.get("msnfile", "")) if l.st is Dictionary else ""
+	return ""
 
 
 # the mission file the viewer has loaded ("" none)
@@ -1578,6 +1589,17 @@ func _follow_mission() -> void:
 	vp._load_by_label(want)                                  # hears from it just before, not taken for a guest gone)
 
 
+# guest: the host's game's state from his 'HST'; out of a mission, the 'MSN' his window says then kept (late, it still
+# names that mission in the next one's first seconds: coop_mission_pick.gd stale), and when he is back in one
+func _hst_said(st: int) -> void:
+	var was_in := _host_in_mission()
+	host_game = st
+	if was_in and not _host_in_mission():
+		msn_stale = msn_host
+	elif _host_in_mission() and not was_in:
+		mission_in_t = clock
+
+
 # the host's views kept behind the waiting screen: the map here is not his mission's yet, or a newer one came after
 # the last views (coop_mission_pick.gd hold)
 func _map_hold() -> bool:
@@ -1586,6 +1608,9 @@ func _map_hold() -> bool:
 	var vp := get_parent()
 	var want := map_target()
 	var loadable: bool = vp != null and "missions" in vp and MissionPick.listed(vp.missions, want)
+	if want == "" and clock - mission_in_t < MissionPick.STALE_MAX and MissionPick.stale(host_game, host_custom,
+			_lobby_file(), msn_host, msn_stale):
+		return true                                          # (a generated mission's late 'MSN': its own on its way)
 	return MissionPick.hold(want, _map_loaded(), loadable, clock - msn_want_t if msn_want == want else 0.0, host_game, view_map)
 
 

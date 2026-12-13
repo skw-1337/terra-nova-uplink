@@ -74,6 +74,9 @@ func _initialize() -> void:
 	_holds()
 	_follow()
 	_squad()
+	_hud_out()
+	_stale_hold()
+	_reconnect()
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)
 
@@ -95,6 +98,12 @@ func _targets() -> void:
 	_check(Pick.target(MISSION_ON, 1, false, "", "MISS38.RES") == "MISS1.RES", "first second of the mission, 'MSN' late: the new one")
 	_check(Pick.target(2, 12, false, "", "MISS38.RES") == "", "main menu: nothing loaded (an old number)")
 	_check(Pick.target(-1, 0, false, "", "M07.MIS") == "M07.MIS", "an older host (no 'HST'): 'MSN' as before")
+	_check(Pick.target(-1, 0, false, "miss1.res", "MISS38.RES") == "MISS1.RES", "an older host, the lobby names the next: not the late 'MSN'")
+	# a generated mission whose lobby file is blank (no MISS*.RES name): the host window's 'MSN' as the last mission
+	# ended still names it for the new one's first seconds
+	_check(Pick.target(MISSION_ON, 43, true, "", "MISS93.RES", "MISS93.RES") == "", "generated, no lobby file, 'MSN' still the last one: not loaded")
+	_check(Pick.target(MISSION_ON, 43, true, "", "MISS94.RES", "MISS93.RES") == "MISS94.RES", "... its own 'MSN' then: loaded")
+	_check(Pick.target(MISSION_ON, 3, false, "", "MISS3.RES", "MISS3.RES") == "MISS3.RES", "a campaign mission: never taken as stale")
 	_check(Pick.target(OUTFIT, 43, true, "MISS93.RES", "MISS1.RES") == "MISS93.RES", "generated mission: the lobby's file")
 	_check(Pick.target(MISSION_ON, 43, true, "", "MISS93.RES") == "MISS93.RES", "generated, no lobby file: 'MSN' in the mission")
 	_check(Pick.target(OUTFIT, 43, true, "", "MISS1.RES") == "", "generated, no lobby file, out of it: nothing")
@@ -203,11 +212,67 @@ func _follow() -> void:
 
 
 func _squad() -> void:
+	var seen := {}
+	var before: Array = CoopHud.squad_shown([[30, 100, 0], [49, 80, 4], [50, 90, 6], [51, 70, 7]], PackedByteArray([100, 60, 95, 40]), seen)
+	_check(before[0].size() == 4, "with their pilots: all shown")
 	var rows := [[30, 100, 0], [49, 80, 255], [50, 90, 6], [51, 70, 255]]
-	var r: Array = CoopHud.squad_shown(rows, PackedByteArray([100, 60, 95, 40]))
+	var r: Array = CoopHud.squad_shown(rows, PackedByteArray([100, 60, 95, 40]), seen)
 	_check(r[0] == [[30, 100, 0], [50, 90, 6]] and r[1] == PackedByteArray([100, 95]),
-		"picked up (pilot 255): their rows go, the health bytes in step (%s %s)" % [str(r[0]), str(r[1])])
-	var h: Array = CoopHud.squad_shown([[30, 100, 255]], PackedByteArray())
+		"picked up (pilot 255 after a pilot): their rows go, the health bytes in step (%s %s)" % [str(r[0]), str(r[1])])
+	var h: Array = CoopHud.squad_shown([[30, 100, 255]], PackedByteArray(), {})
 	_check(h[0].size() == 1, "the host's row stays whatever its pilot")
-	var s: Array = CoopHud.squad_shown([[30, 100, 0], [40, 50, 3]], PackedByteArray([100]))
+	var s: Array = CoopHud.squad_shown([[30, 100, 0], [40, 50, 3]], PackedByteArray([100]), {})
 	_check(s[0].size() == 2 and s[1].size() == 1, "an older host's short health: kept as it came")
+	# versus (coop_guest.py enemies_now): suits with no pilot record, pilot 255 all along
+	var vs := {}
+	var v: Array = CoopHud.squad_shown([[60, 100, 255], [61, 80, 255], [62, 70, 255]], PackedByteArray([100, 80, 70]), vs)
+	v = CoopHud.squad_shown([[60, 100, 255], [61, 80, 255], [62, 70, 255]], PackedByteArray([100, 80, 70]), vs)
+	_check(v[0].size() == 3 and v[1].size() == 3, "versus: the pilotless suits all stay (%s)" % str(v[0]))
+
+
+func _hud_out() -> void:
+	_check(not CoopHud.out_long(MISSION_ON, 10.0), "in a mission: never dropped")
+	_check(CoopHud.out_long(BASE, 1.0) and not CoopHud.out_long(BASE, 0.5), "the base: dropped after 1 s")
+	_check(not CoopHud.out_long(AFTER, 1.2), "AFTER read 1.2 s (his entity's record, a flicker): kept")
+	_check(CoopHud.out_long(AFTER, 3.0), "AFTER 3 s: the mission's end, dropped")
+
+
+# a generated mission with no lobby file: the late 'MSN' (the last one) not loaded, the views held while it lasts
+func _stale_hold() -> void:
+	var r := _net()
+	var vp: Viewer = r[0]
+	var hud: Hud = r[1]
+	var cn = r[2]
+	cn.host_custom = true
+	cn.msn_host = "MISSFLAT.RES"
+	hud.lobby.st = {"msnfile": ""}
+	vp.done("MISSFLAT.RES")
+	cn._hst_said(MISSION_ON)
+	cn.clock += 5.0
+	cn._hst_said(AFTER)                          # (the last mission's end: his window says MISSFLAT)
+	cn._hst_said(OUTFIT)
+	cn.clock += 5.0
+	cn._hst_said(MISSION_ON)                     # (the next generated one, the same 'MSN' still)
+	_check(cn.msn_stale == "MISSFLAT.RES" and cn.mission_in_t == cn.clock, "'MSN' kept as his game left the mission")
+	cn.clock += 1.0
+	cn._follow_mission()
+	_check(vp.asked.is_empty() and cn._map_hold(), "late 'MSN' of the last generated mission: nothing asked, views held")
+	cn.clock += Pick.STALE_MAX
+	_check(not cn._map_hold(), "... not longer than STALE_MAX (the same mission again)")
+	vp.free()
+
+
+# a map asked of a host, then a reconnect: asked again, the last views' map forgotten
+func _reconnect() -> void:
+	var r := _net()
+	var vp: Viewer = r[0]
+	var cn = r[2]
+	cn.msn_want = "MISS12.RES"
+	cn.msn_want_t = 5.0
+	cn.view_map = "MISS38.RES"
+	cn.hold_said = "MISS12.RES"
+	cn.msn_stale = "MISS38.RES"
+	cn._link_reset()
+	_check(cn.msn_want == "" and cn.view_map == "" and cn.hold_said == "" and cn.msn_stale == "" and cn.msn_want_t < 0.0,
+		"a reconnect: the last host's asked map, views' map and late 'MSN' forgotten")
+	vp.free()

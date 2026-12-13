@@ -124,6 +124,9 @@ class HostState:
         self.why = ''                           # (the log: what said he is down, or aborted, first)
         self.stale = False                      # the death camera's dword already set as this mission began
         self.abort_at = None                    # the game's abort dword (0: not this exe; None: not checked yet)
+        self.fail_open = False                  # in this mission, a box seen open while the failed mission's "shown"
+        self.fail_no = False                    # flag is set ... and answered No: a later abort (Ctrl+Esc, the
+                                                # options) is the host's own, not a Yes to the failed mission's box
 
     def _u16(self, a):
         return struct.unpack('<H', self.g.read(a, 2))[0]
@@ -157,7 +160,7 @@ class HostState:
         if self.abort_at is None:
             self.abort_at = ABORTED if self._u32(SCRIPT_VAR20) == ABORTED else 0
         if self.abort_at and self._u32(self.abort_at) == 1:
-            if self._fail_shown():
+            if self._fail_shown() and not self.fail_no:
                 self.failed = True
                 return "the game's abort flag, after its objectives failed"
             return "the game's abort flag"
@@ -171,6 +174,27 @@ class HostState:
             return bool(NOTES and fb) and self.g.read(fb[0], 1) == b'\x01'
         except (OSError, TypeError):
             return False
+
+    def _fail_answer(self):
+        """in a mission: the failed mission's box answered No (fail_no). The game's dialog (fail_box.py) clears
+        [answered] as it opens and sets it with the answer in the byte after (EN 0x245788: Yes 1, No 0); its "shown"
+        flag stays set after a No, so a later box (Ctrl+Esc) reads the same: once a No came, the next Yes is taken for
+        the host's own abort (if the game asked again itself, it is said as his abort, not as the failure)"""
+        fb = getattr(sys.modules.get('__main__'), 'FAIL_BOX', None)
+        if not (NOTES and fb):
+            return
+        try:
+            shown, answered, answer = self.g.read(fb[0], 1), self.g.read(fb[1], 1), self.g.read(fb[1] + 1, 1)
+        except (OSError, TypeError):
+            return
+        if shown != b'\x01':
+            self.fail_open = False
+        elif answered == b'\x00':
+            self.fail_open = True
+        elif self.fail_open:
+            self.fail_open = False
+            if answer == b'\x00':
+                self.fail_no = True
 
     def notes(self, st):
         """flags 16 (a box waits for the host's answer), 32 (his photo mode), 64 (the objectives failed)"""
@@ -217,7 +241,13 @@ class HostState:
                 self.stale = dead                       # (set as this mission begins: the last one's death)
             elif not dead:
                 self.stale = False
-            self.was_in, self.outfitted, self.aborted, self.failed = True, False, False, False   # (an abort: said once it is over)
+            if not self.was_in or (self.aborted and self.abort_at and self._u32(self.abort_at) == 0):
+                # (an abort: said once it is over; kept if his entity reads in use again a moment after the end, the
+                # notes flickered; a new mission clears the game's abort dword, 0x26180D)
+                self.aborted = self.failed = self.fail_open = self.fail_no = False
+            self.was_in, self.outfitted = True, False
+            if not self.aborted:
+                self._fail_answer()
             dead = dead and not self.stale
             if not self.down and (dead or self._pilot_dead(me)):   # (the death camera rides his suit's torso until
                 self.down = True                        # the end; kept: his pilot's record may clear before his entity)
@@ -226,6 +256,7 @@ class HostState:
             st = SCRIPT[pos]
             if st in (MENU, SAVES, BASE, OUTFIT):       # (Mission Outfitting too: after Replay Mission the launch
                 self.was_in = self.outfitted = self.down = self.aborted = self.failed = False   # read as the mission's end, the
+                self.fail_open = self.fail_no = False
                 self.why = ''                           # host down)
             if st == OUTFIT:
                 self.outfitted = True

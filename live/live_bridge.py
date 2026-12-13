@@ -3092,7 +3092,8 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
             box = fail_box.screen(g.read, FAIL_BOX, (fw, fh), PAL) if FAIL_BOX else None
         if (box is not None) != getattr(menu_step, 'box_dit', False):
             menu_step.box_dit = box is not None
-            print('game box: %s' % ('open, the game\'s own screen sent' if box is not None else 'closed'), flush=True)
+            print('game box: %s' % (('open, the game\'s own screen sent: %s' % fail_box.describe(
+                g.read, A_PAUSE, BOX_DIALOG, FAIL_BOX, CARTE_VUE)) if box is not None else 'closed'), flush=True)
         if box is not None:
             tw, th, ech = 320, 400, box
         else:

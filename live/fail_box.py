@@ -169,3 +169,25 @@ class EnterGuard:
             return False
         self.held.add(sc)
         return True
+
+
+def describe(read, pause_adr, dialog, fail_adr, map_adr):
+    """what holds the mission, for the log as the general rule sends the game's screen: a Yes / No box waiting (the
+    failed mission's when its flags say so) or no box (the game's pause P, or another of its screens that pauses it in
+    the mission's video mode: not told apart offline), with the pause byte, the map's view and the video mode. To be
+    checked on the rig (13/12/2026 review): the rule fires on any pause flag in mode 0x8A; whether the game's other
+    screens over a mission (its big map, COMM, the mission's end, the death camera) set that flag is seen with this
+    line, and the rule narrowed then if one does"""
+    try:
+        if dialog_waiting(read, dialog):
+            what = 'the failed mission\'s box' if fail_adr and read(fail_adr[0], 1) == b'\x01' and \
+                read(fail_adr[1], 1) == b'\x00' else 'a Yes / No box'
+        else:
+            what = 'no box (the game\'s pause, or another screen that pauses it)'
+        pb = read(pause_adr, 1) if pause_adr else b''
+        mp = struct.unpack('<I', read(map_adr, 4))[0] if map_adr else 0
+        vm = read(0x449, 1)
+        return '%s; pause byte %s, map view %#x, video mode %s' % (
+            what, ('%#x' % pb[0]) if pb else '?', mp, ('%#x' % vm[0]) if vm else '?')
+    except Exception as ex:
+        return 'not read (%s)' % type(ex).__name__

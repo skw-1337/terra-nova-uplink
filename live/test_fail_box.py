@@ -244,6 +244,23 @@ calls.clear()
 check('guard: TN_BOX_ENTER=0: Enter goes, the box not looked at', not eg.key(ENTER, True, w) and not calls)
 fail_box.NO_ENTER = True
 
+# ---- what the log says of the screen held (describe): the box, the failed mission's, or no box (the pause, or another)
+PAUSE2 = PAUSE
+m[PAUSE2], m[0x449] = 1, 0x8A
+handlers(0x245788, 0x275AB4)
+state(1, 0)
+check('describe: the failed mission\'s box', fail_box.describe(g.read, PAUSE2, DLG, adr, 0x38FB20).startswith(
+    "the failed mission's box; pause byte 0x1, map view 0x0, video mode 0x8a"))
+state(0, 0)
+check('describe: another Yes / No box', fail_box.describe(g.read, PAUSE2, DLG, adr, 0x38FB20).startswith('a Yes / No box'))
+handlers(0x275AB4)
+m[0x38FB20:0x38FB24] = struct.pack('<I', 0x3A0000)
+d = fail_box.describe(g.read, PAUSE2, DLG, adr, 0x38FB20)
+check('describe: no box, the map\'s view said (%s)' % d, d.startswith('no box') and 'map view 0x3a0000' in d)
+m[0x38FB20:0x38FB24] = bytes(4)
+check('describe: nothing found: no error', fail_box.describe(g.read, None, None, None, None).startswith('no box'))
+m[PAUSE2] = 0
+
 # ---- the game's code: its boxes answer a key's press only (D5), checked in the code images when given
 for name, poster, handler in (('en', 0x2E382E, 0x245788), ('fr', 0x2E396E, 0x2457D4)):
     f = os.path.join(cimg, '%s_img.bin' % name) if cimg else ''

@@ -1837,6 +1837,7 @@ class Guest:
                 owners.setdefault(self.i32(self.suit(e) + SOUND), e)
         out, now, vs_now = [], {}, {}
         started, raw_now = [], {}                              # (the game's new starts, for the world sounds)
+        pend = []                                              # (his shot sound, its 'S'): the game's start of his shot
         own = -1                                               # the channel of his suit's AI line, if one plays
         if (MUTE_OWN_SUIT or CUT_OWN_VOICE) and self.gid and self.talkers is not None:
             try:
@@ -1908,6 +1909,9 @@ class Guest:
             if was is None or was[:3] != (sound, kind, ent) or (once and pos + 4096 < was[3]):   # (a loop going round: the same)
                 if was is not None:
                     out.append(b'E' + bytes([k]))
+                if mine and mine not in LASER_SOUNDS:          # (his shot: unless a projectile of his made it,
+                    pend.append((mine, b'S' + struct.pack('<BHBBBH3f', k, sound, kind & 0xFF, once, vol, ent, *at)))
+                    continue                                   # coop_world_sound.py OWN_SHOTS: decided below)
                 out.append(b'S' + struct.pack('<BHBBBH3f', k, sound, kind & 0xFF, once, vol, ent, *at))
             elif was[4] and not once:                          # (held looping since: his window loops it too, from
                 out.append(b'S' + struct.pack('<BHBBBH3f', k, sound, kind & 0xFF, once, vol, ent, *at))   # the start)
@@ -1926,6 +1930,9 @@ class Guest:
             if ('w', type(ex)) not in self.private_said:
                 self.private_said.add(('w', type(ex)))
                 print('coop: world / hit sounds:', repr(ex), flush=True)
+        # the game's starts of his shot sound: dropped when a projectile of his made that shot's already (his window's
+        # shot voice, coop_world_sound.py OWN_SHOTS), else sent as before (a weapon with no projectile: the SIR)
+        out += [s for snd, s in pend if not self.world_snd.own_recent(snd, t_now)]
         for s in self.tgt.voices():                            # his "... depleted", kept from the host (TN+ coop6)
             if coop_voice.ON:
                 self.voice.add(s - VOICE0, 'depleted')         # (one message at a time: coop_voice.py)

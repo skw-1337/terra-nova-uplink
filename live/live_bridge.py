@@ -3076,6 +3076,9 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
                 nom = fichier_mission()
                 if nom:
                     tx.sendto(b'MIS' + struct.pack('<I', n) + nom.encode(), ('127.0.0.1', 47823))
+            if getattr(menu_step, 'box_dit', False):   # (the 3D back: the box said closed, devant() at its usual pace)
+                menu_step.box_dit, menu_step.box_t = False, 0.0
+                print('game box: closed (the 3D back)', flush=True)
             time.sleep(0.05); return last_c, last_t, mode, n, img_n, None, sent_t, mod_t, fw, fh
         # the game holds the mission itself (one of its boxes, its pause): its own 320 x 400 screen, where they are
         # drawn (fail_box.py). Not the photo mode's pause; after 0.15 s (a short pause as the cockpit is set up again;

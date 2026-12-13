@@ -379,6 +379,45 @@ except SystemExit:
     check('bridge boite_attend: a SystemExit goes through (not swallowed)', True)
 env['g'] = G2()
 
+# menu_step (D2): the box said open, then the 3D back: "closed" said there and the flag cleared (devant() at 0.5 s)
+said_b = []
+ms_env = dict(struct=struct, time=time, sys=sys, os=os, re=re, fail_box=fail_box, PLAY=True, g=G2(), m_frame=FRAME_AT,
+              d32=lambda a: copies[0], COPIES=0, photo_tient=lambda now: False, curseur={'menu': 0, 'mission': 0, 'own': 0},
+              cur_lock=threading.Lock(), cursor_restore=lambda: None, SKIP_INTRO=False, fichier_mission=lambda: '',
+              A_PAUSE=PAUSE, PAL=PAL, FAIL_BOX=adr, BOX_DIALOG=DLG, CARTE_VUE=None, en_mission_jeu=lambda: True,
+              print=lambda *a, **k: said_b.append(' '.join(str(x) for x in a)), pal_ref=None, zlib=__import__('zlib'), cursor_hide=lambda ech, tx, now: None)
+
+
+class Tx:
+    def sendto(self, pk, to): pass
+
+
+copies = [0]
+bridge({'menu_step'}, ms_env)
+ms = ms_env['menu_step']
+gm2[fail_box.SB:fail_box.SB + 4] = struct.pack('<i', sb)
+gm2[PAUSE], gm2[0x449] = 1, 0x8A
+box_waits(True)
+gm2[SHOWN], gm2[ANSW] = 1, 0
+ms_env['time'] = types.SimpleNamespace(time=lambda: clock[0], sleep=lambda s: None)
+clock = [100.0]
+st_ = (0, 0.0, 0, 0, 0, None, 0.0, 0.0, 320, 400)
+grab = lambda: None
+for k in range(8):                                  # the game paused (its copies counter still): the box's screen
+    clock[0] += 0.1
+    st_ = ms(grab, Tx(), *st_)
+check('menu_step: the box said open (%s)' % (said_b[-1:] or ['nothing']),
+      ms.box_dit and any(x.startswith('game box: open') and "failed mission's box" in x for x in said_b))
+gm2[PAUSE] = 0
+box_waits(False)
+for k in range(3):                                  # the 3D runs again (its counter moves)
+    clock[0] += 0.05
+    copies[0] += 1
+    st_ = ms(grab, Tx(), *st_)
+check('menu_step: the 3D back: mode 0', st_[2] == 0)
+check('menu_step: the 3D back: "closed" said and the flag cleared (D2)', not ms.box_dit and
+      any(x.startswith('game box: closed') for x in said_b))
+
 closed = False
 for path in sys.argv[1:]:
     if path == '--closed':

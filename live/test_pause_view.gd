@@ -28,6 +28,17 @@ func _viewer() -> Node:
 	return v
 
 
+# the viewer with its sends kept here (no socket) and the frame's other work left out
+func _turner() -> Node:
+	var s := GDScript.new()
+	s.source_code = "extends \"res://scripts/viewer.gd\"\nvar sent: Array = []\nfunc _ready() -> void:\n\tpass\nfunc _process(_d: float) -> void:\n\tpass\nfunc _input(_e: InputEvent) -> void:\n\tpass\nfunc _play_send(b: PackedByteArray) -> void:\n\tsent.append(b)\nfunc _menu_place() -> void:\n\tpass\nfunc _puffs_update() -> void:\n\tpass\nfunc _anims_update() -> void:\n\tpass\nfunc _oldschool_palette() -> void:\n\tpass\n"
+	s.reload()
+	var v: Node = s.new()
+	v.udp = PacketPeerUDP.new()                          # (never bound: no packet, no port)
+	root.add_child(v)
+	return v
+
+
 func _initialize() -> void:
 	if TestGuard.stop(self):
 		return
@@ -74,5 +85,23 @@ func _initialize() -> void:
 	v.game_pause_t = Time.get_ticks_msec()
 	check("Esc in the game's pause: the game's", not menu._esc_ours(e))
 	menu.free()
+
+	# the mouse during the game's pause: no turn sent (the bridge writes an 'M' into the paused game: the suit turned)
+	var t := _turner()
+	await process_frame
+	t.live = true
+	t.play = true
+	t.photo_on = true                                    # (only to skip the cursor / orders / subtitles calls here)
+	t.play_dx = 40.0
+	t.play_dy = -12.0
+	t.game_pause_t = Time.get_ticks_msec()
+	t._live_update()
+	check("the game's pause: no 'M' sent, the moves dropped (%s)" % [t.sent], not t.sent.any(func(b): return b[0] == 0x4D)
+			and t.play_dx == 0.0 and t.play_dy == 0.0)
+	t.game_pause_t = -100000
+	t.play_dx = 40.0
+	t._live_update()
+	check("no pause: the 'M' sent", t.sent.any(func(b): return b[0] == 0x4D))
+	t.free()
 	print("%d checks, %d failed" % [checks, fails] if fails else "%d checks, all passed" % checks)
 	quit(1 if fails else 0)

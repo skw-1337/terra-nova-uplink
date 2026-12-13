@@ -7979,6 +7979,8 @@ func _input(event: InputEvent) -> void:
 		if captured and guest_win and (free_look or _guest_alt_look()):
 			look_off.x = clampf(look_off.x - event.relative.x * 0.004, -2.1, 2.1)
 			look_off.y = clampf(look_off.y - event.relative.y * 0.004, -1.05, 1.05)
+		elif captured and not guest_win and game_paused():
+			pass                                          # (the game's pause: no turn, see _live_update)
 		elif captured:
 			play_dx += event.relative.x * mouse_sens
 			var down: float = event.relative.y * mouse_sens * (-1.0 if invert_y else 1.0)
@@ -8108,6 +8110,9 @@ func _live_update() -> void:
 		play_dx += float(guest_turn[sc]) * GUEST_TURN_RATE * get_process_delta_time()
 	if guest_win and guest_keys != null:
 		guest_keys.tick(get_process_delta_time())         # coop guest: his look keys held (guest_keys.gd)
+	if play and not guest_win and game_paused():
+		play_dx = 0.0                                    # (the game's pause kept as our 3D view: the mouse turns
+		play_dy = 0.0                                    # nothing, as on its own screen; the bridge would write it)
 	if play and (absf(play_dx) >= 1.0 or absf(play_dy) >= 1.0):
 		var dx := clampi(int(play_dx), -32000, 32000)
 		var dy := clampi(int(play_dy), -32000, 32000)

@@ -276,6 +276,24 @@ CLEAR = [((17, 277, 99, 380), 60, 255),      # COMM panel, ENTIRE SQUAD box incl
 # guest's window to draw where they are (coop_hud.gd)
 REGIONS = ga(0x389DF8)
 REG_HOME = ((17, 276), (118, 264), (217, 264), (33, 6))
+# The small box over the map (CLEAR's last: the weapon picture or rear view) moves with the cockpit too, and not as
+# any panel: the game takes all its HUD regions from resource 763 of the helmet file of the suit worn (69 records x0,
+# y0, x1, y1, picture; the same in the English and French files), the box its record 6, COMM, map, WEAPON 9-11. The
+# recon's cockpit (RESHLMHS) has it 8 rows higher, 147, 218 - 173, 244: the host's weapon picture stayed in its top
+# 8 rows and the guest's was drawn 8 rows low, over the box's frame (13/12/2026). Which helmet: by its COMM, map and
+# WEAPON corners (regions()); another (RESHLMHP's box is in its 3D window) or none: the usual cockpit's
+HELMET_BOX = (((17, 276), (118, 264), (217, 264), (146, 226, 172, 252)),   # RESHLMHH (the usual cockpit)
+              ((28, 272), (118, 260), (210, 272), (147, 226, 173, 252)),   # RESHLMHN
+              ((30, 272), (118, 256), (209, 272), (147, 218, 173, 244)))   # RESHLMHS (recon)
+
+
+def box_rect(reg):
+    """the small box over the map (x0, y0, x1, y1) in the cockpit whose panels are reg (regions())"""
+    corners = tuple(tuple(int(v) for v in r[:2]) for r in reg[:3])
+    for comm, mid, wpn, box in HELMET_BOX:
+        if corners == (comm, mid, wpn):
+            return box
+    return HELMET_BOX[0][3]
 BAR_ROWS = (30, 34)
 BAR_LEDS = [x for x in range(73, 149) if (x - 75) % 5] + [x for x in range(165, 248) if (x - 165) % 4 != 3]
 # Watching the host (SPECTATE: no teammate left for him, a training mission without a squad...): his window draws no
@@ -2157,6 +2175,16 @@ class Guest:
         home = [(x, y, x + 1, y + 1) for x, y in REG_HOME]
         return (low if len(low) == 3 else home[:3]) + [top[0] if top else home[3]]
 
+    def box_now(self):
+        """the small box over the map where the host's cockpit has it now (box_rect; coop_spec_view.py), its
+        regions read again at most once a second"""
+        now = time.time()
+        t, box = getattr(self, 'box_seen', (-1e9, None))
+        if box is None or now - t > 1.0:
+            box = box_rect(self.regions())
+            self.box_seen = (now, box)
+        return box
+
 
     def host_around(self):
         """the host in his 360 view (AROUND_MODES), or out of it for less than AROUND_SETTLE s"""
@@ -2400,6 +2428,8 @@ class Guest:
             dx, dy = moves[i] if i < 4 else (0, 0)          # (CLEAR: COMM, WEAPON, map, compass, rear view)
             if i in (1, 2):
                 dx, dy = moves[3 - i]
+            if i == 4:                                       # (the box: where this cockpit has it, box_rect)
+                (x0, y0, x1, y1), dx, dy = box_rect(reg), 0, 0
             out.append(((max(0, x0 + dx), max(0, y0 + dy), min(320, x1 + dx), min(400, y1 + dy)), c, a))
         return out
 

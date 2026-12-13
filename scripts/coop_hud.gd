@@ -55,6 +55,14 @@ const CROSS_ROW := 0
 const BOX_PICS := 535
 const BOX_FRAME := [8, 9, 11, 0, 6, 1, 2, 4, 7, 3, 5, 12, 8, 10, 10, 13, 14, 15]
 const BOX := Rect2i(146, 226, 26, 26)
+# ... where the usual cockpit has it (RESHLMHH). The game takes the box from the helmet file of the suit worn (its HUD
+# regions: resource 763, record 6; COMM, map and WEAPON panels 9-11), and the recon's (RESHLMHS) is 8 rows higher, not
+# moved as any panel: his weapon was drawn 8 rows low, over the box's frame, the host's own picture left in its top
+# rows (13/12/2026). Which helmet: by the COMM, map and WEAPON corners of the cockpit picture ('RGN', reg_move); another
+# or none: BOX (coop_guest.py box_rect, the same table)
+const HELMET_BOX := [[Vector2i(17, 276), Vector2i(118, 264), Vector2i(217, 264), Rect2i(146, 226, 26, 26)],   # RESHLMHH
+		[Vector2i(28, 272), Vector2i(118, 260), Vector2i(210, 272), Rect2i(147, 226, 26, 26)],                  # RESHLMHN
+		[Vector2i(30, 272), Vector2i(118, 256), Vector2i(209, 272), Rect2i(147, 218, 26, 26)]]                  # RESHLMHS (recon)
 # The map panel (the game's region 118, 264 - 202, 372; its routine 0x2774c0): a pixel for a world unit, two screen
 # rows for one; a point's colour = RESPLNT 54 [light, RESPLNT 71 [material (RESPLNT 43) of its tile, its height]],
 # the light from the slope towards the next point east through the game's table at 0x35B3F2 (mission 8: 0x35B432)
@@ -377,7 +385,7 @@ func _spec_place() -> void:
 	spec_label.size = Vector2(r.size.x - fs, fs * 1.6)
 	# its bottom over the small box in the middle of the window's lower edge (the game's weapon box, or the rear view
 	# there: BOX, with its frame from 12 rows above it); it sat behind it, read only at its two ends (13/12/2026)
-	var low := minf(r.end.y - fs * 0.6, _g(0.0, BOX.position.y + reg_move[1].y - 12.0).y)
+	var low := minf(r.end.y - fs * 0.6, _g(0.0, box_rect().position.y - 12.0).y)
 	spec_label.position = Vector2(r.position.x + fs * 0.5, low - fs * 1.6)
 	spec_label.modulate.a = 0.8 if full else 0.45
 
@@ -1236,6 +1244,17 @@ func _map_squad(img: Image) -> void:
 # The small box over the map: his weapon's picture as the game's box shows the player's (0x265094), through the game's
 # colour table when it cannot fire (table 0: destroyed or out of ammunition, 1: not ready yet; -1: as it is), then its
 # ammunition in the game's small letters, grey (palette 0x22), in the lower right corner
+# the small box where the cockpit picture has it (HELMET_BOX)
+func box_rect() -> Rect2i:
+	var at: Array[Vector2i] = []
+	for k in 3:
+		at.append(Vector2i((REG_HOME[k] + reg_move[k]).round()))
+	for h: Array in HELMET_BOX:
+		if at[0] == h[0] and at[1] == h[1] and at[2] == h[2]:
+			return h[3]
+	return BOX
+
+
 func _box_pic(t: int, table: int, ammo := 0xFFFF) -> Texture2D:
 	var key := (t * 4 + table + 1) * 65536 + ammo
 	if box_pics.has(key):
@@ -1495,8 +1514,9 @@ func _draw_panel() -> void:
 	# the small box over the map: his weapon, as the game's
 	if not rear_on:
 		var bp := _box_pic(weapon_type, 0 if weapon_state in [1, 2] else (1 if weapon_state in [4, 5] else -1), weapon_ammo)
+		var b := box_rect()
 		if bp:
-			panel.draw_texture_rect(bp, _grect(BOX.position.x, BOX.position.y, BOX.end.x, BOX.end.y), false)
+			panel.draw_texture_rect(bp, _grect(b.position.x, b.position.y, b.end.x, b.end.y), false)
 	if not around:                                   # (the 360 view's camera in the right panel)
 		equip.draw()                                     # his drone / A.S.F. page over the right panel (when shown)
 	info.draw(false)                                     # his objectives, zoom digit, the map's options (coop_info.gd)
@@ -2190,8 +2210,9 @@ func _rear_follow() -> void:
 	rear_rect.visible = cockpit.visible and state == 0 and cam != null
 	if not rear_rect.visible:
 		return
-	rear_rect.position = _g(BOX.position.x, BOX.position.y)
-	rear_rect.size = _g(BOX.end.x, BOX.end.y) - rear_rect.position
+	var b := box_rect()
+	rear_rect.position = _g(b.position.x, b.position.y)
+	rear_rect.size = _g(b.end.x, b.end.y) - rear_rect.position
 	var back := cam.global_transform
 	back.basis = back.basis.rotated(Vector3.UP, PI)
 	rear_cam.global_transform = back

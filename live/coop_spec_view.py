@@ -23,7 +23,8 @@ BPS = 4000.0                              # ... and longer after a big one: unde
                                           # lines crossing the screen while the host turns: 1 KB a packet, 9 KB/s)
 FRESH_MIN, FRESH_BPS = 5.0, 300.0         # afresh: every 5 s at least apart, and under 300 bytes a second
 F_FRESH, F_WHOLE, F_MAP, F_DOT = 1, 2, 4, 8
-# The small box under the 3D window (the selected weapon's picture, 146, 226 to 172, 252: the HUD's region 0x265094),
+# The small box under the 3D window (the selected weapon's picture, 146, 226 to 172, 252 in the usual cockpit, 8 rows
+# higher in the recon's: coop_guest.py box_rect; the HUD's region 0x265094),
 # washed for a moment when the host fires (not ready yet). The cockpit's 3D window ends at row 241: its top rows came
 # here every 0.1 s, its bottom rows with the panels ('GPN') every 0.5 to 2 s, so the guest saw the flash lit in its top
 # half only (12/12/2026). In the cockpit view the whole box is sent here too, opaque, in one piece over the tiles, as
@@ -42,9 +43,10 @@ class SpecView:
         """he has a suit again (or the mission ended): the next time starts afresh"""
         self.key, self.last, self.fresh_t, self.fresh_gap, self.sent_t, self.wait = None, {}, 0.0, FRESH_MIN, 0.0, 0.0
 
-    def packet(self, src, big_map, slow=False, now=None, cross=0):
+    def packet(self, src, big_map, slow=False, now=None, cross=0, box=BOX):
         """the next 'GPW' packets for the bridge's last picture src (screen, alpha, 3D window, ...); none: nothing
-        to send. cross: the host's own crosshair in place of the game's (live_bridge.py 'F': 1 the dot, 2 none)"""
+        to send. cross: the host's own crosshair in place of the game's (live_bridge.py 'F': 1 the dot, 2 none). box:
+        the small box where the host's cockpit has it (coop_guest.py box_rect: the recon's is 8 rows higher)"""
         import numpy as np
         now = time.time() if now is None else now
         scr, alpha, (fx0, fy0, fw, fh) = src[:3]
@@ -52,7 +54,7 @@ class SpecView:
             return []                                          # (a menu, the game's own full-screen pages)
         whole = fh > 300
         dot = cross == 1 and not big_map
-        key = (fx0, fy0, fw, fh, bool(big_map), dot)   # (a change: a packet afresh at once)
+        key = (fx0, fy0, fw, fh, bool(big_map), dot, tuple(box))   # (a change: a packet afresh at once)
         if key != self.key:
             self.key, self.last, self.fresh_t = key, {}, 0.0
         fresh = now - self.fresh_t > self.fresh_gap
@@ -77,7 +79,7 @@ class SpecView:
                     heads.append(struct.pack('<4h', x, y, xe - x, ye - y))
                     data.append(px)
         if SPEC_BOX and not whole and not big_map:
-            bx0, by0, bx1, by1 = BOX
+            bx0, by0, bx1, by1 = box
             cover = any(x < bx1 and x + TILE > bx0 and y < by1 and y + TILE > by0
                         for x, y, _, _ in (struct.unpack('<4h', h) for h in heads))
             bop = np.ones((by1 - by0, bx1 - bx0), bool)        # (opaque below the 3D window; in it, what the HUD
@@ -115,7 +117,8 @@ class SpecView:
         src = guest.hud_src() if guest.hud_src else None
         if not src:
             return
-        for pk in self.packet(src, big_map, slow, cross=getattr(guest, 'host_cross', 0)):
+        box = guest.box_now() if hasattr(guest, 'box_now') else BOX
+        for pk in self.packet(src, big_map, slow, cross=getattr(guest, 'host_cross', 0), box=box):
             guest.s.sendto(pk, to)
             if not self.said:
                 self.said = True

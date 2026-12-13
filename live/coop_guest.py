@@ -2661,6 +2661,7 @@ class Guest:
         eye = (gx, gy, self.game_eye(self.gid)[2])         # (the game's eye is up to 0.04 ahead: left out)
         c1 = self.clock() if c0 >= 0 else -2
         view = (math.cos(gh) * math.cos(self.pitch), math.sin(gh) * math.cos(self.pitch), math.sin(self.pitch))
+        coop_gun_flash.note(eye, gh, self.pitch)               # (his eye of each turn: his gun's piece, coop_gun_flash.py)
         if coop_shot_log.PATH:                                 # (tests: TN_COOP_SHOTLOG, coop_shot_log.py)
             coop_shot_log.views(cam or self.host_cam(me), (*eye, gh, self.pitch))
             coop_shot_log.tick(self, me)
@@ -3010,7 +3011,10 @@ class Guest:
                 e = self.master + 0x25 * self.gid
                 eye = (self.i32(e + 0x0F) / 65536, self.i32(e + 0x13) / 65536, self.game_eye(self.gid)[2])
                 now, lz = time.time(), getattr(self, 'gf_z', None)   # (his vertical speed: coop_gun_flash.up_for)
-                vz = (eye[2] - lz[0]) / (now - lz[1]) if lz and 0.0 < now - lz[1] < 0.2 else 0.0
+                if coop_gun_flash.HIST:                        # (over his eyes of each turn: the first shot of a jump
+                    vz = coop_gun_flash.vz_now(now)            # had none before, its last call too old)
+                else:
+                    vz = (eye[2] - lz[0]) / (now - lz[1]) if lz and 0.0 < now - lz[1] < 0.2 else 0.0
                 self.gf_z = (eye[2], now)
                 pk = coop_gun_flash.add(pk, eye, self.u16(e + 0x1B) / 65536 * 2 * math.pi, self.pitch,
                                         coop_gun_flash.up_for(vz))

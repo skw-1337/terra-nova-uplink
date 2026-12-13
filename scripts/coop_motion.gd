@@ -283,10 +283,26 @@ func frame() -> void:
 
 
 # his gun's beam drawn (viewer.gd _beam_flashes): its gun end kept on his gun as his view goes on
-func gun_beam(idx: int, b: Array) -> void:
+# 13/12/2026 ("he jumps and fires: the laser is broken"): that gun end was the piece's world point seen from the view
+# it came with. The piece's gun is where his gun was when the cave fired (coop_gun_flash.py), and the view is the
+# game's state of when the bridge read the beams, a picture or more later: his eye had gone on by his speed x that (in
+# a jump 3-5 units a second up, 0.1 to 0.3 unit), and the gun end, kept in that view's frame 0.04 in front of his eye,
+# was pinned that far below (or behind) his gun: off his screen, the beam coming up from under it. His own gun piece
+# (side: 1 or 2, coop_gun_flash.py GUN_ID + side) now starts at his gun in his camera's frame, where the game's
+# player beam starts (0.04 forward, 0.12 aside, 0.01 up: coop_gun_flash.py, measured 18/11/2026); its far end is the
+# chain's as drawn (_guns). GUN_ID + 1 is to the game's (sin h, -cos h) side: his left in this view (yaw = atan2(-cos h,
+# -sin h), viewer.gd: the camera's right is the game's (-sin h, cos h)). TN_COOP_GUN_PIN=0: as before.
+const GUN_AT := Vector3(0.12, 0.01, -0.04)        # his gun in his camera's frame (x: to his right, for side 2)
+var gun_pin := OS.get_environment("TN_COOP_GUN_PIN") != "0"
+
+
+func gun_beam(idx: int, b: Array, side := 0) -> void:
 	if not on:
 		return
-	guns[idx] = [_view_xf().affine_inverse() * (b[0] as Vector3), b[1], b[2], v.live_seen]   # (its index: this view's)
+	var g0: Vector3 = _view_xf().affine_inverse() * (b[0] as Vector3)
+	if gun_pin and (side == 1 or side == 2):
+		g0 = Vector3(GUN_AT.x * (-1.0 if side == 1 else 1.0), GUN_AT.y, GUN_AT.z)
+	guns[idx] = [g0, b[1], b[2], v.live_seen]   # (its index: this view's)
 
 
 func _view_xf() -> Transform3D:                   # the camera of the view his gun came with (no free look)

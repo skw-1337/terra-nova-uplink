@@ -430,8 +430,9 @@ PANELS, PANEL_N, PANEL_MODE, PANEL_VIEW, FULL_MAP, MAP_ROWS = ga(0x38FC00), 32, 
 # guest's own cockpit, it put a white bar over his COMM panel and the host's buttons (his language: VUE, CAR, STATUT,
 # SONDE on an English guest's) until the next picture (13/12/2026). With a suit of his, nothing of that screen goes to
 # his cockpit (no picture, no clock tile, nothing learnt, no vote): the last cockpit taken outside it stays. Watching
-# the host: his screen as it is
-AROUND_MODES = (13, 14, 15)
+# the host: his screen as it is. Still AROUND_SETTLE s after his panels left those modes: the bridge's last picture
+# (its HUD thread) and the game's next frame come after them, and the first look out of it took a 360 screen
+AROUND_MODES, AROUND_SETTLE = (13, 14, 15), 0.5
 
 
 _HOST = [0]                                           # the host's entity last read outside the guest's pass
@@ -2155,8 +2156,11 @@ class Guest:
 
 
     def host_around(self):
-        """the host in his 360 view (AROUND_MODES)"""
-        return any(self.g.read(PANELS + PANEL_N * k + PANEL_MODE, 1)[0] in AROUND_MODES for k in range(3))
+        """the host in his 360 view (AROUND_MODES), or out of it for less than AROUND_SETTLE s"""
+        now = time.time()
+        if any(self.g.read(PANELS + PANEL_N * k + PANEL_MODE, 1)[0] in AROUND_MODES for k in range(3)):
+            self.around_t = now
+        return now - getattr(self, 'around_t', -1e9) < AROUND_SETTLE
 
     def cockpit(self):
         src = self.hud_src() if self.hud_src else None

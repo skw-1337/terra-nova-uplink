@@ -85,6 +85,7 @@ check(len(gu.s.sent) == n, 'the host in his 360 view, a suit of his: no cockpit 
 check(gu.ck_src is not None and (gu.ck_src[0][0] == base).all(), '... the cockpit kept is the one outside it')
 gu.ck_whole = {}
 gu.g.modes = [1, 9, 2]
+gu.around_t = -1e9                                         # (out of it for long)
 screen(gu, base)
 gu.ck_learn()
 gu.g.modes = [13, 14, 15]
@@ -116,10 +117,18 @@ n = len(gu.s.sent)
 gu.cockpit()
 check(len(gu.s.sent) == n + 1 and not (picture(gu.s.sent[-1])[272:276, 0:110] == 0x1D).all(),
       'a suit of his again during the host\'s 360 view: the cockpit taken outside it')
+# out of it: his panels back, but the bridge's last picture still the 360 screen (read in its own thread, the game's
+# next frame after): not taken, nor a clock tile, for AROUND_SETTLE s
 gu.g.modes = [1, 9, 2]
-screen(gu, base)
-n = len(gu.s.sent)
+n, kept = len(gu.s.sent), gu.ck_src
 gu.tpl_t = 0.0
+gu.cockpit()
+check(len(gu.s.sent) == n and gu.ck_src is kept, 'just out of his 360 view, its screen still there: not taken')
+gu.clk_t = 0.0
+gu.clock_tile(200.0)
+check(len(gu.s.sent) == n, 'just out of his 360 view: no clock tile of its screen')
+gu.around_t = cg.time.time() - cg.AROUND_SETTLE - 0.01
+screen(gu, base)
 gu.cockpit()
 check(len(gu.s.sent) == n + 1, 'out of his 360 view: pictures again')
 

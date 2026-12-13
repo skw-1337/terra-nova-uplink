@@ -1343,6 +1343,7 @@ def repeat_wanted(sc, tnp):
 
 def repeter_touches():
     if ordres is not None and ordres.typing: return      # (an order's keys are going: nothing else is typed into the COMM menu)
+    if skip_tient(): return                              # (a co-op video's skip vote: a key he held as it began skips nothing)
     now = time.time()
     tnp = None
     for sc, t in list(tenues.items()):
@@ -2047,6 +2048,26 @@ def depart_refuse(what, down):
     return kept
 
 
+# A video of the game skipped by both co-op players (coop_skip.py): while its vote is open with an online guest who
+# votes, the host's key presses and mouse buttons are not sent to the game (his own skip alone: any key or button ends
+# a video there), SPACE / Enter / his left button is his vote; their releases, Shift, Ctrl and Alt still go. No guest:
+# nothing kept, as before
+def skip_tient():
+    """the skip vote holds the host's presses back: the repeats of a key he still holds go neither (repeter_touches;
+    one he pressed in the instant before the vote was seen: the game's video loop would take a repeat as a press)"""
+    import coop_skip
+    sv = coop_skip.of(guest)
+    return sv is not None and sv.holding()
+
+
+def skip_garde(sc=None, btn=None, down=True):
+    import coop_skip
+    sv = coop_skip.of(guest)
+    if sv is None:
+        return False
+    return sv.host_key(sc, bool(down)) if btn is None else sv.host_button(btn, bool(down))
+
+
 def handle_input():
     global guest
     look = False
@@ -2082,9 +2103,13 @@ def handle_input():
             with touches:
                 (joueur.add if down else joueur.discard)(sc)
                 # (an order's keys are going: a Ctrl or an Alt waits for their end, see ordre_mods; an F1 - F7 of his
-                # own would be a choice in the COMM menu they have open: not sent. Enter while the co-op guest is not
-                # READY on the outfitting screen: kept, see depart_refuse)
-                if depart_refuse(('K', sc), down) is True:
+                # own would be a choice in the COMM menu they have open: not sent. A press while a video's
+                # skip vote holds: his vote (skip_garde; releases always pass it, so the guard below sees
+                # every release). Enter while the co-op guest is not READY on the outfitting screen: kept,
+                # see depart_refuse)
+                if skip_garde(sc=sc, down=down):
+                    pass                                # (a video's skip vote: his vote, see skip_garde)
+                elif depart_refuse(('K', sc), down) is True:
                     pass
                 elif not (down and mods_pris[0] and (sc in MODS or 0x3B <= sc <= 0x41)):
                     post_key(sc, bool(down))
@@ -2112,7 +2137,8 @@ def handle_input():
             regard['t'] = time.time()
         elif pk[:1] == b'B' and len(pk) >= 3:
             btn, down = pk[1], pk[2]
-            if btn == 1: mouse_evt(2 if down else 4, 1 if down else 0)
+            if skip_garde(btn=btn, down=down): pass     # (a video's skip vote: skip_garde)
+            elif btn == 1: mouse_evt(2 if down else 4, 1 if down else 0)
             elif btn == 2: mouse_evt(8 if down else 16, 2 if down else 0)
         elif pk[:1] == b'P' and len(pk) >= 5:
             regard['t'] = 0.0                           # (the mouse is free: the cursor is the player's)
@@ -2151,7 +2177,10 @@ def handle_input():
             glisse['du'][0] = glisse['du'][1] = 0     # (a hold begins or ends there: nothing left of the last one)
             glisse['ecrit'] = None
             if btn == 2: glisse['ancre'], glisse['tenu'] = (bytes(pk[3:7]) if down else None), None
-            garde = depart_refuse(('C', btn, pos), down) if btn == 1 else False   # (Outfit Complete, guest not READY)
+            # (the skip vote first: it keeps presses only, while a video plays; the READY guard sees every
+            # release, so a press it kept has its release kept too)
+            if skip_garde(btn=btn, down=down): garde = True     # (a video's skip vote: skip_garde)
+            else: garde = depart_refuse(('C', btn, pos), down) if btn == 1 else False   # (Outfit Complete, guest not READY)
             if garde is True: pass
             elif btn == 1: mouse_evt(2 if down else 4, 1 if down else 0, garde or pos)
             elif btn == 2: mouse_evt(8 if down else 16, 2 if down else 0, pos)

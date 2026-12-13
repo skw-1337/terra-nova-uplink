@@ -1658,9 +1658,9 @@ func _sky_in(now: int, off: Vector2, sway: int) -> void:
 	sky_still = false
 	var dh := off - sky_wrapped
 	dh = Vector2(fposmod(dh.x + 128.0, 256.0) - 128.0, fposmod(dh.y + 128.0, 256.0) - 128.0)
-	if fresh and sky_held and not sky_hist.is_empty() and dh.length() < 8.0 and sway >= int(float(sky_hist[-1][3])) \
+	if fresh and (sky_held or now - sky_unheld < SKY_SPAN_MS) and not sky_hist.is_empty() and dh.length() < 8.0 and sway >= int(float(sky_hist[-1][3])) \
 			and sway - int(float(sky_hist[-1][3])) < 400000:
-		# (a long gap that was a pause, online: its speed afresh, the sky on from where it holds, not set back)
+		# (a long gap that was a pause, online, its end seen first or not: its speed afresh, the sky on from where it holds)
 		var lh: Array = sky_hist[-1]
 		sky_hist = [[now, float(lh[1]) + dh.x, float(lh[2]) + dh.y, float(sway)]]
 		sky_v = [0.0, 0.0, 0.0]

@@ -3655,6 +3655,8 @@ i32 = lambda a: struct.unpack('<i', g.read(a, 4))[0]
 EYE_AUTO = '--eye' not in sys.argv
 oeil_vu = [(0.0, 0.0, EYE)]
 EYE_K = {0: 0x4D65, 1: 0x5D17, 2: 0x4771, 10: 0x50D7}   # other suits (3-9, above 10, negative): 0x5174
+import eye_hold
+oeil_tenu = eye_hold.EyeHold()
 
 
 def oeil(e, z):
@@ -3672,7 +3674,9 @@ def oeil(e, z):
         torse = math.dist(j8, j9) / 65536
         if (nf <= 200 and 0.10 < torse < 0.45 and max(abs(j8[0] - ent[0]), abs(j8[1] - ent[1])) < 0.01 * 65536
                 and math.hypot(d[0], d[1]) < 0.15 and 0.15 < d[2] < 0.9):
-            oeil_vu[0] = d                                    # (else: the last good one, a record being rewritten)
+            # (else: the last good one, a record being rewritten; kept while the suit keeps its place, heading and
+            # pitch: eye_hold.py)
+            oeil_vu[0] = oeil_tenu.take(e, (ent, u16(e + 0x1B), s16(A_PITCH)), d)
     except BaseException:
         pass
     return oeil_vu[0]

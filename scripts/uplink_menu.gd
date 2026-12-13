@@ -4,6 +4,9 @@
 # opens it too (F5 unless changed). Esc stays the game's wherever the game shows one of its screens (its menus,
 # briefings, the pause...), with Ctrl+Esc (abort), in the photo mode, in a field being typed in (see _esc_ours). (In a
 # mission's 3D view the game itself does nothing with Esc alone: its own menu is its Options screen, on O.)
+# The game's pause (P) kept as Uplink's 3D view with a "Paused" note (viewer.gd game_paused): Esc still goes to the
+# game, as when the pause was shown as the game's own screen (intended, 13/12/2026 review); Uplink's menu is then
+# opened with its menu key (F5 unless changed), never with Esc.
 # Resume; Game menu (solo / host: the game's own menu, its Options screen: sound, detail, abort, exit...); Controls (every
 # key: controls.gd, the same list as the launcher's Controls page); Graphics (the launcher's display settings, at once
 # where Uplink can, else at the next start); Options (the music device or the guest's sound, the order wheel, the mouse,

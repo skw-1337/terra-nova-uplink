@@ -28,8 +28,8 @@
 # behind Uplink's "Paused"): the game's screen is sent, and Enter held while the game is paused.
 #   One dialog for every box (checked in the EN and FR code images, 13/12/2026): the game has a single Yes / No routine
 # (0x246094 in both), the only place its handler is installed; its seven callers include Alt+X's box (string
-# 0x16F00B5, called from 12 key handlers), Ctrl+Esc's "Abort Mission?" and the failed mission's (0x16F00B9), the
-# menus' (0x16D0010). find_dialog's handler therefore stands for all of them (test_fail_box.py, TN_CODE_IMAGES).
+# 0x16F00B5, called from 12 key handlers), Ctrl+Esc's "Abort Mission?" and the failed mission's (0x16F00B9), two
+# others (0x16D0010) and one more (0x16F00C8). find_dialog's handler therefore stands for all of them (test_fail_box.py, TN_CODE_IMAGES).
 # The game's pause alone (P: no Yes / No box waits, plain_pause) is not sent as the game's screen (13/12/2026, laptop
 # host: its raw 320 x 400 picture, pixelated terrain and the "Paused" box, in place of Uplink's HD view): Uplink keeps
 # its 3D view with a small "Paused" note (the bridge's 'MOD' says so, viewer.gd). Only a real box (the fail box, Alt+X,

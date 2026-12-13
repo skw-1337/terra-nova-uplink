@@ -29,6 +29,7 @@ extends Node
 const LGRes = preload("res://scripts/lgres.gd")
 const CoopMovie = preload("res://scripts/coop_movie.gd")
 const CoopDebrief = preload("res://scripts/coop_debrief.gd")
+const CoopSkip = preload("res://scripts/coop_skip.gd")
 const PORT := 47836
 var port := PORT                                    # (live/test_coop_net.gd moves it off the app's)
 const BLUE := Color8(61, 139, 240)
@@ -68,6 +69,7 @@ var panel_of := -1
 var movie_frame := -1                               # (-1 not said: an older host; -2 no video plays; -3 not known yet)
 var movie_node: CoopMovie                           # coop_movie.gd
 var debrief: CoopDebrief                            # his debriefing after the mission ('DBF', coop_debrief.gd)
+var skip: CoopSkip                                  # the vote to skip the host's video ('SKP' / 'SKV', coop_skip.gd)
 const NOTE_S := 12.0
 const NOTE_AGAIN := 30.0
 var note := ""                                      # the host's TN+ coop build is older: the notice ("" none)
@@ -98,6 +100,10 @@ func _ready() -> void:
 	debrief = CoopDebrief.new()
 	debrief.hs = self
 	add_child(debrief)
+	skip = CoopSkip.new()
+	skip.v = v
+	skip.host_heard = func() -> bool: return state >= 0 and clock - last < 6.0
+	add_child(skip)
 
 
 func _process(delta: float) -> void:
@@ -124,6 +130,8 @@ func _process(delta: float) -> void:
 			_tnp_build(pk)
 		elif pk.size() > 3 and pk.slice(0, 3).get_string_from_ascii() == "DBF":
 			debrief.feed(pk, clock)                     # his debriefing (coop_debrief.gd)
+		elif pk.size() >= 15 and pk.slice(0, 3).get_string_from_ascii() == "SKP":
+			skip.feed(pk)                               # the vote to skip the host's video (coop_skip.gd)
 	if clock - last > 6.0 and movie_node.want != "":
 		movie_node.want = ""                            # (no news from the host: his video not played on)
 	_briefing_text()

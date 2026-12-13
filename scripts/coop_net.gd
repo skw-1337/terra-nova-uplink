@@ -110,6 +110,7 @@ var resync_t := -100.0
 var clock := 0.0
 var mission_t := 0.0
 var msn_want := ""                   # guest: the host's mission last asked of the viewer (loading takes a while)
+var skip_line: Node                  # host: the vote to skip the game's video, his line (coop_skip.gd, live/coop_skip.py)
 var lock_btn: Button                 # host: locks the guest's column on the Mission Outfitting screen (coop_lobby.py)
 var lobby_mission := false           # host: the bridge's lobby state says the mission is on (the lock button hidden)
 var lobby_heard := false             # host: a lobby state came (the chat shows from then on)
@@ -385,6 +386,8 @@ func _process(delta: float) -> void:
 				_host_game(pk[4])
 			elif pk.size() > 3 and pk[0] == 84 and pk[1] == 78 and pk[2] == 66:   # 'TNB': our game's TN+ coop build
 				_tnp_build(pk)
+			elif pk.size() >= 15 and pk[0] == 83 and pk[1] == 75 and pk[2] == 80:   # 'SKP': the vote to skip our video
+				_skip_seen(pk)                             # (his line here; passed on to the guest below)
 			if peer_ok and pk.size() >= 3:                 # only to a guest that said HELLO with our version
 				var tag := pk.slice(0, 3).get_string_from_ascii()
 				if tag == "GLB" and lobby_label:
@@ -536,7 +539,7 @@ func _read(ch: int) -> void:
 				_held_again()
 			elif tag == "GHD" or tag == "GMK" or tag == "GCK" or tag == "GPN" or tag == "GPC" or tag == "GPW" or tag == "GLB" or tag == "SND" or tag == "GEQ" or tag == "MUS":   # HUD, cockpit (GPN: the host's panels, watching him; GPC: his clock), lobby, the game's sounds and music, his drone / A.S.F.: to coop_hud.gd
 				hud_out.put_packet(data)                   # HUD packet: to coop_hud.gd as it is (not zlib)
-			elif tag == "HST" or tag == "TNB" or tag == "DBF":   # where the host's game is, his TN+ coop build (coop_build.py), his debriefing (coop_debrief.py):
+			elif tag == "HST" or tag == "TNB" or tag == "DBF" or tag == "SKP":   # where the host's game is, his TN+ coop build (coop_build.py), his debriefing (coop_debrief.py), the vote to skip his video (coop_skip.py):
 				if tag == "HST" and data.size() >= 5:     # to host_state.gd (host_state.py)
 					host_game = data[4]
 				if hst_out == null:
@@ -643,6 +646,18 @@ func _link_tick() -> void:
 	var m := "VHZ".to_ascii_buffer()
 	m.append(hz)
 	udp_out.put_packet(m)
+
+
+# host: the bridge's 'SKP' (live/coop_skip.py): the vote to skip the game's video, shown on his window too (made the
+# first time: no line at all for a host who never has a guest voting)
+func _skip_seen(pk: PackedByteArray) -> void:
+	if skip_line == null:
+		skip_line = preload("res://scripts/coop_skip.gd").new()
+		skip_line.host_side = true
+		skip_line.v = get_parent()
+		add_child(skip_line)
+	skip_line.mate = peer_name
+	skip_line.feed(pk)
 
 
 func _drop(ch: int) -> void:

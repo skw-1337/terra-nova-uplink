@@ -71,7 +71,7 @@ Les touches comptent par leur place sur le clavier, et sont nommées ici comme s
 
 Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses boutons se règlent sur la page **Controls**.
 
-**Le son** : l'invité entend la mission depuis sa place : les sons du jeu, ses propres armes et ses jets, les voix radio avec leurs sous-titres, les alertes de sa propre armure (carburant, systèmes et armes touchés), et la musique. Les vidéos de briefing et les cinématiques de départ passent sur les deux écrans. Son volume, sa musique, ses sous-titres, son zoom, son réticule et les couleurs de son HUD sont ses propres réglages.
+**Le son** : l'invité entend la mission depuis sa place : les sons du jeu, ses propres armes et ses jets, les voix radio avec leurs sous-titres, les alertes de sa propre armure (carburant, systèmes et armes touchés), et la musique. Les vidéos de briefing et les cinématiques de départ passent sur les deux écrans ; pour en passer une, les deux joueurs appuient sur ESPACE (l'invité peut aussi utiliser le bouton A de la manette). Son volume, sa musique, ses sous-titres, son zoom, son réticule et les couleurs de son HUD sont ses propres réglages.
 
 ## Bon à savoir
 

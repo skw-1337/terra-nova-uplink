@@ -2029,6 +2029,18 @@ def suit_en_jeu(e):
     return bool(r) and r[0] != 0 and r[1] == 1
 
 
+# A video of the game skipped by both co-op players (coop_skip.py): while its vote is open with an online guest who
+# votes, the host's key presses and mouse buttons are not sent to the game (his own skip alone: any key or button ends
+# a video there), SPACE / Enter / his left button is his vote; their releases, Shift, Ctrl and Alt still go. No guest:
+# nothing kept, as before
+def skip_garde(sc=None, btn=None, down=True):
+    import coop_skip
+    sv = coop_skip.of(guest)
+    if sv is None:
+        return False
+    return sv.host_key(sc, bool(down)) if btn is None else sv.host_button(btn, bool(down))
+
+
 def handle_input():
     global guest
     look = False
@@ -2065,7 +2077,9 @@ def handle_input():
                 (joueur.add if down else joueur.discard)(sc)
                 # (an order's keys are going: a Ctrl or an Alt waits for their end, see ordre_mods; an F1 - F7 of his
                 # own would be a choice in the COMM menu they have open: not sent)
-                if not (down and mods_pris[0] and (sc in MODS or 0x3B <= sc <= 0x41)):
+                if skip_garde(sc=sc, down=down):
+                    pass                                # (a video's skip vote: his vote, see skip_garde)
+                elif not (down and mods_pris[0] and (sc in MODS or 0x3B <= sc <= 0x41)):
                     post_key(sc, bool(down))
             if vol is not None and sc == VOL_KEY and down:
                 vol_presse[0] = True
@@ -2091,7 +2105,8 @@ def handle_input():
             regard['t'] = time.time()
         elif pk[:1] == b'B' and len(pk) >= 3:
             btn, down = pk[1], pk[2]
-            if btn == 1: mouse_evt(2 if down else 4, 1 if down else 0)
+            if skip_garde(btn=btn, down=down): pass     # (a video's skip vote: skip_garde)
+            elif btn == 1: mouse_evt(2 if down else 4, 1 if down else 0)
             elif btn == 2: mouse_evt(8 if down else 16, 2 if down else 0)
         elif pk[:1] == b'P' and len(pk) >= 5:
             regard['t'] = 0.0                           # (the mouse is free: the cursor is the player's)
@@ -2130,7 +2145,8 @@ def handle_input():
             glisse['du'][0] = glisse['du'][1] = 0     # (a hold begins or ends there: nothing left of the last one)
             glisse['ecrit'] = None
             if btn == 2: glisse['ancre'], glisse['tenu'] = (bytes(pk[3:7]) if down else None), None
-            if btn == 1: mouse_evt(2 if down else 4, 1 if down else 0, pos)
+            if skip_garde(btn=btn, down=down): pass     # (a video's skip vote: skip_garde)
+            elif btn == 1: mouse_evt(2 if down else 4, 1 if down else 0, pos)
             elif btn == 2: mouse_evt(8 if down else 16, 2 if down else 0, pos)
         elif pk in (b'HOST', b'HOSTV') and guest is None:   # the viewer's "Host online" button: its coop_net.gd opens the lobby
             import coop_guest

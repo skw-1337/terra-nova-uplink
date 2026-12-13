@@ -13,6 +13,7 @@ import host_state
 import coop_voice
 from coop_voice import SuitVoice
 import coop_music
+import coop_skip
 import coop_lobby, coop_view
 import coop_shot_log, coop_gun_flash
 import coop_fx_relay
@@ -2834,6 +2835,9 @@ class Guest:
                     self.joined, self.join_t = False, time.monotonic()   # (join_t: the bridge's keep_front log)
                     print('guest: left', flush=True)
                 self.let_go()
+                sv = coop_skip.of(self)                        # (his vote to skip a video goes with him)
+                if sv is not None:
+                    sv.guest_left()
                 self.x_t = time.monotonic()
                 self.hz_cap, self.hz_low_t = None, -1e9        # (the view rate his link carried goes with him)
                 continue
@@ -2939,6 +2943,10 @@ class Guest:
                     self.lobby_msgs.append(json.loads(pk[1:].decode('utf-8')))
                 except ValueError:
                     pass
+            elif pk[:3] == b'SKV' and len(pk) >= 6:              # his window votes to skip the game's video (coop_skip.py)
+                sv = coop_skip.of(self)
+                if sv is not None:
+                    sv.guest_msg(pk)
             elif pk[:3] == b'SPM' and len(pk) >= 4:              # his window draws the host's marks (coop_hud.gd)
                 self.spec_marks_t = time.time() if pk[3] else 0.0
             elif pk[:4] == RUN_TAG:                              # his launcher's run choice (scripts/coop_run.gd)

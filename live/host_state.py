@@ -110,6 +110,10 @@ class MovieFrame:
         except (OSError, struct.error, TypeError):
             return 0xFFFE
 
+    def frames(self):
+        """the video's length in frames, from its header (0: not known)"""
+        return struct.unpack_from('<I', self.head, 12)[0] if len(self.head) >= 16 else 0
+
 
 class HostState:
     def __init__(self, g, master, pid_addr, send):
@@ -118,6 +122,7 @@ class HostState:
         self.state, self.last_t, self.was_in, self.seen_t, self.outfitted = NONE, 0.0, False, 0.0, False
         self.said = None
         self.movie = MovieFrame(g)
+        self.last_movie, self.last_frame, self.last_frames = '', 0xFFFF, 0   # (the last look: the skip vote's, coop_skip.py)
         self.down = False                       # the host's suit burst in this mission (flag 4)
         self.aborted = False                    # the host aborted this mission (flag 8)
         self.failed = False                     # its objectives failed: the game's own "Abort Mission?" came (flag 64)
@@ -286,6 +291,8 @@ class HostState:
             return
         self.last_t = now
         fr = self.movie.frame(movie) if st not in (MISSION_ON, PAUSED) else 0xFFFF
+        self.last_movie, self.last_frame = movie, fr
+        self.last_frames = self.movie.frames() if fr < 0xFFFE else 0
         playing = fr < 0xFFFE
         notes = self.notes(st)
         # (said at once when the game leaves its first frame, or when the host is down or has aborted the mission, or
@@ -327,5 +334,7 @@ def tick(guest):
         import coop_debrief                               # (his debriefing: 'DBF', coop_debrief.py)
         hs.debrief = coop_debrief.Debrief(guest.g) if coop_debrief.ON else None
     hs.step(*bridge_view())
+    import coop_skip                                      # (both players skip the game's videos: 'SKP', coop_skip.py)
+    coop_skip.tick(hs, guest)
     if hs.debrief:
         hs.debrief.step(hs, guest.gid, hs.send)

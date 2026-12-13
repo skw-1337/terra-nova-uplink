@@ -336,10 +336,23 @@ func _ticks_usec() -> int:
 	return (clock_stop * 1000 if clock_stop >= 0 else Time.get_ticks_usec()) - clock_lag * 1000
 
 
-# The window's name. Uplink runs on Godot's editor build, which writes " (DEBUG)" after the project's name: each mode
-# names its window itself (the mission editor changes it while it is open).
+# The window's name. Uplink runs on Godot's editor build: there, Window.title (get_window().title = ...) writes
+# " (DEBUG)" after whatever it is given, on the main window. Each mode names its window itself (the mission editor
+# changes it while it is open) through set_window_title, which also gives the name straight to the display server
+# (no suffix there), and again after a language change (the Window puts its own name back then).
 const APP_TITLE := "Terra Nova Uplink"
 var base_title := APP_TITLE
+var window_title := APP_TITLE
+
+func set_window_title(t: String) -> void:
+	window_title = t
+	get_window().title = t                     # (the Window's own copy, for anything that reads it)
+	_apply_window_title()
+
+func _apply_window_title() -> void:
+	var w := get_window()
+	if w.get_window_id() != DisplayServer.INVALID_WINDOW_ID:
+		DisplayServer.window_set_title(window_title, w.get_window_id())
 
 func _window_title(args: PackedStringArray) -> void:
 	if OS.get_environment("TN_BENCH") != "" or OS.get_environment("TN_BENCH_FILM") != "":
@@ -354,7 +367,8 @@ func _window_title(args: PackedStringArray) -> void:
 		base_title = APP_TITLE + " - Map viewer"
 	if OS.get_environment("TN_LAB") != "":
 		base_title += " (lab)"
-	get_window().title = base_title
+	set_window_title(base_title)
+	_apply_window_title.call_deferred()        # (and once more after the first frame's setup, in case the Window redid it)
 
 func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_sky_rows)
@@ -7743,6 +7757,8 @@ func _play_hold_end(win_pos = null) -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSLATION_CHANGED and is_inside_tree():
+		_apply_window_title.call_deferred()            # (the Window wrote its name back, " (DEBUG)" with it)
 	if play and what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_play_hold_end()
 		_play_release_all()

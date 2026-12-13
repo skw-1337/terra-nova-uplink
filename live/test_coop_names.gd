@@ -2,7 +2,7 @@
 # host_state.gd names it in the host's language once the lobby's state said it (a French host's "OPERATION DELCO" for
 # MISS22, never the guest's own "Operation Sparkplug"), and from the guest's own files before or for another mission;
 # coop_net.gd's status line rate in B/s under 1 KB/s and with a decimal under 10 KB/s ("0 KB/s out" it read);
-# coop_lobby.gd counts the teammates' columns a mission has (a one-man mission: none).
+# coop_lobby.gd says a one-man mission only when the host's bridge says so ("squad" 1).
 #   godot --headless --path . --script res://live/test_coop_names.gd
 extends SceneTree
 
@@ -48,10 +48,11 @@ func _initialize() -> void:
 	_check(CoopNet.rate_text(30 * 1024, 1.0) == "30 KB/s", "30 KB: whole (%s)" % CoopNet.rate_text(30 * 1024, 1.0))
 	_check(CoopNet.rate_text(1100, 1.1) == "1000 B/s", "over the time it took (%s)" % CoopNet.rate_text(1100, 1.1))
 
-	_check(Lobby.mates_in([{"on": 1}, {"on": 0}, {"on": 0}, {"on": 0}]) == 0, "a one-man mission: no teammate's column")
-	_check(Lobby.mates_in([{"on": 1}, {"on": 1}, {"on": 1}, {"on": 0}]) == 2, "a 3-man squad: two")
-	_check(Lobby.mates_in([{}, {}, {}, {}]) == 3, "an older host (no flag): three")
-	_check(Lobby.mates_in([]) == 3, "no columns said yet: as before")
+	_check(Lobby.one_man({"squad": 1}), "the host says a one-man mission")
+	_check(not Lobby.one_man({"squad": 3}), "a 3-man squad: not one man")
+	_check(not Lobby.one_man({"cols": [{"on": 1}, {"on": 0}, {"on": 0}, {"on": 0}]}),
+		"an older host (no squad said), every teammate's flag off: not said one man")
+	_check(not Lobby.one_man({"squad": 0}), "a generated mission (0, not known): not one man")
 
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)

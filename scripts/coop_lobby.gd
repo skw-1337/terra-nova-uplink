@@ -499,7 +499,8 @@ func _send(msg: Dictionary) -> void:
 func _refresh() -> void:
 	# twice a second the same state: rebuilt only when it changed (else an open drop-down would close)
 	var sig := JSON.stringify([st.get("cols"), st.get("col"), st.get("locked"), st.get("outfit"), st.get("pilots"),
-		st.get("suits"), st.get("weapons"), st.get("asf"), st.get("ready"), st.get("host_col"), st.get("op")])
+		st.get("suits"), st.get("weapons"), st.get("asf"), st.get("ready"), st.get("host_col"), st.get("op"),
+		st.get("squad")])
 	if sig == built_sig:
 		return
 	built_sig = sig
@@ -510,7 +511,7 @@ func _refresh() -> void:
 	title.text = "M I S S I O N   O U T F I T T I N G" + ("     " + op if op != "" else "")
 	brief_title.text = op
 	note_label.text = " ".join(str(st.get("note", "")).split("\n"))   # the game's line breaks: one paragraph
-	if not mates_in(st.get("cols", [])):
+	if one_man(st):
 		info.text = "A one-man mission: no teammate's column to take.  You follow the host."
 	elif not st.get("outfit", false):
 		info.text = "Waiting for the host's Mission Outfitting screen.  You can already take a column."
@@ -535,13 +536,11 @@ func _refresh() -> void:
 	busy = false
 
 
-# the teammates' columns this mission has (the host's bridge sends a one-man mission's as off: coop_lobby.py squad_size)
-static func mates_in(cols: Array) -> int:
-	var n := 0
-	for i in range(1, cols.size()):
-		if typeof(cols[i]) == TYPE_DICTIONARY and int(cols[i].get("on", 1)):
-			n += 1
-	return n if not cols.is_empty() else 3              # (no columns said yet: as before)
+# a one-man mission, as the host's bridge says it ("squad": coop_lobby.py squad_size, the game's RESMISS 1702 table;
+# 0 or absent: not known, a generated mission or an older host). Not from the columns' flags: before the host's
+# outfitting screen they may all read off without the mission being a one-man one
+static func one_man(s: Dictionary) -> bool:
+	return int(s.get("squad", 0)) == 1
 
 
 func _column_card(i: int, c: Dictionary, mine: int, locked: bool, editing: bool) -> Control:

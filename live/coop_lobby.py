@@ -227,7 +227,7 @@ class Lobby:
             op, msnfile = '', f if f.startswith('MISS') and f.endswith('.RES') else ''
         return {**extra, 'outfit': outfit, 'mission': in_mission, 'col': self.col if here else 0,
                 'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
-                'op': op, 'note': self.note,
+                'op': op, 'note': self.note, 'squad': self.squad_size(),
                 'msnfile': msnfile, 'chat': self.chat[-12:],
                 'cols': cols, 'pilots': self.pilots(),
                 'suits': [[s, self.snames.get(s, 'Suit %d' % s), self.suit_spec(s)] for s in suits],

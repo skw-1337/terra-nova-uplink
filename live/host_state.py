@@ -55,7 +55,7 @@ def campaign_no(mission):
     try:
         from mission_play import CAMPAIGN
         return ' (campaign %d)' % (CAMPAIGN.index(mission) + 1) if mission in CAMPAIGN else ''
-    except ImportError:
+    except Exception:                   # (the log line only: never the host's state)
         return ''
 
 
@@ -222,7 +222,8 @@ class HostState:
             if (key[:3] != was[:3] and st != self.state) or key[5:] != was[5:]:
                 note = ((' (the host is down: %s)' % self.why if self.why else ' (the host is down)') if self.down else
                         ' (the host aborted the mission: %s)' % self.why if self.aborted else '')
-                print('host state: %d mission %d%s video %r%s' % (st, mission, campaign_no(mission), movie, note), flush=True)
+                camp = '' if self._u32(RSB) else campaign_no(mission)   # (a generated mission: no campaign number)
+                print('host state: %d mission %d%s video %r%s' % (st, mission, camp, movie, note), flush=True)
             self.said, self.seen_t, self.state = key, now, st
             flags = (2 if self._u32(RSB) else 0) | (4 if self.down else 0) | (8 if self.aborted else 0)
             self.send(b'HST' + struct.pack('<BBH8sBH', 1, st, mission, movie.encode('ascii', 'replace')[:8], flags, fr))

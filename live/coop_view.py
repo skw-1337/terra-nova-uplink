@@ -223,14 +223,45 @@ class Encoder:
         return out
 
 
-class Decoder:
-    """Guest side (the twin of scripts/coop_view.gd): feed(message) -> the full view packet, or None."""
+PART_KEEP, STALE_MS = 4, 2000       # (the guest's decoder, out of order messages: scripts/coop_view.gd order_on)
 
-    def __init__(self):
+
+class Decoder:
+    """Guest side (the twin of scripts/coop_view.gd): feed(message) -> the full view packet, or None; held() -> the
+    delta that came before its keyframe, once that keyframe's view was given, or None (order=False: as before 13/12/2026)"""
+
+    def __init__(self, order=True):
         self.decor, self.decor_seq, self.decor_ok = {}, 0, False
         self.kf = None                 # (seq, {index: 28 bytes}, {index: 196 bytes}, decor seq it was made with)
         self.seen_any = False
         self.part_id, self.parts = -1, {}
+        self.order = order
+        self.parts_by, self.part_ids = {}, []
+        self.held_msg, self.held_seq, self.held_out = None, -1, None
+        self.last_clock = -1
+        self.n_stale = self.n_held = self.n_early = self.n_parts_lost = 0
+
+    def held(self):
+        h, self.held_out = self.held_out, None
+        return h
+
+    def counts(self):
+        c = [self.n_stale, self.n_held, self.n_early, self.n_parts_lost]
+        self.n_stale = self.n_held = self.n_early = self.n_parts_lost = 0
+        return c
+
+    def _given(self, pk):
+        if not self.order or len(pk) < 52:
+            return pk
+        if pk[-20:-16] != STAMP:
+            self.last_clock = -1
+            return pk
+        c = struct.unpack_from('<I', pk, len(pk) - 16)[0]
+        if self.last_clock >= 0 and 0 < ((self.last_clock - c) & 0xffffffff) < STALE_MS:
+            self.n_stale += 1
+            return None
+        self.last_clock = c
+        return pk
 
     def waiting_decor(self):           # True: ask the host for the decor again ('R')
         return self.seen_any and not self.decor_ok
@@ -239,12 +270,28 @@ class Decoder:
         tag = msg[:3]
         if tag == b'VDP':
             pid, k, n = struct.unpack_from('<HBB', msg, 3)
-            if pid != self.part_id:    # a new delta: the parts of the last one are dropped
-                self.part_id, self.parts = pid, {}
-            self.parts[k] = msg[7:]
-            if len(self.parts) < n:
+            if self.order:             # (each delta's parts apart, the last PART_KEEP)
+                if pid not in self.parts_by:
+                    self.parts_by[pid] = {}
+                    self.part_ids.append(pid)
+                    while len(self.part_ids) > PART_KEEP:
+                        gone = self.part_ids.pop(0)
+                        if self.parts_by.pop(gone, None) is not None:
+                            self.n_parts_lost += 1
+                got = self.parts_by[pid]
+            else:
+                if pid != self.part_id:    # a new delta: the parts of the last one are dropped
+                    self.part_id, self.parts = pid, {}
+                got = self.parts
+            got[k] = msg[7:]
+            if len(got) < n:
                 return None
-            msg, self.parts = b'VDL' + b''.join(self.parts.get(j, b'') for j in range(n)), {}
+            msg = b'VDL' + b''.join(got.get(j, b'') for j in range(n))
+            if self.order:
+                self.parts_by.pop(pid, None)
+                self.part_ids.remove(pid)
+            else:
+                self.parts = {}
             tag = b'VDL'
         b = zlib.decompress(msg[3:])
         self.seen_any = True
@@ -268,9 +315,25 @@ class Decoder:
             o = self._records(b, 38, ents, d_ent)
             o = self._records(b, o, joints, d_joint)
             self.kf = (seq, ents, joints, dseq)
-            return build(cam, {**self.decor, **ents}, joints, b[o:]) if self.decor_ok else None
+            if not self.decor_ok:
+                return None
+            kv = self._given(build(cam, {**self.decor, **ents}, joints, b[o:]))
+            if self.order and self.held_seq == seq and self.held_msg is not None:
+                hm, self.held_msg, self.held_seq = self.held_msg, None, -1
+                self.held_out = self.feed(hm)    # (its delta that came first: after it)
+                if self.held_out is not None:
+                    self.n_held += 1
+            elif self.held_msg is not None:
+                self.n_early += 1            # (one of another keyframe: never comes now)
+                self.held_msg, self.held_seq = None, -1
+            return kv
         if tag == b'VDL':
             seq = struct.unpack_from('<H', b)[0]
+            if self.order and self.kf is not None and seq == (self.kf[0] + 1) & 0xffff:
+                if self.held_msg is not None:
+                    self.n_early += 1        # (the one held before: this one is newer)
+                self.held_msg, self.held_seq = msg, seq   # (made against the next keyframe, not here yet)
+                return None
             if self.kf is None or self.kf[0] != seq or not self.decor_ok or self.kf[3] != self.decor_seq:
                 return None            # (a delta of a keyframe made with another decor: the decor came between)
             cam, ents, joints = b[2:34], dict(self.kf[1]), dict(self.kf[2])
@@ -282,7 +345,7 @@ class Decoder:
             gone, o = self._gone(b, o)
             for i in gone:
                 joints.pop(i, None)
-            return build(cam, {**self.decor, **ents}, joints, b[o:])
+            return self._given(build(cam, {**self.decor, **ents}, joints, b[o:]))
         return None
 
     @staticmethod

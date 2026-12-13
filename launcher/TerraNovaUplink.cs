@@ -5249,7 +5249,10 @@ static partial class Uplink
             new[] { "timer_1ms", "TN_TIMER_1MS" }, new[] { "turn_log", "TN_TURN_LOG" },
             new[] { "coop_pose_place", "TN_COOP_POSE_PLACE" }, new[] { "coop_stuck_hold", "TN_COOP_STUCK_HOLD" }, new[] { "sky_steady", "TN_SKY_STEADY" },
             new[] { "coop_beam_anchor", "TN_COOP_BEAM_ANCHOR" }, new[] { "coop_unit_settle", "TN_COOP_UNIT_SETTLE" },
-            new[] { "coop_eye_fresh", "TN_COOP_EYE_FRESH" }, new[] { "fail_box", "TN_FAIL_BOX" } })
+            new[] { "coop_eye_fresh", "TN_COOP_EYE_FRESH" }, new[] { "fail_box", "TN_FAIL_BOX" },
+            // (13/12/2026: guest-motion, live/bridge_beat.py, scripts/coop_view.gd)
+            new[] { "bridge_beat", "TN_BRIDGE_BEAT" }, new[] { "coop_view_beat", "TN_COOP_VIEW_BEAT" },
+            new[] { "coop_view_order", "TN_COOP_VIEW_ORDER" } })
             if (Cfg(sw[0]) == "0") env[sw[1]] = "0";
         // off unless "key = 1": the guest's suit down only while his Crouch key is held (live/coop_crouch.py, host's bridge)
         if (Cfg("coop_crouch_hold") == "1") env["TN_COOP_CROUCH_HOLD"] = "1";

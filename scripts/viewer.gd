@@ -10373,6 +10373,8 @@ const BEAM_EYE_NEAR := 0.6
 func _beam_follow(idx: int, b: Array) -> void:
 	if coop_motion == null or not guest_win or not bool(coop_motion.get("follow")):
 		return
+	if bool(coop_motion.get("anchor")) and bool(coop_motion.get("on")):
+		return                                          # (drawn from its own picture instead: coop_motion.gd anchor)
 	if coop_hud_node == null or not is_instance_valid(coop_hud_node) or int(coop_hud_node.state) == 0:
 		return
 	if (b[0] as Vector3).distance_to(cam_to[0]) < BEAM_EYE_NEAR:

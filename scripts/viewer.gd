@@ -359,11 +359,15 @@ func _window_title(args: PackedStringArray) -> void:
 
 # Sprites and effects seen from high up lean back towards the eye (steep_face.gdshaderinc; TN_STEEP_SPRITES=0: off)
 var steep_sprites := OS.get_environment("TN_STEEP_SPRITES") != "0"
+# The camera rolled (the photo mode's Q / E): the sky's haze bands and the water's mirror of the hills along the horizon,
+# not the screen's rows (_sky_rows, water.gdshader tn_roll_fix; TN_ROLL_HORIZON=0: off)
+var roll_horizon := OS.get_environment("TN_ROLL_HORIZON") != "0"
 
 
 func _ready() -> void:
 	RenderingServer.frame_pre_draw.connect(_sky_rows)
 	RenderingServer.global_shader_parameter_set("tn_steep_face", 1.0 if steep_sprites else 0.0)
+	RenderingServer.global_shader_parameter_set("tn_roll_fix", 1.0 if roll_horizon else 0.0)
 	_build_scene()
 	_build_ui()
 	var cfg := ConfigFile.new()
@@ -1737,14 +1741,28 @@ func _sky_rows() -> void:
 	var sm := env.sky.sky_material as ShaderMaterial
 	var b := camera.global_transform.basis.orthonormalized()
 	var px := camera.get_camera_projection().x.x
-	sm.set_shader_parameter("row_right", b.x)
-	sm.set_shader_parameter("row_up", b.y)
+	var rows := sky_row_axes(b, roll_horizon)
+	sm.set_shader_parameter("row_right", rows.x)
+	sm.set_shader_parameter("row_up", rows.y)
 	sm.set_shader_parameter("row_fwd", -b.z)
 	sm.set_shader_parameter("row_edge", 1.0 / px if px > 0.0 else 0.0)
 	if fx_stars and px > 0.0:                         # (an extra: sharp stars, sky.gdshader star_scale)
 		# pixels of the picture (the old school's own, when it is on) per pixel of the game's star map (TAU / 4 / 512)
 		var wide := _old_grid(old_sharp).x if oldschool_rect != null and oldschool_rect.visible else get_viewport().get_visible_rect().size.x
 		sm.set_shader_parameter("star_scale", (TAU / 2048.0) / (2.0 / (px * maxf(wide, 1.0))))
+
+
+# The rows the sky's haze levels are picked by (sky.gdshader ceiling_r: the game picks one per row of its screen, flat
+# bands across the view): the camera's own axes, the roll undone (roll: the photo mode's Q / E). With them as they
+# were the bands turned with the screen, across the clouds at a slant against the horizon. Looking straight up or down
+# (no level right to take): as they are. Static: the offline test calls it (test_far_render.gd).
+static func sky_row_axes(b: Basis, level: bool) -> Basis:
+	var f := -b.z
+	var r := f.cross(Vector3.UP)
+	if not level or r.length() < 1e-3:
+		return b
+	r = r.normalized()
+	return Basis(r, r.cross(f), b.z)
 
 
 func _clouds_update(delta: float) -> void:

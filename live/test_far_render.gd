@@ -8,6 +8,9 @@
 #     straight down a plant shows nearly its whole height (it was a line), never flat on the ground, without a jump on
 #     the way; an effect's middle comes over its foot, the same size on the screen, and it stands with the world when
 #     the camera rolls.
+#  3. The camera rolled (TN_ROLL_HORIZON): the sky's haze rows (viewer.gd sky_row_axes) are level, the horizon at one
+#     row from end to end; water.gdshader compiles, and its mirror (horizon_line, to_horizon / from_horizon, ported)
+#     puts a far hill's reflection where the hill mirrored about the horizon's line is, rolled as well as level.
 # No port, no window, no file written.
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_far_render.gd
 extends SceneTree
@@ -34,6 +37,8 @@ func _init() -> void:
 	_test_steep_compile()
 	_test_steep_sprite()
 	_test_steep_effect()
+	_test_roll_sky()
+	_test_roll_water()
 	print("%d checks, %d failed" % [checks, fails])
 	quit(1 if fails > 0 else 0)
 
@@ -237,3 +242,97 @@ func _test_steep_effect() -> void:
 	var dir := _screen_v(_steep_effect(ro, Vector2(0.0, 0.8), mid, rc, true)) - _screen_v(_steep_effect(ro, Vector2.ZERO, mid, rc, true))
 	var world := _screen(rc, Vector3(0.0, 5.8, -6.0)) - _screen(rc, Vector3(0.0, 5.0, -6.0))
 	_check(dir.normalized().dot(world.normalized()) > 0.999, "rolled: upright with the world, not with the screen")
+
+
+# 3. ---------------------------------------------------------------------------------------------------------------
+func _test_roll_sky() -> void:
+	var level := Basis.from_euler(Vector3(-0.2, 0.9, 0.0))
+	var rows := Viewer.sky_row_axes(level, true)
+	_check(rows.x.is_equal_approx(level.x) and rows.y.is_equal_approx(level.y), "no roll: the sky's rows as before")
+	var rolled := Basis.from_euler(Vector3(-0.2, 0.9, deg_to_rad(25.0)))
+	var on := Viewer.sky_row_axes(rolled, true)
+	var off := Viewer.sky_row_axes(rolled, false)
+	# two points of the horizon, left and right of the view: their row (up over ahead, as ceiling_r takes it)
+	var f := -rolled.z
+	var hf := Vector3(f.x, 0.0, f.z).normalized()
+	var side := hf.cross(Vector3.UP).normalized()
+	var spread := []
+	for ax in [on, off]:
+		var a := []
+		for sgn in [-1.0, 1.0]:
+			var d: Vector3 = (hf + sgn * 0.5 * side).normalized()
+			a.append(d.dot(ax.y) / d.dot(-ax.z))
+		spread.append(absf(a[1] - a[0]))
+	print("      rolled 25 degrees: the horizon's row from left to right differs by %.4f (before %.4f)" % [spread[0], spread[1]])
+	_check(spread[0] < 1e-4, "rolled: the horizon on one row of the sky's haze (level bands)")
+	_check(spread[1] > 0.1, "before: the bands slanted across the horizon")
+	var up := Viewer.sky_row_axes(Basis.from_euler(Vector3(PI / 2.0, 0.3, 0.4)), true)
+	_check(is_finite(up.x.x), "straight up: its rows still defined")
+
+
+# water.gdshader's horizon, ported (keep in step with it). Pixels as FRAGCOORD: x right, y down the rows.
+const VP := Vector2(1280.0, 720.0)
+
+
+static func _px(proj: Projection, view: Transform3D, w: Vector4) -> Vector2:
+	var v := view * Vector3(w.x, w.y, w.z) if w.w > 0.5 else view.basis * Vector3(w.x, w.y, w.z)
+	var hp := proj * Vector4(v.x, v.y, v.z, w.w)
+	return Vector2(0.5 + 0.5 * hp.x / hp.w, 0.5 - 0.5 * hp.y / hp.w) * VP
+
+
+static func _horizon(cam: Transform3D, proj: Projection, on: bool) -> Array:
+	var view := cam.affine_inverse()
+	var fwd := -cam.basis.z
+	var hd := (Vector3(fwd.x, 0.0, fwd.z) + Vector3(1e-6, 0.0, 0.0)).normalized()
+	var p0 := _px(proj, view, Vector4(hd.x, hd.y, hd.z, 0.0))
+	var dir := Vector2(1.0, 0.0)
+	if on:
+		var rt := hd.cross(Vector3.UP).normalized()
+		var q := (hd + 0.2 * rt).normalized()
+		var e := _px(proj, view, Vector4(q.x, q.y, q.z, 0.0)) - p0
+		dir = e.normalized() if e.length() > 1e-3 else dir
+	return [p0, dir]
+
+
+static func _to_h(p: Vector2, p0: Vector2, dir: Vector2) -> Vector2:
+	var q := p - p0
+	return p0 + Vector2(q.dot(dir), q.dot(Vector2(-dir.y, dir.x)))
+
+
+static func _from_h(p: Vector2, p0: Vector2, dir: Vector2) -> Vector2:
+	var q := p - p0
+	return p0 + dir * q.x + Vector2(-dir.y, dir.x) * q.y
+
+
+# where the screen's mirror reads for the water at the reflection of hill (the hill mirrored in the water's plane y 0)
+func _mirror_err(roll: float, on: bool) -> float:
+	var cam := Transform3D(Basis.from_euler(Vector3(-0.08, 0.4, roll)), Vector3(0.0, 0.6, 0.0))
+	var proj := Projection.create_perspective(70.0, VP.x / VP.y, 0.05, 4000.0)
+	var view := cam.affine_inverse()
+	var hz := _horizon(cam, proj, on)
+	var worst := 0.0
+	for k in 5:
+		var hill := cam.origin + (-cam.basis.z * Vector3(1, 0, 1)).normalized().rotated(Vector3.UP, (k - 2) * 0.25) * 900.0
+		hill.y = 25.0
+		var refl := Vector3(hill.x, -hill.y, hill.z)
+		var fh := _to_h(_px(proj, view, Vector4(refl.x, refl.y, refl.z, 1.0)), hz[0], hz[1])
+		var src := _from_h(Vector2(fh.x, 2.0 * (hz[0] as Vector2).y - fh.y), hz[0], hz[1])
+		worst = maxf(worst, src.distance_to(_px(proj, view, Vector4(hill.x, hill.y, hill.z, 1.0))))
+	return worst
+
+
+func _test_roll_water() -> void:
+	var sh: Shader = load("res://water.gdshader")
+	var names := []
+	for u in sh.get_shader_uniform_list():
+		names.append(u["name"])
+	_check(names.has("view_rows"), "water.gdshader compiles (%d uniforms)" % names.size())
+	var level_on := _mirror_err(0.0, true)
+	var level_off := _mirror_err(0.0, false)
+	var roll_on := _mirror_err(deg_to_rad(20.0), true)
+	var roll_off := _mirror_err(deg_to_rad(20.0), false)
+	print("      a far hill's reflection off the hill mirrored about the horizon, pixels of 720: level %.2f (before %.2f), rolled 20 degrees %.2f (before %.2f)" % [
+			level_on, level_off, roll_on, roll_off])
+	_check(absf(level_on - level_off) < 0.01, "no roll: the water's mirror as before")
+	_check(roll_on < 3.0, "rolled: the hills mirrored about the horizon's own line")
+	_check(roll_off > 30.0, "before: mirrored about a screen row, far off when rolled")

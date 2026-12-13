@@ -20,6 +20,9 @@ extends RefCounted
 #    views' place only);
 #  - a set of keys learnt mid-way: his view glides to its lead (at most CORR_SPEED faster than his suit), forward;
 #  - a host's game clock slower than ours: his predicted pace as much slower (the game moves him by its clock);
+#  - the time his inputs take measured against the host's game clock as it comes (a line through the pictures'
+#    arrivals, made continuous over the game's pauses, stalls and screens: c_shift), so a pause or a host's clock a few
+#    % slow is not a delay that varies; inputs sent before such a pause are no measure;
 #  - the breaker: within BRK_WIN, BRK_BIG_N big corrections, an oscillation, an error that lasts or inputs whose delay
 #    varies too much: off until the mission ends (trip_reason says why). breaker_on false: never (bench only).
 # Mode 1: as above. Mode 2 ("views"): the lead from the views' own speed only, nothing guessed from his keys.
@@ -74,6 +77,7 @@ const GATE_OPEN_MS := 250.0
 const RATE_WIN := 3000.0               # ms of views the host's clock rate is taken over
 const RATE_SPAN := 1500.0              # ... at least
 const RATE_MIN := 0.5
+const PAUSE_MIN := 60.0                # game ms lost between two pictures: the game stood still (a pause, a stall)
 const BRK_WIN := 10000.0
 const BRK_BIG := 0.2                   # a big correction: his drawn place this far from where the views and his keys say
 const BRK_BIG_LOW := 0.1               # (counted again once back under this)
@@ -110,8 +114,13 @@ var sent: Dictionary = {}
 var sent_last := -100000.0
 var ack_seen := -1
 var ins: Array = []
-var in_off := 0.0
+var in_delay := 0.0                    # (game ms) an input sent at s lands at the host's clock _ref(s) + this (_land)
 var in_ok := false
+var c_shift := 0.0                     # game ms the host's game stood still since the clock was taken (added to it)
+var rebase_t := -100000.0              # (our ms) the last time it stood still: inputs sent before are no measure
+var ref_n := 0.0                       # the line through the pictures' arrivals: our ms, the game's (+ c_shift), slope
+var ref_c := 0.0
+var ref_k := 1.0
 var own_view := false
 var suit := -1
 var clock_ok := false
@@ -215,6 +224,8 @@ func _reset() -> void:
 	ins.clear()
 	sent.clear()
 	in_ok = false
+	c_shift = 0.0
+	rebase_t = -100000.0
 	ack_seen = -1
 	anchor_ok = false
 	off = Vector2.ZERO
@@ -237,6 +248,7 @@ func _forget() -> void:
 	states.clear()
 	gaps.clear()
 	arrivals.clear()
+	c_shift = 0.0
 	anchor_ok = false
 
 
@@ -299,33 +311,79 @@ func view(now: float, clock: float, p: Vector2, flags: int, ack: int, who: int, 
 		states.append([clock, p])
 		while states.size() > 2 and clock - float(states[0][0]) > STATES_MS:
 			states.pop_front()
-		if not arrivals.is_empty() and now - float(arrivals[-1][0]) > 250.0:
-			arrivals.clear()                                # (the game stood still, or no views came: its rate afresh)
+		# (the game stood still since the last picture: a pause, a game screen, DOSBox short of time. Its clock goes on
+		# from where it stopped: the time it lost is added from here, so the line through the arrivals goes straight on
+		# and neither its rate nor the inputs' delay jump)
+		if not arrivals.is_empty():
+			var lost := (now - float(arrivals[-1][0])) * rate - (clock + c_shift - float(arrivals[-1][1]))
+			if lost > PAUSE_MIN:
+				c_shift += lost
+				rebase_t = now
 		picture_t = now
-		arrivals.append([now, clock])
+		arrivals.append([now, clock + c_shift])
 		while arrivals.size() > 2 and now - float(arrivals[0][0]) > RATE_WIN:
 			arrivals.pop_front()
 		var span := now - float(arrivals[0][0])
 		if span >= RATE_SPAN:
-			rate = clampf((clock - float(arrivals[0][1])) / span, RATE_MIN, 1.0)
+			rate = clampf((clock + c_shift - float(arrivals[0][1])) / span, RATE_MIN, 1.0)
 		else:
 			rate = 1.0
+		_fit_ref()
 	if flags & 2 and ack != ack_seen:
 		ack_seen = ack
-		if sent.has(ack):
+		# (no measure from a move sent before the game last stood still, nor while it stands: its clock is not going)
+		if sent.has(ack) and float(sent[ack]) >= rebase_t and clock_ok and now - picture_t <= PAUSE_MIN \
+				and not arrivals.is_empty():
 			var st: float = step if step > 0.0 else 16.0
-			ins.append([now, clock + IN_STEP * st - IN_GAP * gap_med - float(sent[ack])])
+			ins.append([now, clock + c_shift + IN_STEP * st - IN_GAP * gap_med - _ref(float(sent[ack]))])
 			while ins.size() > 1 and now - float(ins[0][0]) > IN_MS:
 				ins.pop_front()
 			if ins.size() >= IN_MIN:
 				var o: Array = ins.map(func(e): return float(e[1]))
 				o.sort()
-				in_off = float(o[o.size() / 2])
+				in_delay = float(o[o.size() / 2])
 				in_ok = true
 				if breaker_on and not tripped and o.size() >= BRK_LAT_N:
 					var spread := float(o[int(0.9 * (o.size() - 1))]) - float(o[int(0.1 * (o.size() - 1))])
 					if spread > BRK_LAT_SPREAD:
 						_trip("latency (inputs' delay spread %d ms)" % roundi(spread))
+
+
+# the line through the pictures' arrivals (the host's clock plus c_shift as it comes, against ours): at their mean,
+# with their own slope once they span 300 ms (a host's clock a few % slow is then no drift)
+func _fit_ref() -> void:
+	var n := arrivals.size()
+	var sn := 0.0
+	var sc := 0.0
+	for e in arrivals:
+		sn += float(e[0])
+		sc += float(e[1])
+	ref_n = sn / n
+	ref_c = sc / n
+	ref_k = rate
+	if n >= 4 and float(arrivals[-1][0]) - float(arrivals[0][0]) >= 300.0:
+		var num := 0.0
+		var den := 0.0
+		for e in arrivals:
+			var dn := float(e[0]) - ref_n
+			num += dn * (float(e[1]) - ref_c)
+			den += dn * dn
+		if den > 0.0:
+			ref_k = clampf(num / den, RATE_MIN, 1.05)
+
+
+# the host's clock (plus c_shift) of the picture that comes at our ms t
+func _ref(t: float) -> float:
+	return ref_c + ref_k * (t - ref_n)
+
+
+# the host's game clock at which an input sent at our ms s lands, and back
+func _land(s: float) -> float:
+	return _ref(s) - c_shift + in_delay
+
+
+func _sent_of(c: float) -> float:
+	return ref_n + (c + c_shift - in_delay - ref_c) / maxf(ref_k, RATE_MIN)
 
 
 # an empty numbered move is due now (the time his inputs take kept known while he sends none)
@@ -402,9 +460,8 @@ func _frame(now: float, a: Vector2, bits: int, yaw: float, clk_off: float, delay
 			and now - view_t < STALE_MS and not jumped and not states.is_empty() and gate_open
 	sum_frames += 1
 	if ok:
-		var delay_c := delay
-		lat = clampf(clk_off + delay_c + in_off, 0.0, LAT_MAX)
-		var c_draw := now - clk_off - delay_c
+		var c_draw := now - clk_off - delay
+		lat = clampf(_land(now) - c_draw, 0.0, LAT_MAX)
 		var c_end := minf(c_draw, float(states[-1][0]))
 		var fit := _fit(c_end - maxf(ANCHOR_MS, ANCHOR_GAPS * gap_med), c_end)   # (few views a second: over more of them)
 		if not fit.is_empty():
@@ -416,7 +473,7 @@ func _frame(now: float, a: Vector2, bits: int, yaw: float, clk_off: float, delay
 			v_anchor = Vector2.ZERO
 			c_anchor = c_end
 		c_anchor = minf(c_anchor, c_end)
-		var s_a := c_anchor - in_off
+		var s_a := _sent_of(c_anchor)
 		var s_d := now - lat
 		var i := hist.size() - 1
 		while i > 0 and float(hist[i][0]) > s_a:
@@ -627,7 +684,7 @@ func _stalled(c: float) -> bool:
 	q += 1
 	if j - q < STALL_N or float(states[j][0]) - float(states[q][0]) < STALL_MS:
 		return false
-	var key_c := cmd_t + in_off                              # (the game's time his keys took effect)
+	var key_c := _land(cmd_t)                               # (the game's time his keys took effect)
 	if float(states[q][0]) - key_c > 3.0 * TAU_UP * 1000.0:
 		return true
 	return float(states[q][0]) <= key_c and float(states[j][0]) - key_c > TAU_UP * 1000.0 + STALL_MS
@@ -669,7 +726,7 @@ func _learn(now: float, dt: float, air: bool, yaw: float) -> void:
 		return
 	learn_t = now
 	# (the yaw he had when the game did what the views show: his keys' history at that time)
-	var s_a := c_anchor - in_off
+	var s_a := _sent_of(c_anchor)
 	var y := yaw
 	for h in hist:
 		if float(h[0]) <= s_a:

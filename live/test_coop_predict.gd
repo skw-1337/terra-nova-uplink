@@ -497,6 +497,7 @@ func _all(quick: bool) -> void:
 	_glue()
 	_trace_replay()
 	_trip_said()
+	_latency_ref()
 	print("     (%.1f s)" % ((Time.get_ticks_msec() - t0) / 1000.0))
 
 
@@ -645,7 +646,7 @@ func _glue() -> void:
 			_check_quiet(feel.predict_walk, "glue: coop_feel's walking lead off while predicting")
 	_check(pr.core.states.size() > 0 and pr.core.in_ok, "glue: the core got his views and the time his moves take (%d views kept)" % pr.core.states.size())
 	_check(pr._bits() == Core.B_FWD, "glue: W held read as forward (%d)" % pr._bits())
-	_check(walked and moved > 0.02, "glue: his camera led by the prediction while he walks (%.3f)" % moved)
+	_check(walked and moved > 0.01, "glue: his camera led by the prediction while he walks (%.3f; its views take his moves at once: a short lead)" % moved)
 	_check(quiet_fails == 0, "glue: camera moved by the same lead at each placing in a frame, coop_feel told (%d bad frames)" % quiet_fails)
 	v.camera.free()
 	v.free()
@@ -721,3 +722,51 @@ func _trip_said() -> void:
 	pr.log_f = null
 	v.camera.free()
 	v.free()
+
+
+# the time his inputs take, against a host whose game stands still now and then (a pause, a stall) and runs slow: a
+# steady link is no delay that varies. The core alone, its views and moves only: a view every 25 ms of the game while
+# it goes (none while it stands), 40 ms each way, his moves every 16 ms
+func _latency_ref() -> void:
+	for cs in [["paused 2.5 s, stalled 0.12-0.4 s", 1.0], ["the same and 4% slow", 0.96], ["4% slow alone", 0.96, true]]:
+		var c = Core.new()
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 11
+		var stands := [[3000.0, 3150.0], [5000.0, 7500.0], [9000.0, 9400.0], [11000.0, 11120.0], [13000.0, 13250.0]]
+		if cs.size() > 2:
+			stands = []
+		var clock := 100000.0
+		var seq := 0
+		var got := -1
+		var up_q: Array = []
+		var down_q: Array = []
+		var next_step := 0.0
+		var next_move := 0.0
+		var lo := INF
+		var hi := -INF
+		for i in 16000:
+			var t := float(i)
+			while not up_q.is_empty() and float(up_q[0][0]) <= t:
+				got = int(up_q.pop_front()[1])
+			var standing := false
+			for sp in stands:
+				standing = standing or (t >= float(sp[0]) and t < float(sp[1]))
+			if standing:
+				next_step = t + 1.0
+			elif t >= next_step:
+				clock += 25.0
+				next_step = t + 25.0 / float(cs[1])
+				down_q.append([t + 40.0 + rng.randf() * 6.0, clock, got])
+			while not down_q.is_empty() and float(down_q[0][0]) <= t:
+				var d: Array = down_q.pop_front()
+				c.view(t, float(d[1]), Vector2(10, 10), 7, maxi(int(d[2]), 0), 1, 0.0, 25.0)
+			if t >= next_move:
+				next_move = t + 16.0
+				seq += 1
+				c.sent_move(seq, t)
+				up_q.append([t + 40.0 + rng.randf() * 6.0, seq])
+			if i % 250 == 0 and t > 2000.0 and c.in_ok and c.get("in_delay") != null:
+				lo = minf(lo, float(c.get("in_delay")))
+				hi = maxf(hi, float(c.get("in_delay")))
+		_check(not c.tripped, "inputs' delay, host %s: the breaker stays closed %s" % [cs[0], c.trip_reason])
+		_check(hi - lo < 30.0, "inputs' delay, host %s: steady (%.0f to %.0f ms of the game)" % [cs[0], lo, hi])

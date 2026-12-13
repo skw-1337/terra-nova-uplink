@@ -2691,7 +2691,8 @@ class Guest:
         self.shift, self.held, self.pad_jump, self.pad_lock, self.rpad = False, {}, False, False, None
         self.lock_req, self.lock_step, self.next, self.want = False, 0, False, 0
         self.run.forget()                                      # (his run choice: his window says it again)
-        self.crouch.drop()                                     # (his suit standing again, coop_crouch.py)
+        self.crouch.hold = False                               # (his Crouch key held: let go with the rest, and
+        self.crouch.drop()                                     # his suit standing again, coop_crouch.py)
 
     def pad_angle(self):
         return math.atan2(self.rpad[0], self.rpad[1]) if abs(self.rpad[0]) + abs(self.rpad[1]) > 0.3 else 0.0

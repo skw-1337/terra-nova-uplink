@@ -98,7 +98,8 @@ func _ready() -> void:
 	if guest:
 		get_tree().auto_accept_quit = false              # (closing his window leaves the game first: _notification)
 		model = Controls.new()
-		if model.ini_path != "":                         # his keys as the Controls page has them (Centre view without
+		model.guest = true                               # (his Uplink-only binds, Ctrl / Shift / Alt alone: viewer.cfg)
+		if model.ini_path != "" or not model.mod_binds.is_empty():   # his keys as the Controls page has them (Centre view without
 			v.key_map = model.key_map()                  # a key since the keys' version 4: the launcher's TN_KEYS did not know)
 		var db := float(cfg.get_value("sound", "guest_volume_db", 0.0))
 		AudioServer.set_bus_volume_db(0, db)
@@ -952,6 +953,7 @@ func _controls(col: VBoxContainer) -> void:
 	_place(1180, 900)
 	if model == null:
 		model = Controls.new()
+	model.guest = guest                                  # (a host's window: TN+'s keys only, controls.gd mod_binds)
 	var top := HBoxContainer.new()
 	col.add_child(top)
 	_title(top, "CONTROLS", ORANGE)
@@ -996,6 +998,8 @@ func _controls(col: VBoxContainer) -> void:
 	var det := Controls.detect_layout()
 	for l in KEY_PRESETS.size():
 		preset_btn.add_item(str(KEY_PRESETS[l]) + ("  (your keyboard)" if l == det else ""), l)
+		if Controls.cs_preset(l) >= 0 and _cs_offered():    # (each after its own layout; a guest's only: controls.gd)
+			preset_btn.add_item(CS_PRESET_NAMES[l - 1], Controls.cs_preset(l))
 	preset_btn.add_item("Custom keys", 99)
 	preset_btn.item_selected.connect(func(i: int):
 		var l := preset_btn.get_item_id(i)
@@ -1055,10 +1059,10 @@ func _row(c: Dictionary, clash: String) -> void:
 		l.add_theme_color_override("font_color", RED)
 	row.add_child(l)
 	var kb := Button.new()
-	kb.text = model.name_of(c["key"])
+	kb.text = model.key_text(c)                          # (a guest's Ctrl / Shift / Alt alone first: "Ctrl, ²")
 	kb.custom_minimum_size = Vector2(180 * k, 32 * k)
 	kb.disabled = c["kind"] == "fixed"
-	if c["key"] != c["def"]:
+	if c["key"] != c["def"] or (guest and Controls.keys_ext() and model.mod_binds.has(c["id"])):
 		kb.add_theme_color_override("font_color", ORANGE)
 	kb.pressed.connect(func(): _ask(c, "key", kb))
 	row.add_child(kb)
@@ -1081,7 +1085,9 @@ func _ask(c: Dictionary, column: String, b: Button) -> void:
 		note_label.text = "Press a button on the gamepad (or a trigger, or push a stick).  Esc: as it was.  Backspace: none."
 		return
 	b.text = "Press..." if column == "key" else "Click / wheel..."
-	note_label.text = ("Press the new key, alone or with Shift, Ctrl or Alt." if column == "key" else
+	var alone: bool = guest and model.mod_ok(c) and Controls.keys_ext()   # (a guest's: Shift, Ctrl, Alt alone too)
+	note_label.text = (("Press the new key, alone or with Shift, Ctrl or Alt" + (" (or one of those alone)." if alone else "."))
+			if column == "key" else
 			"The middle or a side mouse button, the wheel, or PgUp / PgDn, Home / End, Ins / Del.") + "  Esc: as it was.  Backspace: none."
 
 
@@ -1091,11 +1097,22 @@ func _capture_input(event: InputEvent) -> bool:
 	var c: Dictionary = model.find(id)
 	if column == "pad":
 		return _capture_pad(event, c)
+	# a co-op guest's game command on Ctrl, Shift or Alt alone (TN_COOP_KEYS_EXT): the one let go with no other key
+	# pressed meanwhile (his window turns it, viewer.gd _play_scancode). Kept in viewer.cfg, never in TNPlus.ini, which
+	# the host's or a solo game's Terra Nova Plus reads on this PC (controls.gd mod_binds); the command keeps its key there
+	if event is InputEventKey and not event.pressed and capture.has("mod") and int(capture["mod"]) == v._mod_sc(event):
+		get_viewport().set_input_as_handled()
+		model.set_key(id, [int(capture["mod"]), 0])
+		_apply(c)
+		return true
 	if event is InputEventKey and event.pressed and not event.echo:
 		var pk: Key = event.physical_keycode
 		get_viewport().set_input_as_handled()
 		if pk in [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META]:
+			if guest and column == "key" and model.mod_ok(c) and Controls.keys_ext() and pk != KEY_META:
+				capture["mod"] = v._mod_sc(event)
 			return true
+		capture.erase("mod")
 		if pk == KEY_ESCAPE:
 			capture = {}
 			_fill_rows()
@@ -1151,6 +1168,11 @@ func _capture_input(event: InputEvent) -> bool:
 
 const KEY_PRESETS := ["Original game keys", "Modern: W A S D (QWERTY)", "Modern: Z Q S D (AZERTY)",
 		"Modern: W A S D (QWERTZ)", "Modern (Dvorak)", "Modern (Colemak)"]
+# Uplink's own presets (controls.gd PRESET_CS, one on each modern layout): in a co-op guest's window only, with
+# TN_COOP_KEYS_EXT on. Their Crouch on left Ctrl is his window's: a host's or a solo game's keys are TN+'s, which
+# cannot crouch on a Ctrl alone
+const CS_PRESET_NAMES := ["Counter-Strike (QWERTY)", "Counter-Strike (AZERTY)", "Counter-Strike (QWERTZ)",
+		"Counter-Strike (Dvorak)", "Counter-Strike (Colemak)"]
 var preset_btn: OptionButton
 var keys_said := ""                    # what the game said of the last Apply
 
@@ -1167,7 +1189,13 @@ func _preset_show() -> void:
 	if preset_btn == null or model == null:
 		return
 	var l: int = model.current_preset()
+	if Controls.is_cs(l) and not _cs_offered():
+		l = Controls.cs_base(l)                          # (picked in a guest's window: here its TN+ keys, its layout's)
 	preset_btn.select(preset_btn.get_item_index(l if l >= 0 else 99))
+
+
+func _cs_offered() -> bool:
+	return guest and Controls.keys_ext()
 
 
 # Apply: kept as they are (every change is saved at once), and for a host or a solo player the running game's keys

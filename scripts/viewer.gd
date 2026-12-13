@@ -5290,14 +5290,12 @@ func _hud_camera(fov: float) -> void:
 
 func _play_scancode(e: InputEventKey) -> int:
 	var k := e.physical_keycode
-	match k:
-		KEY_CTRL:
-			return 0xE01D if e.location == KEY_LOCATION_RIGHT else 0x1D
-		KEY_SHIFT:
-			return 0x36 if e.location == KEY_LOCATION_RIGHT else 0x2A
-		KEY_ALT:
-			return 0xE038 if e.location == KEY_LOCATION_RIGHT else 0x38
-	var sc: int = SCANCODES.get(k, 0)
+	var sc := _mod_sc(e)
+	if sc != 0:
+		if not (guest_win and keys_ext and key_map.has(sc)):
+			return sc                                         # (Ctrl, Shift, Alt as they are: Shift the bridge's Bound)
+	else:                                                     # co-op guest: a command he put on one of them (TN_COOP_KEYS_EXT)
+		sc = SCANCODES.get(k, 0)
 	if not key_map.has(sc):
 		if not guest_win:
 			return sc
@@ -5329,11 +5327,35 @@ const GUEST_TURN_RATE := 1100.0                  # mouse counts a second (about 
 var guest_turn := {}                             # his turn keys held: key -> -1 left, 1 right
 var play_buttons := {}                           # the mouse buttons sent down in the look ('B'), not yet let go
 var key_map := _key_map()
+# TN_COOP_KEYS_EXT (on unless "0"; controls.gd keys_ext): a co-op guest's command on Ctrl, Shift or Alt alone goes
+# through his key map like any key (that key is then no longer sent as itself: Shift no longer bounds once he put a
+# command there; untouched, Shift stays the bridge's Bound and Ctrl its Ctrl + Home), and so does one on a grey key
+var keys_ext := OS.get_environment("TN_COOP_KEYS_EXT") != "0"
+
+
+# Ctrl, Shift, Alt: their scancode, the right ones' with E0 (0: another key)
+static func _mod_sc(e: InputEventKey) -> int:
+	match e.physical_keycode:
+		KEY_CTRL:
+			return 0xE01D if e.location == KEY_LOCATION_RIGHT else 0x1D
+		KEY_SHIFT:
+			return 0x36 if e.location == KEY_LOCATION_RIGHT else 0x2A
+		KEY_ALT:
+			return 0xE038 if e.location == KEY_LOCATION_RIGHT else 0x38
+	return 0
+
+
+# coop guest: the key's own scancode, as his key map reads it (Ctrl, Shift, Alt only when he put a command there)
+func _guest_raw(event: InputEventKey) -> int:
+	var m := _mod_sc(event)
+	if m != 0:
+		return m if keys_ext and key_map.has(m) else 0
+	return SCANCODES.get(event.physical_keycode, 0)
 
 
 # coop guest: the game's command of a key, through his key map (the key's own scancode when he did not move it)
 func _guest_cmd(event: InputEventKey) -> int:
-	var raw: int = SCANCODES.get(event.physical_keycode, 0)
+	var raw := _guest_raw(event)
 	return key_map.get(raw, raw)
 
 
@@ -5527,11 +5549,13 @@ func _on_menu() -> bool:
 	return menu_mode and menu_frame.x >= 640
 
 
-# Who holds each of the game's keys down: the player's own finger ("") and the second binds (their input's name). A
-# key goes down in the game with its first holder and up with its last. (A bind let go used to send its key's and
-# its modifier's release whoever else held them: turning with A held, a click on a bind for Alt + A stopped the turn;
-# a bind's Alt let go under the player's own Alt turned his next order into a plain letter.)
+# Who holds each of the game's keys down: the player's own keys ("@" + the key: _key_who; "" one with no name) and the
+# second binds (their input's name). A key goes down in the game with its first holder and up with its last. (A bind
+# let go used to send its key's and its modifier's release whoever else held them: turning with A held, a click on a
+# bind for Alt + A stopped the turn; a bind's Alt let go under the player's own Alt turned his next order into a plain
+# letter.)
 var key_holders := {}             # scancode -> {holder: true}
+var shift_down := {}              # the Shift keys held, 0x2A left / 0x36 right (_play_key_event)
 
 func _key_hold(sc: int, who: String, down: bool) -> void:
 	if sc == 0:
@@ -5543,7 +5567,7 @@ func _key_hold(sc: int, who: String, down: bool) -> void:
 		h[who] = true
 		key_holders[sc] = h
 		return
-	if not h.erase(who) and not (who == "" and h.is_empty()):
+	if not h.erase(who) and not ((who == "" or who.begins_with("@")) and h.is_empty()):
 		return                                        # (not one of its holders: nothing of its to let go)
 	if h.is_empty():
 		key_holders.erase(sc)
@@ -6715,6 +6739,7 @@ func _photo_release() -> void:
 	for sc in play_held.keys():
 		_play_key(sc, false)
 	key_holders.clear()
+	shift_down.clear()
 	bind_down.clear()
 	bind_taps.clear()
 	bind_tap = ""
@@ -7055,6 +7080,7 @@ func _play_release_all() -> void:
 	for sc in play_held.keys():
 		_play_key(sc, false)
 	key_holders.clear()
+	shift_down.clear()
 	bind_down.clear()                                    # (their keys were among those)
 	bind_taps.clear()
 	bind_tap = ""
@@ -7443,9 +7469,20 @@ func _guest_cockpit(event: InputEventMouseButton, captured: bool) -> bool:
 	return false
 
 
+# coop guest: Alt held looks around, unless he put a command on an Alt key (TN_COOP_KEYS_EXT)
+func _guest_alt_look() -> bool:
+	if keys_ext and (key_map.has(0x38) or key_map.has(0xE038)):
+		return false
+	return _alt_down()
+
+
+func _alt_down() -> bool:                         # (a test gives its own)
+	return Input.is_physical_key_pressed(KEY_ALT)
+
+
 # coop guest: his key as the game's (his own keys' command, as _play_scancode) to his cockpit first
 func _guest_cockpit_key(event: InputEventKey) -> bool:
-	var raw: int = SCANCODES.get(event.physical_keycode, 0)
+	var raw := _guest_raw(event)
 	var sc: int = key_map.get(raw, raw)
 	if sc == 0:
 		return false
@@ -7596,7 +7633,7 @@ func _input(event: InputEvent) -> void:
 			_bind(BIND_BUTTONS[event.button_index], event.pressed)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion:
-		if captured and guest_win and (free_look or Input.is_physical_key_pressed(KEY_ALT)):
+		if captured and guest_win and (free_look or _guest_alt_look()):
 			look_off.x = clampf(look_off.x - event.relative.x * 0.004, -2.1, 2.1)
 			look_off.y = clampf(look_off.y - event.relative.y * 0.004, -1.05, 1.05)
 		elif captured:
@@ -7630,24 +7667,49 @@ func _input(event: InputEvent) -> void:
 		elif _look_keys(event):                         # the viewer's own: old school on / off, its pixel grid
 			pass
 		elif not event.echo:
-			var sc := _play_scancode(event)
-			if guest_win and sc in [0x17, 0x22, 0x30]:      # co-op guest: his own infrared, full view, 360 view
-				if event.pressed:                         # (coop_views.gd; not sent to the host's game)
-					for n in get_children():
-						if n.has_method("view_key"):
-							n.view_key(sc)
-				sc = 0
-			if guest_win and sc != 0 and _guest_keys().key(sc, event.pressed):
-				sc = 0                                    # co-op guest: his look keys, his own view's (guest_keys.gd)
-			if sc != 0:
-				_key_hold(sc, "", event.pressed)
-				# both Shift keys down, one let go: Windows only tells of the last one let go. The other stayed down
-				# in the game for good (the bridge holds a Shift until told: the Bound went on with nothing held)
-				if not event.pressed and (sc == 0x2A or sc == 0x36) and (key_holders.get(0x2A + 0x36 - sc, {}) as Dictionary).has(""):
-					_key_hold(0x2A + 0x36 - sc, "", false)
+			_play_key_event(event)
 			if BIND_KEYS.has(event.physical_keycode):    # (a second bind on it: its command's key as well)
 				_bind(BIND_KEYS[event.physical_keycode], event.pressed)
 		get_viewport().set_input_as_handled()
+
+
+# a key pressed or let go in the play (not a repeat): its code held under the key's own name (_key_who), so that two
+# keys on one command (a guest's Ctrl alone and its TN+ key, both Crouch) hold it until both are let go
+func _play_key_event(event: InputEventKey) -> void:
+	var sc := _play_scancode(event)
+	if guest_win and sc in [0x17, 0x22, 0x30]:      # co-op guest: his own infrared, full view, 360 view
+		if event.pressed:                         # (coop_views.gd; not sent to the host's game)
+			for n in get_children():
+				if n.has_method("view_key"):
+					n.view_key(sc)
+		sc = 0
+	if guest_win and sc != 0 and _guest_keys().key(sc, event.pressed):
+		sc = 0                                    # co-op guest: his look keys, his own view's (guest_keys.gd)
+	if sc != 0:
+		_key_hold(sc, _key_who(event), event.pressed)
+	# both Shift keys down, one let go: Windows only tells of the last one let go. The other stayed down in the game
+	# for good (the bridge holds a Shift until told: the Bound went on with nothing held). Each Shift may carry a
+	# command of a guest's (TN_COOP_KEYS_EXT: Crouch on one, the Bound on the other): the other one is let go as its
+	# own key-up would, whatever it holds
+	var m := _mod_sc(event)
+	if m != 0x2A and m != 0x36:
+		return
+	if event.pressed:
+		shift_down[m] = true
+		return
+	shift_down.erase(m)
+	for o in shift_down.keys():
+		shift_down.erase(o)
+		var e := InputEventKey.new()
+		e.physical_keycode = KEY_SHIFT
+		e.keycode = KEY_SHIFT
+		e.location = KEY_LOCATION_RIGHT if o == 0x36 else KEY_LOCATION_LEFT
+		_play_key_event(e)
+
+
+# the holder of a key's code in key_holders: the physical key ("@" its keycode and side)
+static func _key_who(e: InputEventKey) -> String:
+	return "@%d:%d" % [e.physical_keycode, e.location]
 
 
 # the bridge: the game holds its cursor where the right button went down (a map is being dragged)
@@ -11691,7 +11753,7 @@ func _process(delta: float) -> void:
 	if not live:
 		_oldschool_palette()
 	if guest_win and look_off != Vector2.ZERO:
-		if not (free_look or Input.is_physical_key_pressed(KEY_ALT) or (guest_keys != null and guest_keys.head_busy())):
+		if not (free_look or _guest_alt_look() or (guest_keys != null and guest_keys.head_busy())):
 			look_off = look_off.move_toward(Vector2.ZERO, delta * 6.0)   # back to the suit's view in ~0.3 s
 		if not photo_on:
 			camera.rotation = Vector3(pitch + look_off.y, yaw + look_off.x, 0)

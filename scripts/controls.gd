@@ -37,6 +37,33 @@ const TNP_ORDER := ["fwd", "back", "turnl", "turnr", "stop", "sidel", "sider", "
 		"mapin", "squadinfo", "sensor", "wrange", "minfo", "d_up", "d_down", "d_recall", "pause", "objectives", "help",
 		"exit", "options", "abort"]
 const TOOL_IDS := ["freelook", "noclip", "distance", "stereo"]
+# Uplink's own presets after TN+'s six: "Counter-Strike (QWERTY)" ... "Counter-Strike (Colemak)", one on each of TN+'s
+# modern layouts, for a co-op guest (TN_COOP_KEYS_EXT on). TN+'s part is that layout (the moves on the keys where
+# W A S D are on a QWERTY keyboard, Z Q S D on AZERTY: keys are places; Space the jets, Shift the Bound, weapons 1-4 on
+# the number row: as they come) with the wheel up / down on weapons 1 / 2 (mouse_w1 / mouse_w2, TN+'s own second
+# binds), saved as keys_layout = <that layout>: TN+ only knows its own names. Crouch on left Ctrl is one of the guest's
+# Uplink-only binds (mod_binds, below): TN+'s Crouch stays on its own key (the one left of 1), which still crouches the
+# guest too. Ids: PRESET_CS + layout - 1 (6 QWERTY, 7 AZERTY, 8 QWERTZ, 9 Dvorak, 10 Colemak; never saved as numbers).
+# Kept in viewer.cfg as [keys] uplink_preset = cs_qwerty / cs / cs_qwertz / cs_dvorak / cs_colemak: "cs" stays the
+# AZERTY one, the only one an Uplink before this knew (and wrote). Known limit: where Windows' keyboard layout has
+# Alt Gr (French AZERTY, German QWERTZ, UK or international QWERTY, Colemak...), Alt Gr comes as left Ctrl + right Alt,
+# so Alt Gr crouches the guest; his drone back is then right Ctrl + Home (left Ctrl is his Crouch). A US QWERTY or
+# Dvorak layout has a right Alt instead: no such limit there.
+const PRESET_CS := 6                               # the first: Counter-Strike (QWERTY)
+const PRESET_COUNT := 11
+const CS_IDS := ["", "cs_qwerty", "cs", "cs_qwertz", "cs_dvorak", "cs_colemak"]   # by layout (uplink_preset)
+# The co-op guest's game commands on Ctrl, Shift or Alt alone (left or right: TN_COOP_KEYS_EXT) are Uplink's alone:
+# kept in this Uplink's viewer.cfg, [keys] mod_<id> = 1D / E01D / 2A / 36 / 38 / E038, turned by his window's key map
+# (key_map), never written into TNPlus.ini. That file is shared with a host's or a solo game on this PC, and TN+ reads a
+# key_game_<id> = 1D from it (its KEYBOARD page refuses one, its ini does not): its key table would turn left Ctrl itself
+# into that command there, so its Ctrl chords (drone Ctrl+PgUp / PgDn / Home, abort Ctrl+Esc) could break. The command
+# keeps its TN+ key (shown as "Ctrl, ²"), which still works for him too. One command per modifier, one modifier per
+# command; in his window another key pressed for the command, a preset or Reset all to defaults takes it away. Only a
+# guest's window (guest, set by uplink_menu.gd) shows, changes and turns them; a host's or a solo player's window leaves
+# them as they are in viewer.cfg (its key map is the launcher's, TN_KEYS from TNPlus.ini). Lone modifiers written into
+# TNPlus.ini by an Uplink before this are moved here when read (the command back on its own key there), and the file
+# is written without them at the next save, in either window.
+const MOD_SCS := [0x1D, 0xE01D, 0x2A, 0x36, 0x38, 0xE038]
 const MOUSE_INI := ["", "MID", "M4", "M5", "WHEELUP", "WHEELDOWN", "PGUP", "PGDN", "HOME", "END", "INS", "DEL"]
 const MOUSE_SHORT := ["", "Middle", "Mouse 4", "Mouse 5", "Wheel up", "Wheel down", "PgUp", "PgDn", "Home", "End", "Ins", "Del"]
 const MID := -1                    # an Uplink key on a mouse button (the order wheel's)
@@ -50,6 +77,10 @@ var cmds := []                     # each: {group, id, name, kind ("game", "fixe
                                    #        pad_def, pad: the co-op guest's gamepad ("B0", "A5+", "": none)}
 var ini_path := ""                 # TN+'s settings ("": none found: the game's keys are shown, not kept)
 var layout := -1                   # the preset picked last (TN+'s keys_layout), -1: none
+var uplink_preset := ""            # Uplink's own preset as it is (viewer.cfg [keys] uplink_preset: one of CS_IDS or "")
+var mod_binds := {}                # the guest's commands on Ctrl / Shift / Alt alone: id -> scancode (viewer.cfg [keys] mod_<id>)
+var moved_from_ini := {}           # of those, the ones read from TNPlus.ini (an older Uplink's): id -> scancode
+var guest := false                 # a co-op guest's window (uplink_menu.gd): his Uplink-only binds shown and counted
 var scancodes := {}                # Godot's physical key -> PC scancode (viewer.gd SCANCODES)
 
 
@@ -151,7 +182,25 @@ func reload() -> void:
 				"pad_def": pd, "pad": pd})
 	_read_tnplus()
 	_read_uplink()
+	_mods_from_ini()
 	_read_pad()
+
+
+# viewer.cfg: Uplink's settings (TN_VIEWER_CFG: another file, for the checks)
+static func cfg_file() -> String:
+	var e := OS.get_environment("TN_VIEWER_CFG")
+	return e if e != "" else CFG
+
+
+# the folder of this Uplink's TN+ (tnplus\, tnplus_coop\): next to Uplink's (TN_TNPLUS_HOME: another, for the checks)
+static func _comp() -> String:
+	var e := OS.get_environment("TN_TNPLUS_HOME")
+	return e if e != "" else ProjectSettings.globalize_path("res://").trim_suffix("/").get_base_dir()
+
+
+# a key that is Ctrl, Shift or Alt alone (left or right)
+static func lone_mod(k: Array) -> bool:
+	return int(k[0]) in MOD_SCS and int(k[1]) == 0
 
 
 func find(id: String) -> Dictionary:
@@ -164,7 +213,7 @@ func find(id: String) -> Dictionary:
 func _tnplus_ini() -> String:
 	if OS.get_environment("TN_TNPLUS_INI") != "":                 # (checks: another file)
 		return OS.get_environment("TN_TNPLUS_INI")
-	var comp := ProjectSettings.globalize_path("res://").trim_suffix("/").get_base_dir()
+	var comp := _comp()
 	for d in ["tnplus", "tnplus_coop"]:
 		var p := comp.path_join(d).path_join("TNPlus.ini")
 		if FileAccess.file_exists(p):
@@ -246,7 +295,20 @@ func _game_owner(k: Array) -> Dictionary:
 
 func _read_uplink() -> void:
 	var cfg := ConfigFile.new()
-	cfg.load(CFG)
+	cfg.load(cfg_file())
+	uplink_preset = str(cfg.get_value("keys", "uplink_preset", ""))
+	mod_binds = {}
+	moved_from_ini = {}
+	if cfg.has_section("keys"):
+		for key in cfg.get_section_keys("keys"):
+			if not str(key).begins_with("mod_"):
+				continue
+			var c := find(str(key).trim_prefix("mod_"))
+			var k := parse(str(cfg.get_value("keys", key, "")))
+			if mod_ok(c) and lone_mod(k) and k != _ini_default(c) and _mod_owner(int(k[0])) == "":
+				mod_binds[c["id"]] = int(k[0])
+	if cs_layout_of(uplink_preset) > 0 and mod_binds.is_empty():
+		mod_binds["crouch"] = 0x1D                    # (the preset as an Uplink before the mod_ lines kept it)
 	for c in cmds:
 		if c["kind"] != "uplink":
 			continue
@@ -268,6 +330,49 @@ func _read_uplink() -> void:
 			c["key"] = d.duplicate()
 
 
+# a game command on Ctrl, Shift or Alt alone in TNPlus.ini (an older Uplink wrote them): into mod_binds, the command
+# back on its own key there; the file loses it at the next save (save_tnplus never writes one)
+func _mods_from_ini() -> void:
+	for c in cmds:
+		if c["kind"] != "game" or not (int(c["key"][0]) in MOD_SCS) or c["key"] == _ini_default(c):
+			continue
+		var sc := int(c["key"][0])
+		if mod_ok(c) and not mod_binds.has(c["id"]) and _mod_owner(sc) == "":
+			mod_binds[c["id"]] = sc
+			moved_from_ini[c["id"]] = sc
+		c["key"] = _ini_default(c)
+
+
+# a command the guest's window can put on Ctrl, Shift or Alt alone: a game command whose own key is a plain one (not
+# the orders' Alt + key, the drone's Ctrl + key, Exit's Alt + X: his key map cannot send those)
+func mod_ok(c: Dictionary) -> bool:
+	if c.is_empty() or c["kind"] != "game":
+		return false
+	var own := parse(_own_default(c["id"]))
+	return int(own[0]) > 0 and int(own[1]) == 0
+
+
+# a command's key as it comes, as TNPlus.ini has it (key_game_<id> written only when not this)
+func _ini_default(c: Dictionary) -> Array:
+	return [0, 0] if c["id"] == "centre" else (c["def"] as Array).duplicate()
+
+
+# the command an Uplink-only bind of that scancode is on ("": none)
+func _mod_owner(sc: int) -> String:
+	for id in mod_binds:
+		if int(mod_binds[id]) == sc:
+			return id
+	return ""
+
+
+# the key cell's text: a guest's Uplink-only bind first ("Ctrl, ²"), then the key TN+ has (TN_COOP_KEYS_EXT=0: not his)
+func key_text(c: Dictionary) -> String:
+	if not (guest and keys_ext() and mod_binds.has(c["id"])):
+		return name_of(c["key"])
+	var m := name_of([int(mod_binds[c["id"]]), 0])
+	return m if int(c["key"][0]) == 0 else m + ", " + name_of(c["key"])
+
+
 # ---------------------------------------------------------------- what is wrong
 # commands that share a key with another (not counting the game's fixed keys), keys as they come included: none of those
 # share one (the old school look left F12, the game's Mission info, for \), so a clash shown is a real one
@@ -282,15 +387,34 @@ func conflicts() -> Dictionary:
 			if i == j or b["kind"] == "fixed" or int(b["key"][0]) != int(a["key"][0]) or int(b["key"][1]) != int(a["key"][1]):
 				continue
 			out[a["id"]] = b["name"]
+	if guest and keys_ext():                          # (his Uplink-only binds against the keys: Shift is the Bound's)
+		for id in mod_binds:
+			var sc := int(mod_binds[id])
+			for b in cmds:
+				if b["id"] != id and b["kind"] != "fixed" and int(b["key"][0]) == sc and int(b["key"][1]) == 0:
+					out[id] = b["name"]
+					out[b["id"]] = find(id)["name"]
 	return out
 
 
 # ---------------------------------------------------------------- writing
+# a game command on Ctrl, Shift or Alt alone (not its own key): an Uplink-only bind (mod_binds), its TN+ key kept;
+# any other key replaces both
 func set_key(id: String, k: Array) -> void:
 	var c := find(id)
 	if c.is_empty() or c["kind"] == "fixed":
 		return
+	if c["kind"] == "game" and lone_mod(k) and k != _ini_default(c):
+		if not guest or not mod_ok(c):
+			return                                    # (a host's window, a command on Alt / Ctrl + a key: none alone)
+		var was := _mod_owner(int(k[0]))
+		if was != "":
+			mod_binds.erase(was)                      # (one command per modifier)
+		mod_binds[id] = int(k[0])
+		return
 	c["key"] = k
+	if guest:
+		mod_binds.erase(id)
 
 
 func set_mouse(id: String, m: int) -> void:
@@ -311,6 +435,9 @@ func reset() -> void:
 		c["mouse"] = 0
 		c["pad"] = c["pad_def"]
 	sticks = STICKS.duplicate()
+	uplink_preset = ""
+	if guest:
+		mod_binds = {}
 
 
 # TN+'s settings: the game's keys that are not as they come, its own keys, its keys' version 4; the rest kept
@@ -340,6 +467,8 @@ func save_tnplus() -> bool:
 		var v4_def: Array = [0, 0] if c["id"] == "centre" else c["def"]
 		if c["id"] == "centre":
 			v4_def = [0, 0]
+		if int(c["key"][0]) in MOD_SCS and c["key"] != v4_def:
+			continue                                  # (never a Ctrl / Shift / Alt: Uplink's own, mod_binds)
 		if c["key"] != v4_def and int(c["key"][0]) > 0:
 			keep.append("key_game_%s = %s" % [c["id"], _to_tnp(c["key"])])
 		elif c["key"] != v4_def:
@@ -363,7 +492,7 @@ func _tnplus_inis() -> Array:
 	if OS.get_environment("TN_TNPLUS_INI") != "":
 		return [OS.get_environment("TN_TNPLUS_INI")]
 	var out := []
-	var comp := ProjectSettings.globalize_path("res://").trim_suffix("/").get_base_dir()
+	var comp := _comp()
 	for d in ["tnplus", "tnplus_coop"]:
 		var p := comp.path_join(d).path_join("TNPlus.ini")
 		if FileAccess.file_exists(p):
@@ -412,8 +541,30 @@ func _letter_sc(l: int, ch: String) -> int:
 	return 0
 
 
-# the keys a preset gives each of TN+'s commands: {id: [sc, mods]}
+# Counter-Strike presets: the one on TN+'s layout l (1 QWERTY ... 5 COLEMAK), and back
+static func cs_preset(l: int) -> int:
+	return PRESET_CS + l - 1 if l >= 1 and l < LAYOUT_NAMES.size() else -1
+
+
+static func is_cs(p: int) -> bool:
+	return p >= PRESET_CS and p < PRESET_COUNT
+
+
+# its TN+ layout (1 ... 5), -1: not a Counter-Strike preset
+static func cs_base(p: int) -> int:
+	return p - PRESET_CS + 1 if is_cs(p) else -1
+
+
+# the layout of a saved uplink_preset ("cs": AZERTY, as an Uplink before the other layouts wrote it), -1: none
+static func cs_layout_of(id: String) -> int:
+	var l := CS_IDS.find(id.strip_edges().to_lower())
+	return l if l > 0 else -1
+
+
+# the keys a preset gives each of TN+'s commands: {id: [sc, mods]} (Counter-Strike: its layout's)
 func preset_keys(l: int) -> Dictionary:
+	if is_cs(l):
+		l = cs_base(l)
 	var ch := {}
 	var fixed := {}
 	for id in TNP_ORDER:
@@ -466,28 +617,77 @@ func apply_preset(l: int) -> void:
 		var c := find(id)
 		if c["kind"] == "game":
 			c["key"] = ch[id]
+	if is_cs(l):
+		set_mouse("w1", MOUSE_INI.find("WHEELUP"))
+		set_mouse("w2", MOUSE_INI.find("WHEELDOWN"))
+		if guest:
+			mod_binds = {"crouch": 0x1D}
+		uplink_preset = CS_IDS[cs_base(l)]
+		layout = cs_base(l)
+		return
+	if cs_layout_of(uplink_preset) > 0 and _cs_wheel():   # (leaving one: its wheel off weapons 1 / 2 too)
+		set_mouse("w1", 0)
+		set_mouse("w2", 0)
+	if guest:
+		mod_binds = {}                                # (a preset: no Uplink-only bind)
+	uplink_preset = ""
 	layout = l
+
+
+# the Counter-Strike preset's wheel: up on weapon 1, down on weapon 2
+func _cs_wheel() -> bool:
+	return int(find("w1")["mouse"]) == MOUSE_INI.find("WHEELUP") and int(find("w2")["mouse"]) == MOUSE_INI.find("WHEELDOWN")
+
+
+# the game's keys are all as preset l gives them
+func _keys_as(l: int) -> bool:
+	var ch := preset_keys(l)
+	for id in ch:
+		if find(id)["key"] != ch[id]:
+			return false
+	return true
+
+
+# TN+'s layouts to try, in order: the given ones first (-1 / repeats left out), then the keyboard's, then the rest
+func _layout_order(first: Array) -> Array:
+	var order := []
+	for l in first + [detect_layout()] + range(LAYOUT_NAMES.size()):
+		if int(l) >= 0 and int(l) < LAYOUT_NAMES.size() and not order.has(int(l)):
+			order.append(int(l))
+	return order
+
+
+# the layout of the Counter-Strike preset the keys are still as (its TN+ part, its wheel, left Ctrl alone on Crouch):
+# 1 QWERTY ... 5 COLEMAK, -1: none. Two layouts giving the same keys: the one picked last (keys_layout), then the
+# saved one (uplink_preset), then the keyboard's.
+func cs_layout() -> int:
+	if not _cs_wheel() or mod_binds != {"crouch": 0x1D}:
+		return -1
+	for l in _layout_order([layout, cs_layout_of(uplink_preset)]):
+		if l > 0 and _keys_as(l):
+			return l
+	return -1
+
+
+func cs_keys() -> bool:
+	return cs_layout() > 0
+
+
+# the guest's keys are the Counter-Strike preset's, his window turning a Ctrl alone (TN_COOP_KEYS_EXT)
+func cs_on() -> bool:
+	return keys_ext() and cs_keys()
 
 
 # the preset the game's keys are as (the one picked first, then the keyboard's), -1: none (custom keys)
 func current_preset() -> int:
-	var order := []
-	if layout >= 0:
-		order.append(layout)
-	var det := detect_layout()
-	if not order.has(det):
-		order.append(det)
-	for l in LAYOUT_NAMES.size():
-		if not order.has(l):
-			order.append(l)
-	for l in order:
-		var ch := preset_keys(l)
-		var same := true
-		for id in ch:
-			if find(id)["key"] != ch[id]:
-				same = false
-				break
-		if same:
+	if guest:
+		var cl := cs_layout()
+		if cl > 0:
+			return cs_preset(cl)
+	if guest and keys_ext() and not mod_binds.is_empty():
+		return -1                                     # (an Uplink-only bind: custom keys; TN_COOP_KEYS_EXT=0: not his)
+	for l in _layout_order([layout]):
+		if _keys_as(l):
 			return l
 	return -1
 
@@ -511,21 +711,34 @@ static func detect_layout() -> int:
 # Uplink's own keys: in viewer.cfg for the launcher to take over (with the time: newer than its own)
 func save_uplink() -> void:
 	var cfg := ConfigFile.new()
-	cfg.load(CFG)
+	cfg.load(cfg_file())
 	for c in cmds:
 		if c["kind"] == "uplink":
 			# (the old school look's key always written: "" stood for F12 before it came on \, and still does for an
 			# installation made before, see the launcher's OldKey)
 			cfg.set_value("launcher", "key_" + str(c["id"]), spec(c["key"]) if c["key"] != c["def"] or c["id"] == "oldschool" else "")
 	cfg.set_value("launcher", "stamp", int(Time.get_unix_time_from_system()))
-	cfg.save(CFG)
+	uplink_preset = CS_IDS[maxi(cs_layout(), 0)]      # ("": none; "cs" the AZERTY one, as before)
+	cfg.set_value("keys", "uplink_preset", uplink_preset)
+	if cfg.has_section("keys"):                       # his Uplink-only binds: written again, as they are
+		for key in cfg.get_section_keys("keys"):
+			if str(key).begins_with("mod_"):
+				cfg.erase_section_key("keys", key)
+	for id in mod_binds:
+		cfg.set_value("keys", "mod_" + str(id), spec([int(mod_binds[id]), 0]))
+	cfg.save(cfg_file())
 
 
 # The guest's key turning (as the launcher's KeyMap): a game command he moved to another plain key -> its own key;
-# the own key of a moved command, now no command's, gives nothing (Shift, the bound's, stays Shift)
+# the own key of a moved command, now no command's, gives nothing (Shift, the bound's, stays Shift).
+# TN_COOP_KEYS_EXT (on unless "0"): the key may also be one of the grey block (arrows, Home / End, PgUp / PgDn, Ins /
+# Del, keypad Enter and /, right Ctrl, Alt Gr: E0xx), and his Uplink-only binds (a Ctrl, Shift or Alt alone: mod_binds)
+# come in, which his window turns (viewer.gd _play_scancode). A command on a key with Shift, Ctrl or Alt stays out (see
+# keys_ext). Only a guest's window uses this map: a host's has the launcher's (TN_KEYS, from TNPlus.ini).
 func key_map() -> Dictionary:
 	var m := {}
 	var moved := {}
+	var ext := keys_ext()
 	for c in cmds:
 		if c["kind"] != "game" or int(c["def"][1]) != 0 and c["id"] != "centre":
 			continue
@@ -533,7 +746,8 @@ func key_map() -> Dictionary:
 		if int(own[1]) != 0:
 			continue
 		var k: Array = c["key"]
-		if int(k[1]) == 0 and int(k[0]) > 0 and int(k[0]) < 0x80 and int(k[0]) != int(own[0]):
+		var plain := int(k[0]) > 0 and int(k[0]) < 0x80 or ext and int(k[0]) > 0xE000 and int(k[0]) < 0xE080
+		if int(k[1]) == 0 and plain and int(k[0]) != int(own[0]):
 			moved[int(k[0])] = int(own[0])
 		elif int(k[0]) == 0:
 			moved[-int(own[0])] = int(own[0])     # (no key: its own key is nobody's)
@@ -544,7 +758,21 @@ func key_map() -> Dictionary:
 		var own_sc: int = moved[nk]
 		if not m.has(own_sc) and own_sc != 0x2A:
 			m[own_sc] = 0
+	if ext and guest:                                 # his Uplink-only binds: Ctrl / Shift / Alt alone -> the command's own key
+		for id in mod_binds:
+			var own: Array = parse(_own_default(id))
+			if int(own[1]) == 0 and int(own[0]) > 0:
+				m[int(mod_binds[id])] = int(own[0])
 	return m
+
+
+# The co-op guest's wider keys (TN_COOP_KEYS_EXT, on unless "0"; "0": as before): a game command on Ctrl, Shift or
+# Alt alone (his Controls page takes one let go with no other key) or on a grey key turned by his window like any key.
+# No chords (a command moved onto Ctrl / Alt + a key): where Windows' layout has Alt Gr (AZERTY, QWERTZ, UK or
+# international QWERTY, Colemak...) Alt Gr comes as left Ctrl + right Alt,
+# so Ctrl + a key and Alt Gr + a key cannot be told apart; and the host's bridge only knows Ctrl + Home itself.
+static func keys_ext() -> bool:
+	return OS.get_environment("TN_COOP_KEYS_EXT") != "0"
 
 
 # the game's own key for a command (data/controls.txt's, before Centre view lost its key)
@@ -600,7 +828,7 @@ func pad_ok(c: Dictionary) -> bool:
 
 func _read_pad() -> void:
 	var cfg := ConfigFile.new()
-	cfg.load(CFG)
+	cfg.load(cfg_file())
 	for c in cmds:
 		c["pad"] = str(cfg.get_value("gamepad", "bind_" + str(c["id"]), c["pad_def"])).strip_edges().to_upper()
 	sticks = STICKS.duplicate()
@@ -629,7 +857,7 @@ func pad_conflicts() -> Dictionary:
 
 func save_pad() -> void:
 	var cfg := ConfigFile.new()
-	cfg.load(CFG)
+	cfg.load(cfg_file())
 	if cfg.has_section("gamepad"):
 		cfg.erase_section("gamepad")
 	for c in cmds:
@@ -638,4 +866,4 @@ func save_pad() -> void:
 	for k in STICKS:
 		if sticks[k] != STICKS[k]:
 			cfg.set_value("gamepad", k, sticks[k])
-	cfg.save(CFG)
+	cfg.save(cfg_file())

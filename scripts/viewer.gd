@@ -1605,8 +1605,9 @@ var sky_unheld := -100000.0              # (our ms) when the hold ended
 # again and again in play and went on through a real pause. With the word: paused exactly when the host's game is,
 # the sky held where it is drawn (the offsets' line moved there: no jump after), and while the game runs the sky goes
 # on at the wind's speed across a gap of offsets up to SKY_GAP_RUN_MS (the guest's relay sends one at least every
-# 2 s). No word from the bridge (an older one), or none for SKY_FLAG_MS: the rules above.
-const SKY_FLAG_MS := 3000
+# 2 s). No word from the bridge (an older one; the host's window and a local guest get none), or none for SKY_FLAG_MS:
+# the rules above.
+const SKY_FLAG_MS := 4500                # (2 s apart while it does not change: one of them lost is not the word gone)
 const SKY_GAP_MS := 1000                 # (no word: a longer gap is a new start, and 400 ms the farthest it goes on)
 const SKY_AHEAD_MS := 400
 const SKY_GAP_RUN_MS := 2600
@@ -1664,8 +1665,9 @@ func _sky_in(now: int, off: Vector2, sway: int) -> void:
 			# a step once it runs again); its first offset once it runs again too. Its speed is kept (the wind's: it
 			# goes on at once, learnt again from that moment; from the last offset of the pause, 2 s before, it began
 			# at a tenth of the wind's, and from none it stood still 0.2 s and caught up). A jump while paused (a
-			# loaded game): afresh, below
-			sky_hist = [[now, float(sky_draw[0]), float(sky_draw[1]), float(sky_draw[2])]]
+			# loaded game): afresh, below. The sway's line stays the game's phase as it came (as everywhere in
+			# sky_hist): drawn ahead of it, the next offset of the pause was behind it, taken for a new start (a jump)
+			sky_hist = [[now, float(sky_draw[0]), float(sky_draw[1]), float(sway)]]
 			sky_wrapped = off
 			sky_still = false
 			return

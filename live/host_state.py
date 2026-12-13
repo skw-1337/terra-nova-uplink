@@ -9,7 +9,11 @@
 #   'HST' + version (1) + state (u8) + mission number (u16, the MISSn file; 0: not known) + video (8 bytes, ASCII,
 #   zero-padded: the .SMK playing) + flags (u8: 1 the host is the one choosing, 2 the mission is a custom one, 4 the
 #   host is down: his suit burst or his pilot was killed, or the game's death menu came, the mission is over for
-#   both, there is no debriefing; 8 the host aborted the mission: the same death menu, he is alive)
+#   both, there is no debriefing; 8 the host aborted the mission: the same death menu, he is alive; then, a newer
+#   host, TN_COOP_BOX_NOTES not 0: 16 one of the game's Yes / No boxes waits for the host's answer in the mission
+#   (Alt+X, Ctrl+Esc, the failed mission's "Abort Mission?": fail_box.py), 32 the host's photo mode holds the mission
+#   (his game paused, the state still MISSION_ON), 64 the mission's objectives failed (the game's "Abort Mission?"
+#   came by itself: its "shown" flag; with 8, the host said Yes to it: a failed mission, not his own abort))
 #   then (a newer host) the frame of the video the game shows (u16; 0xFFFF: no video plays, 0xFFFE: not known), for
 #   the guest's window to play the same video in step (scripts/coop_movie.gd)
 # An older guest drops what it does not know; an older host sends none (the guest's window then says nothing).
@@ -19,7 +23,7 @@
 # (English exe, BRIEF30A and SOPHTA): one structure, at 0x733BB8; the counter 15 a second; the frame shown on the
 # game's screen = the counter - 1 (or - 2, the screen caught a little later). It holds the first frame about half a
 # second (a briefing; its sound loading?) before it goes on.
-import re, struct, sys, time
+import os, re, struct, sys, time
 from game_addr import ga
 
 TASK, MISSION, RSB = ga(0x36F4B4), ga(0x359708), ga(0x35CD9C)
@@ -45,6 +49,7 @@ ABORTED, SCRIPT_VAR20, ABORT_PATH = ga(0x35A95C), ga(0x35DBE8) + 20 * 4, 0x13C6
 SEND_EVERY = 0.5
 SEND_EVERY_VIDEO = 0.25                 # (while a video plays: the guest's window keeps its step from these)
 MEMSIZE = 29 * 1024 * 1024
+NOTES = os.environ.get('TN_COOP_BOX_NOTES', '1') != '0'     # flags 16, 32, 64
 FRAME_AT = 0x370
 
 
@@ -104,6 +109,7 @@ class HostState:
         self.movie = MovieFrame(g)
         self.down = False                       # the host's suit burst in this mission (flag 4)
         self.aborted = False                    # the host aborted this mission (flag 8)
+        self.failed = False                     # its objectives failed: the game's own "Abort Mission?" came (flag 64)
         self.why = ''                           # (the log: what said he is down, or aborted, first)
         self.stale = False                      # the death camera's dword already set as this mission began
         self.abort_at = None                    # the game's abort dword (0: not this exe; None: not checked yet)
@@ -140,8 +146,42 @@ class HostState:
         if self.abort_at is None:
             self.abort_at = ABORTED if self._u32(SCRIPT_VAR20) == ABORTED else 0
         if self.abort_at and self._u32(self.abort_at) == 1:
+            if self._fail_shown():
+                self.failed = True
+                return "the game's abort flag, after its objectives failed"
             return "the game's abort flag"
         return "the script's abort path" if pos == ABORT_PATH else ''
+
+    def _fail_shown(self):
+        """the game's "Abort Mission?" of a failed mission came in this mission (fail_box.py: its "shown" flag,
+        cleared as a mission starts)"""
+        fb = getattr(sys.modules.get('__main__'), 'FAIL_BOX', None)
+        try:
+            return bool(NOTES and fb) and self.g.read(fb[0], 1) == b'\x01'
+        except (OSError, TypeError):
+            return False
+
+    def notes(self, st):
+        """flags 16 (a box waits for the host's answer), 32 (his photo mode), 64 (the objectives failed)"""
+        if not NOTES:
+            return 0
+        m = sys.modules.get('__main__')
+        f = 0
+        if st in (MISSION_ON, PAUSED):
+            box = getattr(m, 'boite_attend', None)
+            try:
+                if st == PAUSED and box and box():
+                    f |= 16
+            except Exception:
+                pass
+            ph = getattr(m, 'photo', None)
+            if isinstance(ph, dict) and (ph.get('want') or ph.get('ours')):
+                f |= 32
+            if self._fail_shown():
+                f |= 64
+        elif self.failed:
+            f |= 64
+        return f
 
     def read(self, menu_flag=False, movie=''):
         g = self.g
@@ -162,7 +202,7 @@ class HostState:
                 self.stale = dead                       # (set as this mission begins: the last one's death)
             elif not dead:
                 self.stale = False
-            self.was_in, self.outfitted, self.aborted = True, False, False   # (an abort: said once it is over)
+            self.was_in, self.outfitted, self.aborted, self.failed = True, False, False, False   # (an abort: said once it is over)
             dead = dead and not self.stale
             if not self.down and (dead or self._pilot_dead(me)):   # (the death camera rides his suit's torso until
                 self.down = True                        # the end; kept: his pilot's record may clear before his entity)
@@ -170,7 +210,7 @@ class HostState:
         elif pos in SCRIPT:                             # (first: the last video's name stays after it ended)
             st = SCRIPT[pos]
             if st in (MENU, SAVES, BASE, OUTFIT):       # (Mission Outfitting too: after Replay Mission the launch
-                self.was_in = self.outfitted = self.down = self.aborted = False   # read as the mission's end, the
+                self.was_in = self.outfitted = self.down = self.aborted = self.failed = False   # read as the mission's end, the
                 self.why = ''                           # host down)
             if st == OUTFIT:
                 self.outfitted = True
@@ -201,16 +241,20 @@ class HostState:
         self.last_t = now
         fr = self.movie.frame(movie) if st not in (MISSION_ON, PAUSED) else 0xFFFF
         playing = fr < 0xFFFE
-        # (said at once when the game leaves its first frame, or when the host is down or has aborted the mission)
-        key = (st, mission, movie, playing, 1 <= fr < 0xFFFE, self.down, self.aborted)
+        notes = self.notes(st)
+        # (said at once when the game leaves its first frame, or when the host is down or has aborted the mission, or
+        # a box, his photo mode, the objectives' failure come or go)
+        key = (st, mission, movie, playing, 1 <= fr < 0xFFFE, self.down, self.aborted, notes)
         if key != self.said or now - self.seen_t > (SEND_EVERY_VIDEO if playing else SEND_EVERY):
-            was = self.said or (None, None, None, None, None, False, False)
+            was = self.said or (None, None, None, None, None, False, False, 0)
             if (key[:3] != was[:3] and st != self.state) or key[5:] != was[5:]:
                 note = ((' (the host is down: %s)' % self.why if self.why else ' (the host is down)') if self.down else
                         ' (the host aborted the mission: %s)' % self.why if self.aborted else '')
                 print('host state: %d mission %d video %r%s' % (st, mission, movie, note), flush=True)
             self.said, self.seen_t, self.state = key, now, st
-            flags = (2 if self._u32(RSB) else 0) | (4 if self.down else 0) | (8 if self.aborted else 0)
+            if notes != was[7]:
+                print('host state: notes %d (16 a box waits, 32 photo mode, 64 objectives failed)' % notes, flush=True)
+            flags = (2 if self._u32(RSB) else 0) | (4 if self.down else 0) | (8 if self.aborted else 0) | notes
             self.send(b'HST' + struct.pack('<BBH8sBH', 1, st, mission, movie.encode('ascii', 'replace')[:8], flags, fr))
 
 

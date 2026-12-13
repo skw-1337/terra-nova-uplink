@@ -2902,12 +2902,18 @@ var lod_hyst := OS.get_environment("TN_LOD_HYST") != "0"
 func _lod_hyst(prev: int, raw: int) -> int:
 	if not lod_hyst:
 		return raw
-	for t in [15, 6]:
-		if prev > t and raw <= t and raw > t - 2:
-			return prev if prev <= t + 2 else t + 1
-		if prev <= t and raw > t and raw <= t + 2:
-			return prev if prev > t - 2 else t
-	return raw
+	var r := 14 if raw == 15 else raw                # (15 is half of each: knees halfway, feet not flat: one or the other)
+	if prev > 50:                                    # (a new SuitGait starts at FULL: no history yet)
+		return r
+	if prev >= 16 and r >= 13 and r <= 14:
+		return 16
+	if prev <= 14 and r >= 16 and r <= 17:
+		return 14
+	if prev >= 7 and r >= 5 and r <= 6:
+		return 7
+	if prev <= 6 and r >= 7 and r <= 8:
+		return 6
+	return r
 
 
 func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:

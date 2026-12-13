@@ -1568,6 +1568,13 @@ var cloud_set := Vector2(-1.0, -1.0)   # (cloud_px, cloud_t) last set; -1: a new
 var cloud_t := 0.0                     # the viewer's wind clock (s): the frames' own time, as the free flight's
 var cloud_sway := 0                    # live: the game's sway phase
 var cloud_live_t := 0
+# The game's offset comes ten times a second (five to a co-op guest): set as it came, the sky moved in steps. Between
+# two of them it goes on at the speed the last two gave (TN_SKY_GLIDE=0: in steps, as before).
+var cloud_glide := OS.get_environment("TN_SKY_GLIDE") != "0"
+var cloud_net := Vector2.ZERO          # the offset as the game last gave it
+var cloud_vel := Vector2.ZERO          # texels a millisecond
+var cloud_net_sway := 0
+var cloud_sway_vel := 0.0              # the sway's phase a millisecond
 var ripple_img: Image
 var ripple_tex: ImageTexture
 var ripple_at := -1.0                  # the ticks the ripple tables were last built for
@@ -1605,6 +1612,11 @@ func _clouds_update(delta: float) -> void:
 	var px := 44.0 * maxf(64.0, float(mis_params["cloud_h"]) - 8.0 * camera.position.y) / CLOUD_REF
 	var ticks := cloud_t * TICK_HZ
 	if live:
+		if cloud_glide and cloud_live_t > 0 and (cloud_vel != Vector2.ZERO or cloud_sway_vel != 0.0):
+			var ahead := float(clampi(_ticks() - cloud_live_t, 0, 400))   # (nothing new for 0.4 s: it waits there)
+			var cb := cloud_net + cloud_vel * ahead
+			cloud_base = Vector2(fposmod(cb.x, 256.0), fposmod(cb.y, 256.0))
+			cloud_sway = cloud_net_sway + int(cloud_sway_vel * ahead)
 		ticks = cloud_sway / 193.0
 	else:
 		var a: float = mis_params["wind_angle"]
@@ -7688,10 +7700,29 @@ func _live_update() -> void:
 				if mate_view != null:
 					mate_view.queue_redraw()
 		elif q.size() >= 12 and q.slice(0, 4).get_string_from_ascii() == "SKYO":
-			cloud_base = Vector2(q.decode_float(4), q.decode_float(8))   # the game's wind offset of its clouds
-			if q.size() >= 16:
-				cloud_sway = q.decode_u32(12)            # its cloud sway's phase ([0x427DB0], +193 a tick)
-			cloud_live_t = _ticks()
+			var sky_now := _ticks()
+			var sky_new := Vector2(q.decode_float(4), q.decode_float(8))   # the game's wind offset of its clouds
+			var sway_new := q.decode_u32(12) if q.size() >= 16 else cloud_sway   # its cloud sway's phase ([0x427DB0], +193 a tick)
+			var sky_dt := sky_now - cloud_live_t
+			if cloud_live_t > 0 and sky_dt >= 30 and sky_dt <= 1000:
+				var dv := sky_new - cloud_net
+				dv = Vector2(fposmod(dv.x + 128.0, 256.0) - 128.0, fposmod(dv.y + 128.0, 256.0) - 128.0)   # (it wraps at 256)
+				var ds := float(sway_new - cloud_net_sway)
+				if dv.length() < 8.0 and ds >= 0.0 and ds < 400000.0:   # (a jump: a new mission, a loaded game)
+					cloud_vel = dv / float(sky_dt)
+					cloud_sway_vel = ds / float(sky_dt)
+				else:
+					cloud_vel = Vector2.ZERO
+					cloud_sway_vel = 0.0
+			elif sky_dt > 1000 or cloud_live_t <= 0:
+				cloud_vel = Vector2.ZERO
+				cloud_sway_vel = 0.0
+			if sky_dt >= 30 or cloud_live_t <= 0:        # (the same offset twice in a frame: the speed's base stays)
+				cloud_net = sky_new
+				cloud_net_sway = sway_new
+				cloud_live_t = sky_now
+			cloud_base = sky_new
+			cloud_sway = sway_new
 		elif q.size() == 16 and q.slice(0, 4).get_string_from_ascii() == "SKYP":
 			sky_view = Vector3(q.decode_float(4), q.decode_float(8), q.decode_float(12))   # (_sky_items_place)
 		else:

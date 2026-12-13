@@ -297,6 +297,8 @@ class Lobby:
             want = (self.column(self.col)['pilot'], self.guest_name, self.ready, self.guest_face)
         if want != self.tag:
             self.untag()
+            if not want:                               # (the outfitting screen gone: the game may load its resources
+                self.names_at = self.faces_at = 0      # elsewhere next time; found again by the scan)
             if want:
                 self._put_tag(*want)
             self.tag = want

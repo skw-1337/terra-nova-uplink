@@ -1352,17 +1352,23 @@ def touches_crues():
 # no mouse move from his window ('M') meanwhile, said once in 10 s with TN+'s translation (on or off), its Shift /
 # Ctrl / Alt word, the words of the two turn keys (Q, D: bit 14 raw, 15 translated), the game's own state of them and
 # the keys he held through Uplink
-cap_vu = {'e': None, 'hist': [], 'dit': 0.0}
+cap_vu = {'e': None, 'hist': [], 'dit': 0.0, 'ep': None}
+# (13/12/2026: still there, 2 to 13 deg with no key held; the old line, muted 10 s after each, saw too little) each turn
+# with no mouse move logged from its start to its end, with the game's arrow keys, the free cursor and the head and
+# camera yaw too. TN_TURN_LOG=0: the old line.
+CAP_LOG = os.environ.get('TN_TURN_LOG') != '0'
 
 
 def cap_seul(ent):
     now = time.time()
     if cap_vu['e'] != ent:
-        cap_vu['e'], cap_vu['hist'] = ent, []
+        cap_vu['e'], cap_vu['hist'], cap_vu['ep'] = ent, [], None
     h = u16(A_MASTER + 0x25 * ent + 0x1B)
     hist = cap_vu['hist']
     hist.append((now, h))
     while now - hist[0][0] > 0.3: hist.pop(0)
+    if CAP_LOG:
+        return cap_log(now, h, hist)
     if now - regard['t'] < 0.4 or now - cap_vu['dit'] < 10.0: return
     turn = max(abs(((h - h0 + 0x8000) & 0xffff) - 0x8000) for _, h0 in hist) * 360 / 65536
     if turn <= 2.0: return
@@ -1378,6 +1384,48 @@ def cap_seul(ent):
           'Q D words %s, Q D down in the game %s, held %s)' % (time.strftime('%H:%M:%S'), turn, on, pm,
                                                                ' '.join('%04X' % w for w in ws), st,
                                                                ' '.join('%02X' % k for k in tenues) or 'none'), flush=True)
+
+
+def cap_extra():
+    """what could turn the suit: TN+ words, the game's 4 turn keys, the cursor, head and camera yaw, the keys"""
+    try:
+        on, pm = struct.unpack('<II', g.read(KB_TNP_ON, 4) + g.read(KB_TNP_PM, 4)) if tnp_touches() else (-1, 0)
+        ws = ' '.join('%04X' % struct.unpack('<H', g.read(KB_TNP_ACT + 2 * sc, 2))[0] for sc in (0x1E, 0x20)) if on >= 0 else '-'
+        kb = d32(KB_PTR)
+        st = [g.read(kb + 0x410 + sc, 1)[0] & 1 for sc in (0x1E, 0x20, 0x4B, 0x4D)] if 0 < kb < 0x400000 else []
+        hy, ch = u16(A_HEADYAW), u16(A_CAMHEAD)
+    except BaseException as ex:
+        on, pm, ws, st, hy, ch = '?', 0, '-', [repr(ex)], -1, -1
+    now = time.time()
+    return ('TN+ translation %s, Shift/Ctrl/Alt %X, Q D words %s, game keys Q D left right %s, cursor free %s, last mouse '
+            '%s, head %04X, camera %04X, own keys %s, held %s' % (on, pm, ws, st,
+            ('%.1f s' % (now - curseur['libre'])) if curseur['libre'] else 'no',
+            ('%.2f s ago' % (now - regard['t'])) if regard['t'] else 'none', hy & 0xFFFF, ch & 0xFFFF,
+            ' '.join('%02X' % k for k in sorted(joueur)) or 'none', ' '.join('%02X' % k for k in tenues) or 'none'))
+
+
+def cap_log(now, h, hist):
+    """one line when a turn with no mouse move starts, one a second while it goes on, one at its end"""
+    turn = max(abs(((h - h0 + 0x8000) & 0xffff) - 0x8000) for _, h0 in hist) * 360 / 65536
+    mouse = now - regard['t'] < 0.4
+    ep = cap_vu['ep']
+    if ep is None:
+        if turn > 2.0 and not mouse:
+            cap_vu['ep'] = {'t': now, 'h0': hist[0][1], 'last': now, 'mid': now}
+            print('keys: %s turn START %.1f deg in 0.3 s with no mouse move, heading %04X; %s'
+                  % (time.strftime('%H:%M:%S'), turn, h, cap_extra()), flush=True)
+        return
+    if turn > 2.0 and not mouse:
+        ep['last'] = now
+        if now - ep['mid'] >= 1.0:
+            ep['mid'] = now
+            print('keys: %s turn ON %.1f deg in 0.3 s; %s' % (time.strftime('%H:%M:%S'), turn, cap_extra()), flush=True)
+    elif mouse or now - ep['last'] > 0.3:
+        tot = (((h - ep['h0'] + 0x8000) & 0xffff) - 0x8000) * 360 / 65536
+        print('keys: %s turn END after %.2f s, %+.1f deg in all%s; %s'
+              % (time.strftime('%H:%M:%S'), now - ep['t'], tot, ' (the mouse moved)' if mouse else '', cap_extra()),
+              flush=True)
+        cap_vu['ep'] = None
 
 
 # ... and on 05/12/2026 it turned again (three times in a minute, 6 to 18 degrees in 0.3 s, no mouse move, W alone or

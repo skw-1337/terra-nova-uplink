@@ -11,7 +11,8 @@
 # the byte changes), and the way to the guest as coop_net.gd sends it: SKYO unreliable (send_fast), so a stall of the
 # reliable channel (the cockpit's picture, a keyframe) loses some and never holds the others back; sent reliable as
 # before, they all came at once after the stall and the sky stepped back (shown as the old way); offsets bunched by
-# the network, or none for 3 s, never take it back; coop_net.gd send_fast takes LIV SKYO only.
+# the network, or none for 3 s, never take it back. And: the word gone stale (no offsets for 6 s, the game running)
+# never takes the sky back; coop_net.gd send_fast takes LIV SKYO only.
 # No port, no window, no file written.
 #   godot --headless --path . --script res://live/test_sky_word.gd
 extends SceneTree
@@ -60,6 +61,8 @@ func _initialize() -> void:
 	_check(r["back"] < 0.01, "the link cut 3 s (nothing comes): never back (%.3f texels)" % r["back"])
 	r = _run(true, 200, 15000, 25000, true, 500, [[14900, 15200]], "cut")
 	_check(r["pause_move"] < 0.01, "the byte's change lost (link cut as the pause began): the sky held through the pause from 0.3 s (%.3f texels)" % r["pause_move"])
+	r = _run(true, 200, -1, -1, false, 500, [[8000, 14000]], "cut")
+	_check(r["back"] < 0.01, "the word gone stale (no offsets for 6 s, the game running): never back (%.3f texels)" % r["back"])
 	r = _run(true, 200, -1, -1, false, 2000, [[8000, 11000]])
 	_check(r["back"] < 0.01, "(relay every 2 s as before, unreliable, a stall: never back either, %.3f texels)" % r["back"])
 	_check(_send_fast(), "coop_net.gd send_fast: LIV SKYO unreliable, the other LIV tags reliable, deltas as before")

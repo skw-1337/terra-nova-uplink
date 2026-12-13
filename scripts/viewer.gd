@@ -1795,6 +1795,9 @@ func _sky_steady_at(now: float) -> void:
 			sky_draw[k] = float(sky_draw[k]) + float(sky_v[k]) * dt
 		var to := float(last[k + 1]) + float(sky_v[k]) * ahead
 		var err := to - float(sky_draw[k])
+		if since >= cap and err * float(sky_v[k]) < 0.0:
+			continue                                     # (past the run of offsets it waits where it is drawn: the bridge's
+			                                             # word gone stale, its cap from 2.6 s to 0.4 s took it back ~6 texels)
 		# (a jump: set at once. The sway's phase goes 45000 a second: 2000 was a late offset's 45 ms, and its
 		# snap took the clouds back with it, once a second)
 		if absf(err) > (60000.0 if k == 2 else 4.0):

@@ -3576,6 +3576,8 @@ def barre_loop():
     u.MonitorFromWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
     u.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
     u.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    u.GetWindow.restype = ctypes.c_void_p
+    u.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
 
     class MI(ctypes.Structure):
         _fields_ = [('cbSize', wt.DWORD), ('rcMonitor', wt.RECT), ('rcWork', wt.RECT), ('dwFlags', wt.DWORD)]
@@ -3600,7 +3602,8 @@ def barre_loop():
             if fg: u.GetWindowThreadProcessId(fg, ctypes.byref(q))
             autre = fg if fg and q.value not in (g.pid, viewer.pid) else None
             # (no move, no size, never activated; its flag read and set under devant's lock: keep_front.py)
-            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre)
+            # (and every turn while that window is under Uplink: a turn on the Alt+Tab switcher had left it over)
+            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre, prev=lambda h: u.GetWindow(h, 3))
         except Exception:
             pass
 

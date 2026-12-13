@@ -25,7 +25,11 @@
 # had just been given the focus: the fullscreen host window stayed in front and STOP could not be reached (13/12/2026).
 # Now Uplink goes right under that window (set_topmost's fg), unless it is "always on top" itself (then it is over
 # Uplink anyway; after it Uplink would become "always on top" again) or one of the game's or Uplink's own (fg None:
-# devant() gives DOSBox's focus back to Uplink, and Uplink's own popups stay with it).
+# devant() gives DOSBox's focus back to Uplink, and Uplink's own popups stay with it). Not only as the flag goes off:
+# a turn that lands while the Alt+Tab switcher or the taskbar is in front ("always on top", explorer's: Uplink not put
+# after it) left Uplink at the top of the ordinary windows, and the next turn, the launcher in front, saw the flag
+# already off: Uplink stayed over the launcher (laptop review, 13/12/2026). Now every turn, an ordinary window of
+# another application in front and below Uplink: Uplink put right under it.
 #   A move Windows refuses (DOSBox run as administrator: a program can't move a more privileged one's windows) or
 # that never holds: after TRIES turns in a row with DOSBox still over Uplink, the moves stop for BACKOFF s (doubled
 # each time, to BACKOFF_MAX), said once each time; the 'activate' (Uplink given the focus back) goes on.
@@ -61,15 +65,18 @@ def restack(u, dos, up, ptr=lambda v: v, lock=ORDER_LOCK):
     return ok
 
 
-def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK, fg=None):
+def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK, fg=None, prev=None):
     """Uplink's window "always on top" or not (barre_loop), its flag read and set under the lock. fg: the window in
     front, another application's (None: none, or the game's or Uplink's own): Uplink taken off the top goes right
-    under it, not over it"""
+    under it, not over it; and every turn while Uplink is not wanted on top and that window is an ordinary one below
+    Uplink (prev: GetWindow(h, GW_HWNDPREV), see over)"""
     with lock:
-        if bool(u.GetWindowLongW(hw, -20) & 8) != want:
+        top = bool(u.GetWindowLongW(hw, -20) & 8)
+        if top != want:
             u.SetWindowPos(hw, ptr(HWND_TOPMOST if want else HWND_NOTOPMOST), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
-            if not want and fg and fg != hw and not u.GetWindowLongW(fg, -20) & 8:
-                u.SetWindowPos(hw, ptr(fg), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        if not want and fg and fg != hw and not u.GetWindowLongW(fg, -20) & 8 and \
+                (top or (prev is not None and over(fg, hw, prev))):
+            u.SetWindowPos(hw, ptr(fg), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
 
 
 def over(up, dos, prev, limit=4000):

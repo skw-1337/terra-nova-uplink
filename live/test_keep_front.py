@@ -223,5 +223,25 @@ z = Z([UP, DOS], {UP: True})
 keep_front.set_topmost(z, UP, False, fg=UP)
 check('Uplink itself in front: not after itself', z.z == [UP, DOS])
 
+# the review's case (laptop, 13/12): the Alt+Tab switcher or the taskbar (both "always on top", explorer's) in front as
+# the tick takes the flag off, then the launcher given the focus next tick: Uplink right under the launcher then too
+z = Z([BAR, UP, LAUNCHER, DOS], {BAR: True, UP: True})
+keep_front.set_topmost(z, UP, False, fg=BAR, prev=lambda h: z.z[z.z.index(h) - 1] if z.z.index(h) else 0)
+z.z.remove(BAR); z.z.append(BAR)                      # (the switcher gone)
+z.top[BAR] = True
+keep_front.set_topmost(z, UP, False, fg=LAUNCHER, prev=lambda h: z.z[z.z.index(h) - 1] if z.z.index(h) else 0)
+check('BAR then LAUNCHER: Uplink right under the launcher on the next tick (%s)' % [hex(h) for h in z.z],
+      z.z.index(LAUNCHER) < z.z.index(UP) and not z.top[UP])
+z = Z([LAUNCHER, UP, DOS], {})
+n0 = list(z.z)
+keep_front.set_topmost(z, UP, False, fg=LAUNCHER, prev=lambda h: z.z[z.z.index(h) - 1] if z.z.index(h) else 0)
+check('the launcher already over Uplink: nothing moved each tick', z.z == n0)
+moves = []
+z = Z([UP, LAUNCHER, DOS], {})
+z_set = z.SetWindowPos
+z.SetWindowPos = lambda *a: (moves.append(a[0]), z_set(*a))[1]
+keep_front.set_topmost(z, UP, False, fg=None, prev=lambda h: z.z[z.z.index(h) - 1] if z.z.index(h) else 0)
+check('the game\'s or Uplink\'s own window in front (fg None): Uplink not moved (devant() deals with those)', moves == [])
+
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

@@ -4,7 +4,9 @@
 # Each physical key is turned as his window does and the code sent to the host's bridge is checked against the one
 # the bridge knows for that command (live/coop_guest.py read_input: 29 crouch, 2A Shift = Bound, 39 jets, 02-05
 # weapons, 11 / 1F / 1E / 20 moves, 1C dropship, 14 next target). Then the presses and their releases (and Alt-Tab:
-# _play_release_all) as packets. With TN_COOP_KEYS_EXT=0, the old turning: the gaps (Crouch on Ctrl, grey keys).
+# _play_release_all) as packets; both Shift keys let go in any order and two keys on one command (Ctrl and ²); Alt
+# held looks around unless a command is on it. With TN_COOP_KEYS_EXT=0, the old turning: the gaps (Crouch on Ctrl,
+# grey keys).
 # A command on Ctrl, Shift or Alt alone is Uplink's alone (controls.gd mod_binds: viewer.cfg [keys] mod_<id>): never
 # in TNPlus.ini, which a host's or a solo game's TN+ reads on the same PC. Checked: the lone modifiers an older Uplink
 # wrote into TNPlus.ini move to viewer.cfg and leave both TN+ copies (tnplus\ and tnplus_coop\) at the next save; a new
@@ -151,7 +153,9 @@ func _guest_model() -> RefCounted:
 func _viewer(ext: bool) -> Node:
 	OS.set_environment("TN_COOP_KEYS_EXT", "1" if ext else "0")
 	var s := GDScript.new()
-	s.source_code = "extends \"res://scripts/viewer.gd\"\nvar sent := []\nfunc _play_send(b: PackedByteArray) -> void:\n\tsent.append(b)\n"
+	s.source_code = ("extends \"res://scripts/viewer.gd\"\nvar sent := []\nvar alt := false\n"
+			+ "func _play_send(b: PackedByteArray) -> void:\n\tsent.append(b)\n"
+			+ "func _alt_down() -> bool:\n\treturn alt\n")             # (Alt held or not, as the test says)
 	s.reload()
 	var v: Node = s.new()
 	v.guest_win = true
@@ -205,9 +209,14 @@ func _run(ext: bool) -> void:
 			_check(seen, "as before (TN_COOP_KEYS_EXT=0): %s did not reach the bridge" % w)
 		_check(missed.size() == want.size(), "as before: only those (%d, %d expected)" % [missed.size(), want.size()])
 		_check(v._play_scancode(_key(KEY_CTRL, KEY_LOCATION_LEFT, true)) == 0x1D, "as before: left Ctrl sent as Ctrl")
-	# Alt looks around (his free look) unless a command is on an Alt key
-	_check(v._guest_alt_look() == false, "Alt held not pressed: no look")
-	_check(v.key_map.has(0x38) or not ext, "Squad info on Alt in his key map")
+	# Alt held looks around (his free look) unless a command is on an Alt key
+	_check(v.key_map.has(0x38) == ext, "Squad info on Alt in his key map: %s" % ("yes" if ext else "no (as before)"))
+	_check(v._guest_alt_look() == false, "Alt not held: no look")
+	v.alt = true
+	_check(v._guest_alt_look() == (not ext),
+			"Alt held: %s" % ("no look (Squad info on it)" if ext else "the look, as before"))
+	v.key_map.erase(0x38)
+	_check(v._guest_alt_look() == true, "Alt held, no command on Alt: the look")
 	v.free()
 
 
@@ -216,8 +225,7 @@ func _releases() -> void:
 	print("--- presses, releases, Alt-Tab")
 	var v := _viewer(true)
 	var hold := func(k: Key, loc: int, down: bool) -> void:
-		var sc: int = v._play_scancode(_key(k, loc, down))
-		v._key_hold(sc, "", down)
+		v._play_key_event(_key(k, loc, down))
 	hold.call(KEY_SHIFT, KEY_LOCATION_LEFT, true)            # Shift (Bound) held, then Ctrl (crouch) pressed and
 	hold.call(KEY_CTRL, KEY_LOCATION_LEFT, true)             # let go after Shift
 	hold.call(KEY_SHIFT, KEY_LOCATION_LEFT, false)
@@ -237,6 +245,61 @@ func _releases() -> void:
 			ups[b.decode_u16(1)] = true
 	_check(ups.has(0x11) and ups.has(0x2A) and ups.has(0x29), "Alt-Tab with Z, Shift, Ctrl held: all three let go (%s)" % [ups.keys()])
 	_check(v.play_held.is_empty() and v.key_holders.is_empty(), "nothing left held")
+	v.free()
+	_two_shifts(true)
+	_two_shifts(false)
+	_two_keys()
+
+
+static func _sent(v: Node) -> Array:
+	var got := []
+	for b in v.sent:
+		got.append("%X%s" % [b.decode_u16(1), "+" if b[3] else "-"])
+	v.sent.clear()
+	return got
+
+
+# both Shift keys held, Windows telling only of the last one let go (either one), or of both: nothing stays down.
+# With TN_COOP_KEYS_EXT, Crouch on left Shift alone (viewer.cfg mod_crouch = 2A), right Shift the Bound
+func _two_shifts(ext: bool) -> void:
+	print("--- both Shift keys held, Crouch on left Shift: %s" % ("on" if ext else "TN_COOP_KEYS_EXT=0"))
+	var l := "29" if ext else "2A"
+	for last in [KEY_LOCATION_RIGHT, KEY_LOCATION_LEFT, 0]:
+		var v := _viewer(ext)
+		v.key_map[0x2A] = 0x29
+		v._play_key_event(_key(KEY_SHIFT, KEY_LOCATION_LEFT, true))
+		v._play_key_event(_key(KEY_SHIFT, KEY_LOCATION_RIGHT, true))
+		var what := "both let go, told of each"
+		if last == 0:
+			v._play_key_event(_key(KEY_SHIFT, KEY_LOCATION_LEFT, false))
+			v._play_key_event(_key(KEY_SHIFT, KEY_LOCATION_RIGHT, false))
+		else:
+			v._play_key_event(_key(KEY_SHIFT, last, false))
+			what = "told only of the %s one" % ("right" if last == KEY_LOCATION_RIGHT else "left")
+		var got := _sent(v)
+		_check(got.slice(0, 2) == [l + "+", "36+"] and got.has(l + "-") and got.has("36-"),
+				"left, right Shift down, %s: %s" % [what, got])
+		_check(v.play_held.is_empty() and v.key_holders.is_empty() and v.shift_down.is_empty(), "... nothing left held")
+		v.free()
+
+
+# two keys on one command: Crouch on left Ctrl alone and on its TN+ key (²). Held on Ctrl, a tap of ² keeps it down
+# (with TN_COOP_CROUCH_HOLD he stays crouched); up with the last of the two let go, in either order
+func _two_keys() -> void:
+	print("--- Crouch on left Ctrl and on ²")
+	var v := _viewer(true)
+	v._play_key_event(_key(KEY_CTRL, KEY_LOCATION_LEFT, true))
+	v._play_key_event(_key(KEY_QUOTELEFT, 0, true))
+	v._play_key_event(_key(KEY_QUOTELEFT, 0, false))
+	_check(_sent(v) == ["29+"] and v.key_holders.has(0x29), "Ctrl held, a tap of ²: Crouch still held")
+	v._play_key_event(_key(KEY_CTRL, KEY_LOCATION_LEFT, false))
+	_check(_sent(v) == ["29-"] and v.key_holders.is_empty(), "... let go with Ctrl")
+	v._play_key_event(_key(KEY_QUOTELEFT, 0, true))
+	v._play_key_event(_key(KEY_CTRL, KEY_LOCATION_LEFT, true))
+	v._play_key_event(_key(KEY_CTRL, KEY_LOCATION_LEFT, false))
+	_check(_sent(v) == ["29+"], "² held, a tap of Ctrl: Crouch still held")
+	v._play_key_event(_key(KEY_QUOTELEFT, 0, false))
+	_check(_sent(v) == ["29-"] and v.play_held.is_empty(), "... let go with ²")
 	v.free()
 
 
@@ -457,7 +520,7 @@ func _cs() -> void:
 		v._play_scancode(_key(w[0], w[1], false))
 		_check(sc == int(w[2]), "CS preset, %s: sends %X" % [w[3], sc])
 	var hold := func(k: Key, loc: int, down: bool) -> void:
-		v._key_hold(v._play_scancode(_key(k, loc, down)), "", down)
+		v._play_key_event(_key(k, loc, down))
 	v.sent.clear()
 	hold.call(KEY_CTRL, KEY_LOCATION_LEFT, true)
 	hold.call(KEY_CTRL, KEY_LOCATION_LEFT, false)

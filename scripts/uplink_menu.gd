@@ -1062,7 +1062,7 @@ func _row(c: Dictionary, clash: String) -> void:
 	kb.text = model.key_text(c)                          # (a guest's Ctrl / Shift / Alt alone first: "Ctrl, ²")
 	kb.custom_minimum_size = Vector2(180 * k, 32 * k)
 	kb.disabled = c["kind"] == "fixed"
-	if c["key"] != c["def"] or (guest and model.mod_binds.has(c["id"])):
+	if c["key"] != c["def"] or (guest and Controls.keys_ext() and model.mod_binds.has(c["id"])):
 		kb.add_theme_color_override("font_color", ORANGE)
 	kb.pressed.connect(func(): _ask(c, "key", kb))
 	row.add_child(kb)

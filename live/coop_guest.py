@@ -1727,13 +1727,13 @@ class Guest:
             return 0
         key = (k, drv, sound)
         if self.line_cut == key:
-            return                                             # (ended already: once a line)
+            return 0                                           # (ended already: once a line)
         p = self.i32(SAMPLES + 4 * drv)
         if not 0x100000 <= p < 0x2000000:
             return 0
         status, length, pos, loops = (struct.unpack('<i', g.read(p + o, 4))[0] for o in (4, 0x10, 0x18, 0x30))
         if status != 4 or not 0 < pos < length - 2048:
-            return                                             # (not playing, at its start or near its end: left)
+            return 0                                           # (not playing, at its start or near its end: left)
         if loops != 1:                                         # (a sound that would start again: not a line)
             if ('c', key, loops) not in self.private_said:
                 self.private_said.add(('c', key, loops))

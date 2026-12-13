@@ -6,7 +6,9 @@
 #   kind 1: a unit, its entity and the point hit on it in its own frame (from its middle at its entity's place, turned
 #           by its heading): the bridge aims at that unit where it is now, at that point of it;
 #   kind 2: the ground, the point hit (the game's x, y, z): it does not move;
-#   kind 0: nothing (the bridge aims along his view at his weapon's range).
+#   kind 0: nothing (the bridge aims along his view at his weapon's range). Since 14/12/2026 its 3 floats are his
+#           crosshair's line (the game's x, y, z, of length 1): the bridge aims along it rather than along the view it
+#           has turned his suit to by then (coop_aim.py from_pick; zeros from an older window: the view, as before).
 # His crosshair's line is his camera's own, looking down past the game's limit included (look_down.gd): the ground
 # he sees under it is where his shot lands. Older bridges read only the first 3 bytes of 'B' and skip 'F'.
 # TN_COOP_PICK=0: nothing sent (the bridge then casts his view's line itself, coop_aim.py).
@@ -27,6 +29,8 @@ var sent_t := -1.0
 var trace_f: FileAccess
 var trace_ent := -1
 var trace_t := -1.0
+var aim_dist := REACH                        # how far along his crosshair's line the last pick met something (units)
+var aim_t := -1000000                        # ... and when (msec): his own shot's flash aims there (coop_motion.gd)
 
 
 func _vp() -> Node:
@@ -115,6 +119,8 @@ func pick() -> PackedByteArray:
 			break
 		prev = t
 		t += STEP
+	aim_dist = gt if gt > 0.0 else best_t
+	aim_t = Time.get_ticks_msec()
 	if gt > 0.0:
 		var g := eye + dir * gt
 		out[0] = 2
@@ -123,6 +129,9 @@ func pick() -> PackedByteArray:
 		out.encode_float(11, g.y)
 		return out
 	if best < 0:
+		out.encode_float(3, dir.x)                          # (nothing: his crosshair's line, the game's x, y, z)
+		out.encode_float(7, dir.z)
+		out.encode_float(11, dir.y)
 		return out
 	# the point hit on it, from its entity's place (the game's: drawn y + the class's draw offset), in its own frame
 	var e: Array = vp.live_ents[best]

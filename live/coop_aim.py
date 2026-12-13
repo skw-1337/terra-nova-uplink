@@ -6,7 +6,7 @@
 # was missed with the crosshair on it. Here: the first thing his view's line meets, a unit (its upright body) or the
 # ground (the game's height map, cut as the game cuts its cells), else a point at his weapon's range: the shot from
 # the mount converges there, at any distance.
-import math, struct
+import math, os, struct
 import numpy as np
 from game_addr import ga
 
@@ -19,6 +19,13 @@ PICK_DOWN, PICK_UP = 0.8, 0.35                               # ... and this much
                                                              # down past the game's limit, 0.9 rad, to 76 degrees)
 PICK_OFF = {1: 1.0, 2: 2.0, 3: 5.0}                          # ... a point this far at most from the unit's place
 MAP_TTL = 10.0                                               # the height map read again after this many seconds
+# 14/12/2026 ("the laser does not fire straight"): with nothing under his crosshair (kind 0) his shot went along the
+# view the bridge had turned his suit to when the cave fired, which is his look of when his last mouse move came, not
+# of the pick, and never his look past the game's pitch limit (look_down.gd). His window now sends its crosshair's line
+# in the pick's 3 floats (coop_fire_pick.gd); taken when it is of length 1 and within the limits above round the view.
+# TN_COOP_PICK_LINE=0: the view, as before.
+PICK_LINE = os.environ.get('TN_COOP_PICK_LINE') != '0'
+LINE_TOL = 0.02                                              # its length: 1 within this
 
 
 class GuestAim:
@@ -132,6 +139,25 @@ class GuestAim:
         self.last = (what, t)
         return tuple(e + v * t for e, v in zip(eye, view)), what
 
+    @staticmethod
+    def his_line(d, view):
+        """his crosshair's line from a kind 0 pick (coop_fire_pick.gd, 14/12/2026): a vector of length 1 (zeros from an
+        older window: None), within his window's limits round the view the bridge has turned his suit to (PICK_CONE,
+        PICK_DOWN, PICK_UP), else None. See PICK_LINE"""
+        if not PICK_LINE:
+            return None
+        n = math.sqrt(sum(v * v for v in d))
+        if not 1.0 - LINE_TOL <= n <= 1.0 + LINE_TOL:
+            return None
+        d = tuple(v / n for v in d)
+        if math.hypot(d[0], d[1]) < 1e-6 or math.hypot(view[0], view[1]) < 1e-6:
+            return None
+        side = abs((math.atan2(d[1], d[0]) - math.atan2(view[1], view[0]) + math.pi) % (2 * math.pi) - math.pi)
+        up = math.asin(max(-1.0, min(1.0, d[2]))) - math.asin(max(-1.0, min(1.0, view[2])))
+        if side > PICK_CONE or not -PICK_DOWN <= up <= PICK_UP:
+            return None
+        return d
+
     def from_pick(self, raw, eye, view, reach, skip, now):
         """his window's pick (coop_fire_pick.gd: kind, entity, 3 floats) as a point now: a unit where it is now, at the
         point of it he had under his crosshair (its own frame); the ground point; nothing: along his view at his weapon's
@@ -144,6 +170,9 @@ class GuestAim:
             return None
         if kind == 0:
             r = max(5.0, min(FAR, reach or FAR))
+            line = self.his_line((a, b, c), view)
+            if line is not None:                             # (his crosshair's line itself, see PICK_LINE)
+                return tuple(e + v * r for e, v in zip(eye, line)), 'pick nothing (his line)'
             return tuple(e + v * r for e, v in zip(eye, view)), 'pick nothing'
         cg = self.cg
         if kind == 1:

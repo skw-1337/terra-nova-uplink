@@ -282,8 +282,20 @@ func _run() -> void:
 	# the host's lines (coop_net.gd)
 	var CN = load("res://scripts/coop_net.gd")
 	_check(CN.lock_text(false, 1) == "Guest column: none (one-man mission)" and CN.lock_text(false, 4) == "Guest column: unlocked", "host: lock button on a one-man mission")
-	_check(CN.lobby_line({"outfit": true, "col": 1, "ready": false}).contains("GUEST NOT READY") and CN.guest_not_ready({"outfit": true, "col": 1}), "host: guest not ready warned")
-	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "ready": true}) and not CN.guest_not_ready({"outfit": true, "col": 0}), "host: no warning when ready or no column")
+	# (Outfit Complete held for him: the bridge's 'hold', coop_lobby.py start_hold; no more "takes him as he is")
+	var nr: String = CN.lobby_line({"outfit": true, "col": 1, "ready": false, "hold": "ready"})
+	_check(nr.contains("NOT READY") and nr.contains("waits for him to press READY") and not nr.contains("as he is") and CN.guest_not_ready({"outfit": true, "col": 1, "hold": "ready"}), "host: guest not ready, Outfit Complete waits (%s)" % nr)
+	var nc: String = CN.lobby_line({"outfit": true, "col": 0, "ready": false, "hold": "column", "squad": 4})
+	_check(nc.contains("no column yet") and nc.contains("take one and press READY") and CN.guest_not_ready({"outfit": true, "col": 0, "hold": "column"}), "host: no column yet, Outfit Complete waits (%s)" % nc)
+	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "ready": true, "hold": ""}) and not CN.guest_not_ready({"outfit": true, "col": 0}), "host: no warning when ready or no hold")
+	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "hold": "ready", "mission": true}), "host: no warning in the mission")
+	_check(CN.refused_text({"hold": "ready"}, "Callum") == "Waiting for Callum to press READY" and CN.refused_text({"hold": "column"}, "Callum").contains("take a column"), "host: the refusal's toast")
+	# the guest's line over the columns (coop_lobby.gd info_text): the host waits for him
+	_check(Lobby.info_text({"outfit": true, "squad": 4, "hold": "ready", "cols": []}, 2, false).contains("The host is waiting for you: press READY"), "guest: his column, not READY: the host waits for him")
+	_check(Lobby.info_text({"outfit": true, "squad": 4, "hold": "ready", "cols": []}, 2, true).contains("press READY"), "guest: locked column, not READY: READY still asked")
+	_check(Lobby.info_text({"outfit": true, "squad": 4, "hold": "column", "cols": []}, 0, false).contains("press READY: the host is waiting"), "guest: no column yet: take one and press READY")
+	_check(Lobby.info_text({"outfit": true, "squad": 4, "hold": "", "ready": true, "cols": []}, 2, false).contains("Outfit Complete is his"), "guest: READY: Outfit Complete is the host's")
+	_check(Lobby.info_text({"outfit": true, "squad": 1, "hold": "", "cols": []}, 0, false).contains("one-man"), "guest: one-man mission: no READY asked")
 	_check(CN.lobby_line({"outfit": true, "col": 0, "squad": 1}).contains("one-man"), "host: one-man line")
 
 	# the guest's banner (host_state.gd): a one-man mission doesn't say "take a column"

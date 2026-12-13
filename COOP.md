@@ -24,7 +24,7 @@ Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test a
 1. Click **HOST A GAME**. The game starts, then Uplink opens.
 2. In the game, go to **Mission Outfitting** (the screen with the pilots). Or pick a mission in **START AT** (Play page) first, then in the game: Load Game, `COOP Mission NN`.
 3. Invite your friend from the list at the top right of Uplink.
-4. When he has pressed **READY**, click **Outfit Complete** in the game and play.
+4. When he has pressed **READY**, click **Outfit Complete** in the game and play (before that, Outfit Complete waits for him).
 
 ## Guest
 

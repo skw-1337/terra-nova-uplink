@@ -81,6 +81,48 @@ IDLE, REDRAW_GAP = 0.8, 1.0
 # A redraw posted then wiped the list off the screen while the game still waited for a pick in it: the host's next
 # clicks went into a list he could no longer see ("the host could not choose"). No redraw while it is 0.
 POPUP = ga(0x447090)
+# The host can't start the mission while the guest is not READY (owner's decision, 13/12/2026: the host's window only
+# warned, "Outfit Complete takes him as he is", and the host started 5 times in one evening with the guest not READY).
+# Outfit Complete is the game's button at the bottom right of its outfitting screen (measured on the game's 640 x 480
+# screen: 447-583 x 432-457, "Outfit Complete"; mission_play.py clicks it at 515, 445 in both the English and the French
+# game, whose screens share the layout). The host's clicks reach the game through the bridge (live_bridge.py, 'C':
+# Uplink's window over DOSBox, the click's place on the game's screen, put in the game's own mouse queue): a left
+# click there is kept from the game while the guard holds (start_hold), its release with it, and Enter with them (a
+# key the game may take for its button). Nothing of the game is held: the host's next click, once the guest is READY
+# (or gone), starts the mission as always. The guard holds only while (start_hold):
+#   - an online guest is joined (coop_net.gd's 'X' when he leaves or stops answering: lifted at once; the local
+#     coop test on one PC has no guard: no host window lobby line either),
+#   - the outfitting screen is up, and the mission has a column for him: his column (one of this mission's) and he
+#     is not READY; or no column of his yet in a mission for more than one with a column he can take. A one-man
+#     mission (he follows the host), a squad not known (a generated mission, an editor slot: their table may be
+#     stale) with no column of his: no guard.
+# READY is cleared as before (another column, the mission begun or retried, another mission number: follow); a locked
+# column still lets him press READY (request). Refused: said in the bridge's log, in the lobby chat (both windows,
+# once each REFUSE_SAY s), and 'refused' (a count) and 'hold' in the lobby state: the host's window shows why, the
+# guest's window that the host waits for him. TN_COOP_READY_GUARD=0: as before (the warning only).
+READY_GUARD = os.environ.get('TN_COOP_READY_GUARD', '1') != '0'
+OUTFIT_BUTTON = (440, 426, 592, 464)   # x0, y0, x1, y1 (included) on the game's 640 x 480: the button, a few pixels around
+START_KEYS = (0x1C, 0xE01C)            # Enter, the keypad's Enter
+REFUSE_SAY = 4.0
+
+
+def on_outfit_button(pos):
+    """(x, y) of the game's 640 x 480 outfitting screen is on its Outfit Complete button"""
+    x0, y0, x1, y1 = OUTFIT_BUTTON
+    return pos is not None and x0 <= pos[0] <= x1 and y0 <= pos[1] <= y1
+
+
+def start_hold(joined, outfit, squad, col, col_in_squad, ready, open_col, on=None):
+    """why the host may not start the mission now: '' he may, 'ready' the guest has a column of this mission and is not
+    READY, 'column' a mission for more than one (squad known) with a column he could take and none taken yet.
+    joined: an online guest is there; outfit: the outfitting screen is up; squad: the mission's squad (0 not known,
+    squad_size); col: the guest's column (0 none); col_in_squad: that column is this mission's; open_col: a teammate's
+    column this mission has, on in the game's table"""
+    if not (READY_GUARD if on is None else on) or not joined or not outfit or squad == 1:
+        return ''
+    if col and col_in_squad:
+        return '' if ready else 'ready'
+    return 'column' if squad > 1 and open_col else ''
 # the game's mouse library (as mission_play.py / live_bridge.py find it): movzx esi, word [read index] / shl esi, 4 /
 # lea esi, [esi + queue]; the write index is the word before the read index
 MOUSE_SIG = rb'\x0f\xbf\x35(....)\xc1\xe6\x04\x8d\xb6(....)'
@@ -115,6 +157,10 @@ class Lobby:
         self.kept = 0                    # (tests: how many host changes to it were put back)
         self.seen = None                 # (in a mission, which mission) last seen: a new one or a retry clears READY
         self.size_live = False           # the mission number is the host's current one (outfitting screen / mission)
+        self.joined = False              # an online guest is joined (coop_guest.py lobby_step): the guard's first need
+        self.hold = ''                   # why Outfit Complete is refused now (start_hold, each tick; '' it is not)
+        self.refused, self.refused_t = 0, -1e9   # how many host's starts were refused, the last said in the chat
+        self.kept_down = set()           # the host's presses kept from the game ('C', 1) / ('K', sc): their release too
         self._load(data_dir)
         self._undo_old_run()
         atexit.register(self.untag)
@@ -182,8 +228,11 @@ class Lobby:
         now = (bool(in_mission), self.g.read(MISSION_NO, 4), self.g.read(RSB_FLAG, 4), self.u8(RSB_INDEX))
         if self.seen is not None and now != self.seen and (now[0] or now[1:] != self.seen[1:]):
             if now[0] and not self.seen[0] and self.col and self.in_squad(self.col, True) and not self.ready:
-                print('lobby: the host started the mission with the guest NOT READY (column %d)' % (self.col + 1),
-                      flush=True)              # (allowed: the host decides; his window warned him on that screen)
+                # (the guard keeps Outfit Complete from the game while he is not READY: start_hold. Said if a start got
+                # by: the guard off, the guest gone a moment, the game's own window clicked, a key of the game's)
+                print('lobby: the host started the mission with the guest NOT READY (column %d)%s' % (
+                    self.col + 1, '' if READY_GUARD and self.joined else ' (no guard: %s)' % (
+                        'TN_COOP_READY_GUARD=0' if not READY_GUARD else 'no online guest joined')), flush=True)
             self.ready, self.mine = False, None
         self.seen = now
 
@@ -287,6 +336,7 @@ class Lobby:
                     if w and w not in weapons and w in self.wnames:
                         inames['w'][str(w)] = self.wnames[w]
         return {**extra, 'outfit': outfit, 'mission': in_mission, 'col': self.col if here else 0,
+                'hold': self.hold if outfit else '', 'refused': self.refused,
                 'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
                 'op': op, 'note': self.note, 'squad': self.squad_size(),
                 'msnfile': msnfile, 'chat': self.chat[-12:],
@@ -400,6 +450,50 @@ class Lobby:
             self.mine = None
         if self.dirty and self.outfit_up(in_mission):
             self.redraw()
+        self._hold_step(in_mission)
+
+    def _hold_step(self, in_mission):
+        """the guard on Outfit Complete (start_hold), for this tick; its changes said in the log"""
+        up = self.outfit_up(in_mission)
+        hold = start_hold(self.joined, up, self.squad_size(), self.col, bool(self.col) and self.in_squad(self.col),
+                          self.ready, up and any(self.column(c)['on'] and self.in_squad(c) for c in (1, 2, 3)))
+        if hold != self.hold:
+            print('lobby: Outfit Complete %s' % (
+                'held: the guest is not READY (column %d)' % (self.col + 1) if hold == 'ready' else
+                'held: the guest has no column yet' if hold == 'column' else 'free'), flush=True)
+            self.hold = hold
+
+    def start_input(self, what, down, now=None):
+        """one of the host's clicks (('C', btn, (x, y)): on the game's screen) or keys (('K', sc)) on its way to the
+        game: True when it is kept from it. A left click on Outfit Complete, or Enter, while the guard holds (and the
+        outfitting screen waits, or was seen waiting within the second: a redraw of ours keeps it busy a moment);
+        the release of a press kept, whatever the guard is by then"""
+        now = time.time() if now is None else now
+        key = tuple(what[:2])
+        if not down:
+            if key in self.kept_down:
+                self.kept_down.discard(key)
+                return True
+            return False
+        if not self.hold or key in self.kept_down:
+            return key in self.kept_down               # (a repeat of a key kept: kept)
+        if what[0] == 'C':
+            if what[1] != 1 or not on_outfit_button(what[2]):
+                return False
+        elif what[0] != 'K' or what[1] not in START_KEYS:
+            return False
+        if not (now - self.outfit_t < 1.0 or self.on_screen()):
+            return False
+        self.kept_down.add(key)
+        self.refused += 1
+        who = self.guest_name or 'Player 2'
+        why = ('%s to press READY' % who) if self.hold == 'ready' else ('%s to take a column and press READY' % who)
+        print('lobby: Outfit Complete refused (%s): waiting for %s' % ('click' if what[0] == 'C' else 'Enter', why),
+              flush=True)
+        if now - self.refused_t >= REFUSE_SAY:
+            self.refused_t = now
+            self.say('host', '* Waiting for %s: the mission starts once he is READY *' % why)
+        return True
 
     def _mine_now(self):
         return self.g.read(SQUAD + SQUAD_N * self.col + 6, 8)

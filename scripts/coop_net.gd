@@ -117,6 +117,7 @@ var lobby_label: Label               # host: the guest's column / ready, and the
 var chat_edit: LineEdit
 var guest_locked := false
 var lobby_squad := 0                 # host: the mission's squad size the lobby state says (1: a one-man mission)
+var lobby_refused := -1              # host: the lobby state's count of Outfit Complete refused (-1: none heard yet)
 var friends_panel: PanelContainer      # host: online friends with an Invite button / guest: friends hosting, Join
 var friends_box: VBoxContainer
 var friends_title: Label
@@ -1262,26 +1263,40 @@ func _lobby_seen(pk: PackedByteArray) -> void:
 		_paint_lock()
 	var t := lobby_line(j)
 	lobby_label.add_theme_color_override("font_color", warn_col if guest_not_ready(j) else Color.WHITE)
+	var who: String = steam.getFriendPersonaName(peer) if steam and peer else "Player 2"
+	var refused := int(j.get("refused", 0))
+	if lobby_refused >= 0 and refused > lobby_refused:  # (his Outfit Complete just refused: said where he looks)
+		_toast(refused_text(j, who))
+	lobby_refused = refused
 	for c in j.get("chat", []).slice(-8):
 		t += "
-%s: %s" % ["You" if c[1] == "host" else steam.getFriendPersonaName(peer) if steam and peer else "Player 2", c[2]]
+%s: %s" % ["You" if c[1] == "host" else who, c[2]]
 	lobby_label.text = t
 
 
-# host: the guest's line under the lock button. Not READY on the outfitting screen: a warning (the host may still
-# start, he decides; the bridge's log says it if he does: coop_lobby.py follow)
+# host: the guest's line under the lock button. Not READY on the outfitting screen: Outfit Complete waits for him (the
+# bridge keeps the host's click on it from the game while the guest is not READY: coop_lobby.py start_hold, 'hold')
 static func lobby_line(j: Dictionary) -> String:
 	var col := int(j.get("col", 0))
 	if int(j.get("squad", 0)) == 1:
 		return "Player 2: no column (one-man mission), he follows you"
 	if guest_not_ready(j):
-		return "Player 2: column %d  ·  GUEST NOT READY (Outfit Complete takes him as he is)" % (col + 1)
+		if str(j.get("hold", "")) == "column":
+			return "Player 2: no column yet  ·  NOT READY: Outfit Complete waits for him to take one and press READY"
+		return "Player 2: column %d  ·  NOT READY: Outfit Complete waits for him to press READY" % (col + 1)
 	return "Player 2: " + ("column %d%s" % [col + 1, "  ·  READY" if j.get("ready", false) else "  ·  choosing"] if col else "no column yet")
 
 
+# host: Outfit Complete is held for the guest now (the bridge's 'hold': "ready" or "column")
 static func guest_not_ready(j: Dictionary) -> bool:
-	return bool(j.get("outfit", false)) and int(j.get("col", 0)) > 0 and not bool(j.get("ready", false)) \
-		and not bool(j.get("mission", false))
+	return bool(j.get("outfit", false)) and str(j.get("hold", "")) != "" and not bool(j.get("mission", false))
+
+
+# host: the toast when his Outfit Complete was refused
+static func refused_text(j: Dictionary, who: String) -> String:
+	if str(j.get("hold", "")) == "column":
+		return "Waiting for %s to take a column and press READY" % who
+	return "Waiting for %s to press READY" % who
 
 
 static func lock_text(locked: bool, squad: int) -> String:

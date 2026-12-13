@@ -24,7 +24,7 @@ Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal 
 1. Cliquer sur **HOST A GAME**. Le jeu démarre, puis Uplink s'ouvre.
 2. Dans le jeu, aller à **Mission Outfitting** (l'écran des pilotes). Ou choisir d'abord une mission dans **START AT** (page Play), puis dans le jeu : Load Game, `COOP Mission NN`.
 3. Inviter ton ami depuis la liste en haut à droite d'Uplink.
-4. Quand il a cliqué sur **READY**, cliquer sur **Outfit Complete** dans le jeu, et jouer.
+4. Quand il a cliqué sur **READY**, cliquer sur **Outfit Complete** dans le jeu, et jouer (avant, Outfit Complete l'attend).
 
 ## Invité
 

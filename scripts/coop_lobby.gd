@@ -87,6 +87,12 @@ var loadout_panel: Control
 var brief_scroll: ScrollContainer
 var brief_text: Label
 var busy := false                      # filling the controls: their signals are not choices
+# The host can't start the mission while we are not READY (his bridge keeps his Outfit Complete from his game:
+# coop_lobby.py start_hold). The state's 'hold' says it ("ready": our column, not READY; "column": none taken yet in
+# a mission for more); its 'refused' counts the host's tries: READY flashes a few seconds at each new one
+var refused_seen := -1                 # (-1: no state yet: a count already there is not a new try)
+var flash_until := -100.0
+const FLASH_S := 4.0
 
 
 func _ready() -> void:
@@ -446,6 +452,10 @@ func feed(pk: PackedByteArray) -> void:
 				built_sig = ""
 	st = j
 	last = clock
+	var refused := int(st.get("refused", 0))
+	if refused_seen >= 0 and refused > refused_seen and str(st.get("hold", "")) != "":
+		flash_until = clock + FLASH_S                # (the host just tried to start: he waits for us)
+	refused_seen = refused
 	var hs := _host_state()
 	if hs and hs.has_method("host_name"):           # the mission's name in the host's language, for his banner
 		hs.host_name(str(st.get("msnfile", "")), str(st.get("op", "")))
@@ -466,6 +476,8 @@ func _process(delta: float) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if not shown:
 		return
+	var flash := clock < flash_until and str(st.get("hold", "")) != ""
+	ready_btn.modulate = Color(1.6, 1.6, 0.6) if flash and fmod(clock, 0.5) < 0.25 else Color.WHITE
 	var n := _link()
 	if n == null or not n.steam:
 		link_led.color = LED_OK
@@ -520,7 +532,7 @@ func _refresh() -> void:
 	# twice a second the same state: rebuilt only when it changed (else an open drop-down would close)
 	var sig := JSON.stringify([st.get("cols"), st.get("col"), st.get("locked"), st.get("outfit"), st.get("pilots"),
 		st.get("suits"), st.get("weapons"), st.get("asf"), st.get("ready"), st.get("host_col"), st.get("op"),
-		st.get("squad"), st.get("names")])
+		st.get("squad"), st.get("names"), st.get("hold")])
 	if sig == built_sig:
 		return
 	built_sig = sig
@@ -531,18 +543,7 @@ func _refresh() -> void:
 	title.text = "M I S S I O N   O U T F I T T I N G" + ("     " + op if op != "" else "")
 	brief_title.text = op
 	note_label.text = " ".join(str(st.get("note", "")).split("\n"))   # the game's line breaks: one paragraph
-	if one_man(st):
-		info.text = "A one-man mission: no teammate's column to take.  You follow the host."
-	elif not st.get("outfit", false):
-		info.text = "Waiting for the host's Mission Outfitting screen.  You can already take a column."
-	elif col and locked:
-		info.text = "Column %d is yours.  The host has locked it." % (col + 1)
-	elif col:
-		info.text = "Column %d is yours.  The host sees your name and choices on his screen.  Outfit Complete is his." % (col + 1)
-		if col < cols_n(st) and int(st["cols"][col].get("fixed", 0)):
-			info.text += "  Its pilot is the mission's: he stays."
-	else:
-		info.text = "Take a teammate's column: you play him in the mission."
+	info.text = info_text(st, col, locked)
 	for c in cols_box.get_children():
 		c.queue_free()
 	var cols: Array = st.get("cols", [])
@@ -557,6 +558,30 @@ func _refresh() -> void:
 	loadout_panel.visible = not one_man(st)           # (nothing of his to outfit nor confirm: he follows the host)
 	_fill_picker(cols[col] if col > 0 and col < cols.size() else {}, locked, col > 0)
 	busy = false
+
+
+# the line over the columns: where we are, and what the host waits for ('hold': his Outfit Complete waits for us,
+# coop_lobby.py start_hold: he can't start the mission before)
+static func info_text(st: Dictionary, col: int, locked: bool) -> String:
+	var hold := str(st.get("hold", ""))
+	var t := ""
+	if one_man(st):
+		return "A one-man mission: no teammate's column to take.  You follow the host."
+	elif not st.get("outfit", false):
+		return "Waiting for the host's Mission Outfitting screen.  You can already take a column."
+	elif col and hold == "ready":
+		t = "Column %d is yours.  The host is waiting for you: press READY once your loadout is set (the mission can't start before)." % (col + 1)
+	elif col and locked:
+		t = "Column %d is yours.  The host has locked it." % (col + 1)
+	elif col:
+		t = "Column %d is yours.  The host sees your name and choices on his screen.  Outfit Complete is his." % (col + 1)
+	elif hold == "column":
+		return "Take a teammate's column and press READY: the host is waiting for you (the mission can't start before)."
+	else:
+		return "Take a teammate's column: you play him in the mission."
+	if col < cols_n(st) and int(st["cols"][col].get("fixed", 0)):
+		t += "  Its pilot is the mission's: he stays."
+	return t
 
 
 # a one-man mission, as the host's bridge says it ("squad": coop_lobby.py squad_size, the game's RESMISS 1702 table;

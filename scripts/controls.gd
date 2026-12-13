@@ -522,10 +522,14 @@ func save_uplink() -> void:
 
 
 # The guest's key turning (as the launcher's KeyMap): a game command he moved to another plain key -> its own key;
-# the own key of a moved command, now no command's, gives nothing (Shift, the bound's, stays Shift)
+# the own key of a moved command, now no command's, gives nothing (Shift, the bound's, stays Shift).
+# TN_COOP_KEYS_EXT (on unless "0"): the key may also be one of the grey block (arrows, Home / End, PgUp / PgDn, Ins /
+# Del, keypad Enter and /, right Ctrl, Alt Gr: E0xx). A Ctrl, Shift or Alt alone was already in the map; his window
+# now turns it too (viewer.gd _play_scancode). A command on a key with Shift, Ctrl or Alt stays out (see keys_ext).
 func key_map() -> Dictionary:
 	var m := {}
 	var moved := {}
+	var ext := keys_ext()
 	for c in cmds:
 		if c["kind"] != "game" or int(c["def"][1]) != 0 and c["id"] != "centre":
 			continue
@@ -533,7 +537,8 @@ func key_map() -> Dictionary:
 		if int(own[1]) != 0:
 			continue
 		var k: Array = c["key"]
-		if int(k[1]) == 0 and int(k[0]) > 0 and int(k[0]) < 0x80 and int(k[0]) != int(own[0]):
+		var plain := int(k[0]) > 0 and int(k[0]) < 0x80 or ext and int(k[0]) > 0xE000 and int(k[0]) < 0xE080
+		if int(k[1]) == 0 and plain and int(k[0]) != int(own[0]):
 			moved[int(k[0])] = int(own[0])
 		elif int(k[0]) == 0:
 			moved[-int(own[0])] = int(own[0])     # (no key: its own key is nobody's)
@@ -545,6 +550,14 @@ func key_map() -> Dictionary:
 		if not m.has(own_sc) and own_sc != 0x2A:
 			m[own_sc] = 0
 	return m
+
+
+# The co-op guest's wider keys (TN_COOP_KEYS_EXT, on unless "0"; "0": as before): a game command on Ctrl, Shift or
+# Alt alone (his Controls page takes one let go with no other key) or on a grey key turned by his window like any key.
+# No chords (a command moved onto Ctrl / Alt + a key): on an AZERTY keyboard Alt Gr comes as left Ctrl + right Alt,
+# so Ctrl + a key and Alt Gr + a key cannot be told apart; and the host's bridge only knows Ctrl + Home itself.
+static func keys_ext() -> bool:
+	return OS.get_environment("TN_COOP_KEYS_EXT") != "0"
 
 
 # the game's own key for a command (data/controls.txt's, before Centre view lost its key)

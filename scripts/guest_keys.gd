@@ -108,7 +108,7 @@ func tick(delta: float) -> void:
 		if dir < 0 and v.look_dn != null:
 			counts = v.look_dn.take(counts)                # (his view past the game's limit comes back first)
 		v.play_dy += counts
-	var free: bool = v.free_look or Input.is_physical_key_pressed(KEY_ALT)
+	var free: bool = v.free_look or v._guest_alt_look()
 	var side := (1 if _holds(LEFT) else 0) - (1 if _holds(RIGHT) else 0)
 	if free:
 		head_mine = false                                  # (his Alt / middle button look has it)

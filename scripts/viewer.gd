@@ -5105,14 +5105,12 @@ func _hud_camera(fov: float) -> void:
 
 func _play_scancode(e: InputEventKey) -> int:
 	var k := e.physical_keycode
-	match k:
-		KEY_CTRL:
-			return 0xE01D if e.location == KEY_LOCATION_RIGHT else 0x1D
-		KEY_SHIFT:
-			return 0x36 if e.location == KEY_LOCATION_RIGHT else 0x2A
-		KEY_ALT:
-			return 0xE038 if e.location == KEY_LOCATION_RIGHT else 0x38
-	var sc: int = SCANCODES.get(k, 0)
+	var sc := _mod_sc(e)
+	if sc != 0:
+		if not (guest_win and keys_ext and key_map.has(sc)):
+			return sc                                         # (Ctrl, Shift, Alt as they are: Shift the bridge's Bound)
+	else:                                                     # co-op guest: a command he put on one of them (TN_COOP_KEYS_EXT)
+		sc = SCANCODES.get(k, 0)
 	if not key_map.has(sc):
 		if not guest_win:
 			return sc
@@ -5144,11 +5142,35 @@ const GUEST_TURN_RATE := 1100.0                  # mouse counts a second (about 
 var guest_turn := {}                             # his turn keys held: key -> -1 left, 1 right
 var play_buttons := {}                           # the mouse buttons sent down in the look ('B'), not yet let go
 var key_map := _key_map()
+# TN_COOP_KEYS_EXT (on unless "0"; controls.gd keys_ext): a co-op guest's command on Ctrl, Shift or Alt alone goes
+# through his key map like any key (that key is then no longer sent as itself: Shift no longer bounds once he put a
+# command there; untouched, Shift stays the bridge's Bound and Ctrl its Ctrl + Home), and so does one on a grey key
+var keys_ext := OS.get_environment("TN_COOP_KEYS_EXT") != "0"
+
+
+# Ctrl, Shift, Alt: their scancode, the right ones' with E0 (0: another key)
+static func _mod_sc(e: InputEventKey) -> int:
+	match e.physical_keycode:
+		KEY_CTRL:
+			return 0xE01D if e.location == KEY_LOCATION_RIGHT else 0x1D
+		KEY_SHIFT:
+			return 0x36 if e.location == KEY_LOCATION_RIGHT else 0x2A
+		KEY_ALT:
+			return 0xE038 if e.location == KEY_LOCATION_RIGHT else 0x38
+	return 0
+
+
+# coop guest: the key's own scancode, as his key map reads it (Ctrl, Shift, Alt only when he put a command there)
+func _guest_raw(event: InputEventKey) -> int:
+	var m := _mod_sc(event)
+	if m != 0:
+		return m if keys_ext and key_map.has(m) else 0
+	return SCANCODES.get(event.physical_keycode, 0)
 
 
 # coop guest: the game's command of a key, through his key map (the key's own scancode when he did not move it)
 func _guest_cmd(event: InputEventKey) -> int:
-	var raw: int = SCANCODES.get(event.physical_keycode, 0)
+	var raw := _guest_raw(event)
 	return key_map.get(raw, raw)
 
 
@@ -7258,9 +7280,16 @@ func _guest_cockpit(event: InputEventMouseButton, captured: bool) -> bool:
 	return false
 
 
+# coop guest: Alt held looks around, unless he put a command on an Alt key (TN_COOP_KEYS_EXT)
+func _guest_alt_look() -> bool:
+	if keys_ext and (key_map.has(0x38) or key_map.has(0xE038)):
+		return false
+	return Input.is_physical_key_pressed(KEY_ALT)
+
+
 # coop guest: his key as the game's (his own keys' command, as _play_scancode) to his cockpit first
 func _guest_cockpit_key(event: InputEventKey) -> bool:
-	var raw: int = SCANCODES.get(event.physical_keycode, 0)
+	var raw := _guest_raw(event)
 	var sc: int = key_map.get(raw, raw)
 	if sc == 0:
 		return false
@@ -7411,7 +7440,7 @@ func _input(event: InputEvent) -> void:
 			_bind(BIND_BUTTONS[event.button_index], event.pressed)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion:
-		if captured and guest_win and (free_look or Input.is_physical_key_pressed(KEY_ALT)):
+		if captured and guest_win and (free_look or _guest_alt_look()):
 			look_off.x = clampf(look_off.x - event.relative.x * 0.004, -2.1, 2.1)
 			look_off.y = clampf(look_off.y - event.relative.y * 0.004, -1.05, 1.05)
 		elif captured:
@@ -11362,7 +11391,7 @@ func _process(delta: float) -> void:
 	if not live:
 		_oldschool_palette()
 	if guest_win and look_off != Vector2.ZERO:
-		if not (free_look or Input.is_physical_key_pressed(KEY_ALT) or (guest_keys != null and guest_keys.head_busy())):
+		if not (free_look or _guest_alt_look() or (guest_keys != null and guest_keys.head_busy())):
 			look_off = look_off.move_toward(Vector2.ZERO, delta * 6.0)   # back to the suit's view in ~0.3 s
 		if not photo_on:
 			camera.rotation = Vector3(pitch + look_off.y, yaw + look_off.x, 0)

@@ -1081,7 +1081,9 @@ func _ask(c: Dictionary, column: String, b: Button) -> void:
 		note_label.text = "Press a button on the gamepad (or a trigger, or push a stick).  Esc: as it was.  Backspace: none."
 		return
 	b.text = "Press..." if column == "key" else "Click / wheel..."
-	note_label.text = ("Press the new key, alone or with Shift, Ctrl or Alt." if column == "key" else
+	var alone: bool = guest and c["kind"] == "game" and Controls.keys_ext()   # (a guest's: Shift, Ctrl, Alt alone too)
+	note_label.text = (("Press the new key, alone or with Shift, Ctrl or Alt" + (" (or one of those alone)." if alone else "."))
+			if column == "key" else
 			"The middle or a side mouse button, the wheel, or PgUp / PgDn, Home / End, Ins / Del.") + "  Esc: as it was.  Backspace: none."
 
 
@@ -1091,11 +1093,21 @@ func _capture_input(event: InputEvent) -> bool:
 	var c: Dictionary = model.find(id)
 	if column == "pad":
 		return _capture_pad(event, c)
+	# a co-op guest's game command on Ctrl, Shift or Alt alone (TN_COOP_KEYS_EXT): the one let go with no other key
+	# pressed meanwhile (his window turns it, viewer.gd _play_scancode; the host's Terra Nova Plus does not)
+	if event is InputEventKey and not event.pressed and capture.has("mod") and int(capture["mod"]) == v._mod_sc(event):
+		get_viewport().set_input_as_handled()
+		model.set_key(id, [int(capture["mod"]), 0])
+		_apply(c)
+		return true
 	if event is InputEventKey and event.pressed and not event.echo:
 		var pk: Key = event.physical_keycode
 		get_viewport().set_input_as_handled()
 		if pk in [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META]:
+			if guest and column == "key" and c["kind"] == "game" and Controls.keys_ext() and pk != KEY_META:
+				capture["mod"] = v._mod_sc(event)
 			return true
+		capture.erase("mod")
 		if pk == KEY_ESCAPE:
 			capture = {}
 			_fill_rows()

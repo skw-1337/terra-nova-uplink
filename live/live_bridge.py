@@ -2972,12 +2972,15 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
                     tx.sendto(b'MIS' + struct.pack('<I', n) + nom.encode(), ('127.0.0.1', 47823))
             time.sleep(0.05); return last_c, last_t, mode, n, img_n, None, sent_t, mod_t, fw, fh
         # the game holds the mission itself (one of its boxes, its pause): its own 320 x 400 screen, where they are
-        # drawn (fail_box.py). Not the photo mode's pause; after 0.15 s (a short pause as the cockpit is set up again)
-        if fail_box.GAME:
+        # drawn (fail_box.py). Not the photo mode's pause; after 0.15 s (a short pause as the cockpit is set up again;
+        # counted again after the 3D ran in between). No pause flag in this exe: the fail box's own rule, as before
+        if fail_box.GAME and A_PAUSE:
             box = fail_box.mission_screen(g.read, A_PAUSE, (fw, fh), PAL,
                                           PLAY and not photo_tient(now) and en_mission_jeu())
             if box is None: menu_step.box_t = 0.0
-            elif not getattr(menu_step, 'box_t', 0.0): menu_step.box_t = now
+            elif not getattr(menu_step, 'box_t', 0.0) or now - getattr(menu_step, 'box_vu', 0.0) > 0.5:
+                menu_step.box_t = now
+            if box is not None: menu_step.box_vu = now
             if box is not None and now - menu_step.box_t < 0.15: box = None
         else:
             box = fail_box.screen(g.read, FAIL_BOX, (fw, fh), PAL) if FAIL_BOX else None

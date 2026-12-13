@@ -175,7 +175,8 @@ class HostState:
             except Exception:
                 pass
             ph = getattr(m, 'photo', None)
-            if isinstance(ph, dict) and (ph.get('want') or ph.get('ours')):
+            if isinstance(ph, dict) and (ph.get('ours') or (ph.get('want') and not ph.get('fail'))):   # (not when
+                # the game would not pause for it)
                 f |= 32
             if self._fail_shown():
                 f |= 64

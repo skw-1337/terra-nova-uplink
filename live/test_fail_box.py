@@ -209,6 +209,9 @@ check('bridge: post_key asks entree_retenue before posting', 'entree_retenue(sc)
 ms = src[src.index('def menu_step('):]
 check('bridge: menu_step uses the general rule, not in the photo mode', 'fail_box.mission_screen(' in ms and
       'not photo_tient(now)' in ms[ms.index('fail_box.mission_screen('):ms.index('fail_box.mission_screen(') + 200])
+check('bridge: no pause flag in the exe: the fail box\'s own rule still', 'if fail_box.GAME and A_PAUSE:' in ms and
+      'fail_box.screen(g.read, FAIL_BOX' in ms[ms.index('if fail_box.GAME and A_PAUSE:'):][:900])
+check('bridge: its 0.15 s counted again after the 3D ran between', "menu_step.box_vu = now" in ms)
 
 closed = False
 for path in sys.argv[1:]:

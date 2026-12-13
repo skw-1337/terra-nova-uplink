@@ -130,7 +130,8 @@ def dialog_waiting(read, d):
 
 def is_enter(sc, mapped=None):
     """Enter, the keypad's Enter, or a key Terra Nova Plus gives the game as Enter (mapped: its table's word for that key
-    with the modifiers held, 0x8000 | the game's key)"""
+    with the modifiers held, 0x8000 | the game's key). (Not Ctrl+M: the game's own key table, EN 0x365708, has no Ctrl
+    character for M, so the box reads 'm', not 13)"""
     return sc in (0x1C, 0xE01C) or mapped == 0x801C
 
 

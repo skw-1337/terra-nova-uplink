@@ -43,6 +43,11 @@ mem.b[SHOWN] = 0
 me.photo['ours'] = True
 check('the photo mode: 32', hs.notes(host_state.MISSION_ON) == 32)
 me.photo['ours'] = False
+me.photo.update(want=True, fail=True)
+check('the photo mode asked, the game would not pause: no 32', hs.notes(host_state.MISSION_ON) == 0)
+me.photo.update(fail=False)
+check('the photo mode asked (the player\'s own pause): 32', hs.notes(host_state.MISSION_ON) == 32)
+me.photo.update(want=False)
 
 # after the mission: aborted, with or without the objectives failed
 hs.abort_at = ABORT

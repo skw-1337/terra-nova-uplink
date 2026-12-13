@@ -6,7 +6,7 @@
 // Godot's fog mixes in linear light, where the same share lifts a dark colour far more (the temperate planet's dark
 // greens went grey 60 units away, where the game hardly hazes them; the bright ice hardly changed), and before the
 // view's saturation and contrast: these shaders haze themselves with this instead (render_mode fog_disabled); the
-// models keep Godot's fog.
+// models too, up to the game's cap for objects (tn_haze_model, below).
 // tn_haze_range: x the haze radius k, y, z the share per level: (y + z L) L, w the mode: 0 none, 1 the game's
 // (above), 2 the map viewer's (Godot's exponential fog, density x, mixed in linear light like Godot's own)
 // tn_haze_color: rgb the haze colour (sRGB) taken back through the view's contrast and saturation (they bring it to
@@ -71,6 +71,28 @@ vec3 tn_haze(vec3 col, vec3 wpos, vec3 cam, uint layers) {
 	}
 	float e = 1.0 - exp(-length(wpos - cam) * tn_haze_range.x);
 	return mix(col, tn_haze_linear(tn_haze_color.rgb), e);
+}
+
+// The haze of the 3D models (buildings, vehicles: model.gdshader). The game does not haze them with the ground's
+// level: an object takes its ring's level L (0x2A1190: stored with it while the rings are walked, 0x43CB10), and its
+// draw (0x2A23DB) picks one of only four light tables: none for L < 2, else the light table through the haze row
+// 2, 4 or 6 (min((L - 2) >> 1, 2), tables built by 0x299C24 at 0x417AD8). A model never gets past level 6 (0.18 of
+// the way to the haze colour) where the ground goes on to 15 (0.70): far buildings and vehicles stand out of the haze
+// (seen on the owner's screenshots of 13/12/2026: Uplink's were greyer than the game's). Here the same steps, smooth:
+// l - 0.5 (the game's step value in the middle of each pair of rings), at most tn_haze_obj (6; 15 or more: hazed as
+// the ground, TN_OBJECT_HAZE=0).
+global uniform float tn_haze_obj;
+
+vec3 tn_haze_model(vec3 col, vec3 wpos, vec3 cam, uint layers) {
+	if (tn_haze_obj >= 15.0 || tn_haze_range.w < 0.5 || tn_haze_range.w >= 1.5 || (layers & (1u << 16u)) == 0u) {
+		return tn_haze(col, wpos, cam, layers);
+	}
+	vec2 dd = abs(wpos.xz - cam.xz);
+	float l = clamp(16.0 * (1.0 - exp(-max(max(dd.x, dd.y) - 20.0, 0.0) / tn_haze_range.x)) - 0.5, 0.0, 15.0);
+	float h = clamp(l - 0.5, 0.0, tn_haze_obj);
+	float a = (tn_haze_range.y + tn_haze_range.z * h) * h;
+	float b = tn_haze_color.a;
+	return tn_haze_linear(mix(tn_haze_srgb(col * b), tn_haze_color.rgb, a)) / b;
 }
 
 // The light of the shots (an extra, off unless TN_FX_LIGHTS=1: fx_lights.gd), for what is drawn unlit (the suits,

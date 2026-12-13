@@ -21,6 +21,9 @@
 # from the same dword as the number here; coop_lobby.gd passes them on, host_name()). The guest's own RESMISS.RES gave
 # it in his language: a French host on MISS22 read "Operation Sparkplug" on an English guest's banner while his own
 # screens said "Operation Delco" (13/12/2026: one mission, two languages, not a name left from another session).
+# The squad's size comes the same way (host_squad): a one-man mission's line no longer says "take a column below".
+# The text briefing goes in the lobby's briefing panel while the lobby is up (coop_lobby.gd set_briefing): over the
+# window it covered the outfitting screen's columns and loadout (13/12/2026).
 extends Node
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -54,6 +57,9 @@ var names := PackedStringArray()
 var names_read := false
 var host_op_m := 0                                  # the host's own name of mission MISSn host_op_m (0: none said yet)
 var host_op := ""
+var squad := 0                                      # the host's squad size, the lobby's 'GLB' "squad" (0 not known)
+var lobby_node: Node                                # coop_lobby.gd (the guest's outfitting screen), once found
+var lobby_brief := false                            # the briefing text handed to it
 var briefs := PackedStringArray()
 var briefs_read := false
 var panel: PanelContainer
@@ -166,6 +172,8 @@ func _text() -> String:
 		BRIEFING:
 			return "The host is watching the briefing" + (" of " + m if m != "" else "") + ". You join when he picks the squad."
 		OUTFIT:
+			if squad == 1:
+				return "The host is outfitting" + (" for " + m if m != "" else "") + ": a one-man mission, you follow him."
 			return "The host is picking the squad" + (" for " + m if m != "" else "") + ": take a column below."
 		LAUNCH:
 			return "Loading " + (m if m != "" else "the mission") + "..."
@@ -229,13 +237,37 @@ func host_name(msnfile: String, op: String) -> void:
 	host_op = op.strip_edges()
 
 
-# the text briefing, over the guest's view, while the host's game plays the briefing's video
+# the host's squad size (coop_lobby.gd feed, the lobby's "squad": 1 a one-man mission, 0 not known)
+func host_squad(n: int) -> void:
+	squad = n
+
+
+# the guest's outfitting screen (coop_lobby.gd), when it is up: the briefing text goes in its panel
+func _lobby_up() -> Node:
+	if lobby_node == null or not is_instance_valid(lobby_node):
+		lobby_node = null
+		for n in v.get_children():
+			var l = n.get("lobby")
+			if l is Node and l.has_method("set_briefing"):
+				lobby_node = l
+				break
+	return lobby_node if lobby_node and bool(lobby_node.get("shown")) else null
+
+
+# the text briefing while the host's game plays the briefing's video: in the lobby's briefing panel when the lobby is
+# up (never over its columns), else over the guest's view
 func _briefing_text() -> void:
 	var want := state == BRIEFING and clock - last < 6.0 and mission > 0 and not custom and not movie_node.is_playing()
-	if not want:
+	var lob: Node = _lobby_up() if want else null
+	if lobby_brief and (lob == null or not want):
+		lobby_brief = false
+		if lobby_node and is_instance_valid(lobby_node):
+			lobby_node.set_briefing("")
+	if not want or lob:
 		if panel:
 			panel.visible = false
-		return
+		if not want:
+			return
 	if not briefs_read:
 		briefs_read = true
 		if v.get("data") and v.data.has_method("data_dir"):
@@ -243,6 +275,10 @@ func _briefing_text() -> void:
 			if res and res.has(1455):
 				briefs = res.strings(1455)
 	if mission >= briefs.size() or briefs[mission].strip_edges().length() < 40:
+		return
+	if lob:
+		lobby_brief = true
+		lob.set_briefing(briefs[mission])
 		return
 	var vs: Vector2 = get_viewport().get_visible_rect().size
 	var k := clampf(vs.y / 1080.0, 0.7, 2.2)

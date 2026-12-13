@@ -153,6 +153,7 @@ GCK_AGAIN, GCK_SLOW = 5.0, 60.0
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
 RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1,
              b'HLDN': 0.05}
+X_GUARD = os.environ.get('TN_COOP_X_GUARD') != '0'   # (read_input: a packet late after his 'X' is not a join)
 KEYS = {0x11, 0x1F, 0x1E, 0x20, 0x39}   # the only keys a guest can hold: W S A D, Space (network input is filtered)
 if STOP_ON:
     KEYS.add(STOP_KEY)                  # ... and his Stop (half speed forward)
@@ -353,9 +354,15 @@ VOICE0, HOST_VOICE, VOICE_KEEP = 2650, range(2650, 2789), {2650 + 0x69}
 # A squadmate's suit the guest drives keeps its place in the host's squad (its pilot, its talker slot: the radio
 # voice), and the game's squad radio does not ask who drives it: "Enemy detected!", "All clear." in Sara's voice while
 # he was Sara (12/12/2026). That suit's clips (its talker slot's channel, subtitles.py handle_of) are not sent to his
-# window, and no subtitle is made for them (live_bridge.py). The host's own game still plays them: that needs TN+
-# coop (a piece at the game's 0x2CE188). TN_COOP_MUTE_OWN_SUIT=0: as before.
+# window, and no subtitle is made for them (live_bridge.py). The host's own game would still play them (the real fix
+# is a piece of TN+ coop at the game's 0x2CE188): see CUT_OWN_VOICE below. TN_COOP_MUTE_OWN_SUIT=0: as before.
 MUTE_OWN_SUIT = os.environ.get('TN_COOP_MUTE_OWN_SUIT') != '0'
+# Until TN+ coop has that piece, the bridge ends such a line on the host's speakers as laser_off ends his laser: its
+# driver sample (playing, a pass left) is told it is at its end; it ends by itself and the game frees the channel and
+# the talker slot (nothing of theirs is freed here: see coop_name.py). Once a line, only while he drives the suit.
+# With TN_COOP_MUTE_OWN_SUIT=0 the line is still cut on the host's speakers, and still sent to his window, which plays
+# it to its end (line_kept). TN_COOP_CUT_OWN_VOICE=0: the host hears them, as before.
+CUT_OWN_VOICE = os.environ.get('TN_COOP_CUT_OWN_VOICE') != '0'
 # The guest's cockpit picture ('GCK') is the host's screen, taken every 15 s. Once the host is badly hurt the game
 # draws its HUD's damage over it (0x27A6C0: noise dots, rectangles moved, rows shifted 2 pixels): taken then, that
 # broken HUD stayed on the guest's cockpit while his own suit was whole (12/12/2026). With a suit of his own, while
@@ -480,6 +487,9 @@ class Guest:
         self.spec_lock = (0.0, 0)                              # (when, the host's target) the marks last hidden for him
         self.host_cross = 0                                    # the host window's own crosshair (live_bridge.py 'F')
         self.talkers = None                                    # the bridge's subtitles.Subtitles (MUTE_OWN_SUIT)
+        self.line_cut = None                                   # (channel, sample, sound) of his suit's line ended (cut_own_line)
+        self.line_kept = {}                                    # channel -> (sound, until): such a line cut on the host, his
+                                                               # window plays on (MUTE_OWN_SUIT=0)
         self.fxr = coop_fx_relay.FxRelay() if remote else None   # online: effects' frames, lightning, ground tiles
         self.joined = not remote                               # online: once his window speaks (coop_net.gd's 'R' / 'N')
         self.enc, self.resync_t = coop_view.Encoder() if remote else None, 0.0
@@ -520,6 +530,7 @@ class Guest:
         self.shots, self.hits, self.retire = {}, [], []      # versus: the guest's projectiles (last spot), hits to send
         self.squad, self.state, self.down_t, self.hud_t, self.amax, self.next = [], OK, 0.0, 0.0, 1, False
         self.down_gid = 0                                      # the suit he lost (EVAC: the game may fly it out after)
+        self.x_t = -1e9                                        # his last 'X', monotonic (a packet late after it is not a join)
         self.left_gid, self.left_t = 0, 0.0                    # the suit he had when he left or stopped answering ('X')
         self.tag, self.name = NameTag(g), os.environ.get('TN_GUEST_NAME', 'Player 2')   # his name on the host's HUD
         self.face = None                                      # and his Steam avatar (21 x 27 RGB) as the portrait
@@ -1694,12 +1705,53 @@ class Guest:
             print('guest: laser sound NOT stopped: voice %d, sample %d, status %d, loops %d' % said, flush=True)
         self.laser_said = said
 
+    def cut_own_line(self, k, sound):
+        """the AI radio line of the suit he drives (channel k, sound) ended on the host's speakers: see CUT_OWN_VOICE.
+        The seconds of it that were left when cut, 0 if not cut"""
+        g = self.g
+        if not CUT_OWN_VOICE:
+            return 0
+        try:                                                   # (read again: that suit's talker still on channel k,
+            if not self.gid or self.talkers.handle_of(self.gid) != k:   # the channel still on that line)
+                return 0
+            r = g.read(VOICES + VOICE_N * k, 0x1A)
+        except (OSError, struct.error):
+            return 0
+        drv = struct.unpack_from('<b', r, 0)[0]
+        if struct.unpack_from('<H', r, 0x18)[0] != sound or not SPEECH0 <= sound < SPEECH_END or not 0 <= drv < 16:
+            return 0
+        try:                                                   # (and in his suit's pilot's voice: a channel the game
+            if (sound - SPEECH0) // 275 + 1 != self.talkers.voice_of(self.gid):   # gave another line is left alone)
+                return 0
+        except (OSError, struct.error):
+            return 0
+        key = (k, drv, sound)
+        if self.line_cut == key:
+            return 0                                           # (ended already: once a line)
+        p = self.i32(SAMPLES + 4 * drv)
+        if not 0x100000 <= p < 0x2000000:
+            return 0
+        status, length, pos, loops = (struct.unpack('<i', g.read(p + o, 4))[0] for o in (4, 0x10, 0x18, 0x30))
+        if status != 4 or not 0 < pos < length - 2048:
+            return 0                                           # (not playing, at its start or near its end: left)
+        if loops != 1:                                         # (a sound that would start again: not a line)
+            if ('c', key, loops) not in self.private_said:
+                self.private_said.add(('c', key, loops))
+                print("coop voice: suit %d's radio line %d on channel %d NOT cut (sample %d, %d passes left)" % (
+                    self.gid, sound, k, drv, loops), flush=True)
+            return 0
+        g.write(p + 0x18, struct.pack('<i', length - 1024))    # (its end now: about 0.1 s at these clips' 11 kHz)
+        self.line_cut = key
+        print("coop voice: cut suit %d's radio line %d on channel %d (sample %d at %d of %d)" % (
+            self.gid, sound, k, drv, pos, length), flush=True)
+        return (length - pos) / 11025.0
+
     def sounds(self, me):
         """the game's sounds started and ended since the last update, for the guest's window (see VOICE_MAX)"""
         g = self.g
         if self.snd_piece and self.gid:
             self.laser_off(self.gid)                           # (his laser's voice set looping before it is told)
-        n = min(g.read(VOICE_MAX, 1)[0], 32)
+        n = min(g.read(VOICE_MAX, 1)[0], 32)                   # (16 in the game: subtitles.py's 0-63 is wider)
         t = g.read(VOICES, VOICE_N * n)
         owners = {}                                            # a suit's own sound (kind 0): whose
         for e in [me] + list(self.squad) + ([self.gid] if self.gid else []):
@@ -1707,24 +1759,38 @@ class Guest:
                 owners.setdefault(self.i32(self.suit(e) + SOUND), e)
         out, now, vs_now = [], {}, {}
         started, raw_now = [], {}                              # (the game's new starts, for the world sounds)
-        mute = -1                                              # the channel of his suit's AI line, if one plays
-        if MUTE_OWN_SUIT and self.gid and self.talkers is not None:
+        own = -1                                               # the channel of his suit's AI line, if one plays
+        if (MUTE_OWN_SUIT or CUT_OWN_VOICE) and self.gid and self.talkers is not None:
             try:
-                mute = self.talkers.handle_of(self.gid)
+                own = self.talkers.handle_of(self.gid)
             except (OSError, struct.error):
-                mute = -1
+                own = -1
+        if own < 0:
+            self.line_cut = None
+        t_now = time.time()
         for k in range(n):
             r = t[VOICE_N * k:VOICE_N * (k + 1)]
             drv = struct.unpack_from('<b', r, 0)[0]
+            sound, kind = struct.unpack_from('<H', r, 0x18)[0], struct.unpack_from('<I', r, 1)[0]
+            kept = self.line_kept.get(k)
+            if kept:                                           # (his suit's line cut on the host: his window's copy
+                if t_now < kept[1] and (drv < 0 or sound == kept[0]) and k in self.voices:   # left to its end)
+                    now[k] = self.voices[k]
+                    continue
+                del self.line_kept[k]
             if drv < 0:
                 continue
-            sound, kind = struct.unpack_from('<H', r, 0x18)[0], struct.unpack_from('<I', r, 1)[0]
-            if k == mute and SPEECH0 <= sound < SPEECH_END:   # (his own suit's AI line: MUTE_OWN_SUIT)
-                if ('m', sound) not in self.private_said:
-                    self.private_said.add(('m', sound))
-                    print("coop: sound %d is suit %d's AI radio line, not sent to the guest who drives it" % (
-                        sound, self.gid), flush=True)
-                continue
+            if k == own and SPEECH0 <= sound < SPEECH_END:
+                if MUTE_OWN_SUIT:                              # (his own suit's AI line: not his)
+                    if ('m', sound) not in self.private_said:
+                        self.private_said.add(('m', sound))
+                        print("coop: sound %d is suit %d's AI radio line, not sent to the guest who drives it" % (
+                            sound, self.gid), flush=True)
+                    self.cut_own_line(k, sound)
+                    continue
+                left = self.cut_own_line(k, sound)             # (MUTE_OWN_SUIT=0: his to hear, not the host's)
+                if left:
+                    self.line_kept[k] = (sound, t_now + min(left, 15.0) + 0.5)
             ent, at = 0, (0.0, 0.0, 0.0)
             if kind in (2, 5):
                 ent = struct.unpack_from('<H', r, 0x1A)[0]
@@ -2491,12 +2557,18 @@ class Guest:
                     self.joined = False
                     print('guest: left', flush=True)
                 self.let_go()
+                self.x_t = time.monotonic()
                 self.hz_cap, self.hz_low_t = None, -1e9        # (the view rate his link carried goes with him)
                 continue
             if pk[:3] == b'VHZ' and len(pk) >= 4:              # the view rate his link carries (the host's coop_net.gd)
                 self.view_rate(pk[3])
                 continue
             if not self.joined:
+                # after his 'X' (he closed, or the host's lobby changed), a mouse or pad packet sent before it can come
+                # after it (not ordered over Steam): it took his teammate back for a second (13/12/2026). A real return
+                # starts with the host window's 'R' (each accepted HELLO). TN_COOP_X_GUARD=0: as before.
+                if X_GUARD and pk != b'R' and time.monotonic() - self.x_t < 3.0:   # (only the 1-byte 'R': not a menu drag)
+                    continue
                 self.joined = True
                 print('guest: joined', flush=True)
             self.resync(pk)

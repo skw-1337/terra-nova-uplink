@@ -36,6 +36,14 @@ ON = os.environ.get('TN_COOP_ZONES') != '0'
 B_SQUARE, B_ENT = 0x0E, 0x0B              # a brain's map square (2 words), its entity (word)
 SQUARE = os.environ.get('TN_COOP_BRAIN_SQUARE') != '0'
 FINE = os.environ.get('TN_COOP_ZONES_FINE') != '0'
+# the 16.16 place written only when its whole units differ, when it is more than 0.05 unit off, or once when the group
+# starts a path (state 2 and up: the game steers from the fraction): an exact compare wrote it at almost every step (600
+# in 10 s walking, 250 standing), in state 0 / 1 mostly for nothing (the game copies the suit's place itself).
+# TN_COOP_ZONES_TOL=0: the exact compare.
+TOL = os.environ.get('TN_COOP_ZONES_TOL') != '0'
+TOL_FINE = 0x0CCC                         # 0.05 unit in 16.16
+DRIFT_GAP = 0.25                          # (s) a drift write at most this often: a path the game steps away from
+                                          # his suit is not pulled back every frame (the 12/12 tug of war)
 SUM_EVERY = 10.0
 
 
@@ -46,6 +54,8 @@ class ZonePlace:
         self.said = None                  # (suit, group, its state) last told
         self.stale = False                # the group's place was off his suit by more than a unit (told once a time)
         self.writes = 0
+        self.drifts = self.sum_d = 0      # writes for a drift alone (in the summary)
+        self.drift_t = 0.0
         self.fine = FINE
         self.flips = 0                    # state changes of his group since the last summary
         self.sum_t, self.sum_w = time.time(), 0
@@ -88,6 +98,7 @@ class ZonePlace:
         fine = struct.unpack_from('<2i', r, G_FINE)
         alone = r[G_COUNT] == 1
         key = (gu.gid, grp, r[G_STATE], alone)
+        moved = self.said is not None and key != self.said and r[G_STATE] >= 2   # (any change of key in state 2 and up, a path started or not: written once, whatever the drift)
         if key != self.said:
             first = self.said is None or self.said[:2] != key[:2] or self.said[3] != alone
             if not first:
@@ -103,7 +114,16 @@ class ZonePlace:
                 grp, place[0], place[1], x, y, r[G_STATE], ': kept on his suit' if self.on and alone else ''))
         self.stale = off
         if self.on and alone:
-            if self.fine and (place != (x, y) or fine != (fx, fy)):
+            if self.fine and TOL:
+                drift = max(abs(fine[0] - fx), abs(fine[1] - fy)) > TOL_FINE
+                need = place != (x, y) or moved
+                if not need and drift and time.time() - self.drift_t >= DRIFT_GAP:   # (any state: never far off
+                    need = True                                                        # when the game takes a path)
+                    self.drifts += 1
+                    self.drift_t = time.time()
+            else:
+                need = place != (x, y) or fine != (fx, fy)
+            if self.fine and need:
                 g.write(a + G_PLACE, struct.pack('<2h2i', x, y, fx, fy))   # (+0x12 .. +0x1D in one write)
                 self.writes += 1
             elif not self.fine and place != (x, y):
@@ -111,9 +131,9 @@ class ZonePlace:
                 self.writes += 1
         now = time.time()
         if now - self.sum_t >= SUM_EVERY:
-            if self.flips or self.sq_writes != self.sq_w:
-                self.log('coop zones: group %d: %d state changes, %d place writes, %d brain square writes in %.0f s '
-                         '(now state %d)%s' % (
-                    grp, self.flips, self.writes - self.sum_w, self.sq_writes - self.sq_w, now - self.sum_t,
-                    r[G_STATE], '' if self.fine else ' [whole units only: TN_COOP_ZONES_FINE=0]'))
-            self.flips, self.sum_t, self.sum_w, self.sq_w = 0, now, self.writes, self.sq_writes
+            if self.flips or self.sq_writes != self.sq_w or self.writes != self.sum_w:
+                self.log('coop zones: group %d: %d state changes, %d place writes (%d for a drift), %d brain square writes '
+                         'in %.0f s (now state %d)%s' % (
+                    grp, self.flips, self.writes - self.sum_w, self.drifts - self.sum_d, self.sq_writes - self.sq_w,
+                    now - self.sum_t, r[G_STATE], '' if self.fine else ' [whole units only: TN_COOP_ZONES_FINE=0]'))
+            self.flips, self.sum_t, self.sum_w, self.sq_w, self.sum_d = 0, now, self.writes, self.sq_writes, self.drifts

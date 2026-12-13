@@ -96,6 +96,7 @@ class Lobby:
         self.mine = None                 # the guest's column as he left it (pilot .. ASF): the host may not change it
         self.kept = 0                    # (tests: how many host changes to it were put back)
         self.seen = None                 # (in a mission, which mission) last seen: a new one or a retry clears READY
+        self.size_live = False           # the mission number is the host's current one (outfitting screen / mission)
         self._load(data_dir)
         self._undo_old_run()
         atexit.register(self.untag)
@@ -136,22 +137,28 @@ class Lobby:
         return struct.unpack('<H', self.g.read(a, 2))[0]
 
     # ---- reading
-    def squad_size(self):
-        """the mission's squad, the player included (1 to 4); 0 not known (a generated mission, no table)"""
+    def squad_size(self, live=None):
+        """the mission's squad, the player included (1 to 4); 0 not known (a generated mission, no table, or the
+        mission number not yet the host's current one: see follow). live: True in a mission"""
+        if not (self.size_live if live is None else live):
+            return 0
         if struct.unpack('<I', self.g.read(RSB_FLAG, 4))[0]:
             return 0
         no = struct.unpack('<I', self.g.read(MISSION_NO, 4))[0]
         n = self.squad_sizes[no] if 0 < no < len(self.squad_sizes) else 0
         return n if 1 <= n <= 4 else 0
 
-    def in_squad(self, c):
+    def in_squad(self, c, live=None):
         """column c is one this mission has (not known: as the game's table says)"""
-        n = self.squad_size()
+        n = self.squad_size(live)
         return c < n if n else True
 
     def follow(self, in_mission):
-        """the host's mission as it goes: a mission begun (a new one or a retry) or another mission number on the
-        screens: his READY cleared (he confirms his loadout again; his column kept)"""
+        """the host's mission as it goes: its number trusted only on the outfitting screen or in the mission (before,
+        the dword 0x359708 may still hold the mission before: a one-man mission's 1 said in the next one's base); a
+        mission begun (a new one or a retry) or another mission number on the screens: his READY cleared (he confirms
+        his loadout again; his column kept)"""
+        self.size_live = bool(in_mission) or self.outfit_up(in_mission)
         now = (bool(in_mission), self.g.read(MISSION_NO, 4), self.g.read(RSB_FLAG, 4), self.u8(RSB_INDEX))
         if self.seen is not None and now != self.seen and (now[0] or now[1:] != self.seen[1:]):
             self.ready, self.mine = False, None

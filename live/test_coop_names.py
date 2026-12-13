@@ -121,6 +121,16 @@ with redirect_stdout(io.StringIO()):
     lob.tick(False)
 check('MISS39: nothing of his on the host\'s screen', lob.tag is None)
 
+# the next mission's base and briefing: the dword still says 39 (not the host's current mission yet): not one man
+screen(played=True)
+screen()
+st = lob.state(False)
+check('after MISS39, the next base (dword still 39): size not known, not "one man" (N6)',
+      st['squad'] == 0 and [c['on'] for c in st['cols']] == [1, 1, 1, 1])
+check('... his column shown again there, not ready', st['col'] == 2 and not st['ready'])
+mission(22)
+screen(outfit=True)
+check('... its outfitting screen (dword 22): 4 men', lob.state(False)['squad'] == 4)
 
 mission(3)
 screen(outfit=True)
@@ -142,6 +152,8 @@ lob.squad_sizes = []
 mission(39)
 screen(outfit=True)
 check('no table (RESMISS not read): as before', lob.squad_size() == 0 and lob.in_squad(3))
+check('in a mission, asked as such (coop_guest pick): MISS39 one man', (lob.squad_sizes.extend(SIZES) or
+      lob.squad_size(live=True) == 1) and not lob.in_squad(2, live=True))
 
 for d in sys.argv[1:]:
     real = coop_lobby.Lobby(Mem(), os.path.join(d, 'TNOVA', 'DATA'))

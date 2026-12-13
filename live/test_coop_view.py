@@ -363,6 +363,13 @@ if __name__ == '__main__':
             failed = True
             print('  FAILED: %d views differ, %d checked\n   ' % (len(bad), checked), '\n    '.join(bad[:10]))
         print()
+    # a view older than the last given is dropped; a keyframe never (the game's clock went back: a mission again)
+    sv = lambda c: bytes(40) + cv.STAMP + struct.pack('<IHBBff', c, 0, 7, 0, 0.0, 0.0)
+    d = cv.Decoder()
+    back_ok = d._given(sv(5000)) is not None and d._given(sv(4990)) is None and d._given(sv(1000), True) is not None \
+        and d._given(sv(1200)) is not None and d._given(sv(9000)) is not None and cv.Decoder(order=False)._given(sv(1)) is not None
+    print('older views dropped, a keyframe after the clock went back given:', 'OK' if back_ok else 'FAILED')
+    failed |= not back_ok
     for name, args, lk, sw in [('150 entities online order', SMALL, 0.3, 0.05), ('400 entities online order', LARGE, 0.5, 0.1)]:
         fl, msgs, outs = run_shuffled(name, args, late_kf=lk, swap=sw)
         all_msgs += [b''] + msgs

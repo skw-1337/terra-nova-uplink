@@ -122,7 +122,7 @@ func feed(msg: PackedByteArray) -> PackedByteArray:
 		o = _records(b, o, kf_joints, true)
 		if not decor_ok:
 			return none
-		var kv := _given(_build(b.slice(6, 38), kf_ents, kf_joints, b.slice(o)))
+		var kv := _given(_build(b.slice(6, 38), kf_ents, kf_joints, b.slice(o)), true)   # (never older than a delta given: made after them)
 		if order_on and held_seq == kf_seq and not held_msg.is_empty():
 			var hm := held_msg                             # (its delta that came first: after it)
 			held_msg = PackedByteArray()
@@ -178,8 +178,9 @@ func counts() -> Array[int]:
 	return c
 
 
-# a view about to be given: none if its stamp's clock is older than the last given one's (see order_on)
-func _given(pk: PackedByteArray) -> PackedByteArray:
+# a view about to be given: none if its stamp's clock is older than the last given one's (see order_on); a keyframe's
+# always (made after every delta before it: older only when the game's clock went back, a mission begun again)
+func _given(pk: PackedByteArray, key := false) -> PackedByteArray:
 	if not order_on or pk.size() < 52:
 		return pk
 	var n := pk.size()
@@ -187,7 +188,7 @@ func _given(pk: PackedByteArray) -> PackedByteArray:
 		last_clock = -1
 		return pk
 	var c := pk.decode_u32(n - 16)
-	if last_clock >= 0:
+	if last_clock >= 0 and not key:
 		var back := (last_clock - c) & 0xFFFFFFFF
 		if back > 0 and back < STALE_MS:
 			n_stale += 1

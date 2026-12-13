@@ -250,14 +250,14 @@ class Decoder:
         self.n_stale = self.n_held = self.n_early = self.n_parts_lost = 0
         return c
 
-    def _given(self, pk):
+    def _given(self, pk, key=False):
         if not self.order or len(pk) < 52:
             return pk
         if pk[-20:-16] != STAMP:
             self.last_clock = -1
             return pk
         c = struct.unpack_from('<I', pk, len(pk) - 16)[0]
-        if self.last_clock >= 0 and 0 < ((self.last_clock - c) & 0xffffffff) < STALE_MS:
+        if self.last_clock >= 0 and not key and 0 < ((self.last_clock - c) & 0xffffffff) < STALE_MS:
             self.n_stale += 1
             return None
         self.last_clock = c
@@ -317,7 +317,7 @@ class Decoder:
             self.kf = (seq, ents, joints, dseq)
             if not self.decor_ok:
                 return None
-            kv = self._given(build(cam, {**self.decor, **ents}, joints, b[o:]))
+            kv = self._given(build(cam, {**self.decor, **ents}, joints, b[o:]), True)   # (made after every delta before it)
             if self.order and self.held_seq == seq and self.held_msg is not None:
                 hm, self.held_msg, self.held_seq = self.held_msg, None, -1
                 self.held_out = self.feed(hm)    # (its delta that came first: after it)

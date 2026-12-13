@@ -10,6 +10,9 @@
 #  - a change under DEAD is not taken at all;
 #  - a bigger one (crouching, standing up: 0.14 at once) is taken once it has lasted CONFIRM s (a record half written
 #    lasts less than one of the game's pictures, which come 65 to 98 a second);
+#  - once one is taken, the next ones too, at once, for FOLLOW s after the last (a crouch or a stand-up spread over a
+#    few pictures, 2 cm or more each: before, each new value started CONFIRM again and the eye stayed up until the
+#    pose stopped, then jumped);
 #  - the suit moved or turned: the eye as read, at once (walking, jumping, turning: as before).
 # TN_EYE_HOLD=0 (eye_hold = 0 in the launcher's settings): as before.
 import os, time
@@ -17,6 +20,7 @@ import os, time
 ON = os.environ.get('TN_EYE_HOLD') != '0'
 DEAD = 0.012                         # units, on any axis
 CONFIRM = 0.012                      # s
+FOLLOW = 0.05                        # s
 
 
 class EyeHold:
@@ -32,19 +36,18 @@ class EyeHold:
         now = self.clock()
         s = self.st.get(key)
         if s is None or s[0] != where:
-            self.st[key] = [where, off, None, now]
+            self.st[key] = [where, off, None, now, -1.0]
             return off
         held, cand = s[1], s[2]
         if max(abs(a - b) for a, b in zip(off, held)) < DEAD:
             s[2] = None                                     # (back to what it has: whatever was in between is gone)
             return held
-        if cand is None or max(abs(a - b) for a, b in zip(off, cand)) >= DEAD:
-            s[2], s[3] = off, now                           # (a new value: from now on)
-            return held
-        s[2] = off
-        if now - s[3] >= CONFIRM:
-            s[1], s[2] = off, None
+        if now < s[4] or (cand is not None and now - s[3] >= CONFIRM):
+            s[1], s[2], s[4] = off, None, now + FOLLOW      # (lasted, or the pose is on its way: taken, and the next)
             return off
+        if cand is None:
+            s[3] = now                                      # (a new value: from now on)
+        s[2] = off
         return held
 
     def forget(self, key=None):

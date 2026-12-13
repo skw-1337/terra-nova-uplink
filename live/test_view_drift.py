@@ -115,6 +115,22 @@ down = [t for t, ez in seen if ez < z0 - 0.1]
 check(down and down[0] <= eye_hold.CONFIRM + 0.011, 'crouching still: the eye down after %.3f s (at most CONFIRM + two ticks, %.3f)' % (down[0] if down else -1, eye_hold.CONFIRM + 0.011))
 check(seen[-1][1] < z0 - 0.1 and all(ez == seen[-1][1] for _, ez in seen[len(seen) // 2:]), '... and stays there')
 
+# he stands up over 6 of the game's pictures (15 ms apart, read every 5 ms), 2.3 cm a picture: the eye follows from
+# the second picture on, not up until the pose stops (before: each new value started CONFIRM again)
+z_lo = gu.game_eye(E)[2]
+t0 = T[0]
+seen = []
+for i in range(1, 31):
+    T[0] = t0 + i * 0.005
+    f = min((i - 1) // 3 + 1, 6) / 6                       # (picture n from read 3n - 2)
+    pose(gu, x, y, z, 0.06 + 0.09 * f, 0.16 + 0.14 * f)
+    seen.append((i * 0.005, gu.game_eye(E)[2]))
+z_hi = seen[-1][1]
+mid = [ez for t, ez in seen if abs(t - 0.045) < 1e-9][0]    # (picture 4 of 6 shown)
+end = [ez for t, ez in seen if abs(t - 0.080) < 1e-9][0]    # (a read after the last picture came)
+check(z_hi - z_lo > 0.1 and mid - z_lo > 0.04, 'standing up over 6 pictures: the eye on its way at the 4th (%.3f of %.3f)' % (mid - z_lo, z_hi - z_lo))
+check(abs(end - z_hi) < 1e-6, '... and up at the last picture (%.3f to go)' % (z_hi - end))
+
 # he walks: the eye as read at every tick (the pose's changes too)
 rng = random.Random(7)
 same = True

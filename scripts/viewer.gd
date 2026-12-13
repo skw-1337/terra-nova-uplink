@@ -1906,6 +1906,9 @@ var steep_nodes := []                   # every suit made (_add_soldier); freed 
 const STEEP_FROM := 0.75                # radians up from the suit to the eye (limb.gdshader STEEP.x 0.87, less a margin)
 const STEEP_NEAR := 12.0                # units
 const STEEP_MID := 0.2                  # the suit's middle over its node (a suit is 0.4 tall)
+const STEEP_NEAR_OUT := 1.0             # (on: kept on out to STEEP_NEAR + this: a camera's bob across 12 flipped its limbs)
+const STEEP_FROM_OUT := 0.05            # (... and down to STEEP_FROM - this)
+var steep_hyst := OS.get_environment("TN_STEEP_HYST") != "0"
 
 
 func _steep_suits() -> void:
@@ -1923,7 +1926,10 @@ func _steep_suits() -> void:
 		if n.is_visible_in_tree() and not n.has_meta("corpse") and (not n.has_meta("player_body") or own_cam != null or photo_on):
 			mid = n.global_position + Vector3(0.0, STEEP_MID, 0.0)
 			var e: Vector3 = (own_cam.global_position if own_cam != null else eye) - mid
-			on = (photo_on or e.length() < STEEP_NEAR) and e.y > 0.0 and asin(clampf(e.y / maxf(e.length(), 1e-5), -1.0, 1.0)) > STEEP_FROM
+			var held: bool = steep_hyst and bool(n.get_meta("steep", false))
+			var near_lim := STEEP_NEAR + (STEEP_NEAR_OUT if held else 0.0)
+			var from_lim := STEEP_FROM - (STEEP_FROM_OUT if held else 0.0)
+			on = (photo_on or e.length() < near_lim) and e.y > 0.0 and asin(clampf(e.y / maxf(e.length(), 1e-5), -1.0, 1.0)) > from_lim
 		var was: bool = n.get_meta("steep", false)
 		if not on and not was:
 			continue

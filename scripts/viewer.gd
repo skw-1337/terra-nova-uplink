@@ -1628,18 +1628,17 @@ func _sky_steady() -> void:
 	sky_draw_ms = now
 	var since := now - float(last[0])
 	var ahead := clampf(since, 0.0, 400.0)           # (nothing new for 0.4 s: it waits there)
-	var far := false
 	for k in 3:
 		if since < 400:
 			sky_draw[k] = float(sky_draw[k]) + float(sky_v[k]) * dt
 		var to := float(last[k + 1]) + float(sky_v[k]) * ahead
 		var err := to - float(sky_draw[k])
-		if absf(err) > (2000.0 if k == 2 else 4.0):
-			far = true
-		sky_draw[k] = float(sky_draw[k]) + err * minf(1.0, dt / SKY_EASE_MS)
-	if far:
-		for k in 3:
-			sky_draw[k] = float(last[k + 1]) + float(sky_v[k]) * ahead
+		# (a jump: set at once. The sway's phase goes 45000 a second: 2000 was a late offset's 45 ms, and its
+		# snap took the clouds back with it, once a second)
+		if absf(err) > (60000.0 if k == 2 else 4.0):
+			sky_draw[k] = to
+		else:
+			sky_draw[k] = float(sky_draw[k]) + err * minf(1.0, dt / SKY_EASE_MS)
 	cloud_base = Vector2(fposmod(float(sky_draw[0]), 256.0), fposmod(float(sky_draw[1]), 256.0))
 	cloud_sway = int(float(sky_draw[2]))
 var ripple_img: Image

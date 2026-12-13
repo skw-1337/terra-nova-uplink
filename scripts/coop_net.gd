@@ -322,7 +322,6 @@ func _lobby_arg() -> int:
 	return lobby_in(OS.get_cmdline_args() + OS.get_cmdline_user_args())
 
 
-# the lobby of "+connect_lobby <id>" (or --connect-lobby) in a command line's words, 0 if none
 # a packet for the guest sent unreliable, no delay (see _process): each one replaces the last, a lost one breaks
 # nothing, and reliable it waited behind the big reliable messages. (Not GPW: its tiles are changes, a lost one stayed
 # on his screen.) 'LIV' + SKYO, the sky's offset with the bridge's still byte: it came 2.6 s or more late behind them,
@@ -338,6 +337,7 @@ static func send_fast(pk: PackedByteArray) -> bool:
 	return tag in ["VDL", "VDP", "BMS", "BMX", "SBV", "PTS", "GHD", "GMK", "SND", "MUS", "ANM", "BLT"]
 
 
+# the lobby of "+connect_lobby <id>" (or --connect-lobby) in a command line's words, 0 if none
 static func lobby_in(a: PackedStringArray) -> int:
 	for i in a.size() - 1:
 		if a[i] == "+connect_lobby" or a[i] == "--connect-lobby":

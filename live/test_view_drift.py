@@ -127,7 +127,8 @@ for i in range(1, 31):
     seen.append((i * 0.005, gu.game_eye(E)[2]))
 z_hi = seen[-1][1]
 mid = [ez for t, ez in seen if abs(t - 0.045) < 1e-9][0]    # (picture 4 of 6 shown)
-end = [ez for t, ez in seen if abs(t - 0.080) < 1e-9][0]    # (a read after the last picture came)
+end = [ez for t, ez in seen if abs(t - 0.085) < 1e-9][0]    # (the second read of the last picture: a value is taken
+# once a later read agrees with it, 7a)
 check(z_hi - z_lo > 0.1 and mid - z_lo > 0.04, 'standing up over 6 pictures: the eye on its way at the 4th (%.3f of %.3f)' % (mid - z_lo, z_hi - z_lo))
 check(abs(end - z_hi) < 1e-6, '... and up at the last picture (%.3f to go)' % (z_hi - end))
 
@@ -170,6 +171,36 @@ check(len(outs) == 1, 'the host standing still 10 min: his eye never moves (%d)'
 T[0] += 0.005
 check(hold.take(29, (where[0], where[1], -400), (0.019, 0.0, 0.401)) == (0.019, 0.0, 0.401), 'he looks down: the eye as read')
 check(eye_hold.EyeHold(on=False).take(1, where, (0.0, 0.0, 0.5)) == (0.0, 0.0, 0.5), 'off: the eye as read')
+
+# (laptop review, 7a) a value is taken only once a later read agrees with it (within DEAD), not by the time alone: the
+# bridge's tick is longer than CONFIRM, so two different torn reads in a row, or any one during FOLLOW, were taken
+REST = (0.019, 0.0, 0.397)
+h2 = eye_hold.EyeHold(on=True, clock=lambda: T[0])
+T[0] = 1000.0
+h2.take(5, where, REST)
+T[0] += 0.02
+h2.take(5, where, (0.019, 0.0, 0.430))                      # (torn)
+T[0] += 0.02
+got = h2.take(5, where, (0.019, 0.0, 0.370))                # (torn again, otherwise: 0.06 from the first)
+check(got == REST, 'two different torn reads in a row, a tick (20 ms) apart: not taken (%r)' % (got,))
+T[0] += 0.02
+check(h2.take(5, where, REST) == REST, '... the next read as before: held')
+T[0] += 0.02
+h2.take(5, where, (0.019, 0.0, 0.257))                      # (he crouches: 0.14 at once)
+T[0] += 0.02
+got = h2.take(5, where, (0.019, 0.0, 0.258))                # (read again, the same within DEAD)
+check(got == (0.019, 0.0, 0.258), 'a crouch read twice, a tick apart: taken (%r)' % (got,))
+T[0] += 0.01
+got = h2.take(5, where, (0.019, 0.0, 0.300))                # (within FOLLOW: one torn read)
+check(got == (0.019, 0.0, 0.258), 'within FOLLOW, a torn read alone: not taken (%r)' % (got,))
+T[0] += 0.01
+got = h2.take(5, where, (0.019, 0.0, 0.258))
+check(got == (0.019, 0.0, 0.258), '... the next read back to it: held')
+T[0] += 0.01
+h2.take(5, where, (0.019, 0.0, 0.282))                      # (standing up over pictures, within FOLLOW)
+T[0] += 0.005
+got = h2.take(5, where, (0.019, 0.0, 0.283))
+check(got == (0.019, 0.0, 0.283), 'within FOLLOW, a new value read twice: taken at once (%r)' % (got,))
 
 print('%s (%d failed)' % ('all passed' if not fails else 'FAILED', fails))
 sys.exit(1 if fails else 0)

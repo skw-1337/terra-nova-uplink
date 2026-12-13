@@ -8,11 +8,13 @@
 # written, or the pose's own small changes, through by a few centimetres. Now, while the suit keeps its place and its
 # heading (and the host's pitch: whatever else it is given), the eye it has is kept:
 #  - a change under DEAD is not taken at all;
-#  - a bigger one (crouching, standing up: 0.14 at once) is taken once it has lasted CONFIRM s (a record half written
-#    lasts less than one of the game's pictures, which come 65 to 98 a second);
-#  - once one is taken, the next ones too, at once, for FOLLOW s after the last (a crouch or a stand-up spread over a
-#    few pictures, 2 cm or more each: before, each new value started CONFIRM again and the eye stayed up until the
-#    pose stopped, then jumped);
+#  - a bigger one (crouching, standing up: 0.14 at once) is taken once a later read agrees with it (within DEAD) and
+#    the eye has been off what it has for CONFIRM s (a record half written lasts less than one of the game's pictures,
+#    which come 65 to 98 a second). Another value meanwhile starts the candidate again. (Laptop review, 13/12/2026: by
+#    the time alone, CONFIRM being shorter than the bridge's tick, two different torn reads in a row were taken);
+#  - once one is taken, the next ones too, as soon as a second read agrees, for FOLLOW s after the last (a crouch or a
+#    stand-up spread over a few pictures, 2 cm or more each: before, each new value started CONFIRM again and the eye
+#    stayed up until the pose stopped, then jumped; a torn read alone is not taken there either);
 #  - the suit moved or turned: the eye as read, at once (walking, jumping, turning: as before).
 # TN_EYE_HOLD=0 (eye_hold = 0 in the launcher's settings): as before.
 import os, time
@@ -42,12 +44,13 @@ class EyeHold:
         if max(abs(a - b) for a, b in zip(off, held)) < DEAD:
             s[2] = None                                     # (back to what it has: whatever was in between is gone)
             return held
-        if now < s[4] or (cand is not None and now - s[3] >= CONFIRM):
-            s[1], s[2], s[4] = off, None, now + FOLLOW      # (lasted, or the pose is on its way: taken, and the next)
+        same = cand is not None and max(abs(a - b) for a, b in zip(off, cand)) < DEAD
+        if same and (now < s[4] or now - s[3] >= CONFIRM):
+            s[1], s[2], s[4] = off, None, now + FOLLOW      # (read again and lasted, or the pose on its way: taken)
             return off
         if cand is None:
-            s[3] = now                                      # (a new value: from now on)
-        s[2] = off
+            s[3] = now                                      # (off what it has from now on)
+        s[2] = off                                          # (another value: the candidate starts again)
         return held
 
     def forget(self, key=None):

@@ -85,37 +85,41 @@ for d in ('scripts', 'live', 'launcher', 'tools'):
                     others.append(f)
 check(not others, 'nothing else knows of it (bridge, host, TN+ side, launcher): %s' % (others or 'none'))
 
-# OFF byte for byte: against the files as they were before the hooks (BASE, the commit that only added the core),
-# viewer.gd and coop_feel.gd lose nothing and gain only lines that are comments, blank, or the guarded hooks above
-# (whose objects are never made when off): nothing else of the window changes with TN_COOP_PREDICT unset
+# OFF byte for byte: against the files as they were before the hooks (BASE, the commit that only added the core), the
+# prediction's own lines of viewer.gd and coop_feel.gd are the guarded hooks above, each added exactly as many times as
+# listed (coop_feel.gd: its one 'if' turned into the 'elif' after the new branch), and no other line of either file
+# speaks of the prediction. Only those lines are compared, not the whole file: later fixes change both files elsewhere
+# (13/12/2026, v5.5: the whole-file diff failed on them)
 BASE = 'b2e762c'
-import difflib, subprocess
+import collections, subprocess
 HOOK_LINES = {
     'scripts/viewer.gd': [l for l in expected] + ['p += Vector2(po.x, po.z)', 'ez += po.y'],
     'scripts/coop_feel.gd': ['var predict_walk := false', 'if predict_walk and walking():', 'l = 0.0',
                              'elif walk_lead_on and walking():'],
 }
+HOOK_GONE = {'scripts/coop_feel.gd': ['if walk_lead_on and walking():']}
+PREDICT_WORDS = re.compile(r'coop_predict|predict_walk|TN_COOP_PREDICT|\bpo\.[xyz]\b')   # (not coop_feel's own predicted())
+
+
+def code(lines):
+    return [l.split('#')[0].strip() for l in lines]
+
+
 for rel, allowed in HOOK_LINES.items():
     try:
         old = subprocess.run(['git', 'show', '%s:%s' % (BASE, rel)], cwd=ROOT, capture_output=True, check=True)
-        old = old.stdout.decode('utf-8').replace('\r\n', '\n').split('\n')
+        old = code(old.stdout.decode('utf-8').replace('\r\n', '\n').split('\n'))
     except Exception as e:
         check(False, '%s: compared with %s (git: %s)' % (rel, BASE, e))
         continue
-    new = read(rel).split('\n')
-    gone, odd = [], []
-    for d in difflib.ndiff(old, new):
-        if d.startswith('- '):
-            gone.append(d[2:])
-        elif d.startswith('+ '):
-            c = d[2:].split('#')[0].strip()
-            if c and c not in allowed:
-                odd.append(c)
-    # (the one line coop_feel.gd changed: its 'if' became the 'elif' after the new branch)
-    if rel == 'scripts/coop_feel.gd':
-        gone = [g for g in gone if g.split('#')[0].strip() != 'if walk_lead_on and walking():']
-    check(not gone and not odd, '%s against %s: only comments and guarded hook lines added (removed %s, other %s)'
-          % (rel, BASE, gone or 'none', odd or 'none'))
+    new = code(read(rel).split('\n'))
+    co, cn = collections.Counter(old), collections.Counter(new)
+    want = collections.Counter(allowed)
+    want.subtract(collections.Counter(HOOK_GONE.get(rel, [])))
+    bad = ['%s (%+d, want %+d)' % (c, cn[c] - co[c], n) for c, n in want.items() if cn[c] - co[c] != n]
+    odd = sorted(set(c for c in new if c and PREDICT_WORDS.search(c) and c not in want))
+    check(not bad and not odd, '%s against %s: the prediction hook lines only, as listed (count off %s, other %s)'
+          % (rel, BASE, bad or 'none', odd or 'none'))
 
 net = read('scripts/coop_net.gd')
 m = re.search(r'const COOP_VERSION := "(\d+)"', net)

@@ -17,7 +17,9 @@
                spawn of missions 0x1D / 0x2E kept (pointed at the table's fallback rows), and a place on an impassable
                square sent to the fallback (signed jg -> unsigned ja on the step cost, whose 'impassable' is -1).
 
-Each switch: '1' (default) or '0' (not installed). TN_UNIT_COUNT=1 (tests only): counters where P1's tail acts and
+Each switch: '1' (default) or '0' (not installed). Parts, for tests (default '1'): TN_UNIT_SPACING_D=0 installs P3
+without D (the 1996 signed test kept), TN_UNIT_UNSTICK_AWAY=0 installs P2 without P2b-S (the random jitter kept). A part
+already written in this DOSBox session stays counted (code is never taken out). TN_UNIT_COUNT=1 (tests only): counters where P1's tail acts and
 where P2's sidestep and jump paths run, their addresses printed; unset, the bytes written are the verified ones.
 
 DOSBox Staging runs the game with core=auto: its dynamic core keeps the code it has translated and does not see
@@ -294,7 +296,7 @@ def plan_plants(m, count):
 
 
 # ------------------------------------------------------------------------------------------------ P2
-def plan_unstick(m, count, ent=None):
+def plan_unstick(m, count, ent=None, keep_away=True):
     P = Plan('unstick')
     cs = m.one(SIG_P2_CALL, 'P2 call site')
     site = cs + 6
@@ -348,16 +350,17 @@ def plan_unstick(m, count, ent=None):
     P.site('call', site, 'orig' if t == phys else 'ours', b'\xe8' + _rel(site, cave))
     cur = m.rd(bs + 4, 27)
     _need(cur in (P2BS_OLD, newbs), 'P2b-S: unknown bytes')
-    P.site('P2b-S', bs + 4, 'orig' if cur == P2BS_OLD else 'ours', newbs)
+    if keep_away or cur == newbs:
+        P.site('P2b-S', bs + 4, 'orig' if cur == P2BS_OLD else 'ours', newbs)
     if P.info['variant'] == 'count':
         P.counters['sidestep'], P.counters['jump'] = cave + P2_CNT_S, cave + P2_CNT_J
     P.info.update(cave=cave, blob=blobs[P.info['variant']])
-    P.text = 'cave %#x, call %#x, P2b-S %#x' % (cave, site, bs + 4)
+    P.text = 'cave %#x, call %#x, P2b-S %#x%s' % (cave, site, bs + 4, '' if keep_away or cur == newbs else ' (not written)')
     return P
 
 
 # ------------------------------------------------------------------------------------------------ P3
-def plan_spacing(m):
+def plan_spacing(m, d_on=True):
     P = Plan('spacing')
     to = [CODE_LO + x.start() for x in re.finditer(re.escape(TABLE_OLD), m.code)]
     tn = [CODE_LO + x.start() for x in re.finditer(re.escape(TABLE_NEW), m.code)]
@@ -371,9 +374,10 @@ def plan_spacing(m):
     _need(cb in (0x0C, 0x06) and cd in (0x7F, 0x77), 'P3 B / D: unknown bytes')
     # order: B, D, then the table last (only with the two)
     P.site('B', b + 0x11, 'orig' if cb == 0x0C else 'ours', b'\x06')
-    P.site('D', d + 0xD, 'orig' if cd == 0x7F else 'ours', b'\x77')
+    if d_on or cd == 0x77:
+        P.site('D', d + 0xD, 'orig' if cd == 0x7F else 'ours', b'\x77')
     P.site('A', ta + 8, 'orig' if to else 'ours', TABLE_NEW[8:])
-    P.text = 'table %#x, B %#x, D %#x' % (ta + 8, b + 0x11, d + 0xD)
+    P.text = 'table %#x, B %#x, D %#x%s' % (ta + 8, b + 0x11, d + 0xD, '' if d_on or cd == 0x77 else ' (not written)')
     return P
 
 
@@ -480,6 +484,7 @@ def install(g, env=None, log=print, register_exit=True):
     want = {'plants': _sw(env, 'TN_UNIT_PLANTS'), 'unstick': _sw(env, 'TN_UNIT_UNSTICK'),
             'spacing': _sw(env, 'TN_UNIT_SPACING')}
     count = env.get('TN_UNIT_COUNT') == '1'
+    away, d_on = _sw(env, 'TN_UNIT_UNSTICK_AWAY'), _sw(env, 'TN_UNIT_SPACING_D')
     res, counters, done = {}, {}, []
     out = {'patches': res, 'counters': counters, 'written': done}
     todo, written = [], {}                    # (also for the error line)
@@ -488,8 +493,8 @@ def install(g, env=None, log=print, register_exit=True):
         plans = {}
         for name, mk in (('plants', lambda: plan_plants(m, count)),
                          ('unstick', lambda: plan_unstick(m, count, plans['plants'].info['params']['ENT']
-                                                          if 'plants' in plans else None)),
-                         ('spacing', lambda: plan_spacing(m))):
+                                                          if 'plants' in plans else None, away)),
+                         ('spacing', lambda: plan_spacing(m, d_on))):
             try:
                 plans[name] = mk()
             except Refused as ex:
@@ -574,7 +579,8 @@ def install(g, env=None, log=print, register_exit=True):
         for pl in plans.values():
             if pl.name in res and (res[pl.name].startswith(('installed', 'completed', 'already'))):
                 again = {'plants': lambda: plan_plants(_Mem(g), count),
-                         'unstick': lambda: plan_unstick(_Mem(g), count), 'spacing': lambda: plan_spacing(_Mem(g))}
+                         'unstick': lambda: plan_unstick(_Mem(g), count, keep_away=away),
+                         'spacing': lambda: plan_spacing(_Mem(g), d_on)}
                 try:
                     st = again[pl.name]().state()
                 except Refused as ex:

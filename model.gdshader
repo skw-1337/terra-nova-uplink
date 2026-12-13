@@ -28,9 +28,14 @@ uniform int ir_table = 2;                                      // its row: 61 (t
                                                                // by the soldier draw, 0x29C96E: viewer.gd _add_mech)
 
 varying vec3 wn;
+// the object's origin for its haze level (tn_haze_model): from MODEL_MATRIX here, which holds a MultiMesh instance's
+// own place (the map's buildings and walls, laid out with the plants: one MultiMesh per model, its node at the world's
+// origin); NODE_POSITION_WORLD is that node's (every building hazed by the camera's distance from the map's corner)
+varying vec3 opos;
 
 void vertex() {
 	wn = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	opos = MODEL_MATRIX[3].xyz;
 }
 
 void fragment() {
@@ -60,6 +65,6 @@ void fragment() {
 	int frow = max(0, 15 - row);
 	int j = int(texelFetch(shade_idx, ivec2(idx, frow), 0).r * 255.0 + 0.5);
 	vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	ALBEDO = tn_haze_model(tn_game_colour(texelFetch(pal_tex, ivec2(j, 0), 0).rgb) * (1.0 + tn_shot_light(wp)), wp, NODE_POSITION_WORLD, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);
+	ALBEDO = tn_haze_model(tn_game_colour(texelFetch(pal_tex, ivec2(j, 0), 0).rgb) * (1.0 + tn_shot_light(wp)), wp, opos, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);
 	}
 }

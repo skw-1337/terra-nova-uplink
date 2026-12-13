@@ -12,7 +12,9 @@
 #    is checked to list none, so the check can fail);
 #  - (13/12 review) the switch off for 0, off, false or no (viewer.gd env_on), not only for exactly "0";
 #  - (13/12 review) one level for a whole object, from its origin (the game's: its ring's), not per pixel: a building
-#    30 units deep at 120 units has the same haze at its near and far ends.
+#    30 units deep at 120 units has the same haze at its near and far ends;
+#  - (second review) that origin is each MultiMesh instance's (MODEL_MATRIX in vertex()), not the node's: the map's
+#    buildings and walls are MultiMesh instances under one node at the world's origin.
 # No port, no window, no file written.
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_object_haze.gd
 extends SceneTree
@@ -131,7 +133,11 @@ func _initialize() -> void:
 		OS.set_environment("TN_HAZE_PROBE", val)
 		_check(Viewer.env_on("TN_HAZE_PROBE"), "TN_OBJECT_HAZE='%s': on" % val)
 	OS.unset_environment("TN_HAZE_PROBE")
-	_check(mdl.contains("wp, NODE_POSITION_WORLD, CAMERA_POSITION_WORLD"), "model.gdshader: the level from the object's origin")
+	_check(mdl.contains("wp, opos, CAMERA_POSITION_WORLD"), "model.gdshader: the level from the object's origin")
+	# (second review) that origin from MODEL_MATRIX in vertex(): a MultiMesh instance's own (the map's buildings and
+	# walls); NODE_POSITION_WORLD is the MultiMesh node's, at the world's origin for all of them
+	_check(mdl.contains("opos = MODEL_MATRIX[3].xyz;") and not mdl.contains("wp, NODE_POSITION_WORLD"),
+			"model.gdshader: the origin per MultiMesh instance (MODEL_MATRIX in vertex), not the node's")
 	_check(inc.contains("vec2 dd = abs(opos.xz - cam.xz);"), "tn_haze.gdshaderinc: the model's level from opos")
 	_compiles()
 	# one level for the object: its near and far ends (wpos) hazed as its origin (opos)

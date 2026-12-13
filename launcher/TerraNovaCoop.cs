@@ -2713,7 +2713,11 @@ static partial class Uplink
             {
                 using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + p.Id))
                     foreach (ManagementObject o in s.Get())
-                        b = Regex.IsMatch((string)o["CommandLine"] ?? "", Regex.Escape(UplinkDir) + "(?![^\\\\\" ])", RegexOptions.IgnoreCase);
+                    {
+                        string cl = (string)o["CommandLine"];
+                        if (cl == null) { Elevated(p); return false; }       // (not kept: asked again next time)
+                        b = Regex.IsMatch(cl, Regex.Escape(UplinkDir) + "(?![^\\\\\" ])", RegexOptions.IgnoreCase);
+                    }
             }
             catch { return false; }
             return ourUplink[p.Id] = b;
@@ -3907,10 +3911,26 @@ static partial class Uplink
         {
             using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + p.Id))
                 foreach (ManagementObject o in s.Get())
-                    b = ((string)o["CommandLine"] ?? "").IndexOf(dir + "\\", StringComparison.OrdinalIgnoreCase) >= 0;
+                {
+                    string cl = (string)o["CommandLine"];
+                    if (cl == null) { Elevated(p); return false; }           // (not kept: asked again next time)
+                    b = cl.IndexOf(dir + "\\", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
         }
         catch { return false; }
         return ours[key] = b;
+    }
+
+    // Windows gives no command line of a program run as administrator to a launcher that is not: such a DOSBox, TN+ or
+    // Uplink cannot be told ours (kept behind, closed, found again). Said once per program in the log, not guessed
+    static HashSet<int> elevatedSaid = new HashSet<int>();
+
+    static void Elevated(Process p)
+    {
+        string n = "?";
+        try { n = p.ProcessName; } catch { }
+        lock (elevatedSaid) if (!elevatedSaid.Add(p.Id)) return;
+        Log(n + " pid " + p.Id + ": its command line can't be read (run as administrator?): start Steam, the game and Uplink the same way");
     }
 
     static Process Bridge(bool host, string dir, string sandbox = null)
@@ -5620,7 +5640,11 @@ static partial class Uplink
                 if (k == null) return false;
                 object pid = k.GetValue("pid"), user = k.GetValue("ActiveUser");
                 if (!(pid is int) || !(user is int) || (int)pid == 0 || (int)user == 0) return false;
-                using (Process p = Process.GetProcessById((int)pid)) return !p.HasExited;
+                // Steam started as administrator: HasExited needs rights the launcher has not (access denied, which
+                // read as "not running": the friend's launcher waited for Steam until its timeout). The name needs no
+                // rights, and also tells a pid of the registry reused by another program
+                using (Process p = Process.GetProcessById((int)pid))
+                    return string.Equals(p.ProcessName, "steam", StringComparison.OrdinalIgnoreCase);
             }
         }
         catch { return false; }

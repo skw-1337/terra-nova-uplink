@@ -164,6 +164,8 @@ func _esc_ours(e: InputEventKey) -> bool:
 		return false
 	if v.get("menu_mode") or v.get("start_hold") or v.get("photo_on") or v.current.is_empty():
 		return false
+	if v.has_method("game_paused") and v.game_paused():  # (the game's pause, shown over our view: Esc still the game's)
+		return false
 	if int(v.get("live_units_seen")) < 2 or _typing():
 		return false
 	return true

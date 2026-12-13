@@ -4630,6 +4630,11 @@ func _hud_update() -> void:
 			var screen := pk[7] == 1
 			if screen and menu_frame.x < 640 and ((photo_on and photo_freeze) or Time.get_ticks_msec() - photo_end_t < 1500):
 				screen = false                              # (the mission paused for the photo mode, or just resumed)
+			if pk.size() >= 14 and pk[13] == 1 and menu_frame.x < 640:
+				screen = false                              # (the game's pause alone: our view kept, _pause_note)
+				game_pause_t = Time.get_ticks_msec()
+			else:
+				game_pause_t = -100000
 			_set_menu_mode(screen)
 			continue
 		if tag == "SCR" and pk.size() > 11:
@@ -6834,6 +6839,58 @@ func _mode_toast(text: String, watch_id := "", on := false, stale := false) -> v
 		mode_toast.watch(watch_id, on, text, stale)
 	else:
 		mode_toast.show_mode(text)
+
+
+# ------------------------------------------------------------------ the game's pause (P)
+# The game paused with no box of its own (the bridge's 'MOD', byte 13: live/fail_box.py plain_pause): the 3D view stays
+# as it was, with a small "Paused" note at the top, instead of the game's raw 320 x 400 screen (13/12/2026). Gone when
+# the bridge says otherwise or stops saying it (PAUSE_NOTE_MS). Its boxes (Yes / No) still come as its own screen.
+const PAUSE_NOTE_MS := 700
+var game_pause_t := -100000
+var pause_note: Label = null
+
+
+func game_paused() -> bool:
+	return Time.get_ticks_msec() - game_pause_t < PAUSE_NOTE_MS
+
+
+func _pause_note_update() -> void:
+	var on := game_paused() and not menu_mode and not photo_on and not guest_win
+	if pause_note == null:
+		if not on:
+			return
+		var layer := CanvasLayer.new()
+		layer.layer = 20                                 # (over the game's HUD, as the modes' notice)
+		add_child(layer)
+		pause_note = Label.new()
+		pause_note.text = "Paused"
+		pause_note.visible = false                       # (placed below as it first shows)
+		pause_note.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var f := SystemFont.new()
+		f.font_names = PackedStringArray(["Bahnschrift", "Segoe UI", "Arial"])
+		f.font_weight = 600
+		pause_note.add_theme_font_override("font", f)
+		pause_note.add_theme_color_override("font_color", Color(0.93, 0.95, 0.93))
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.03, 0.07, 0.07, 0.72)
+		sb.set_corner_radius_all(64)
+		sb.border_color = Color8(232, 134, 42)
+		pause_note.add_theme_stylebox_override("normal", sb)
+		layer.add_child(pause_note)
+	if on and not pause_note.visible:                     # (placed each time it comes: the window may have changed)
+		var vs := get_viewport().get_visible_rect().size
+		var k := clampf(vs.y / 1080.0, 0.75, 2.2)
+		var sb := pause_note.get_theme_stylebox("normal") as StyleBoxFlat
+		sb.content_margin_left = 16 * k
+		sb.content_margin_right = 16 * k
+		sb.content_margin_top = 5 * k
+		sb.content_margin_bottom = 5 * k
+		sb.border_width_left = maxi(2, roundi(3 * k))
+		sb.border_width_right = sb.border_width_left
+		pause_note.add_theme_font_size_override("font_size", roundi(20 * k))
+		pause_note.reset_size()
+		pause_note.position = Vector2(roundf((vs.x - pause_note.size.x) * 0.5), roundf(vs.y * 0.08))
+	pause_note.visible = on
 
 
 # its name on the player's keyboard (the key at that place: Y is Z on a German one)
@@ -12122,6 +12179,7 @@ func _process(delta: float) -> void:
 	sky_root.position = camera.position
 	if live:
 		_live_update()
+		_pause_note_update()
 		if coop_motion != null:
 			coop_motion.frame()                          # (co-op guest: his shots between views, coop_motion.gd)
 		if bench_fly and film_going and not photo_on and not menu_mode and not current.is_empty() and live_units_seen >= 2 and cam_to.size() > 0:

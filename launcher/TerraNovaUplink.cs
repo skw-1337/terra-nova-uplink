@@ -5262,7 +5262,9 @@ static partial class Uplink
             new[] { "roll_horizon", "TN_ROLL_HORIZON" }, new[] { "coop_avatar_retry", "TN_COOP_AVATAR_RETRY" },
             new[] { "coop_rate_held", "TN_COOP_RATE_HELD" }, new[] { "far_pose_keep", "TN_FAR_POSE_KEEP" },
             new[] { "far_pose_hz", "TN_FAR_POSE_HZ" }, new[] { "bridge_gap_adapt", "TN_BRIDGE_GAP_ADAPT" },
-            new[] { "coop_gun_now", "TN_COOP_GUN_NOW" }, new[] { "coop_gun_flash_own", "TN_COOP_GUN_FLASH_OWN" } })
+            new[] { "coop_gun_now", "TN_COOP_GUN_NOW" }, new[] { "coop_gun_flash_own", "TN_COOP_GUN_FLASH_OWN" },
+            // (13/12/2026: v55-host-pause-view, live/fail_box.py plain_pause: the game's pause keeps Uplink's view)
+            new[] { "pause_view", "TN_PAUSE_VIEW" } })
             if (Cfg(sw[0]) == "0") env[sw[1]] = "0";
         // "far_pose = steps": the far suits the game poses keep its poses, those out of its view walk in full (viewer.gd)
         if (Cfg("far_pose") == "steps") env["TN_FAR_POSE"] = "steps";

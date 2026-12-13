@@ -74,5 +74,20 @@ check('nobody with the focus: Uplink activated, not said', k.step(70.0, UP, DOS,
 check('no Uplink window: nothing', k.step(80.0, None, DOS, True, True) == set())
 check('no DOSBox window, its process with the focus: Uplink activated', k.step(81.0, UP, None, True, False) == {'activate'})
 
+# ---- its window (main_window): not the console, not a popup, the largest main one (D3)
+W = lambda h, t, c, a, owned=False, tool=False: (h, t, c, a, owned, tool)
+dosbox = [W(1, 'C:\\DOSBox\\dosbox.exe', 'ConsoleWindowClass', 1200 * 800), W(2, 'DOSBox 0.74, Cpu speed', 'SDL_app', 640 * 480)]
+check('main_window: DOSBox\'s console listed first and larger: not it', keep_front.main_window(dosbox, True) == 2)
+uplink = [W(7, 'Menu', 'Engine', 300 * 200, owned=True), W(8, '', 'Engine', 200 * 50, tool=True),
+          W(9, 'Terra Nova Uplink', 'Engine', 1920 * 1080)]
+check('main_window: a popup of Godot\'s (owned) or a tool window listed first: the main one', keep_front.main_window(uplink) == 9)
+check('main_window: a popup larger than the main window still second to it',
+      keep_front.main_window([W(7, 'Big popup', 'Engine', 4000 * 3000, owned=True), W(9, 'Uplink', 'Engine', 800 * 600)]) == 9)
+check('main_window: titled: no title, IME, MSCTF left out',
+      keep_front.main_window([W(3, '', 'SDL_app', 9e6), W(4, 'Default IME', 'IME', 1), W(5, 'MSCTFIME UI', 'x', 1),
+                              W(6, 'DOSBox', 'SDL_app', 100)], True) == 6)
+check('main_window: two equal: the first listed', keep_front.main_window([W(1, 'a', 'x', 10), W(2, 'b', 'x', 10)]) == 1)
+check('main_window: none', keep_front.main_window([]) is None and keep_front.main_window([dosbox[0]]) is None)
+
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

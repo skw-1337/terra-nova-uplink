@@ -3457,23 +3457,29 @@ import keep_front
 garde_devant = keep_front.KeepFront(lambda m: print(m, flush=True))
 
 
-def fenetre_de(pid, titree=False):
-    """the first visible top-level window of the process pid (titree: with a title, not an IME's), or None"""
+def fenetre_de(pid, titree=False, u=None):
+    """the main window of the process pid: of its visible top-level windows (titree: with a title, not an IME's), the
+    largest with no owner and not a tool window, not a console (keep_front.main_window; the first one listed could be
+    DOSBox's console or a popup of Godot's), or None"""
     import ctypes, ctypes.wintypes as wt
-    u = tnre.u32
+    u = u or tnre.u32
+    u.GetWindow.restype = ctypes.c_void_p
+    u.GetWindow.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+    u.GetWindowLongW.argtypes = [ctypes.c_void_p, ctypes.c_int]
     trouve = []
 
     @ctypes.WINFUNCTYPE(wt.BOOL, ctypes.c_void_p, ctypes.c_void_p)
     def cb(h, _):
         q = wt.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(q))
         if q.value == pid and u.IsWindowVisible(h):
-            if titree:
-                t = ctypes.create_unicode_buffer(256); u.GetWindowTextW(h, t, 256)
-                if not t.value or 'IME' in t.value or 'MSCTF' in t.value: return True
-            trouve.append(h)
+            t = ctypes.create_unicode_buffer(256); u.GetWindowTextW(h, t, 256)
+            c = ctypes.create_unicode_buffer(256); u.GetClassNameW(h, c, 256)
+            r = wt.RECT(); u.GetWindowRect(h, ctypes.byref(r))
+            trouve.append((h, t.value, c.value, max(0, r.right - r.left) * max(0, r.bottom - r.top),
+                           bool(u.GetWindow(h, 4)), bool(u.GetWindowLongW(h, -20) & 0x80)))   # (GW_OWNER, WS_EX_TOOLWINDOW)
         return True
     u.EnumWindows(cb, 0)
-    return trouve[0] if trouve else None
+    return keep_front.main_window(trouve, titree)
 
 
 def devant():
@@ -3536,15 +3542,7 @@ def barre_loop():
         try:
             if viewer is None or viewer.poll() is not None: return
             if hw is None or not u.IsWindowVisible(hw):
-                trouve = []
-
-                @ctypes.WINFUNCTYPE(wt.BOOL, ctypes.c_void_p, ctypes.c_void_p)
-                def cb(h, _):
-                    q = wt.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(q))
-                    if q.value == viewer.pid and u.IsWindowVisible(h): trouve.append(h)
-                    return True
-                u.EnumWindows(cb, 0)
-                hw = trouve[0] if trouve else None
+                hw = fenetre_de(viewer.pid, u=u)                         # (its main window, not a popup of Godot's)
                 if hw is None: continue
             r = wt.RECT(); u.GetWindowRect(hw, ctypes.byref(r))
             mi = MI(); mi.cbSize = ctypes.sizeof(MI)

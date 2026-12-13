@@ -10,8 +10,21 @@
 #   Now: DOSBox above Uplink in the windows' order: put right under it again, never activated (the focus stays where
 # it is, another application's too); DOSBox with the focus: also Uplink brought back in front, as before. Said in the
 # log, at most once every LOG_EVERY s.
+#   Its window: the largest visible top-level window of the process with no owner and not a tool window (main_window):
+# the first one Windows listed could be DOSBox's console or a popup of Godot's, and the wrong window was put back.
 LOG_EVERY = 5.0
 HWND_NOTOPMOST = -2
+SKIP_CLASSES = ('ConsoleWindowClass', 'IME', 'MSCTFIME UI', 'tooltips_class32')
+
+
+def main_window(wins, titled=False):
+    """the process's main window among its visible top-level ones [(handle, title, class, area, owned, tool)] in the
+    order Windows lists them: no console, no IME; titled: with a title; those with no owner and not tool windows first,
+    then the largest (the first of equal ones); None if none"""
+    ok = [w for w in wins if w[2] not in SKIP_CLASSES and not (titled and (not w[1] or 'IME' in w[1] or 'MSCTF' in w[1]))]
+    if not ok: return None
+    best = max(range(len(ok)), key=lambda i: (not ok[i][4] and not ok[i][5], ok[i][3], -i))
+    return ok[best][0]
 
 
 def over(up, dos, prev, limit=4000):

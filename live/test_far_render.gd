@@ -141,11 +141,13 @@ static func _pose_of(sg) -> Array:
 	return p
 
 
-func _walk_poses(detail: int, speed: float, hf: float, stance: int) -> Array:
+func _walk_poses(detail: int, speed: float, hf: float, stance: int, aim := PackedFloat32Array()) -> Array:
 	var sg := SuitGait.new()
 	sg.ground = func(_x: float, _y: float) -> float: return 0.0
 	sg.glances = false
 	sg.detail = detail
+	if aim.size() == 6:
+		sg.aim = aim.duplicate()
 	var out := []
 	var t := 0.0
 	var dt := 1.0 / 60.0
@@ -185,6 +187,29 @@ func _test_far_walk_read() -> void:
 	var bent := p0.duplicate()                       # a knee off the middle (a crouch drawn its own way)
 	bent[4] = (bent[4] as Vector3) + Vector3(0.0, 0.0, 0.05)
 	_check(not Viewer.pose_far_walk(bent), "a knee bent off the hip-ankle middle: not the simplified walk")
+	# (second review) aiming as it walks: the game lifts its arms to the aim at any size (suit_gait.gd _aim), its knees
+	# still the simplified walk's: read as that walk with the arms' aim given (else every far suit aiming kept stiff
+	# legs), never when drawn in full, nor with a knee off the middle
+	var aim := PackedFloat32Array([0.4, -0.1, 0.7, 0.4, -0.1, 0.0])
+	var aimed: Array = _walk_poses(14, 1.0, 0.9, 0, aim)
+	var aimed_full: Array = _walk_poses(99, 1.0, 0.9, 0, aim)
+	var n_aim := 0
+	var n_plain := 0
+	var n_full := 0
+	for p in aimed:
+		n_aim += 1 if Viewer.pose_far_walk(p, aim) else 0
+		n_plain += 1 if Viewer.pose_far_walk(p) else 0
+	for p in aimed_full:
+		n_full += 1 if Viewer.pose_far_walk(p, aim) else 0
+	_check(n_plain < aimed.size(), "aiming, far: its arm off the walk's hanging one (read as the walk without its aim on %d of %d)" % [n_plain, aimed.size()])
+	_check(n_aim == aimed.size(), "aiming, far: read as the simplified walk with its aim on %d of %d pictures" % [n_aim, aimed.size()])
+	_check(n_full == 0, "aiming, drawn in full: never the simplified walk (%d of %d)" % [n_full, aimed_full.size()])
+	var bent_aim: Array = (aimed[40] as Array).duplicate()
+	bent_aim[4] = (bent_aim[4] as Vector3) + Vector3(0.0, 0.0, 0.05)
+	_check(not Viewer.pose_far_walk(bent_aim, aim), "aiming, a knee off the middle: not the simplified walk")
+	var stag_one := p0.duplicate()                   # the arm without a share still read: flung up, not the walk
+	stag_one[13] = (stag_one[11] as Vector3) + Vector3(0.0, 0.1, 0.0)
+	_check(not Viewer.pose_far_walk(stag_one, aim), "aiming with one arm, the other flung up: not the simplified walk")
 
 
 # 1d. (13/12 review) the viewer itself: a far suit the game draws in a pose of its own keeps it (_far_simple false for

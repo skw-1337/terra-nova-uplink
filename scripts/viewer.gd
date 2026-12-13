@@ -2891,7 +2891,10 @@ func _far_eye() -> Vector3:
 
 # a pose the game has just drawn (the joints loop): not its simplified walk, so a far suit keeps it (FAR_KEEP_MS)
 func _far_note_pose(node: Node3D, p: Array, now: int) -> void:
-	if far_take and far_keep and node.has_meta("gk") and not pose_far_walk(p):
+	if not far_take or not far_keep or not node.has_meta("gk"):
+		return
+	var gk: Array = node.get_meta("gk")
+	if not pose_far_walk(p, gk[6] if gk.size() > 6 and gk[6] is PackedFloat32Array else PackedFloat32Array()):
 		node.set_meta("far_game", now)
 
 
@@ -2900,7 +2903,10 @@ func _far_note_pose(node: Node3D, p: Array, now: int) -> void:
 # forearm level. A pose the game draws in full never has all of it at once (solved knees are off the middle unless the
 # leg is straight and its two bones equal; swung arms hang 22.5 degrees back, the forearm bent 60 or more); its other
 # poses (a fall, a stagger) neither. Static: the offline test calls it (test_far_render.gd).
-static func pose_far_walk(p: Array) -> bool:
+# aim: the suit's arms' aim (gk[6]: yaw, pitch, share for each arm, as the bridge sends it): the game lifts an arm to
+# its aim after the walk's arms at any size (suit_gait.gd _aim), so an arm with a share is not read (its knees tell):
+# else every far suit aiming as it walked (most of a fight) kept the game's stiff legs (second review, 13/12/2026).
+static func pose_far_walk(p: Array, aim: PackedFloat32Array = PackedFloat32Array()) -> bool:
 	if p.size() < 16:
 		return false
 	for leg in [[6, 4, 2], [7, 5, 3]]:
@@ -2909,7 +2915,9 @@ static func pose_far_walk(p: Array) -> bool:
 		var tol := FAR_WALK_TOL * maxf(hip.distance_to(ank), 0.05)
 		if (p[leg[1]] as Vector3).distance_to((hip + ank) * 0.5) > tol:
 			return false
-	for arm in [[10, 12, 14], [11, 13, 15]]:
+	for arm in [[10, 12, 14, 2], [11, 13, 15, 5]]:
+		if aim.size() >= 6 and aim[arm[3]] > 0.0:
+			continue                                 # (lifted to its aim: _aim)
 		var ua: Vector3 = (p[arm[1]] as Vector3) - (p[arm[0]] as Vector3)
 		var fa: Vector3 = (p[arm[2]] as Vector3) - (p[arm[1]] as Vector3)
 		var lu := maxf(ua.length(), 0.01)

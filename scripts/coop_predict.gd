@@ -31,6 +31,7 @@ const KCROUCH := 0x29
 const SHIFTS := [0x2A, 0x36]
 const AIR_SPAN := 0.4
 const SUMMARY_S := 10.0
+const TRACE_FILE_MAX := 256 << 20   # bytes of trace at most (TN_COOP_PREDICT_TRACE=1)
 
 var v: Node                          # the viewer
 var core = Core.new()
@@ -223,3 +224,8 @@ func _trace_out() -> void:
 	for e in core.trace:
 		trace_f.store_line(JSON.stringify(e, "", false, true))
 	core.trace.clear()
+	if trace_f.get_position() > TRACE_FILE_MAX:             # (about 80 MB an hour at 144 frames a second: stopped there)
+		trace_f.close()
+		trace_f = null
+		core.trace_on = false
+		_log("trace stopped at %d MB" % (TRACE_FILE_MAX >> 20))

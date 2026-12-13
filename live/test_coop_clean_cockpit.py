@@ -52,7 +52,11 @@ check((gu.ck_majority(now) == clean).all(), 'three whole screens: all of it clea
 # (it stayed at the last whole picture's time, 13/12/2026); his damage elsewhere still left out; whole again: his
 # screen as it is. cockpit() with stubs (no game, no port, no thread).
 class Mem:
+    big = 0                                                # (his map in his HUD: BIG_MAP)
+
     def read(self, addr, n):
+        if addr == cg.BIG_MAP:
+            return cg.struct.pack('<I', self.big)[:n]
         return bytes(n)                                    # (no regions: REG_HOME; BIG_MAP 0)
 
 
@@ -177,7 +181,7 @@ rest = gu.ck_outside(~gu.ck_outside(gu.ck_grow(gu.ck_live[key]), gu.regions(), *
 check((out[rest] == with_clock(base, '00:03')[rest]).all(), 'outside the readouts: the clean picture')
 
 # The clock live between cockpit pictures (15 s, 60 s on a full link: it stepped only then, 13/12/2026 online): with a
-# suit of his, the clock alone as a 'GPN' tile each time it changed (clock_tile), in the box his window takes with a
+# suit of his, the clock alone as a 'GPC' tile each time it changed (clock_tile), in the box his window takes with a
 # suit (coop_hud.gd CLOCK_ZONE). The clock where each cockpit has it (measured on the host's screen: digits at 65-84,
 # 253-262 on the usual one, 12-31, 250-260 on the training suit's, whose COMM, map and WEAPON panels are 8 lower), the
 # 3D window down to 244 as the game's, the heat readout far right changing too; on the usual one a small live spot
@@ -204,7 +208,8 @@ def real(text, heat=0, a=base, at=None, spot=None, lit=0):
 def tiles(g, n):
     out = []
     for pk in g.s.sent[n:]:
-        if pk[:3] == b'GPN':
+        check(pk[:3] != b'GPN', 'no GPN from clock_tile (his panels\' tag)')
+        if pk[:3] == b'GPC':
             k = pk[3]
             heads = [cg.struct.unpack_from('<4h', pk, 4 + 8 * i) for i in range(k)]
             raw = cg.zlib.decompress(pk[4 + 8 * k:])
@@ -219,6 +224,15 @@ zone = cg.CLOCK_AREA
 check(zm is not None and tuple(int(v) for v in zm.groups()) == (zone[0], zone[1], zone[2] - zone[0], zone[3] - zone[1]),
       "coop_hud.gd's CLOCK_ZONE is the bridge's CLOCK_AREA %s" % (zone,))
 check('win.intersects(Rect2(x0, y0, w, h))' in hud, "coop_hud.gd: no clock tile taken over the 3D window")
+th = [None]
+
+
+class Later:                                               # (GCK_THREAD: the picture squeezed and sent later)
+    def __init__(self, target, daemon):
+        th[0] = target
+
+    def start(self):
+        pass
 for name, REAL, REG, W, SPOT in LAYOUTS:
     print('-- %s' % name)
 
@@ -251,7 +265,7 @@ for name, REAL, REG, W, SPOT in LAYOUTS:
     n = len(gu.s.sent)
     gu.clock_tile(103.0)
     got = tiles(gu, n)
-    check(len(got) == 1 and len(got[0][0]) == 1, 'his clock sent as one GPN tile')
+    check(len(got) == 1 and len(got[0][0]) == 1, 'his clock sent as one GPC tile')
     if got:
         (x, y, w, h), = got[0][0]
         check(zone[0] <= x and x + w <= zone[2] and zone[1] <= y and y + h <= zone[3],
@@ -268,20 +282,32 @@ for name, REAL, REG, W, SPOT in LAYOUTS:
               'the tile as the host\'s screen has it')
         check(got[0][2] < 600, 'small: %d bytes' % got[0][2])
     n = len(gu.s.sent)
+    gu.hud_src = src(R('0009', 1))
     gu.clock_tile(103.1)
-    check(len(gu.s.sent) == n, 'not looked at again before CLOCK_CHECK s')
+    check(len(gu.s.sent) == n, 'not looked at again before CLOCK_CHECK s (the clock changed meanwhile)')
+    gu.hud_src = src(R('0007', 1))
     gu.clock_tile(103.3)
     check(len(gu.s.sent) == n, 'the clock unchanged: nothing sent')
     gu.hud_src = src(R('0008', 2))
     gu.clock_tile(104.0)
     check(len(tiles(gu, n)) == 1, 'the next second: sent again')
+    gu.g.big = 1
+    gu.hud_src = src(R('0010', 2))
+    n = len(gu.s.sent)
+    gu.clock_tile(104.3)
+    check(len(tiles(gu, n)) == 1, 'his map in his HUD (BIG_MAP): the clock still sent')
+    gu.g.big = 0
+    gu.hud_src = lambda: (R('0011', 2), alpha.copy(), (0, 0, 320, 400), bytes(768))
+    n = len(gu.s.sent)
+    gu.clock_tile(104.6)
+    check(len(gu.s.sent) == n, 'his full view (G): no clock on his screen, nothing sent')
     whole[0] = False
     hurt = R('0012', a=damaged(4, base))
     hurt[REAL[1] + 3, REAL[0]:REAL[2]] = 0xEE              # (his damage over the clock in this one screen)
     gu.ck_samples = [R('0012', a=damaged(1, base))]        # (just hurt: one screen to vote with)
     gu.hud_src = src(hurt)
     n = len(gu.s.sent)
-    gu.clock_tile(104.5)
+    gu.clock_tile(104.9)
     check(len(gu.s.sent) == n, 'just hurt, fewer than three screens: no clock tile (his hit not sent)')
     WIN = W
     pic = shot(gu, hurt)
@@ -292,7 +318,7 @@ for name, REAL, REG, W, SPOT in LAYOUTS:
     gu.hud_src = src(hurt)
     gu.ck_samples = [R('0012', a=damaged(1, base)), R('0012', a=damaged(2, base)), R('0012', a=damaged(3, base))]
     n = len(gu.s.sent)
-    gu.clock_tile(105.0)
+    gu.clock_tile(105.2)
     got = tiles(gu, n)
     if got:
         (x, y, w, h), = got[0][0]
@@ -301,13 +327,37 @@ for name, REAL, REG, W, SPOT in LAYOUTS:
     else:
         check(False, 'host hurt: the clock live, his damage voted out')
     whole[0] = True
+    gu.hud_src = src(R('0012'))
+    n = len(gu.s.sent)
+    gu.clock_tile(105.5)
+    check(len(gu.s.sent) == n, 'whole again, the clock as the last tile: nothing sent')
     WIN = W
-    shot(gu, R('0013'))
+    shot(gu, R('0012'))
     WIN = keep_win
-    gu.hud_src = src(R('0013'))
+    gu.hud_src = src(R('0012'))
     n = len(gu.s.sent)
     gu.clock_tile(106.0)
-    check(len(tiles(gu, n)) == 1, 'after a whole cockpit picture: the clock tile again')
+    check(len(tiles(gu, n)) == 1, 'after a whole cockpit picture: the clock tile again (the same time: over the picture)')
+    # the picture squeezed in its thread (GCK_THREAD): the tile again only once it went, after it (both reliable, in
+    # order): a tile sent before it showed the picture's older time up to a second
+    cg.GCK_THREAD, keep_thread = True, cg.threading.Thread
+    cg.threading.Thread = Later
+    try:
+        WIN = W
+        gu.hud_src = lambda: (R('0012'), alpha.copy(), WIN, bytes(768))
+        n = len(gu.s.sent)
+        gu.cockpit()
+        WIN = keep_win
+        check(len(gu.s.sent) == n and th[0] is not None, 'the picture not sent yet (its thread)')
+        gu.hud_src = src(R('0012'))
+        gu.clock_tile(106.3)
+        check(len(gu.s.sent) == n, 'before the picture went: no tile again')
+        th[0]()
+        gu.clock_tile(106.4)
+        tags = [pk[:3] for pk in gu.s.sent[n:]]
+        check(tags == [b'GCK', b'GPC'], 'the picture, then the tile right after it (%s)' % tags)
+    finally:
+        cg.GCK_THREAD, cg.threading.Thread = False, keep_thread
     gu.state = cg.SPECTATE
     gu.hud_src = src(R('0014'))
     n = len(gu.s.sent)

@@ -403,15 +403,15 @@ CK_LIVE_GROW, CK_LIVE_MAX = (28, 3, 2), 3000
 CK_LIVE_GAP = 1.0
 # ... but the guest's cockpit picture itself goes every 15 s (GCK_SLOW 60 s on a full link): with his own suit, the
 # clock stepped only then (13/12/2026: 00:05, 01:38, 03:23, 03:31 over eight minutes online), 'GPN' going only while he
-# watches the host. With a suit of his, the clock alone goes as a 'GPN' tile (one) each time it changed, looked at
+# watches the host. With a suit of his, the clock alone goes as a 'GPC' tile (as a 'GPN' of one tile, its own tag: a
+# late tile of the host's panels from before he got his suit back is never taken for it) each time it changed, looked at
 # every CLOCK_CHECK s: its box is the live part learnt (ck_live) within CLOCK_AREA (left of the map panel, above the
 # COMM panel), its biggest piece, grown as cockpit() grows it, never over the 3D window nor CLEAR's boxes. The clock is
 # not where the COMM region's corner says: digits at 65-84, 253-262 on the usual cockpit, 12-31, 250-260 on the
 # training suit's (measured on the host's screen, Uplink_audit_captures/27_laptop_test). The host hurt: his clean
 # cockpit there with the live part from ck_majority, as cockpit(), once three screens vote (ck_votes: before, nothing).
-# His window takes 'GPN' with a suit only inside that
-# area and outside its 3D window (coop_hud.gd CLOCK_ZONE); an older one takes none with a suit. A few hundred bytes a
-# second. TN_COOP_CLOCK_TILE=0: none
+# His window takes 'GPC' only inside that area and outside its 3D window (coop_hud.gd CLOCK_ZONE), and no 'GPN' with a
+# suit; an older one takes none. A few hundred bytes a second. TN_COOP_CLOCK_TILE=0: none
 CLOCK_TILE = os.environ.get('TN_COOP_CLOCK_TILE') != '0'
 CLOCK_AREA, CLOCK_CHECK = (0, 236, 112, 276), 0.25
 # A map marker for each player. The host's is the game's own nav marker. The guest's is Uplink's: his window asks for
@@ -2250,13 +2250,16 @@ class Guest:
             if len(pk) < 60000:
                 self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
                 self.gck_lvl = lvl
+                # his clock's tile again after this picture, as soon as clock_tile looks: sent after it (the same
+                # reliable way, in order). Reset when the picture was made, a tile could go before it (GCK_THREAD
+                # squeezes it meanwhile) and the picture's older time stayed up to a second
+                self.clk_last, self.clk_t = None, 0.0
         if GCK_THREAD:                                         # (its 256 KB squeezed off the bridge's loop: GCK_THREAD)
             threading.Thread(target=send, daemon=True).start()
         else:
             send()
         if spec != self.gck_spec:                              # (sent or too big: not tried again each HUD tick; the
             self.gck_spec, self.gpn_last = spec, {}            # host's panels then come with 'GPN' alone)
-        self.clk_last = None                                   # (his clock's tile again after a whole picture)
 
     def ck_sample(self, now):
         """each HUD tick: while the host is hurt and the guest has a suit, the host's screen every CK_SAMPLE_GAP s
@@ -2468,11 +2471,14 @@ class Guest:
             return
         scr, (fx0, fy0, fw, fh) = src[0], src[2]
         try:
-            if fw < 100 or fh < 100 or fh > 300 or struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
-                return                                         # (not the cockpit: as cockpit())
+            if fw < 100 or fh < 100 or fh > 300:
+                return                                         # (not the cockpit: as cockpit(); his full view, G: no
+                                                               # clock on his screen, the guest's tile holds)
             reg = self.regions()
             key = (fx0, fy0, fw, fh, tuple(tuple(int(v) for v in r[:4]) for r in reg))
-            box = self.clock_box(key, reg)
+            box = self.clock_box(key, reg)                     # (his map in his HUD, BIG_MAP: over the 3D window only;
+                                                               # its frame as the cockpit's, the clock still read there;
+                                                               # another frame: no box learnt for it, nothing)
             if box is None:
                 return
             x0, y0, x1, y1 = box
@@ -2498,7 +2504,7 @@ class Guest:
         if self.clk_last == (box, raw):
             return
         self.clk_last = (box, raw)
-        pk = b'GPN' + bytes([1]) + struct.pack('<4h', x0, y0, x1 - x0, y1 - y0) + zlib.compress(raw, 6)
+        pk = b'GPC' + bytes([1]) + struct.pack('<4h', x0, y0, x1 - x0, y1 - y0) + zlib.compress(raw, 6)
         self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
         if not getattr(self, 'clk_said', False):
             self.clk_said = True

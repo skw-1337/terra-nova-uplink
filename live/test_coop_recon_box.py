@@ -27,11 +27,13 @@ def check(ok, what):
 USUAL = [(17, 276, 99, 380), (118, 264, 202, 372), (217, 264, 299, 368), (33, 6, 289, 22)]
 NORMAL = [(28, 272, 110, 376), (118, 260, 202, 368), (210, 272, 292, 376), (32, 5, 288, 22)]
 RECON = [(30, 272, 112, 376), (118, 256, 202, 364), (209, 272, 291, 374), (32, 6, 288, 22)]
+PIRATE = [(3, 258, 85, 364), (117, 284, 202, 394), (234, 258, 315, 364), (42, 116, 276, 132)]
 OTHER = [(20, 270, 102, 374), (118, 262, 202, 370), (215, 266, 297, 370), (33, 6, 289, 22)]
 
 check(cg.box_rect(USUAL) == (146, 226, 172, 252), 'the usual cockpit (RESHLMHH): 146, 226 - 172, 252')
 check(cg.box_rect(NORMAL) == (147, 226, 173, 252), 'RESHLMHN: 147, 226 - 173, 252')
 check(cg.box_rect(RECON) == (147, 218, 173, 244), 'the recon (RESHLMHS): 147, 218 - 173, 244, 8 rows higher')
+check(cg.box_rect(PIRATE) == (147, 30, 172, 55), 'the pirate suit (RESHLMHP): 147, 30 - 172, 55, in its 3D window')
 check(cg.box_rect(OTHER) == (146, 226, 172, 252), 'a cockpit not known: the usual box')
 check(cg.box_rect([(x0, y0) for x0, y0, _, _ in RECON]) == (147, 218, 173, 244), 'corners alone (as RGN) are enough')
 
@@ -39,6 +41,7 @@ box = lambda reg: [q for q, _, _ in cg.Guest.clear_boxes(reg)][4]
 check(box(USUAL) == (146, 226, 172, 252), "CLEAR's box in the usual cockpit: as before")
 check(box(RECON) == (147, 218, 173, 244), "CLEAR's box in the recon's: its own (the host's picture emptied, the frame "
       "under it kept)")
+check(box(PIRATE) == (147, 30, 172, 55), "CLEAR's box in the pirate's: its own, the usual place's art kept")
 cb = [q for q, _, _ in cg.Guest.clear_boxes(RECON)]
 check(cb[0] == (30, 273, 112, 376) and cb[2] == (118, 256, 202, 364), 'the panels still move as before')
 
@@ -78,6 +81,11 @@ m = 26 * 26
 check(raw[-m:] == b'\xff' * m, 'opaque (its rows in the 3D window drawn by the HUD)')
 hs, _ = tiles(v.packet((scr, alpha, WIN), 0, now=100.2, box=cg.box_rect(USUAL))[0])
 check((146, 226, 26, 26) in hs, 'another cockpit: the box afresh from its place')
+pa = np.full((400, 320), 255, np.uint8)
+pa[42:220, 34:285] = 0                                   # (the pirate's 3D window: 34, 42 - 285, 220)
+hs, raw = tiles(sv.SpecView().packet((scr, pa, (34, 42, 251, 178)), 0, now=100.0, box=cg.box_rect(PIRATE))[0])
+check(hs and hs[-1] == (147, 30, 25, 25), 'spectating the pirate: the box sent from 147, 30, in his 3D window: %s'
+      % (hs[-1:],))
 
 print('%d / %d checks passed' % (checks - fails, checks))
 sys.exit(1 if fails else 0)

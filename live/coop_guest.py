@@ -269,9 +269,9 @@ CLEAR = [((17, 277, 99, 380), 60, 255),      # COMM panel, ENTIRE SQUAD box incl
 # guest's window lights them again in the game's cells. Rows 30-33; left bar x 73-148 (separators every 5 from 75),
 # right bar (energy) x 165-247 (separators every 4 from 168)
 # The cockpit's own regions (the table 0x389DF8: 8 pointers, x0, y0, x1, y1 at +8, built by the game for the cockpit of
-# the suit worn): the panels move with the cockpit (the training suit's: COMM, map and WEAPON panels 8 lower and the
-# WEAPON panel 8 further left than the boxes above, measured on the game's usual one). The boxes above are for that
-# usual cockpit (COMM 17, 276; map 118, 264; WEAPON 217, 264; compass 33, 6); each is moved by its region's corner
+# the suit worn, from resource 763 of its helmet file: HELMET_BOX below): the panels move with the cockpit (an older
+# note said a "training suit" had them 8 lower and its WEAPON panel 8 further left: no helmet file has that, likely
+# RESHLMHN or S mismeasured). The boxes above are for the usual cockpit (COMM 17, 276; map 118, 264; WEAPON 217, 264; compass 33, 6); each is moved by its region's corner
 # from there, and the corners are sent after the picture ('RGN' + 4 x <2h: COMM, map, WEAPON, compass) for the
 # guest's window to draw where they are (coop_hud.gd)
 REGIONS = ga(0x389DF8)
@@ -280,11 +280,13 @@ REG_HOME = ((17, 276), (118, 264), (217, 264), (33, 6))
 # any panel: the game takes all its HUD regions from resource 763 of the helmet file of the suit worn (69 records x0,
 # y0, x1, y1, picture; the same in the English and French files), the box its record 6, COMM, map, WEAPON 9-11. The
 # recon's cockpit (RESHLMHS) has it 8 rows higher, 147, 218 - 173, 244: the host's weapon picture stayed in its top
-# 8 rows and the guest's was drawn 8 rows low, over the box's frame (13/12/2026). Which helmet: by its COMM, map and
-# WEAPON corners (regions()); another (RESHLMHP's box is in its 3D window) or none: the usual cockpit's
+# 8 rows and the guest's was drawn 8 rows low, over the box's frame (13/12/2026). The pirate suit's (RESHLMHP, suit 3:
+# a host can wear it, test_coop_lobby_fixed.py) has it at the top of its 3D window, 147, 30 - 172, 55, and its panels
+# elsewhere too. Which helmet: by its COMM, map and WEAPON corners (regions()); none of these: the usual cockpit's
 HELMET_BOX = (((17, 276), (118, 264), (217, 264), (146, 226, 172, 252)),   # RESHLMHH (the usual cockpit)
               ((28, 272), (118, 260), (210, 272), (147, 226, 173, 252)),   # RESHLMHN
-              ((30, 272), (118, 256), (209, 272), (147, 218, 173, 244)))   # RESHLMHS (recon)
+              ((30, 272), (118, 256), (209, 272), (147, 218, 173, 244)),   # RESHLMHS (recon)
+              ((3, 258), (117, 284), (234, 258), (147, 30, 172, 55)))      # RESHLMHP (pirate)
 
 
 def box_rect(reg):

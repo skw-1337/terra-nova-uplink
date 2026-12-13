@@ -42,8 +42,13 @@ func _run() -> void:
 			"RESHLMHN: 147, 226")
 	var r := _with(h, [Vector2i(30, 272), Vector2i(118, 256), Vector2i(209, 272), Vector2i(32, 6)])
 	_check(r == Rect2i(147, 218, 26, 26), "the recon (RESHLMHS): 147, 218, 8 rows higher (%s)" % r)
+	_check(_with(h, [Vector2i(3, 258), Vector2i(117, 284), Vector2i(234, 258), Vector2i(42, 116)]) == Rect2i(147, 30, 25, 25),
+			"the pirate suit (RESHLMHP): 147, 30, 25 x 25, in its 3D window")
 	_check(_with(h, [Vector2i(20, 270), Vector2i(118, 262), Vector2i(215, 266), Vector2i(33, 6)]) == Rect2i(146, 226, 26, 26),
 			"a cockpit not known: the usual box")
+	_check(h.box_rect(true) == Rect2i(146, 224, 26, 26), "... with follow_map: moved as its map panel (_spec_place)")
+	_with(h, [Vector2i(30, 272), Vector2i(118, 256), Vector2i(209, 272), Vector2i(32, 6)])
+	_check(h.box_rect(true) == Rect2i(147, 218, 26, 26), "follow_map: a known cockpit keeps its own box")
 	# the same table as the host's bridge (coop_guest.py HELMET_BOX), read from its source
 	var src := FileAccess.get_file_as_string("res://live/coop_guest.py")
 	var same := true

@@ -42,6 +42,8 @@ FINE = os.environ.get('TN_COOP_ZONES_FINE') != '0'
 # TN_COOP_ZONES_TOL=0: the exact compare.
 TOL = os.environ.get('TN_COOP_ZONES_TOL') != '0'
 TOL_FINE = 0x0CCC                         # 0.05 unit in 16.16
+DRIFT_GAP = 0.25                          # (s) a drift write at most this often: a path the game steps away from
+                                          # his suit is not pulled back every frame (the 12/12 tug of war)
 SUM_EVERY = 10.0
 
 
@@ -52,6 +54,8 @@ class ZonePlace:
         self.said = None                  # (suit, group, its state) last told
         self.stale = False                # the group's place was off his suit by more than a unit (told once a time)
         self.writes = 0
+        self.drifts = self.sum_d = 0      # writes for a drift alone (in the summary)
+        self.drift_t = 0.0
         self.fine = FINE
         self.flips = 0                    # state changes of his group since the last summary
         self.sum_t, self.sum_w = time.time(), 0
@@ -112,7 +116,11 @@ class ZonePlace:
         if self.on and alone:
             if self.fine and TOL:
                 drift = max(abs(fine[0] - fx), abs(fine[1] - fy)) > TOL_FINE
-                need = place != (x, y) or drift or moved     # (drift at any state: never 0.05 off when the game takes a path)
+                need = place != (x, y) or moved
+                if not need and drift and time.time() - self.drift_t >= DRIFT_GAP:   # (any state: never far off
+                    need = True                                                        # when the game takes a path)
+                    self.drifts += 1
+                    self.drift_t = time.time()
             else:
                 need = place != (x, y) or fine != (fx, fy)
             if self.fine and need:
@@ -123,9 +131,9 @@ class ZonePlace:
                 self.writes += 1
         now = time.time()
         if now - self.sum_t >= SUM_EVERY:
-            if self.flips or self.sq_writes != self.sq_w:
-                self.log('coop zones: group %d: %d state changes, %d place writes, %d brain square writes in %.0f s '
-                         '(now state %d)%s' % (
-                    grp, self.flips, self.writes - self.sum_w, self.sq_writes - self.sq_w, now - self.sum_t,
-                    r[G_STATE], '' if self.fine else ' [whole units only: TN_COOP_ZONES_FINE=0]'))
-            self.flips, self.sum_t, self.sum_w, self.sq_w = 0, now, self.writes, self.sq_writes
+            if self.flips or self.sq_writes != self.sq_w or self.writes != self.sum_w:
+                self.log('coop zones: group %d: %d state changes, %d place writes (%d for a drift), %d brain square writes '
+                         'in %.0f s (now state %d)%s' % (
+                    grp, self.flips, self.writes - self.sum_w, self.drifts - self.sum_d, self.sq_writes - self.sq_w,
+                    now - self.sum_t, r[G_STATE], '' if self.fine else ' [whole units only: TN_COOP_ZONES_FINE=0]'))
+            self.flips, self.sum_t, self.sum_w, self.sq_w, self.sum_d = 0, now, self.writes, self.sq_writes, self.drifts

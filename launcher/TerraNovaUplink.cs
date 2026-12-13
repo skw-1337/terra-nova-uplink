@@ -5620,7 +5620,11 @@ static partial class Uplink
                 if (k == null) return false;
                 object pid = k.GetValue("pid"), user = k.GetValue("ActiveUser");
                 if (!(pid is int) || !(user is int) || (int)pid == 0 || (int)user == 0) return false;
-                using (Process p = Process.GetProcessById((int)pid)) return !p.HasExited;
+                // Steam started as administrator: HasExited needs rights the launcher has not (access denied, which
+                // read as "not running": the friend's launcher waited for Steam until its timeout). The name needs no
+                // rights, and also tells a pid of the registry reused by another program
+                using (Process p = Process.GetProcessById((int)pid))
+                    return string.Equals(p.ProcessName, "steam", StringComparison.OrdinalIgnoreCase);
             }
         }
         catch { return false; }

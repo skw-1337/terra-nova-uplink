@@ -6,6 +6,7 @@
 #  - views 80 ms later for 6 s, then on time again: on, the view not thrown forward by it (the game's way in 10 states)
 #  - a game at our pace: on and off give the very same state_due at every view (nothing changed there)
 #  - the host's window (guest_win false: films with TN_SMOOTH=2): on and off the same, even 1 % slow
+#  - coop_feel.gd has no test-only clock skew (TN_EASE_SKEW, removed before a release)
 # No port, no window, no file written.
 #   godot --headless --path . --script res://live/test_coop_clock_follow.gd
 extends SceneTree
@@ -52,6 +53,11 @@ func _initialize() -> void:
 	on = _run(true, false, 0.01, 16, 0.0)
 	off = _run(false, false, 0.01, 16, 0.0)
 	_check(on["dues"] == off["dues"], "host window, slow 1 %: on and off the same state_due")
+	var props := []
+	for pr in load("res://scripts/coop_feel.gd").get_script_property_list():
+		props.append(str(pr["name"]))
+	_check(not props.has("skew") and not props.has("skew_c0") and props.has("delay"),
+			"coop_feel.gd: the test-only clock skew (TN_EASE_SKEW) gone, a release takes the stamps' clock as it is")
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)
 

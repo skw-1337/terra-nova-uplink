@@ -406,7 +406,7 @@ static partial class Uplink
             g.Clear(CPanel);
             using (Brush p = new SolidBrush(CLine)) g.FillRectangle(p, SB - 1, 0, 1, side.Height / K + 1);
             Spaced(g, "TERRA NOVA", F16b, COrange, 18, 16, 0.8f);
-            Str(g, "Uplink " + VERSION, F11, CDim, 18, 42);
+            Str(g, "Uplink " + VerFull(VERSION), F11, CDim, 18, 42);
             using (Brush b = new SolidBrush(CBlue)) g.FillRectangle(b, 18, 64, 66, 2);
         };
         form.Controls.Add(side);
@@ -594,7 +594,7 @@ static partial class Uplink
         // kept by Uplink itself (see ReadSharp)
         c = Card(pg, "OLD SCHOOL LOOK", COrange, null, 18 + CW + 12, 16, CW, 160);
         y = 32;
-        c.Controls.Add(new Txt { Text = "Its key", Location = new Point(X, y), Size = new Size(110, RH) });
+        c.Controls.Add(new Txt { Text = "Key", Location = new Point(X, y), Size = new Size(110, RH) });
         oldKeyBtn = Key(c, X + IW - 137, y, 137); oldKeyBtn.Click += delegate { AskKey(false); };
         y += RH;
         c.Controls.Add(new Txt { Text = "Pixels", Location = new Point(X, y), Size = new Size(46, RH) });
@@ -603,7 +603,7 @@ static partial class Uplink
         c.Controls.Add(sharpSeg);
         sharpKeyBtn = Key(c, X + IW - 137 - 8 - 54, y, 54); sharpKeyBtn.Click += delegate { AskKey(true); };
         y += RH;
-        c.Controls.Add(new Txt { Text = "The look itself is a switch of the Graphics page.", F = F11, Ink = CDim, Location = new Point(X, y + 6), Size = new Size(IW, 20) });
+        c.Controls.Add(new Txt { Text = "Turn the look on or off on the Graphics page.", F = F11, Ink = CDim, Location = new Point(X, y + 6), Size = new Size(IW, 20) });
 
         // the look (old school, HUD colours, Uplink's extras): on the Graphics page; here the preset in use and the way there
         igGfxCard = Card(pg, "GRAPHICS", COrange, null, 18, 188, MW - 36, 178);
@@ -697,7 +697,7 @@ static partial class Uplink
         { "cloud_shadows", new[] { "Cloud shadows", "The sky's clouds cast drifting shadows on the ground." } },
         { "look_down", new[] { "Look further down", "Look down past the game's 45 degrees and see your own legs and feet." } },
         { "cliffs", new[] { "Unstretched cliffs", "Steep faces textured along the slope, not stretched tiles." } },
-        { "stars", new[] { "Sharp stars", "Airless skies' stars as clean round points, not smeared pixels." } },
+        { "stars", new[] { "Sharp stars", "Stars in airless skies as clean round points, not smeared pixels." } },
         { "tracks", new[] { "Footprints, tracks", "Suits and mechs leave footprints, vehicles leave tracks." } },
         { "smoke", new[] { "Thick smoke", "Smoke grenades make a billowing cloud, not a few dark puffs." } },
         { "mirror", new[] { "Water mirror", "Water reflects the hills and trees around it." } } };
@@ -725,7 +725,7 @@ static partial class Uplink
         }
         // the switches, three columns of three rows, a line under them; the old school look and the HUD colours lead (the
         // In game page keeps the old school key and its pixel size)
-        c = Card(pg, "WHAT IT SETS", COrange, "Change one: Custom", 18, 134, MW - 36, 154);
+        c = Card(pg, "WHAT IT SETS", COrange, "Changing one switches to Custom", 18, 134, MW - 36, 154);
         string[] order = { "old_school", "hud_colours", "cloud_shadows", "marks", "lights", "tracks", "look_down", "cliffs", "stars" };
         const int SW = (MW - 36 - 2 * X - 2 * 16) / 3;
         EventHandler changed = delegate { GfxTouched(); SaveOptions(); };
@@ -1155,7 +1155,7 @@ static partial class Uplink
         int ay = BuildAccessibility(pg, 130) + 12;
 
         c = Card(pg, "UPDATES", COrange, null, 18, ay, CW, 124);
-        verLabel = new LedLine { Text = "Uplink " + VERSION, Location = new Point(X, 30), Size = new Size(IW, 27) };
+        verLabel = new LedLine { Text = "Uplink " + VerFull(VERSION), Location = new Point(X, 30), Size = new Size(IW, 27) };
         c.Controls.Add(verLabel);
         UpdSettingsRow(c, X, 54, IW);                         // Beta updates (RELEASE CHANNELS)
         checkBtn = Key(c, X, 84, 123, 28, "Check now");
@@ -1183,7 +1183,7 @@ static partial class Uplink
 
         // what is installed: green lights
         c = Card(pg, "INSTALLED", CBlue, null, 18, ay, MW - 36, 98);
-        string[] names = { "Uplink", "Godot " + GODOT_VER, "Terra Nova Plus", "TN+ co-op build", "Python", "Steam (co-op only)" };
+        string[] names = { "Uplink", "Godot " + GODOT_VER, "Terra Nova Plus", "Terra Nova Plus (co-op)", "Python", "Steam (co-op only)" };
         int[] cell = { 0, 1, 2, 4, 3, 5 };
         leds = new LedLine[names.Length];
         for (int i = 0; i < names.Length; i++)
@@ -1213,8 +1213,8 @@ static partial class Uplink
     static readonly string[] CV_NAMES = { "Off", "Protanopia", "Deuteranopia", "Tritanopia" };
     static readonly string[] CV_NOTES = {
         "Uplink's marks in the game's colours.",
-        "Red-green (red weak): target green turns cyan, hostile red raspberry.",
-        "Red-green (green weak): target green turns cyan, hostile red magenta.",
+        "Red-green (red weak): target green turns cyan, hostile red turns raspberry.",
+        "Red-green (green weak): target green turns cyan, hostile red turns magenta.",
         "Blue-yellow: target green turns yellow-green." };
     static Switch cvTick;                                      // Enemy triangles (TN_CV_TRIANGLES), off unless asked for
 
@@ -1548,7 +1548,7 @@ static partial class Uplink
             Log("AWE32 ROM: the player's own dump copied next to Terra Nova Plus");
             MusicUi();
             Status("AWE32 ROM copied next to Terra Nova Plus." + (Music() == 3 ? " AWE32 music from the game's next start." : " Pick AWE32 in Music to hear it.") +
-                   (named ? "" : " (It does not carry the ROM's name, 1MGM: if the music sounds wrong, it is another dump.)"), named ? CGreen : CAmber);
+                   (named ? "" : " (The file lacks the ROM's name, 1MGM: if the music sounds wrong, it may be a different dump.)"), named ? CGreen : CAmber);
         }
         catch (Exception e) { Status("The AWE32 ROM could not be copied: " + e.Message, CRed); MusicUi(); }
     }
@@ -1627,8 +1627,8 @@ static partial class Uplink
         tapBar = new Slide { Text = "Tap time", Minimum = 10, Maximum = 35, Value = 20, Accent = CBlue, Location = new Point(X + IW - 104 - 6, 94), Size = new Size(116, 21) };
         tapBar.Changed += delegate { if (loading) return; Set("tap_ms", (tapBar.Value * 10).ToString()); SaveWheel(); };
         c.Controls.Add(tapBar);
-        c.Controls.Add(new Txt { Text = "Dead zone", Location = new Point(X, 119), Size = new Size(110, 29) });
-        deadBar = new Slide { Text = "Dead zone", Minimum = 6, Maximum = 26, Value = 12, Accent = CBlue, Location = new Point(X + IW - 104 - 6, 123), Size = new Size(116, 21) };
+        c.Controls.Add(new Txt { Text = "Wheel dead zone", Location = new Point(X, 119), Size = new Size(110, 29) });
+        deadBar = new Slide { Text = "Wheel dead zone", Minimum = 6, Maximum = 26, Value = 12, Accent = CBlue, Location = new Point(X + IW - 104 - 6, 123), Size = new Size(116, 21) };
         deadBar.Changed += delegate { if (loading) return; Set("wheel_dead", (deadBar.Value * 4).ToString()); SaveWheel(); };
         c.Controls.Add(deadBar);
         c.Controls.Add(new Txt { Text = "A short press: that order at once.", F = F11, Ink = CDim, Location = new Point(X, 152), Size = new Size(IW, 18) });
@@ -2535,7 +2535,7 @@ static partial class Uplink
         {
             Graphics g = Begin(e);
             float x = Badge(g, Dir, 0, H / 2f);
-            StrIn(g, Dir ?? (GogOld ? "GOG's 1.08 build found: switch it to its Beta branch in GOG Galaxy"
+            StrIn(g, Dir ?? (GogOld ? "GOG's 1.08 build found: pick its Beta channel in GOG Galaxy"
                     : "No Terra Nova found: Change, then pick the folder that contains TNOVA"), F, Dir == null ? CSoft : over || Cue ? Color.White : CText,
                 new RectangleF(x + 10, 0, W - x - 10, H - 1), TFPath);
         }
@@ -2933,7 +2933,7 @@ static partial class Uplink
             }
         }
         flush();
-        if (!any) { rt.SelectionFont = fItem; rt.SelectionColor = CDim; rt.AppendText("Nothing to show yet: start once so that Uplink is downloaded."); }
+        if (!any) { rt.SelectionFont = fItem; rt.SelectionColor = CDim; rt.AppendText("Nothing to show yet: click PLAY once so Uplink gets downloaded."); }
         rt.SelectionStart = 0; rt.SelectionLength = 0;
         Tile ok = new Tile("Close", null, CButton, CButtonLine, CText) { Location = new Point(600 - 20 - 110, 420), Size = new Size(110, 32), Small = true };
         ok.Click += delegate { f.Close(); };
@@ -3291,7 +3291,7 @@ static partial class Uplink
         int level = lv.Success ? int.Parse(lv.Groups[1].Value) : -1;
         if (want == 0 || level >= want) return null;
         if (level < 0 && cave != 0 && !HasU32(b, cave))
-            return "components\\tnplus_coop\\TNPlus.exe is not the co-op build of Terra Nova Plus: your friend could not play.";
+            return "components\\tnplus_coop\\TNPlus.exe is not Terra Nova Plus (co-op): your friend wouldn't be able to play.";
         // an exe that names its build: what came after it (a piece can be a change inside the cave, with no site of
         // its own: coop7's). One that does not: the sites it carries
         int wanted = want;
@@ -3300,8 +3300,8 @@ static partial class Uplink
         if (miss.Count == 0) return null;                  // (a build that does not say coopN but has every piece)
         CoopPiece top = miss[0];
         foreach (CoopPiece p in miss) if (p.Level > top.Level) top = p;
-        return "components\\tnplus_coop\\TNPlus.exe is an older co-op build of Terra Nova Plus (" + (build != "" ? build : "its version not said") +
-            ") than this Uplink expects (coop" + want + " or later): " + top.Host + ".";
+        return "components\\tnplus_coop\\TNPlus.exe is an older co-op build of Terra Nova Plus (" + (build != "" ? build : "version unknown") +
+            "); this Uplink needs coop" + want + " or later: " + top.Host + ".";
     }
 
     // before HOST A GAME with updates off: none there, said plainly what to do (not started); an older one, said what is
@@ -3312,26 +3312,26 @@ static partial class Uplink
         if (!File.Exists(TnpCoopExe))
         {
             Log("HOST: no TN+ co-op build in " + dir + ", and updates are off here");
-            MessageBox.Show(form, "Hosting needs the co-op build of Terra Nova Plus, and this folder doesn't have it.\r\n\r\n" +
-                "Updates are off in this folder (no_update.txt), so the launcher doesn't download it. Put the co-op build's TNPlus.exe in:\r\n\r\n" +
+            MessageBox.Show(form, "Hosting needs Terra Nova Plus (co-op), and this folder doesn't have it.\r\n\r\n" +
+                "Updates are off in this folder (no_update.txt), so the launcher doesn't download it. Put the TNPlus.exe of Terra Nova Plus (co-op) in:\r\n\r\n" +
                 dir + "\r\n\r\n(whoever gave you this folder has it), then click HOST A GAME again.", TITLE, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            Status("Not started: put the co-op build's TNPlus.exe in components\\tnplus_coop, then click HOST A GAME again.", CRed);
+            Status("Not started: put the TNPlus.exe of Terra Nova Plus (co-op) in components\\tnplus_coop, then click HOST A GAME again.", CRed);
             return false;
         }
         string build;
         int want;
         string off = TnpCoopOff(out build, out want);
-        Log("HOST: TN+ co-op build " + (build != "" ? build : "(its version not said)") + (off != null ? ": " + off :
+        Log("HOST: TN+ co-op build " + (build != "" ? build : "(version unknown)") + (off != null ? ": " + off :
             want > 0 ? ", as this Uplink expects (coop" + want + ")" : " (this Uplink does not say which it expects)"));
         if (off == null) return true;
         if (MessageBox.Show(form, off + "\r\n\r\nUpdates are off in this folder (no_update.txt), so the launcher doesn't replace it. " +
-                "Put this Uplink's co-op build of TNPlus.exe in " + dir + " (whoever gave you this folder has it).\r\n\r\nHost anyway?",
+                "Put the TNPlus.exe of this Uplink's Terra Nova Plus (co-op) in " + dir + " (whoever gave you this folder has it).\r\n\r\nHost anyway?",
                 TITLE, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
         {
             Log("HOST: hosting anyway with that build");
             return true;
         }
-        Status("Not started: put this Uplink's TN+ co-op build in components\\tnplus_coop, then click HOST A GAME again.", CAmber);
+        Status("Not started: put this Uplink's Terra Nova Plus (co-op) in components\\tnplus_coop, then click HOST A GAME again.", CAmber);
         return false;
     }
 
@@ -3422,7 +3422,7 @@ static partial class Uplink
         string t;
         try { t = File.ReadAllText(Path.Combine(UplinkDir, "live", "coop_build.py")); } catch { return null; }
         if (d == null || !IsFrench(d) || !Regex.IsMatch(t, @"(?m)^FRENCH_SITE\s*=")) return null;
-        return "Your game is the French one: the co-op build of Terra Nova Plus in " + TnpCoopDir + " cannot host on it yet.";
+        return "Your game is the French one: Terra Nova Plus (co-op) in " + TnpCoopDir + " cannot host on it yet.";
     }
 
     static string Game()
@@ -3570,7 +3570,7 @@ static partial class Uplink
         // one run past the list's edge at 150 %)
         Rectangle r = new Rectangle(x, e.Bounds.Y, e.Bounds.Right - x - S(8), e.Bounds.Height);
         TextFormatFlags tf = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
-        TextRenderer.DrawText(e.Graphics, d == "" ? "Another folder... (the one that contains TNOVA)" : FitPath(e.Graphics, d, FBody, r.Width, tf), FBody,
+        TextRenderer.DrawText(e.Graphics, d == "" ? "Another folder… (the one that contains TNOVA)" : FitPath(e.Graphics, d, FBody, r.Width, tf), FBody,
             r, d == "" ? CSoft : sel ? Color.White : CText, tf | TextFormatFlags.EndEllipsis);
     }
 
@@ -3582,7 +3582,7 @@ static partial class Uplink
         string tail = cut > 0 ? path.Substring(cut) : "";
         for (int a = (cut > 0 ? cut : path.Length) - 1; a >= 3; a--)
         {
-            string t = path.Substring(0, a).TrimEnd('\\', ' ') + "..." + tail;
+            string t = path.Substring(0, a).TrimEnd('\\', ' ') + "…" + tail;
             if (fits(t)) return t;
         }
         return path;                                              // (then cut at its end: EndEllipsis)
@@ -3599,7 +3599,7 @@ static partial class Uplink
             if (!IsGame(p))
             {
                 bool old = IsOldGog(p) || IsOldGog(Path.GetDirectoryName(p) ?? "");
-                MessageBox.Show(form, old ? OLD_GOG : "No TNOVA\\DATA\\RESMISS.RES in that folder.", TITLE);
+                MessageBox.Show(form, old ? OLD_GOG : "That folder has no TNOVA\\DATA\\RESMISS.RES: pick the folder that contains TNOVA.", TITLE);
                 return;
             }
             if (!Installs().Exists(x => string.Equals(x, p, StringComparison.OrdinalIgnoreCase)))
@@ -3970,7 +3970,7 @@ static partial class Uplink
         env["TN_KEYS"] = string.Join(",", km.ToArray());
         Process g = Run(GodotExe, "--path \"" + UplinkDir + "\" " + win + "-- --live --coop-guest --live-port 47831 --play --play-port 47834" +
             (size == "native" ? " --native" : ""), UplinkDir, env, true);
-        Status("Uplink is open: click JOIN next to your friend (he must have clicked HOST A GAME).", CGreen);
+        Status("Uplink is open: click JOIN next to your friend (they must have clicked HOST A GAME first).", CGreen);
         while (!stopping && !g.HasExited) Thread.Sleep(500);
         if (!stopping) { Status("Uplink was closed.", CText); Session("No session.", CDim); }
     }
@@ -4507,7 +4507,7 @@ static partial class Uplink
                 list.Items.Add((clip(dir) ? "Clip" : "Demo").PadRight(6) + nm.PadRight(37) + Bytes(n).PadLeft(10));
                 dirs.Add(dir);
             }
-            total.Text = dirs.Count == 0 ? "No recordings yet. A clip: the Record key in a mission (" + KeyName(RecordKey()) + "). A demo: More… > Demos and benchmark." :
+            total.Text = dirs.Count == 0 ? "No recordings yet. Record a clip with the Record key in a mission (" + KeyName(RecordKey()) + "); record a demo from Settings > More… > Demos and benchmark." :
                 dirs.Count + (dirs.Count == 1 ? " recording, " : " recordings, ") + Bytes(all) + " in all. Deleted ones go to the Recycle Bin.";
             if (dirs.Count > 0) list.SelectedIndex = 0; else show(-1);
         };
@@ -4558,7 +4558,7 @@ static partial class Uplink
             Status(ok + " recording" + (ok == 1 ? "" : "s") + " deleted (in the Recycle Bin).", ok == gone.Count ? CGreen : CAmber);
             fill();
         };
-        button("Open folder", CButton, CButtonLine).Click += delegate {
+        button("Open the folder", CButton, CButtonLine).Click += delegate {
             try { Directory.CreateDirectory(DemosDir); Process.Start("explorer.exe", "\"" + DemosDir + "\""); } catch { }
         };
         bx = 900 - 12 - 110;
@@ -4591,7 +4591,7 @@ static partial class Uplink
         {
             int pick;
             if (!int.TryParse(Cfg("start_at"), out pick) || pick < 1 || pick > CAMPAIGN.Length)
-            { MessageBox.Show(form, "Choose the mission to record in START AT first (bottom of the launcher).\r\n\r\nA demo records one mission, from its first second.", TITLE); return; }
+            { MessageBox.Show(form, "Choose the mission to record in START AT on the Play page first.\r\n\r\nA demo records one mission, from its first second.", TITLE); return; }
             if (!Cheats() && pick > Reached(Game()))
             { Status("START AT: you have not reached that mission yet (Cheats, in Settings, lists them all).", CRed); return; }
             d = new DemoRun { Mode = "rec", Mission = CAMPAIGN[pick - 1], Routes = Cfg("squad_routes") == "0" ? "0" : "1" };
@@ -4856,7 +4856,7 @@ static partial class Uplink
                     {
                         float pc = (mine - his) * 100f / his;
                         using (Brush db = new SolidBrush(pc >= 0 ? CGreen : CRed))
-                            g.DrawString((pc >= 0 ? "+" : "−") + Math.Abs(pc).ToString("0.0", CultureInfo.InvariantCulture) + " %  against the pinned run (" +
+                            g.DrawString((pc >= 0 ? "+" : "−") + Math.Abs(pc).ToString("0.0", CultureInfo.InvariantCulture) + " %  vs. the pinned run (" +
                                 his.ToString("0.0", CultureInfo.InvariantCulture) + ")", F12s, db, new RectangleF(S(W - 380), S(86), S(360), S(18)), right);
                         g.DrawString(Val(Ref, "title") + "  ·  " + Val(Ref, "date"), F10, dim, new RectangleF(S(W - 380), S(104), S(360), S(14)), right);
                     }
@@ -5481,7 +5481,7 @@ static partial class Uplink
             { Status("Terra Nova is already running, started outside Uplink: save, close it, then click HOST A GAME again.", CRed); return false; }
             if (games.Count > 0 && !ok)
             {
-                if (!Ask("Terra Nova is already running, started without the co-op build. Close it so it can start again for the co-op? (save your game first)"))
+                if (!Ask("Terra Nova is already running, started without the co-op build. Close it and restart it for co-op? (Save your game first.)"))
                 { Status("Close the game first.", CRed); return false; }
                 foreach (Proc p in games) Kill(p.Id);
                 foreach (Proc p in ps.FindAll(q => q.Name == "TNPlus.exe" && Mine(q))) Kill(p.Id);
@@ -6379,7 +6379,8 @@ static partial class Uplink
     {
         cmds = new List<Cmd>();
         string list = Path.Combine(UplinkDir, "data", "controls.txt");
-        if (!File.Exists(list)) return;
+        keysLayout = -1;
+        if (!File.Exists(list)) { ControlsUi(); return; }
         foreach (string raw in File.ReadAllLines(list))
         {
             string l = raw.Trim();
@@ -6405,6 +6406,7 @@ static partial class Uplink
                 string k = l.Substring(0, e).Trim().ToLowerInvariant(), v = l.Substring(e + 1).Trim();
                 if (k.StartsWith("key_") || k.StartsWith("keys_")) sawKeys = true;
                 if (k == "keys_version") int.TryParse(v, out kv);
+                if (k == "keys_layout") keysLayout = Array.IndexOf(LAYOUT_NAMES, v.ToUpperInvariant());
                 vals[k] = v;
             }
         bool old = sawKeys && kv < 4;
@@ -6452,6 +6454,8 @@ static partial class Uplink
             if (c.Kind == "game" && c.Mods == 0 && c.Sc > 0 && c.Sc < 0x80 && tools.Contains(c.Sc))
                 foreach (int f in SPARE)
                     if (!tools.Contains(f) && !cmds.Exists(o => (o.Kind == "game" || o.Kind == "fixed") && o.Sc == f && o.Mods == 0)) { c.Sc = f; break; }
+        ViewerKeysLoad();
+        ControlsUi();
     }
 
     // The Uplink menu's key (key_menu): F5 unless another is chosen (F10 is the game's Sensor range)
@@ -6480,8 +6484,10 @@ static partial class Uplink
         List<string> lines = File.Exists(ini) ? new List<string>(File.ReadAllLines(ini)) : new List<string> { "; Terra Nova Plus settings (written by Terra Nova Uplink)" };
         lines.RemoveAll(l => { string t = l.Trim().ToLowerInvariant(); return t.StartsWith("key_game_") || t.StartsWith("mouse_") || t.StartsWith("keys_version") ||
             t.StartsWith("key_freelook") || t.StartsWith("key_noclip") || t.StartsWith("key_distance") || t.StartsWith("key_stereo"); });
+        if (keysLayout >= 0) lines.RemoveAll(l => l.Trim().ToLowerInvariant().StartsWith("keys_layout"));
         foreach (Cmd c in cmds) if (c.Kind == "tnplus") lines.Add("key_" + c.Id + " = " + c.Sc.ToString("X2"));
         lines.Add("keys_version = 4");
+        if (keysLayout >= 0) lines.Add("keys_layout = " + LAYOUT_NAMES[keysLayout]);
         foreach (Cmd c in cmds)
         {
             if (c.Kind != "game") continue;
@@ -6498,6 +6504,254 @@ static partial class Uplink
                 Set("key_" + c.Id, c.Sc == c.DefSc && c.Mods == c.DefMods ? "" : KeySpec(c.Sc, c.Mods));
         SaveCfg();
         KeyLabels();
+        ViewerKeysSave(false);
+        ControlsUi();
+    }
+
+    // ---- key layouts, as Uplink's Esc menu has them (scripts\controls.gd preset_keys / apply_preset, uplink_menu.gd
+    // KEY_PRESETS): TN+'s six (the game's keys, or moves on W A S D / Z Q S D with the letter shortcuts where the
+    // keyboard prints them), then a Counter-Strike one on each modern layout, for a co-op guest: the wheel up / down on
+    // weapons 1 / 2 and Crouch also on left Ctrl alone, which only the guest's own Uplink turns (viewer.cfg [keys]
+    // mod_crouch). Written as that menu writes them: TNPlus.ini keys_layout and key lines, viewer.cfg [keys]
+    // uplink_preset ("cs" is the AZERTY one) and mod_<id>.
+    static readonly string[] LAYOUT_NAMES = { "GAME", "QWERTY", "AZERTY", "QWERTZ", "DVORAK", "COLEMAK" };
+    static readonly string[][] LAYOUT_ROWS = { new[] { "QWERTYUIOP", "ASDFGHJKL;", "ZXCVBNM" }, new[] { "AZERTYUIOP", "QSDFGHJKLM", "WXCVBN" },
+        new[] { "QWERTZUIOP", "ASDFGHJKLÖ", "YXCVBNM" }, new[] { "',.PYFGCRL", "AOEUIDHTNS", ";QJKXBMWVZ" }, new[] { "QWFPGJLUY;", "ARSTDHNEIO", "ZXCVBKM" } };
+    static readonly string[] LETTER_KEYS = { "full:G", "ir:I", "recentre:N", "v360:B", "maphud:M", "pause:P", "tnext:T", "tprev:Y", "o_attack:A",
+        "o_cover:C", "o_caution:D", "o_form:F", "o_hold:H", "o_follow:M", "o_nav:N", "o_pickup:P", "o_retreat:R", "o_status:S", "o_target:T", "exit:X" };
+    static readonly string[] TNP_ORDER = { "fwd", "back", "turnl", "turnr", "stop", "sidel", "sider", "jump", "crouch", "bound", "lookup",
+        "lookdn", "lookl", "lookr", "centre", "v360", "full", "ir", "zoomin", "zoomout", "mfd", "w1", "w2", "w3", "w4",
+        "asf", "tnext", "tprev", "sq1", "sq2", "sq3", "sqall", "drop", "o_attack", "o_cover", "o_caution", "o_form",
+        "o_hold", "o_follow", "o_nav", "o_pickup", "o_retreat", "o_status", "o_target", "recentre", "maphud", "mapout",
+        "mapin", "squadinfo", "sensor", "wrange", "minfo", "d_up", "d_down", "d_recall", "pause", "objectives", "help",
+        "exit", "options", "abort" };
+    static readonly string[] KEY_PRESETS = { "Original game keys", "Modern: W A S D (QWERTY)", "Modern: Z Q S D (AZERTY)",
+        "Modern: W A S D (QWERTZ)", "Modern (Dvorak)", "Modern (Colemak)" };
+    static readonly string[] CS_PRESETS = { "Counter-Strike (QWERTY)", "Counter-Strike (AZERTY)", "Counter-Strike (QWERTZ)",
+        "Counter-Strike (Dvorak)", "Counter-Strike (Colemak)" };
+    static readonly string[] CS_IDS = { "", "cs_qwerty", "cs", "cs_qwertz", "cs_dvorak", "cs_colemak" };
+    static readonly int[] MOD_SCS = { 0x1D, 0xE01D, 0x2A, 0x36, 0x38, 0xE038 };
+    const int PRESET_CS = 6, PRESET_CUSTOM = 99;               // Counter-Strike: PRESET_CS + layout - 1
+    static int keysLayout = -1;                                // TNPlus.ini keys_layout: the preset picked last, -1: none
+    static string uplinkPreset = "";                           // viewer.cfg [keys] uplink_preset
+    static Dictionary<string, int> modBinds = new Dictionary<string, int>();   // viewer.cfg [keys] mod_<id>: the guest's Ctrl / Shift / Alt alone
+
+    static int CsLayoutOf(string id) { int l = Array.IndexOf(CS_IDS, (id ?? "").Trim().ToLowerInvariant()); return l > 0 ? l : -1; }
+
+    // the keyboard's layout, from where its letters are (TN+'s DetectLayout): 1 QWERTY ... 5 COLEMAK
+    static int DetectLayout()
+    {
+        Func<char, uint> sc = ch => MapVirtualKey(ch, 0);
+        if (sc('A') == 0x10) return 2;
+        if (sc('Z') == 0x15) return 3;
+        if (sc('F') == 0x12) return 5;
+        if (sc('P') == 0x13) return 4;
+        return 1;
+    }
+
+    // the layouts to try, in order: the given ones, the keyboard's, then the rest
+    static List<int> LayoutOrder(params int[] first)
+    {
+        List<int> o = new List<int>();
+        List<int> all = new List<int>(first); all.Add(DetectLayout()); for (int l = 0; l < LAYOUT_NAMES.Length; l++) all.Add(l);
+        foreach (int l in all) if (l >= 0 && l < LAYOUT_NAMES.Length && !o.Contains(l)) o.Add(l);
+        return o;
+    }
+
+    // the keys a preset gives each of TN+'s commands, in TN+'s order (a Counter-Strike preset: its layout's)
+    static Dictionary<string, int[]> PresetKeys(int l, List<string> order)
+    {
+        if (l >= PRESET_CS) l -= PRESET_CS - 1;
+        Dictionary<string, int[]> ch = new Dictionary<string, int[]>();
+        HashSet<string> fix = new HashSet<string>();
+        HashSet<int> tools = new HashSet<int>();
+        foreach (Cmd c in cmds) if (c.Kind == "tnplus" && c.Sc > 0) tools.Add(c.Sc);
+        foreach (string id in TNP_ORDER)
+        {
+            Cmd c = FindCmd(id);
+            if (c == null) continue;
+            order.Add(id);
+            ch[id] = id == "centre" ? new[] { 0, 0 } : new[] { c.DefSc, c.DefMods };
+            if (c.Kind == "fixed") fix.Add(id);
+        }
+        if (l > 0)
+        {
+            foreach (string m in new[] { "back:1F", "stop:2D", "sidel:1E", "sider:20", "turnl:2C", "turnr:2E" })
+            {
+                string id = m.Split(':')[0];
+                if (!ch.ContainsKey(id)) order.Add(id);
+                ch[id] = new[] { Convert.ToInt32(m.Split(':')[1], 16), 0 };
+            }
+            for (bool moved = true; moved; )
+            {
+                moved = false;
+                foreach (string lk in LETTER_KEYS)
+                {
+                    string id = lk.Split(':')[0];
+                    int sc = 0;
+                    for (int r = 0; r < 3 && sc == 0; r++) { int i = LAYOUT_ROWS[l - 1][r].IndexOf(lk[lk.Length - 1]); if (i >= 0) sc = new[] { 0x10, 0x1E, 0x2C }[r] + i; }
+                    if (!ch.ContainsKey(id) || sc == 0 || sc == ch[id][0]) continue;
+                    bool free = !(ch[id][1] == 0 && tools.Contains(sc));
+                    foreach (string j in order) if (j != id && ch[j][0] == sc && ch[j][1] == ch[id][1]) { free = false; break; }
+                    if (free) { ch[id] = new[] { sc, ch[id][1] }; moved = true; }
+                }
+            }
+        }
+        foreach (string id in TNP_ORDER)                          // (off TN+'s own keys, as its ResolveToolClashes)
+        {
+            if (!ch.ContainsKey(id) || fix.Contains(id) || ch[id][1] != 0 || !tools.Contains(ch[id][0])) continue;
+            foreach (int f in SPARE)
+                if (!tools.Contains(f) && !order.Exists(j => ch[j][0] == f && ch[j][1] == 0)) { ch[id] = new[] { f, 0 }; break; }
+        }
+        return ch;
+    }
+
+    static bool KeysAs(int l)
+    {
+        List<string> order = new List<string>();
+        Dictionary<string, int[]> ch = PresetKeys(l, order);
+        foreach (string id in order) { Cmd c = FindCmd(id); if (c == null || c.Sc != ch[id][0] || c.Mods != ch[id][1]) return false; }
+        return true;
+    }
+
+    static bool CsWheel() { Cmd a = FindCmd("w1"), b = FindCmd("w2"); return a != null && b != null && a.Mouse == 4 && b.Mouse == 5; }
+
+    static void SetMouse(string id, int m)
+    {
+        Cmd c = FindCmd(id);
+        if (c == null) return;
+        foreach (Cmd o in cmds) if (m != 0 && o.Mouse == m) o.Mouse = 0;
+        c.Mouse = m;
+    }
+
+    // the Counter-Strike layout the keys are still as (its keys, its wheel, left Ctrl alone on Crouch), -1: none
+    static int CsLayout()
+    {
+        int v;
+        if (!CsWheel() || modBinds.Count != 1 || !modBinds.TryGetValue("crouch", out v) || v != 0x1D) return -1;
+        foreach (int l in LayoutOrder(keysLayout, CsLayoutOf(uplinkPreset))) if (l > 0 && KeysAs(l)) return l;
+        return -1;
+    }
+
+    // the preset the keys are as (the one picked last first, then the keyboard's), PRESET_CUSTOM: none
+    static int CurrentPreset()
+    {
+        int cl = CsLayout();
+        if (cl > 0) return PRESET_CS + cl - 1;
+        if (modBinds.Count > 0) return PRESET_CUSTOM;
+        foreach (int l in LayoutOrder(keysLayout)) if (KeysAs(l)) return l;
+        return PRESET_CUSTOM;
+    }
+
+    static void ApplyPreset(int p)
+    {
+        List<string> order = new List<string>();
+        Dictionary<string, int[]> ch = PresetKeys(p, order);
+        foreach (string id in order) { Cmd c = FindCmd(id); if (c != null && c.Kind == "game") { c.Sc = ch[id][0]; c.Mods = ch[id][1]; } }
+        if (p >= PRESET_CS)
+        {
+            SetMouse("w1", 4); SetMouse("w2", 5);
+            modBinds = new Dictionary<string, int> { { "crouch", 0x1D } };
+            keysLayout = p - PRESET_CS + 1;
+            uplinkPreset = CS_IDS[keysLayout];
+        }
+        else
+        {
+            if (CsLayoutOf(uplinkPreset) > 0 && CsWheel()) { SetMouse("w1", 0); SetMouse("w2", 0); }   // (leaving one: its wheel too)
+            modBinds = new Dictionary<string, int>();
+            keysLayout = p;
+            uplinkPreset = "";
+        }
+        ControlsSave();
+        ViewerKeysSave(true);
+    }
+
+    // viewer.cfg [keys]: uplink_preset, mod_<id> (as Godot's ConfigFile writes them)
+    static void ViewerKeysLoad()
+    {
+        uplinkPreset = "";
+        modBinds = new Dictionary<string, int>();
+        try
+        {
+            if (!File.Exists(ViewerCfg)) return;
+            bool sec = false;
+            foreach (string raw in File.ReadAllLines(ViewerCfg))
+            {
+                string l = raw.Trim();
+                if (l.StartsWith("[")) { sec = l == "[keys]"; continue; }
+                int e = l.IndexOf('=');
+                if (!sec || e <= 0) continue;
+                string k = l.Substring(0, e).Trim(), v = l.Substring(e + 1).Trim().Trim('"');
+                if (k == "uplink_preset") uplinkPreset = v;
+                if (!k.StartsWith("mod_")) continue;
+                Cmd c = FindCmd(k.Substring(4));
+                int[] m = KeyParse(v);
+                if (c != null && c.Kind == "game" && c.DefMods == 0 && (c.DefSc > 0 || c.Id == "centre") && m[1] == 0 && Array.IndexOf(MOD_SCS, m[0]) >= 0
+                    && m[0] != (c.Id == "centre" ? 0 : c.DefSc) && !modBinds.ContainsValue(m[0]))
+                    modBinds[c.Id] = m[0];
+            }
+        }
+        catch { }
+        if (CsLayoutOf(uplinkPreset) > 0 && modBinds.Count == 0) modBinds["crouch"] = 0x1D;   // (as an older Uplink kept it)
+    }
+
+    // written when they change, or always after a preset (as Uplink's menu does)
+    static void ViewerKeysSave(bool always)
+    {
+        try
+        {
+            if (cmds.Count == 0) return;
+            uplinkPreset = CS_IDS[Math.Max(CsLayout(), 0)];
+            List<string> mine = new List<string> { "uplink_preset=\"" + uplinkPreset + "\"" };
+            foreach (KeyValuePair<string, int> b in modBinds) mine.Add("mod_" + b.Key + "=\"" + KeySpec(b.Value, 0) + "\"");
+            List<string> ls = File.Exists(ViewerCfg) ? new List<string>(File.ReadAllLines(ViewerCfg)) : new List<string>();
+            int at = ls.FindIndex(l => l.Trim() == "[keys]"), end = ls.Count;
+            if (at < 0 && !always && uplinkPreset == "" && modBinds.Count == 0) return;
+            List<string> had = new List<string>();
+            if (at >= 0)
+            {
+                for (int i = at + 1; i < ls.Count; i++) if (ls[i].TrimStart().StartsWith("[")) { end = i; break; }
+                for (int i = end - 1; i > at; i--)
+                {
+                    string t = ls[i].Trim();
+                    if (t.StartsWith("uplink_preset") || t.StartsWith("mod_")) { had.Insert(0, t); ls.RemoveAt(i); end--; }
+                }
+                if (!always && string.Join("\n", had.ToArray()) == string.Join("\n", mine.ToArray())) return;
+                while (end - 1 > at && ls[end - 1].Trim() == "") end--;
+                ls.InsertRange(end, mine);
+            }
+            else
+            {
+                while (ls.Count > 0 && ls[ls.Count - 1].Trim() == "") ls.RemoveAt(ls.Count - 1);
+                if (ls.Count > 0) ls.Add("");
+                ls.Add("[keys]"); ls.Add("");
+                ls.AddRange(mine);
+            }
+            Directory.CreateDirectory(GodotData);
+            File.WriteAllText(ViewerCfg, string.Join("\n", ls.ToArray()) + "\n");
+        }
+        catch (Exception e) { Status("The keys could not be saved in Uplink's settings: " + e.Message, CRed); }
+    }
+
+    static Surface controlsPage;
+    static Drop keyPreset;
+    static Txt keySearchLabel, csNote;
+    static List<int> presetIds = new List<int>();
+    static bool presetQuiet;
+
+    // the page as the list is: no list (Uplink not there yet), its one line alone; else the preset the keys are as
+    static void ControlsUi()
+    {
+        if (form == null || keyPreset == null) return;
+        if (form.InvokeRequired) { form.BeginInvoke((Action)ControlsUi); return; }
+        bool any = cmds.Count > 0;
+        keySearch.Visible = keySearchLabel.Visible = keyPreset.Visible = csNote.Visible = any;
+        controlsPage.Invalidate();
+        if (!any) return;
+        presetQuiet = true;
+        keyPreset.Selected = Math.Max(0, presetIds.IndexOf(CurrentPreset()));
+        presetQuiet = false;
+        keyPreset.Invalidate();
     }
 
     static KeyList keyList;
@@ -6508,8 +6762,9 @@ static partial class Uplink
         pg.Look = delegate(Graphics g) {
             g.Clear(CBack);
             Spaced(g, "KEYS", F14s, COrange, 18, 155, 1.2f);
-            Str(g, "KEY", F10b, CDim, 18 + 262, 184); Str(g, "MOUSE", F10b, CDim, 18 + 370, 184); Str(g, "GAMEPAD", F10b, CDim, 18 + 466, 184);
+            if (cmds.Count > 0) { Str(g, "KEY", F10b, CDim, 18 + 262, 184); Str(g, "MOUSE", F10b, CDim, 18 + 370, 184); Str(g, "GAMEPAD", F10b, CDim, 18 + 466, 184); }
         };
+        controlsPage = pg;
         const int X = 13, RH = 29, HW = (MW - 36 - 2 * X - 20) / 2;
         EventHandler save = delegate { SaveOptions(); };
         Surface mc = Card(pg, "MOUSE AND MOVEMENT", COrange, null, 18, 16, MW - 36, 127);
@@ -6540,25 +6795,50 @@ static partial class Uplink
             BorderStyle = BorderStyle.FixedSingle, Font = F12 };
         keySearch.TextChanged += delegate { keyList.Filter = keySearch.Text; keyList.Top0 = 0; keyList.Invalidate(); };
         pg.Controls.Add(keySearch);
-        pg.Controls.Add(new Txt { Text = "Search", F = F11, Ink = CDim, Location = new Point(MW - 18 - 220 - 50, 151), Size = new Size(48, 20) });
-        keyList = new KeyList { Text = "Keys", Location = new Point(18, 198), Size = new Size(MW - 36, 225) };
+        keySearchLabel = new Txt { Text = "Search", F = F11, Ink = CDim, Location = new Point(MW - 18 - 220 - 50, 151), Size = new Size(48, 20) };
+        pg.Controls.Add(keySearchLabel);
+        keyList = new KeyList { Text = "Keys", Location = new Point(18, 198), Size = new Size(MW - 36, 200) };
         pg.Controls.Add(keyList);
-        pg.Controls.Add(new Txt { Text = "Keys are places on the keyboard (shown with your keyboard's letters). The game's keys change at the next",
-            F = F11, Ink = CDim, Location = new Point(18, 424), Size = new Size(MW - 36, 16) });
-        pg.Controls.Add(new Txt { Text = "start of the game, Uplink's at the next start of Uplink (in game: Esc, then Controls: at once).",
-            F = F11, Ink = CDim, Location = new Point(18, 440), Size = new Size(MW - 36, 16) });
-        Btn reset = Key(pg, 18, 460, 170, 28, "Reset to defaults");
+        csNote = new Txt { Text = "The Counter-Strike layouts are for a co-op guest: Ctrl alone crouches only for the guest.",
+            F = F11, Ink = CDim, Location = new Point(18, 402), Size = new Size(MW - 36, 16) };
+        pg.Controls.Add(csNote);
+        pg.Controls.Add(new Txt { Text = "Keys are bound by position (labels follow your keyboard layout). The game's keys apply the next time",
+            F = F11, Ink = CDim, Location = new Point(18, 422), Size = new Size(MW - 36, 16) });
+        pg.Controls.Add(new Txt { Text = "the game starts, Uplink's the next time Uplink starts (or at once via Esc > Controls in game).",
+            F = F11, Ink = CDim, Location = new Point(18, 438), Size = new Size(MW - 36, 16) });
+        // the key layouts of Uplink's Esc menu (ApplyPreset), the keyboard's marked; Custom once a key is changed
+        int det = DetectLayout();
+        List<string> names = new List<string>();
+        presetIds = new List<int>();
+        for (int l = 0; l < KEY_PRESETS.Length; l++)
+        {
+            names.Add(KEY_PRESETS[l] + (l == det ? "  (your keyboard)" : "")); presetIds.Add(l);
+            if (l > 0) { names.Add(CS_PRESETS[l - 1] + ", co-op guest"); presetIds.Add(PRESET_CS + l - 1); }
+        }
+        names.Add("Custom"); presetIds.Add(PRESET_CUSTOM);
+        keyPreset = new Drop { Text = "Key layout", Items = names, Location = new Point(MW - 18 - 286, 460), Size = new Size(286, 28) };
+        keyPreset.Changed += delegate {
+            int p = presetIds[keyPreset.Selected];
+            if (presetQuiet || cmds.Count == 0) return;
+            if (p == PRESET_CUSTOM) { ControlsUi(); return; }
+            ApplyPreset(p);
+            keyList.Invalidate();
+            Status("Keys: " + names[keyPreset.Selected].Replace("  (your keyboard)", "") + ".", CGreen);
+        };
+        pg.Controls.Add(keyPreset);
+        Btn reset = Key(pg, 18, 460, 140, 28, "Reset to defaults");
         reset.Click += delegate {
-            if (!Ask("Put every key back as it comes (freelook on F, the old school look on \\, Centre view without a key)?")) return;
+            if (!Ask("Reset every key to its default (freelook on F, the old school look on \\, Centre view without a key)?")) return;
+            modBinds = new Dictionary<string, int>();
             foreach (Cmd c in cmds)
             {
                 bool now = c.Id == "centre" || c.Id == "freelook" || c.Id == "oldschool";    // (as a new installation has them)
                 c.Sc = c.Id == "centre" ? 0 : c.Id == "freelook" ? 0x21 : c.Id == "oldschool" ? 0x2B : c.DefSc; c.Mods = now ? 0 : c.DefMods; c.Mouse = 0; c.Pad = c.PadDef;
             }
             padSticks = new Dictionary<string, string>();
-            ControlsSave(); PadSave(); ControlsLoad(); keyList.Invalidate(); Status("Every key is as it comes.", CGreen);   // (read again: the old school look's three companions follow its key)
+            ControlsSave(); PadSave(); ControlsLoad(); keyList.Invalidate(); Status("All keys reset to defaults.", CGreen);   // (read again: the old school look's three companions follow its key)
         };
-        Btn sticks = Key(pg, 18 + 178, 460, 150, 28, "Gamepad sticks…");
+        Btn sticks = Key(pg, 18 + 148, 460, 140, 28, "Gamepad sticks…");
         sticks.Click += delegate { using (PadSticks d = new PadSticks()) d.ShowDialog(form); };
     }
 
@@ -6576,6 +6856,7 @@ static partial class Uplink
             if (c.Kind != "uplink" && k[0] >= 0xE000 && Array.IndexOf(new[] { 0x47, 0x49, 0x4F, 0x51, 0x52, 0x53 }, k[0] & 0xFF) >= 0 && c.Kind == "tnplus")
             { Status("PgUp / PgDn, Home / End, Ins / Del go in the MOUSE column, as a second bind.", CAmber); return; }
             c.Sc = k[0]; c.Mods = k[1];
+            if (c.Kind == "game") modBinds.Remove(c.Id);             // (as Uplink's menu: a key set takes the Ctrl alone away)
             ControlsSave();
             string clash;
             Status(c.Name + ": " + KeyLabel(c.Sc, c.Mods) + (Conflicts().TryGetValue(c.Id, out clash) ? ". Also the key of " + clash + "." : "."),
@@ -6777,7 +7058,7 @@ static partial class Uplink
             int y = 46;
             Slide("Look speed, left / right", "sens_x", 25, 200, 100f, ref y);
             Slide("Look speed, up / down", "sens_y", 25, 200, 100f, ref y);
-            Slide("Dead zone", "dead", 0, 60, 100f, ref y);
+            Slide("Stick dead zone", "dead", 0, 60, 100f, ref y);
             Slide("Trigger threshold", "trigger", 5, 95, 100f, ref y);
             Check("Look up / down inverted", "invert_y", ref y);
             Check("Swap the sticks (right stick moves, left looks)", "swap", ref y);
@@ -7278,7 +7559,7 @@ static partial class Uplink
 
     static void AskPhotoKey()
     {
-        using (KeyAsk d = new KeyAsk("the photo mode", KeyName(PhotoKey())))
+        using (KeyAsk d = new KeyAsk("photo mode", KeyName(PhotoKey())))
         {
             if (d.ShowDialog(form) != DialogResult.OK) return;
             string spec = d.Spec;                             // ("": L, the key it came with)
@@ -7371,7 +7652,7 @@ static partial class Uplink
             if (keyData == Keys.Delete || keyData == Keys.Back) { Spec = ""; DialogResult = DialogResult.OK; return true; }
             long lp = msg.LParam.ToInt64();
             int scan = (int)((lp >> 16) & 0xFF) | (((lp >> 24) & 1) != 0 ? 0xE000 : 0);
-            if (!KeyKnown(scan)) { note.Text = "Uplink can't use that key: another one."; return true; }
+            if (!KeyKnown(scan)) { note.Text = "Uplink can't use that key: pick another one."; return true; }
             Spec = ((keyData & Keys.Shift) != 0 ? "SHIFT+" : "") + ((keyData & Keys.Control) != 0 ? "CTRL+" : "") +
                 ((keyData & Keys.Alt) != 0 ? "ALT+" : "") + scan.ToString("X2");
             DialogResult = DialogResult.OK;
@@ -7411,8 +7692,8 @@ static partial class Uplink
             string tp = Get(heads, Head(TNPLUS_REPO, coop ? TNPLUS_COOP_BRANCH : TNPLUS_BRANCH)), key = coop ? "tnplus_coop_sha" : "tnplus_sha";
             if (upd == 0 && (!File.Exists(coop ? TnpCoopExe : TnpExe) || (tp != null && tp != Cfg(key))))
             {
-                Missing(coop ? "Terra Nova Plus's co-op build (components\\tnplus_coop)" : "Terra Nova Plus");
-                Status("Downloading and building Terra Nova Plus" + (coop ? " (co-op build)" : "") + "...", CAmber);
+                Missing(coop ? "Terra Nova Plus (co-op), components\\tnplus_coop," : "Terra Nova Plus");
+                Status("Downloading and building Terra Nova Plus" + (coop ? " (co-op)" : "") + "...", CAmber);
                 BuildTnp(coop);
                 if (tp != null) Set(key, tp);
                 SaveCfg();
@@ -7457,7 +7738,7 @@ static partial class Uplink
             if (NoUpdate) { verLabel.Text = "Updates are off here (no_update.txt)"; verLabel.On = CLedOff; }
             else if (up == null) { verLabel.Text = "Couldn't check for updates (offline?)"; verLabel.On = CLedOff; }
             else if (Cfg("uplink_sha") == "") { verLabel.Text = "Uplink " + up.Substring(0, 7) + " will be installed"; verLabel.On = CAmber; }
-            else if (up == Cfg("uplink_sha")) { verLabel.Text = "Uplink " + VERSION + ", up to date"; verLabel.On = CGreen; }
+            else if (up == Cfg("uplink_sha")) { verLabel.Text = "Uplink " + VerFull(VERSION) + ", up to date"; verLabel.On = CGreen; }
             else { verLabel.Text = "Update available at the next start"; verLabel.On = CAmber; }
             verLabel.Invalidate();
         });

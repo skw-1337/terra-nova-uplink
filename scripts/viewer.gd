@@ -6882,6 +6882,8 @@ func _mode_toast(text: String, watch_id := "", on := false, stale := false) -> v
 # The game paused with no box of its own (the bridge's 'MOD', byte 13: live/fail_box.py plain_pause): the 3D view stays
 # as it was, with a small "Paused" note at the top, instead of the game's raw 320 x 400 screen (13/12/2026). Gone when
 # the bridge says otherwise or stops saying it (PAUSE_NOTE_MS). Its boxes (Yes / No) still come as its own screen.
+# In the host's language ("Pause" on a French game: _own_french). Esc stays the game's meanwhile, as when the pause was
+# the game's screen (uplink_menu.gd _esc_ours); Uplink's menu opens with its own key (F5 unless changed).
 const PAUSE_NOTE_MS := 700
 var game_pause_t := -100000
 var pause_note: Label = null
@@ -6915,6 +6917,7 @@ func _pause_note_update() -> void:
 		pause_note.add_theme_stylebox_override("normal", sb)
 		layer.add_child(pause_note)
 	if on and not pause_note.visible:                     # (placed each time it comes: the window may have changed)
+		pause_note.text = "Pause" if _own_french() else "Paused"   # (the host's language: his game's, as the subtitles)
 		var vs := get_viewport().get_visible_rect().size
 		var k := clampf(vs.y / 1080.0, 0.75, 2.2)
 		var sb := pause_note.get_theme_stylebox("normal") as StyleBoxFlat

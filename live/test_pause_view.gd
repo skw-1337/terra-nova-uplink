@@ -71,6 +71,19 @@ func _initialize() -> void:
 	v.game_pause_t = Time.get_ticks_msec() - v.PAUSE_NOTE_MS - 50
 	v._pause_note_update()
 	check("the bridge stopped saying it: the note gone", not v.game_paused() and not v.pause_note.visible)
+	# the note in the host's language (his game's: _own_french, as the subtitles): "Pause" on a French game
+	v.own_fr = 1
+	v.game_pause_t = Time.get_ticks_msec()
+	v._pause_note_update()
+	check("a French game: the note says \"Pause\" (%s)" % v.pause_note.text, v.pause_note.visible and v.pause_note.text == "Pause")
+	v.game_pause_t = -100000
+	v._pause_note_update()
+	v.own_fr = 0
+	v.game_pause_t = Time.get_ticks_msec()
+	v._pause_note_update()
+	check("an English game again: \"Paused\"", v.pause_note.visible and v.pause_note.text == "Paused")
+	v.game_pause_t = -100000
+	v._pause_note_update()
 
 	# Esc during the pause: the game's, as when the pause was shown as its screen
 	var menu: Node = load("res://scripts/uplink_menu.gd").new()
@@ -84,6 +97,10 @@ func _initialize() -> void:
 	check("Esc in the 3D, no pause: Uplink's menu", menu._esc_ours(e))
 	v.game_pause_t = Time.get_ticks_msec()
 	check("Esc in the game's pause: the game's", not menu._esc_ours(e))
+	var f5 := InputEventKey.new()
+	f5.physical_keycode = menu.menu_key[0]
+	f5.pressed = true
+	check("Uplink's menu key in the game's pause: still Uplink's (its menu reachable, uplink_menu.gd)", menu._is_key(f5, menu.menu_key))
 	menu.free()
 
 	# the mouse during the game's pause: no turn sent (the bridge writes an 'M' into the paused game: the suit turned)

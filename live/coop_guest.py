@@ -426,6 +426,9 @@ CLOCK_AREA, CLOCK_CHECK = (0, 236, 112, 276), 0.25
 # or as its small cross (0x277424): the host's window draws it again there in his co-op colour. 'GNAV' goes on as
 # long as a guest plays (10 a second): it also tells the host's window that this is co-op.
 PANELS, PANEL_N, PANEL_MODE, PANEL_VIEW, FULL_MAP, MAP_ROWS = ga(0x38FC00), 32, 0x12, 0x20, ga(0x38FB20), ga(0x35A544)
+# The cockpit has three panels: the game's own loops over them go from 0 to 0x60 by 0x20 (EN 0x26C430, 0x26C45C:
+# "add eax, 0x20 / cmp eax, 0x60"; checked in the code image, 13/12/2026 review). Every reader below takes them all
+N_PANELS = 3
 # The host in his 360 view (B: a panel in mode 13 to 15, its cameras) has another cockpit on his screen: taken for the
 # guest's own cockpit, it put a white bar over his COMM panel and the host's buttons (his language: VUE, CAR, STATUT,
 # SONDE on an English guest's) until the next picture (13/12/2026). With a suit of his, nothing of that screen goes to
@@ -1433,11 +1436,11 @@ class Guest:
         """the maps on the host's game screen now: [(x0, y0, x1, y1, world x, y of the corner, world length of a
         column, of a row)]"""
         g = self.g
-        modes = [g.read(PANELS + PANEL_N * k + PANEL_MODE, 1)[0] for k in range(3)]
+        modes = [g.read(PANELS + PANEL_N * k + PANEL_MODE, 1)[0] for k in range(N_PANELS)]
         if 8 in modes:
             views = [self.i32(FULL_MAP)]
         else:
-            views = [self.i32(PANELS + PANEL_N * k + PANEL_VIEW) for k in range(3) if modes[k] == 9]
+            views = [self.i32(PANELS + PANEL_N * k + PANEL_VIEW) for k in range(N_PANELS) if modes[k] == 9]
         out = []
         for v in views:
             if not 0x300000 <= v < 0x500000:
@@ -2158,7 +2161,7 @@ class Guest:
     def host_around(self):
         """the host in his 360 view (AROUND_MODES), or out of it for less than AROUND_SETTLE s"""
         now = time.time()
-        if any(self.g.read(PANELS + PANEL_N * k + PANEL_MODE, 1)[0] in AROUND_MODES for k in range(3)):
+        if any(self.g.read(PANELS + PANEL_N * k + PANEL_MODE, 1)[0] in AROUND_MODES for k in range(N_PANELS)):
             self.around_t = now
         return now - getattr(self, 'around_t', -1e9) < AROUND_SETTLE
 

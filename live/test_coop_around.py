@@ -132,5 +132,21 @@ screen(gu, base)
 gu.cockpit()
 check(len(gu.s.sent) == n + 1, 'out of his 360 view: pictures again')
 
+# every panel read (laptop review: only 0-2 read; the cockpit has three, N_PANELS, as the game's own loops say)
+check(cg.N_PANELS == 3, 'the cockpit\'s panels: three (N_PANELS)')
+for k in range(cg.N_PANELS):
+    gx = guest()
+    gx.g.modes = [1, 9, 2]
+    gx.g.modes[k] = 14
+    check(gx.host_around(), 'the 360 view on panel %d alone: seen' % (k + 1))
+cimg = os.environ.get('TN_CODE_IMAGES')
+f = os.path.join(cimg, 'en_img.bin') if cimg else ''
+if f and os.path.exists(f):
+    img = open(f, 'rb').read()
+    at = lambda a, n: img[a - 0x1AB000:a - 0x1AB000 + n]
+    # add eax, 0x20 / inc edx / cmp eax, 0x60 (a loop over the panels) ... add eax, 0x20 / cmp eax, 0x60
+    check(at(0x26C430, 7) == bytes.fromhex('83c0204283f860') and at(0x26C45C, 6) == bytes.fromhex('83c02083f860'),
+          'EN code image: the game\'s panel loops end at 0x60 (3 panels of 0x20)')
+
 print('%d failure(s)' % fails)
 sys.exit(1 if fails else 0)

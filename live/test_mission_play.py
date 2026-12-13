@@ -152,5 +152,136 @@ with tempfile.TemporaryDirectory() as tmp:
         check(False, 'overlay: mission 18 looked for in the game when no --data: refused')
     except MP.PlayError as e:
         check('install the new mission first' in str(e), 'overlay: mission 18 looked for in the game when no --data: refused')
+
+# ---------------------------------------------------------------- the running game's addresses, English and French exe
+# (no game: a made-up memory holding the camera routine with each exe's operands, as read in both on 12/12/2026)
+import ast
+import game_addr
+
+PIECES = ['8b15', 'c1fa108d04d50000000001d0c1e00201d005', '668b15', '668b401b01d066a3', '66a1', '66a3']
+EN_OPS = (0x44134E, 0x3C3240, 0x441355, 0x38FAC4, 0x441357, 0x38FACE)
+FR_OPS = (0x4413FE, 0x3C32F0, 0x441405, 0x38FB74, 0x441407, 0x38FB7E)
+BASE, SIZE = 0x200000, 0x300000
+
+
+def routine(ops):
+    return b''.join(bytes.fromhex(h) + struct.pack('<I', v) for h, v in zip(PIECES, ops))
+
+
+class Memory:
+    """the game's memory 0x200000 - 0x500000, every write noted"""
+
+    def __init__(self, ops=None, at=0x2A1000):
+        self.m = bytearray(SIZE)
+        self.writes = []
+        if ops:
+            self.m[at - BASE:at - BASE + len(routine(ops))] = routine(ops)
+
+    def read(self, a, n):
+        return bytes(self.m[a - BASE:a - BASE + n])
+
+    def write(self, a, data):
+        self.writes.append((a, bytes(data)))
+        self.m[a - BASE:a - BASE + len(data)] = data
+
+
+F = game_addr.FRENCH
+check(MP.game_addresses(routine(EN_OPS)) == (0x359708, 0x3C3240, False), 'English exe: mission 0x359708, entities 0x3C3240, as before')
+check(MP.game_addresses(routine(FR_OPS)) == (0x359724, 0x3C32F0, True), 'French exe: mission 0x359724, entities 0x3C32F0')
+check(MP.game_addresses(routine(FR_OPS))[:2] == (F[0x359708], F[0x3C3240]), 'French exe: the addresses of game_addr.py\'s table')
+check(MP.game_addresses(b'\0' * 64 + routine(EN_OPS) + b'\x90' * 9)[:2] == (MP.EN_MISSION, MP.EN_ENTITIES), 'the routine found inside other code')
+check(MP.game_addresses(b'\x90' * 4096) is None, 'no camera routine: the code is not loaded (None)')
+check(MP.game_addresses(routine((0x24134E, 0xC3240, 0x241355, 0x8FAC4, 0x241357, 0x8FACE))) is None, 'operands not relocated (a raw copy of the file): None')
+check(MP.game_addresses(routine((0x24134E, 0xC3240, 0x241355, 0x8FAC4, 0x241357, 0x8FACE)) + routine(FR_OPS)) == (0x359724, 0x3C32F0, True),
+      'a raw copy first, then the loaded code: the loaded code decides')
+try:
+    MP.game_addresses(routine((0x44134E, 0x3C3300, 0x441355, 0x38FAC4, 0x441357, 0x38FACE)))
+    check(False, 'an exe that is neither: refused')
+except MP.PlayError as e:
+    check('Unknown game executable' in str(e), 'an exe that is neither: refused (%s)' % e)
+check(MP.CODE[0] <= 0x2A1000 and MP.CODE[0] + MP.CODE[1] <= BASE + SIZE and MP.A_FRAMES == 0x466124
+      and game_addr.ZONE[0] <= MP.A_FRAMES < game_addr.ZONE[1], 'the frame counter is in TN+\'s own zone (the same in both exes)')
+
+for name, ops, a_mis, a_ent, other_mis, other_ent in (('English', EN_OPS, 0x359708, 0x3C3240, 0x359724, 0x3C32F0),
+                                                      ('French', FR_OPS, 0x359724, 0x3C32F0, 0x359708, 0x3C3240)):
+    mem = Memory(ops)
+    gm = MP.Game(guest=mem)
+    check(gm.code_loaded() and gm.french() == (name == 'French'), '%s exe: recognised by Game' % name)
+    struct.pack_into('<I', mem.m, a_mis - BASE, 46)
+    struct.pack_into('<I', mem.m, other_mis - BASE, 7)
+    check(gm.mission() == 46, '%s exe: mission() reads %#x' % (name, a_mis))
+    before = bytes(mem.m)
+    gm.set_mission(18)
+    want = bytearray(before)
+    struct.pack_into('<I', want, a_mis - BASE, 18)
+    check(mem.writes == [(a_mis, struct.pack('<I', 18))] and bytes(mem.m) == bytes(want),
+          '%s exe: set_mission() writes 4 bytes at %#x and nothing else (%#x untouched)' % (name, a_mis, other_mis))
+    check(gm.mission() == 18 and struct.unpack_from('<I', mem.m, other_mis - BASE)[0] == 7, '%s exe: read back at the same place' % name)
+    mem.m[other_ent + 0x25 - BASE] = 1
+    check(not gm.loaded(), '%s exe: loaded() is not fooled by a byte at %#x' % (name, other_ent + 0x25))
+    mem.m[a_ent + 0x25 - BASE] = 1
+    check(gm.loaded(), '%s exe: loaded() follows the byte at %#x' % (name, a_ent + 0x25))
+    check(len(mem.writes) == 1, '%s exe: reading writes nothing' % name)
+
+mem = Memory()                                   # the game's code not loaded yet
+gm = MP.Game(guest=mem)
+before = bytes(mem.m)
+check(not gm.code_loaded(), 'code not loaded: code_loaded() is false')
+for what, call in (('set_mission()', lambda: gm.set_mission(18)), ('mission()', gm.mission), ('loaded()', gm.loaded)):
+    try:
+        call()
+        check(False, 'code not loaded: %s refused' % what)
+    except MP.PlayError:
+        check(True, 'code not loaded: %s refused' % what)
+check(not mem.writes and bytes(mem.m) == before, 'code not loaded: nothing written')
+r = routine(FR_OPS)
+mem.m[0x2A1000 - BASE:0x2A1000 - BASE + len(r)] = r
+check(gm.code_loaded() and gm.addresses() == (0x359724, 0x3C32F0, True), 'the code comes in afterwards: the French addresses')
+
+mem = Memory((0x44134E, 0x3C3300, 0x441355, 0x38FAC4, 0x441357, 0x38FACE))
+gm = MP.Game(guest=mem)
+try:
+    gm.set_mission(18)
+    check(False, 'unknown exe: set_mission() refused')
+except MP.PlayError:
+    check(not mem.writes, 'unknown exe: set_mission() refused, nothing written')
+
+
+class Never(MP.Game):                            # start() on a game whose code never comes: no key, no click, no write
+    def keys(self, seq):
+        raise AssertionError('a key was sent')
+
+    def click(self, x, y, after=1.0):
+        raise AssertionError('a click was sent')
+
+
+mem = Memory()
+_sleep = MP.time.sleep
+MP.time.sleep = lambda s: None
+try:
+    MP.start(18, 9, Never(guest=mem))
+    check(False, 'start() on a game that never loads: refused')
+except MP.PlayError as e:
+    check('did not finish loading' in str(e) and not mem.writes, 'start() on a game that never loads: refused, nothing written or clicked')
+finally:
+    MP.time.sleep = _sleep
+
+# the code holds no game address of its own besides the two English ones, which only game_addresses() uses
+src = open(MP.__file__, encoding='utf-8').read()
+tree = ast.parse(src)
+lits = [(n.value, n.lineno) for n in ast.walk(tree) if isinstance(n, ast.Constant) and type(n.value) is int
+        and 0x200000 <= n.value < game_addr.ZONE[0]]
+allowed = {0x244000: 'the code read\'s start', 0x300000: 'the relocated range', 0x359708: 'EN_MISSION', 0x3C3240: 'EN_ENTITIES'}
+check(sorted(v for v, _ in lits) == sorted(allowed), 'mission_play.py: no other game address written in the code (%s)'
+      % ', '.join('%#x line %d' % l for l in lits if l[0] not in allowed))
+users = {}
+for fn in ast.walk(tree):
+    if isinstance(fn, (ast.FunctionDef, ast.Lambda)):
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Name) and n.id in ('EN_MISSION', 'EN_ENTITIES'):
+                users.setdefault(getattr(fn, 'name', 'lambda'), set()).add(n.id)
+check(set(users) == {'game_addresses'}, 'the English addresses are used by game_addresses() only (%s)' % sorted(users))
+check(all(F.get(v) is not None for v in (MP.EN_MISSION, MP.EN_ENTITIES)), 'both have their French entry in game_addr.py')
+check('import live_bridge' not in src and 'import coop_' not in src, 'mission_play.py imports neither the bridge nor a co-op module')
 print('%d failed' % fails)
 sys.exit(1 if fails else 0)

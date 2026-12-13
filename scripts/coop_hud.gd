@@ -513,14 +513,14 @@ func _update() -> void:
 	spec_label.visible = state == 2
 	if state == 2:
 		_spec_place()
-		if spec_marks and clock - spec_marks_t > 2.0:  # (the host's bridge: we draw his marks, coop_guest.py SPM)
-			spec_marks_t = clock
-			lobby.out.put_packet("SPM".to_ascii_buffer() + PackedByteArray([1]))
 	else:
 		spec_t = -1.0
-		if spec_marks_t > -100.0:                     # (no longer watching: the host's bridge leaves his marks in
-			spec_marks_t = -100.0                     # again at once, not 5 s later: SUIT DESTROYED, EVAC MODE)
-			lobby.out.put_packet("SPM".to_ascii_buffer() + PackedByteArray([0]))
+	if spec_marks and state != 0 and clock - spec_marks_t > 2.0:   # (the host's bridge: we draw his marks, coop_guest.py
+		spec_marks_t = clock                          # SPM; SUIT DESTROYED and EVAC MODE show his 3D window too)
+		lobby.out.put_packet("SPM".to_ascii_buffer() + PackedByteArray([1]))
+	elif state == 0 and spec_marks_t > -100.0:        # (a suit again: the host's bridge leaves his marks in at once,
+		spec_marks_t = -100.0                         # not 5 s later)
+		lobby.out.put_packet("SPM".to_ascii_buffer() + PackedByteArray([0]))
 	if state != 0:
 		return
 	var f := clampf(float(armour) / float(armour_max), 0.0, 1.0)
@@ -1167,9 +1167,9 @@ func _draw_panel() -> void:
 		specv.draw(self)                                 # (the host's crosshair, target, full view: coop_spec_view.gd)
 	if state == 3 and cockpit.visible:
 		_draw_evac()
-	if state == 2 and spec_marks and not big_map:     # watching: the host's lock and brackets on this 3D (the bridge
-		_draw_iff()                                  # hides the game's from the host's screen it sends: spec_marks)
-		_draw_lock()
+	if state != 0 and spec_marks and not big_map:     # watching (and SUIT DESTROYED, EVAC MODE): the host's lock and
+		_draw_iff()                                  # brackets on this 3D (the bridge hides the game's from the host's
+		_draw_lock()                                 # screen it sends: spec_marks)
 	if state != 0:
 		return
 	var notice := _input_notice()
@@ -1571,6 +1571,8 @@ func _draw_lock() -> void:
 	if lock == 0 or cam == null or hud_pal.size() < 256:
 		return
 	var n := _drawn(lock)
+	if n == null and state != 0 and spec_marks:       # (the host's lock, watching: on the unit as drawn here or not at
+		return                                       # all, never at the bridge's place of it, 10 times a second)
 	var at := n.global_position + Vector3(0, 0.35, 0) if n else lock_pos   # its middle, as the bridge's lock_pos
 	if cam.is_position_behind(at):
 		return

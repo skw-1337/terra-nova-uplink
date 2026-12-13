@@ -2266,6 +2266,7 @@ def hud_torn(win, same, rect):
 # his third video, 11/12/2026). The viewer asks for it ('GMKV' every second): an old viewer keeps the game's marks.
 import game_marks
 HUD_DRAWN = PLAY and not FR and os.environ.get('TN_HUD_DRAWN') != '0'
+HUD_SPEC = PLAY                        # the same for a watching co-op guest's copy alone, the French exe too (send_hud)
 GM_LAB_W, GM_LAB_ROWS = 80, 120        # the label: its widest line, 10 lines of 12 rows
 hud_gm = {'rect': None, 'held': {}, 'info': None, 'info_t': 0.0}
 gm_viewer = {'t': 0.0, 'v': 0}
@@ -2449,7 +2450,7 @@ def send_hud():
     hud_copies = c                            # une seule tentative par image (elle ne se represente pas)
     scr = np.frombuffer(g.read(sbuf, 640 * 400), np.uint8).reshape(400, 640)[:, :320]
     lock = hud_lock()                         # (the unit the game wrote its text for in this picture)
-    targs = hud_targets() if HUD_MARKS or HUD_DRAWN else []    # (the units it bracketed in it)
+    targs = hud_targets() if HUD_MARKS or HUD_DRAWN or (HUD_SPEC and guest is not None and guest.spec_marks_on()) else []   # (the units it bracketed)
     camh = struct.unpack('<Hh', g.read(A_SAVH, 2) + g.read(A_SAVP, 2)) if A_SAVH is not None else None    # (the camera it drew this picture with)
     alpha = np.full((400, 320), 255, np.uint8)
     still = None
@@ -2589,7 +2590,12 @@ def send_hud():
     # coop: the guest's cockpit is made from ours (coop_guest.py); still: what of the 3D window has not changed for 30
     # pictures and is not the 3D (the cockpit's frame, the crosshair, the armour indicator), None when not known
     global hud_last
-    hud_last = (scr.copy(), alpha.copy(), (fx0, fy0, fw, fh), g.read(PAL, 768), still)
+    last = (scr.copy(), alpha.copy(), (fx0, fy0, fw, fh), g.read(PAL, 768), still)
+    # (a watching guest: given only once the host's marks are hidden from it, below. His loop reads it from its own
+    # thread: given here, every other packet he got still had the game's lock box, 13/12/2026)
+    spec_now = guest is not None and guest.spec_marks_on()
+    if not spec_now:
+        hud_last = last
     if PLAY:
         curseur_hud(scr, alpha)
     hud_n += 1
@@ -2597,16 +2603,28 @@ def send_hud():
     if pal_fade(pal) < 0.999 and pal_ref is not None:
         pal = pal_ref                         # (fading: the viewer darkens the whole window itself, 'FAD')
     gmk = b''
-    if HUD_DRAWN and time.time() - gm_viewer['t'] < 3.0 and gm_viewer['v'] >= 1:
+    host_gm = HUD_DRAWN and time.time() - gm_viewer['t'] < 3.0 and gm_viewer['v'] >= 1
+    if host_gm:
         gmk = hud_drawn_marks(scr, alpha, (fx0, fy0, fw, fh), lock, targs, carte)
     if guest is not None:                     # (the host's own dot or none in place of the game's crosshair: coop_spec_view.py)
         guest.host_cross = curseur['kind'] if curseur['mission'] else 0
-    if gmk and guest is not None and guest.spec_marks_on():   # a guest who watches draws them himself (coop_guest.py
-        a2 = hud_last[1].copy()                                # spec_marks_on): hidden from what he gets of our screen
-        a2[alpha == 0] = 0
-        hud_last = (hud_last[0], a2) + hud_last[2:]
+    spec_a = alpha if gmk else None
+    if not host_gm and HUD_SPEC and spec_now:
+        # The host's own window keeps the game's marks (the French exe, an older viewer, no viewer): hidden from the
+        # watching guest's copy alone, the host's picture as it was. Before, the guest then got them as the game's
+        # pixels, pasted where the host's screen had them over his smoother view, 10 times a second at best
+        # ("the locks are shaky in spectator", 12/12/2026). TN_COOP_SPEC_MARKS=0: not done (coop_guest.py)
+        spec_a = alpha.copy()
+        if not hud_drawn_marks(scr, spec_a, (fx0, fy0, fw, fh), lock, targs, carte):
+            spec_a = None
+    if spec_a is not None and spec_now:          # a guest who watches draws them himself (coop_guest.py spec_marks_on):
+        a2 = last[1].copy()                      # hidden from what he gets of our screen
+        a2[spec_a == 0] = 0
+        last = (last[0], a2) + last[2:]
         lk_s = struct.unpack_from('<H', lock)[0] if len(lock) == 12 else 0
         guest.spec_lock = (time.time(), lk_s if 0 < lk_s < NENT else 0)   # (a word out of the table: no lock)
+    if spec_now:
+        hud_last = last
     # The game's marks on what it sees (its brackets, the lock's box, bar and lines) are drawn where its own picture
     # has the units: a picture behind the player's view, which turns at his window's rate (own_look.gd). They are
     # told apart here (alpha 253) and the camera of this picture goes with it ('HCM': heading, pitch as the game

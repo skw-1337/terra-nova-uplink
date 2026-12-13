@@ -15,6 +15,17 @@ extends RefCounted
 # with his camera moving up or down the two came apart near his gun. That end now follows the chain's near end as it
 # is drawn (_guns). And while he watches the host, a beam of the host's gun drawn on its own (viewer.gd _beam_flashes,
 # _beam_follow) keeps its gun end on the eased camera too. TN_COOP_BEAM_FOLLOW=0: neither (as before).
+# 13/12/2026 ("the laser's aim is a bit odd in the air when I watch him"): a beam new in a view was drawn shifted by
+# HIS camera's way left (lag), right for a shot from the eye he sees through, not for the host's suit seen from his own
+# suit: that suit is drawn eased too, 60 to 100 ms behind its place, and its laser left its gun by its speed x that
+# (in the air, up to a unit or more). And a beam drawn once after it went (viewer.gd _beam_flashes, 'BEAX' online:
+# up to 250 ms old) stood where the game had it while the camera was still behind that picture, or was pinned on the
+# eye of the newest view. Now a new beam that starts at a gun is drawn from the picture it was fired in: the view
+# whose eye is at its near end (GUN_NEAR; his window keeps the last HIST views), or the eased suit whose place in one
+# of those views is (SUIT_UP, SUIT_NEAR), shifted by how far that eye or suit is drawn from there now, and left in the
+# world by that picture's time; a picture the view is already past: none (where the game had it, or his camera's lag
+# as before). The pieces end to end with it go with it, also a game entity taken again for a new piece at a gun.
+# TN_COOP_BEAM_ANCHOR=0: as before.
 
 const KINDS := [0, 6, 7, 8, 9, 12, 13, 14]       # viewer.gd _live_fx kinds: shots in flight and the game's beams
 const JUMP := 6.0                                 # units: further between two views, a new shot in the same slot
@@ -27,6 +38,15 @@ var guns := {}                                    # live_fx index of his gun's b
 												  # camera frame, its far end, colour]
 var gap := 25.0                                   # ms between two views that moved a shot (eased)
 var last_t := -1.0
+var anchor := OS.get_environment("TN_COOP_BEAM_ANCHOR") != "0"
+const HIST := 24                                  # views kept (40 a second online: 0.6 s; 'BEAX' is 250 ms at most)
+const GUN_NEAR := 0.2                             # units: a beam's near end this near a view's eye (the gun: 0.13)
+const SUIT_UP := 0.5                              # units: a suit's gun above its place
+const SUIT_NEAR := 0.5                            # ... and a beam's near end this near it
+const SUIT_LOOK := 9.0                            # units: suits looked at around a beam (its place now)
+const SUIT_SEEN := 60.0                           # units: eased units kept, around his camera
+var eyes := []                                    # the last views: [eye, when the camera is there]
+var suits := {}                                   # eased unit's id -> [node, [[its place, due] of the last views]]
 
 
 # where index idx is drawn now (fx_lights.gd: the light flying with it), else p
@@ -57,8 +77,11 @@ func capture() -> void:
 	var lag: Vector3 = v.camera.position - (v.cam_to[0] as Vector3)   # (his camera's way left to this view's place)
 	if lag.length() > 4.0:
 		lag = Vector3.ZERO
+	if anchor:
+		_hist(due)
 	var keep := {}
 	var moved := false
+	var fresh := []                                   # (anchor) beams new in this view: [index, ends, colour]
 	for idx in v.live_fx:
 		var mi = v.live_fx[idx]
 		if not is_instance_valid(mi) or not mi.visible or not mi is MeshInstance3D:
@@ -66,14 +89,26 @@ func capture() -> void:
 		var kind: int = mi.get_meta("kind", -1)
 		if not kind in KINDS:
 			continue
-		if kind == 13 and int(idx) < 0:
-			continue                                    # (his gun's beam: gun_beam)
 		var to
+		var col := 0
+		if kind == 13 and int(idx) < 0:
+			# (his gun's beam: gun_beam; a beam drawn once after it went: from its picture, with anchor)
+			if not anchor or (guns.has(idx) and int(guns[idx][3]) == int(v.live_seen)) or -1 - int(idx) >= v.beam_flash.size():
+				continue
+			var fb: Array = v.beam_flash[-1 - int(idx)][1]
+			to = [fb[0], fb[1]]
+			var fw = st.get(idx)
+			if fw != null and int(fw[0]) == 13 and _same(fw[2], to, 13):
+				keep[idx] = fw
+			else:
+				fresh.append([idx, to, int(fb[2])])
+			continue
 		if kind == 13:
 			var b = v.beams.get(idx)
 			if b == null:
 				continue
 			to = [b[0], b[1]]
+			col = int(b[2])
 		else:
 			to = mi.position
 		var was = st.get(idx)
@@ -86,11 +121,19 @@ func capture() -> void:
 			from = _at(was, now)                        # on from where it is drawn
 			on_way = true
 			moved = true
+			if kind == 13 and anchor:
+				fresh.append([idx, to, col, from])      # (the game's entity taken again for a new piece at a gun: from
+				continue                                # its picture too, _anchor_fresh; else on its way, as before)
 		elif kind == 13:
+			if anchor:
+				fresh.append([idx, to, col])
+				continue
 			from = [(to[0] as Vector3) + lag, (to[1] as Vector3) + lag]   # (new: with his camera, then left there)
 		else:
 			from = (to as Vector3) + lag
-		keep[idx] = [kind, from, to, now, due, int(v.beams[idx][2]) if kind == 13 else 0, on_way]
+		keep[idx] = [kind, from, to, now, due, col, on_way]
+	if not fresh.is_empty():
+		_anchor_fresh(fresh, keep, lag, due, now)
 	st = keep
 	if moved:
 		if last_t >= 0.0 and now - last_t > 0.0:
@@ -109,6 +152,116 @@ static func _same(a, b, kind: int) -> bool:
 	if kind == 13:
 		return (a[0] as Vector3).is_equal_approx(b[0]) and (a[1] as Vector3).is_equal_approx(b[1])
 	return (a as Vector3).is_equal_approx(b)
+
+
+# (anchor) this view's eye and the eased suits' places, kept HIST views
+func _hist(due: float) -> void:
+	eyes.push_front([v.cam_to[0], due])
+	if eyes.size() > HIST:
+		eyes.pop_back()
+	var seen := {}
+	for node in v.smooth_nodes:
+		if not is_instance_valid(node) or not node.has_meta("sm"):
+			continue
+		if node.position.distance_to(v.camera.position) > SUIT_SEEN:
+			continue
+		var sm: Array = node.get_meta("sm")
+		var id: int = node.get_instance_id()
+		seen[id] = true
+		var s = suits.get(id)
+		if s == null:
+			s = [node, []]
+			suits[id] = s
+		var h: Array = s[1]
+		if not h.is_empty() and (h[0][0] as Vector3).is_equal_approx(sm[1][0]):
+			h[0][1] = due                               # (still there in this picture)
+		else:
+			h.push_front([sm[1][0], due])
+			if h.size() > HIST:
+				h.pop_back()
+	for id in suits.keys():
+		if not seen.has(id):
+			suits.erase(id)
+
+
+# (anchor) the beams new in this view: from the picture of the gun they start at, else as before
+func _anchor_fresh(fresh: Array, keep: Dictionary, lag: Vector3, due: float, now: float) -> void:
+	var refs := {}                                    # fresh's index -> [shift, when it is left in the world]
+	for i in fresh.size():
+		var r = _match(fresh[i][1], now)
+		if r != null:
+			refs[i] = r
+	if not refs.is_empty():
+		for _pass in 4:                               # (the pieces end to end with it: the same shot's line)
+			var grew := false
+			for i in fresh.size():
+				if refs.has(i):
+					continue
+				for j in refs.keys():
+					if _touch(fresh[i][1], fresh[j][1]):
+						refs[i] = refs[j]
+						grew = true
+						break
+			if not grew:
+				break
+	for i in fresh.size():
+		var f: Array = fresh[i]
+		var to: Array = f[1]
+		var off := lag
+		var d := due
+		var r = refs.get(i)
+		if r == null:
+			if f.size() > 3:
+				keep[f[0]] = [13, f[3], to, now, due, f[2], true]   # (on its way from where it is drawn)
+				continue
+			if int(f[0]) < 0:
+				continue                                # (one drawn after it went, at no gun: where the game had it)
+		else:
+			off = r[0]
+			d = r[1]
+		keep[f[0]] = [13, [(to[0] as Vector3) + off, (to[1] as Vector3) + off], to, now, d, f[2], false]
+
+
+# the gun a beam starts at: [how far its eye or suit is drawn from that picture's place now, that picture's due]
+# Its first end only, the game's start: in the hidden tests the host's gun piece never had its gun at the other end
+# (0 of about 40,000 drawn, 13/12/2026). Either end, an enemy's laser that hit the host or a squadmate in his middle
+# (0.15 from the gun height) was taken as his own and drawn by how far his suit is drawn behind: its shooter's end
+# off its gun, 1.2 units at 20 units/s (live/test_beam_foe.gd)
+func _match(to: Array, now: float):
+	var p0: Vector3 = to[0]
+	var best = null
+	var bd := GUN_NEAR
+	for e in eyes:                                    # (the newest first; a picture the view is past: none of it)
+		if float(e[1]) <= now:
+			break
+		var dd := p0.distance_to(e[0])
+		if dd < bd:
+			bd = dd
+			best = [v.camera.position - (e[0] as Vector3), float(e[1])]
+	if best == null:
+		bd = SUIT_NEAR
+		var up := Vector3(0.0, SUIT_UP, 0.0)
+		for s in suits.values():
+			var node = s[0]
+			var h: Array = s[1]
+			if not is_instance_valid(node) or h.is_empty() or (h[0][0] as Vector3).distance_to(p0) > SUIT_LOOK:
+				continue
+			for x in h:
+				if float(x[1]) <= now:
+					break
+				var g: Vector3 = (x[0] as Vector3) + up
+				var dd := p0.distance_to(g)
+				if dd < bd:
+					bd = dd
+					best = [(node as Node3D).position - (x[0] as Vector3), float(x[1])]
+	if best != null and (best[0] as Vector3).length() > 4.0:
+		best[0] = Vector3.ZERO
+	return best
+
+
+static func _touch(a: Array, b: Array) -> bool:
+	return (a[0] as Vector3).is_equal_approx(b[0]) or (a[0] as Vector3).is_equal_approx(b[1]) \
+			or (a[1] as Vector3).is_equal_approx(b[0]) or (a[1] as Vector3).is_equal_approx(b[1])
 
 
 # every frame: each one where its easing has it

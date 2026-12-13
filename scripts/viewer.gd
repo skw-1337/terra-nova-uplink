@@ -8885,9 +8885,11 @@ func _state_clock(now: int) -> void:
 func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	var to: Vector3 = cam_to[0]
 	if p.is_equal_approx(to) and is_equal_approx(y, cam_to[1]) and is_equal_approx(pt, cam_to[2]):
+		_cam_settle()
 		return
 	if coop_feel != null and coop_feel.own and p.is_equal_approx(to):
-		cam_to = [to, y, pt]                         # (co-op guest: his look turns by itself; a view that only turned
+		_cam_settle()
+		cam_to = [cam_to[0], y, pt]                  # (co-op guest: his look turns by itself; a view that only turned
 		return                                       # him leaves his place's easing as it was, coop_feel.gd)
 	var now := _ticks()
 	var gap := now - sm_last
@@ -8907,6 +8909,34 @@ func _cam_target(p: Vector3, y: float, pt: float) -> void:
 	cam_t = now
 	cam_t0 = nowf
 	cam_due = maxf(state_due, nowf + 1.0) if state_due > 0.0 else nowf + sm_int
+	cam_lead = true
+
+
+# The co-op guest's camera goes on past its last view while the next is late (coop_feel.gd amax). A new picture of
+# the game with the same camera then said nothing: the camera stayed past it, up to its last way once more, until the
+# camera changed again (watching a host who stopped turning or walking: off by 1 to 34 deg for seconds, then the
+# other way, smaller, at each change; the laser and the lock boxes off the host's aim, 13/12/2026). Such a picture now
+# brings it back from where it is drawn, by that picture's time, and no further. TN_COOP_LEAD_SETTLE=0: as before.
+var cam_lead := true                                 # (false: the camera eased back to cam_to, never past it)
+var lead_settle := OS.get_environment("TN_COOP_LEAD_SETTLE") != "0"
+# Such a picture that comes before the camera is past cam_to: no lead from then on (the easing to cam_to as it was),
+# so it never goes past at all. And a game that stands still (paused, a game screen: the same picture again, its clock
+# stopped, clock_pause_ms on) right after a turn, with no new picture in between: brought back over STILL_EASE ms.
+const STILL_EASE := 100.0                            # ms
+func _cam_settle() -> void:
+	if not lead_settle or not cam_lead or not smooth_clock or state_due <= 0.0 or not smooth or photo_on:
+		return
+	if not state_new and not (clk_last_t >= 0 and float(_ticks() - clk_last_t) > clock_pause_ms):
+		return
+	var nowf := _now_ease()
+	var a := _cam_a(nowf)
+	cam_lead = false
+	if a <= 1.0:
+		return
+	cam_from = [(cam_from[0] as Vector3).lerp(cam_to[0], a), lerp_angle(cam_from[1], cam_to[1], a), lerpf(cam_from[2], cam_to[2], a)]
+	cam_t = _ticks()
+	cam_t0 = nowf
+	cam_due = maxf(state_due, nowf + 1.0) if state_new else nowf + STILL_EASE
 
 
 # The view's own body with its camera. The co-op guest's camera is eased from one view of the host to the next
@@ -8998,7 +9028,7 @@ func _own_body_capture() -> void:
 func _own_body_at(n: Node3D, nowf: float) -> Array:
 	var t0 := float(n.get_meta("own_t0", cam_t0))
 	var span := maxf(float(n.get_meta("own_due", t0 + sm_int)) - t0, 1.0)
-	var a := clampf((nowf - t0) / span, 0.0, coop_feel.amax(span) if coop_feel != null else 1.0)   # (as _cam_a)
+	var a := clampf((nowf - t0) / span, 0.0, coop_feel.amax(span) if coop_feel != null and cam_lead else 1.0)   # (as _cam_a)
 	var f: Array = n.get_meta("own_from")
 	var t: Array = n.get_meta("own_to")
 	return [(f[0] as Vector2).lerp(t[0], a), lerpf(float(f[1]), float(t[1]), a), lerp_angle(float(f[2]), float(t[2]), a)]
@@ -9108,7 +9138,7 @@ func _own_body_vel(n: Node3D) -> Vector2:
 # the next is late: coop_feel.gd amax)
 func _cam_a(nowf: float) -> float:
 	return clampf((nowf - cam_t0) / maxf(cam_due - cam_t0, 1.0), 0.0,
-			coop_feel.amax(cam_due - cam_t0) if coop_feel != null else 1.0)
+			coop_feel.amax(cam_due - cam_t0) if coop_feel != null and cam_lead else 1.0)
 
 
 func _live_smooth() -> void:
@@ -9250,6 +9280,21 @@ func _smooth_capture() -> void:
 				node.set_meta("y_off", [float(node.get_meta("gait_y", (to[0] as Vector3).y)) - (to[0] as Vector3).y, now])
 			sm = [from, to, now, _unit_span(gap, now), gait, now, lead]
 			node.set_meta("sm_same", 0)
+			var dd := state_due - float(node.get_meta("sm_due", 0.0))   # (its rhythm on the game's clock, _unit_still)
+			if lead and state_due > 0.0 and float(node.get_meta("sm_due", 0.0)) > 0.0 and dd > 0.0 and dd < top * 2.2:
+				var dg := float(node.get_meta("sm_dgap", dd))   # (a halt between two walks: a third more at most)
+				node.set_meta("sm_dgap", lerpf(dg, minf(dd, 2.2 * dg), 0.25))
+			if lead:
+				node.set_meta("sm_due", state_due)
+		elif sm.size() > 6 and bool(sm[6]) and _unit_still(node):
+			# (led and a picture says it stopped: as the camera, _cam_settle: no lead from here on; already past its
+			# place, back to it by this picture's time, STILL_EASE in a pause)
+			if now - int(sm[2]) > int(sm[3]):
+				var back := maxf(state_due - float(now), 1.0) if state_new else STILL_EASE
+				sm = [_unit_drawn(sm, now), sm[1], now, back, gait, int(sm[5])]
+			else:
+				sm = [sm[0], sm[1], sm[2], sm[3], gait, int(sm[5])]
+			node.remove_meta("sm_done")
 		elif sm.size() > 6 and bool(sm[6]) and now - int(sm[2]) > int(sm[3]) and (state_new or not smooth_clock):
 			# (led past its place: a second view in a row with it there, it stopped: back to it over a gap; on the
 			# game's clock, views of a newer picture only)
@@ -9262,6 +9307,26 @@ func _smooth_capture() -> void:
 		node.set_meta("sm_n", sm_n)
 		smooth_nodes.append(node)
 	_live_smooth()                                   # drawn eased from this frame on
+
+
+# The co-op guest's unit led past its place stayed past it after it stopped: until two newer pictures in a row had
+# left it there and it was past its place at both, then eased back (a squadmate who stopped from 4 units/s: 0.08 to
+# 0.09 unit past for 50 ms or more, live/test_spec_unit.gd, and held through a pause; the lock boxes, drawn on the
+# unit, with it). Now the first newer picture that leaves it where it was, a game step or more after its own
+# rhythm said its next state was due (UNIT_STILL of its gap: a unit the game moves every other picture is not taken
+# as stopped on the picture between), or a game that stands still, ends its lead as the camera's (_cam_settle).
+# On the game's clock only (a stamped host). And a unit at the end of its lead is kept there (_unit_smooth), no
+# longer put back on its place by the next view of the same picture. TN_COOP_UNIT_SETTLE=0: as before.
+var unit_settle := OS.get_environment("TN_COOP_UNIT_SETTLE") != "0"
+const UNIT_STILL := 0.75
+func _unit_still(node: Node3D) -> bool:
+	if not unit_settle or coop_feel == null or not smooth_clock:
+		return false
+	if not state_new:
+		return clk_last_t >= 0 and float(_ticks() - clk_last_t) > clock_pause_ms
+	if state_due <= 0.0 or not node.has_meta("sm_dgap") or float(node.get_meta("sm_due", 0.0)) <= 0.0:
+		return false
+	return state_due - float(node.get_meta("sm_due")) >= UNIT_STILL * float(node.get_meta("sm_dgap"))
 
 
 # TN_SMOOTH=2: a unit's new state is from the same picture of the game as the camera's: reached when the camera's is
@@ -9317,6 +9382,12 @@ func _unit_smooth(node: Node3D, now: int) -> void:
 	var sm: Array = node.get_meta("sm")
 	var gait := node.has_meta("gait")
 	if int(node.get_meta("sm_done", -1)) == int(sm[2]) and (gait or not node.has_meta("y_off")):
+		if unit_settle and coop_feel != null and sm.size() > 6 and bool(sm[6]):
+			# (the guest's, led to the end of its lead: kept there, its place only. Left alone, the next view of the
+			# same picture put it back on its place at once, and the next new state took it from the led place
+			# again: a jump back and a jump on, 0.03 unit in a hidden co-op test of 13/12/2026)
+			var q: Vector3 = _unit_drawn(sm, now)[0]
+			node.position = Vector3(q.x, node.position.y if gait else q.y + _y_ease(node, now), q.z)
 		return                                       # (reached: left where it is, a suit's own steps move it)
 	var d := _unit_drawn(sm, now)
 	if now - int(sm[2]) >= int(sm[3]) * (1.0 + _unit_lead_x(sm) if sm.size() > 6 and bool(sm[6]) else 1.0):
@@ -10521,6 +10592,8 @@ const BEAM_EYE_NEAR := 0.6
 func _beam_follow(idx: int, b: Array) -> void:
 	if coop_motion == null or not guest_win or not bool(coop_motion.get("follow")):
 		return
+	if bool(coop_motion.get("anchor")) and bool(coop_motion.get("on")):
+		return                                          # (drawn from its own picture instead: coop_motion.gd anchor)
 	if coop_hud_node == null or not is_instance_valid(coop_hud_node) or int(coop_hud_node.state) == 0:
 		return
 	if (b[0] as Vector3).distance_to(cam_to[0]) < BEAM_EYE_NEAR:

@@ -97,6 +97,12 @@ var sub_views := {}               # panel -> {"vp", "cam", "rect", "seen", "node
 # behind and the packets do not come in step with the frames: through a field of a few degrees the target shook in
 # the panel (owner, 12/12/2026). The locked target comes after the packet's records (the bridge's 'SUBV')
 var tcam_aim := OS.get_environment("TN_TCAM_AIM") != "0"
+# ... and its place glides every frame from where it is drawn to each new one the bridge sends, over the time they
+# come apart (as the units, UNIT_GAP). Set once a packet, a fifth of the way each time (SUB_EASE), it moved by steps
+# 60 to 70 times a second while its aim turned every frame: the target held still and all around it shook (owner,
+# 13/12/2026: "the view trembles in the small target camera, also in the air"). TN_TCAM_GLIDE=0: as before
+var tcam_glide := OS.get_environment("TN_TCAM_GLIDE") != "0"
+var sub_black_any := OS.get_environment("TN_SUBVIEW_BLACK") == "1"
 var sub_lock := 0
 var sub_layer: CanvasLayer
 var oldschool_key := ""
@@ -8696,6 +8702,8 @@ func _sub_views(q: PackedByteArray) -> void:
 		# the drone's panel: the game's red messages over its camera, anywhere ("DRONE / RECALLED" at 24, 24 while it
 		# flies back, the Explod-O-Drone's target lock at 40, 15: colour 0x44, index 68, as the target camera's name)
 		(tr.material as ShaderMaterial).set_shader_parameter("alert", 68.0 if panel in [3, 4] else -1.0)
+		# the game's black let through in its tooltips only (subview.gdshader tip_edge); TN_SUBVIEW_BLACK=1: any, as before
+		(tr.material as ShaderMaterial).set_shader_parameter("tip_edge", -1.0 if sub_black_any else 132.0)
 		# and its buttons, where the game has drawn them (the bar's colour down to the frame's last row)
 		(tr.material as ShaderMaterial).set_shader_parameter("bar_rows", float(SUB_BAR) if panel in [3, 4] and not recalled else 0.0)
 		# the 360 view's panels are mirrors: what is on the player's left is on the left of the one behind him, and the
@@ -8737,12 +8745,16 @@ func _sub_views(q: PackedByteArray) -> void:
 		# teleport) is taken at once
 		var was_pos: Vector3 = sv.get("pos", want_pos)
 		var was_rot: Vector3 = sv.get("rot", want_rot)
+		var glide := panel == 2 and tcam_glide and tcam_aim
+		if glide:
+			_tcam_glide_in(sv, cam, want_pos)            # (its place: every frame, _tcam_aim)
 		if was_pos.distance_to(want_pos) < 1.0 and absf(angle_difference(was_rot.y, want_rot.y)) < 0.35:
 			want_pos = was_pos.lerp(want_pos, SUB_EASE)
 			want_rot = Vector3(lerp_angle(was_rot.x, want_rot.x, SUB_EASE), lerp_angle(was_rot.y, want_rot.y, SUB_EASE), 0.0)
 		sv["pos"] = want_pos
 		sv["rot"] = want_rot
-		cam.position = want_pos
+		if not glide:
+			cam.position = want_pos
 		cam.rotation = want_rot
 		var node: Node3D = _live_node(idx)
 		if node != sv["node"]:
@@ -9536,9 +9548,14 @@ func _coop_body_guard(body: int) -> int:
 # the target camera's turn and zoom towards the target as drawn this frame (tcam_aim): its feet, as the game aims it
 # (the entity's z: the drawn height plus its draw offset); the camera where the last packet put it
 func _tcam_aim() -> void:
-	if not tcam_aim or sub_lock <= 0 or not sub_views.has(2):
+	if not tcam_aim or not sub_views.has(2):
 		return
 	var sv: Dictionary = sub_views[2]
+	if sv.has("g_to"):                                    # its place, glided (tcam_glide)
+		var gk := clampf((_ticks_usec() / 1000.0 - float(sv["g_t0"])) / float(sv["g_gap"]), 0.0, 1.0)
+		(sv["cam"] as Camera3D).position = (sv["g_from"] as Vector3).lerp(sv["g_to"], gk)
+	if sub_lock <= 0:
+		return
 	if not (sv["rect"] as TextureRect).visible:
 		return
 	var node := _live_node(sub_lock)
@@ -9560,6 +9577,26 @@ func _tcam_aim() -> void:
 	cam.rotation = Vector3(atan2(d.y, dist), atan2(-cos(h), -sin(h)), 0.0)
 	cam.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(SUB_FOV) / 2.0) / clampf(dist, 1.0, 16.0)))
 	sv["rot"] = cam.rotation
+
+
+# a packet's place for the target camera (tcam_glide): a new one is reached from where the camera is drawn, over the
+# time between the last two new ones (UNIT_GAP); the same one again changes nothing; a jump (another suit, a
+# teleport: a unit or more) is taken at once
+func _tcam_glide_in(sv: Dictionary, cam: Camera3D, p: Vector3) -> void:
+	var nowf := _ticks_usec() / 1000.0
+	if sv.has("g_to") and (sv["g_to"] as Vector3).is_equal_approx(p):
+		return
+	var gap: float = sv.get("g_gap", 16.0)
+	if sv.has("g_to") and cam.position.distance_to(p) < 1.0:
+		var dt := nowf - float(sv["g_t0"])
+		if dt > 0.0 and dt < UNIT_GAP.y * 2.2:
+			gap = lerpf(gap, clampf(dt, UNIT_GAP.x, UNIT_GAP.y), 0.25)
+		sv["g_from"] = cam.position
+	else:
+		sv["g_from"] = p
+	sv["g_to"] = p
+	sv["g_t0"] = nowf
+	sv["g_gap"] = gap
 
 
 func _live_node(idx: int) -> Node3D:

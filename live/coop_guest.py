@@ -425,6 +425,12 @@ CLOCK_AREA, CLOCK_CHECK = (0, 236, 112, 276), 0.25
 # or as its small cross (0x277424): the host's window draws it again there in his co-op colour. 'GNAV' goes on as
 # long as a guest plays (10 a second): it also tells the host's window that this is co-op.
 PANELS, PANEL_N, PANEL_MODE, PANEL_VIEW, FULL_MAP, MAP_ROWS = ga(0x38FC00), 32, 0x12, 0x20, ga(0x38FB20), ga(0x35A544)
+# The host in his 360 view (B: a panel in mode 13 to 15, its cameras) has another cockpit on his screen: taken for the
+# guest's own cockpit, it put a white bar over his COMM panel and the host's buttons (his language: VUE, CAR, STATUT,
+# SONDE on an English guest's) until the next picture (13/12/2026). With a suit of his, nothing of that screen goes to
+# his cockpit (no picture, no clock tile, nothing learnt, no vote): the last cockpit taken outside it stays. Watching
+# the host: his screen as it is
+AROUND_MODES = (13, 14, 15)
 
 
 _HOST = [0]                                           # the host's entity last read outside the guest's pass
@@ -2139,17 +2145,22 @@ class Guest:
         return (low if len(low) == 3 else home[:3]) + [top[0] if top else home[3]]
 
 
+    def host_around(self):
+        """the host in his 360 view (AROUND_MODES)"""
+        return any(self.g.read(PANELS + PANEL_N * k + PANEL_MODE, 1)[0] in AROUND_MODES for k in range(3))
+
     def cockpit(self):
         src = self.hud_src() if self.hud_src else None
         if not src:
             return
         import numpy as np
         spec = self.state != OK                                # (watching the host: his panels kept, PANEL_FAST)
+        around = self.host_around()                            # (his 360 view: not for a suit of the guest's)
         # the host in his full view or on his map as the guest's suit goes or comes back: no cockpit on his screen
         # to take, and the guest's window kept the picture of the other kind (the host's panels under his own, or
         # his own panels' empty places) until the host came back to his cockpit. The last cockpit view then
         reg, kept = None, False
-        away = src[2][3] > 300 or struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]
+        away = src[2][3] > 300 or struct.unpack('<I', self.g.read(BIG_MAP, 4))[0] or (around and not spec)
         if src[2][2] >= 100 and away and spec != self.gck_spec and self.ck_src:
             (src, reg), kept = self.ck_src, True
         scr, alpha, (fx0, fy0, fw, fh), pal = src[:4]
@@ -2164,6 +2175,8 @@ class Guest:
             return                                             # window makes its own (coop_views.gd)
         if not kept and struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
             return                                             # (his map in his HUD: BIG_MAP)
+        if not kept and around and not spec:
+            return                                             # (his 360 view: AROUND_MODES)
         # ... nor while the game writes a line for the host at the bottom of his cockpit (what a button does: a box
         # drawn in its green, 161 pixels across): it stayed on the guest's cockpit until the next picture
         line = np.cumsum(scr[360:400] == 0x84, axis=1)
@@ -2171,7 +2184,8 @@ class Guest:
             return
         if not kept:
             reg = self.regions()
-            self.ck_src = (src, reg)
+            if not around:                                     # (never his 360 view's, kept for a suit of the guest's)
+                self.ck_src = (src, reg)
         self.tpl_t = time.time()
         scr, alpha = scr.copy(), alpha.copy()
         # the 3D window: only the cockpit's frame stays, pixel for pixel as on the host's screen (its rounded corners):
@@ -2280,6 +2294,9 @@ class Guest:
                     self.ck_whole_t = now
                     self.ck_learn()                        # (in the try: the game gone, OSError)
                 return
+            if self.host_around():
+                self.ck_samples = []                       # (his 360 view: no vote of it, AROUND_MODES)
+                return
         except (OSError, struct.error):
             return
         src = self.hud_src()
@@ -2314,8 +2331,8 @@ class Guest:
         if not src or src[0].shape != (400, 320):
             return
         scr, (fx0, fy0, fw, fh) = src[0], src[2]
-        if fw < 100 or fh < 100 or fh > 300 or struct.unpack('<I', self.g.read(BIG_MAP, 4))[0]:
-            return                                             # (not the cockpit: as cockpit())
+        if fw < 100 or fh < 100 or fh > 300 or struct.unpack('<I', self.g.read(BIG_MAP, 4))[0] or self.host_around():
+            return                                             # (not the cockpit: as cockpit(); his 360 view)
         line = np.cumsum(scr[360:400] == 0x84, axis=1)
         if (line[:, 120:] - line[:, :-120]).max() >= 120:
             return                                             # (a button's line at the bottom: as cockpit())
@@ -2475,9 +2492,10 @@ class Guest:
             return
         scr, (fx0, fy0, fw, fh) = src[0], src[2]
         try:
-            if fw < 100 or fh < 100 or fh > 300:
+            if fw < 100 or fh < 100 or fh > 300 or self.host_around():
                 return                                         # (not the cockpit: as cockpit(); his full view, G: no
-                                                               # clock on his screen, the guest's tile holds)
+                                                               # clock on his screen, the guest's tile holds; his 360
+                                                               # view, AROUND_MODES: another cockpit, the tile holds)
             reg = self.regions()
             key = (fx0, fy0, fw, fh, tuple(tuple(int(v) for v in r[:4]) for r in reg))
             box = self.clock_box(key, reg)                     # (his map in his HUD, BIG_MAP: over the 3D window only;

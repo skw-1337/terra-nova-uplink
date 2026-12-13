@@ -5249,7 +5249,9 @@ static partial class Uplink
             new[] { "timer_1ms", "TN_TIMER_1MS" }, new[] { "turn_log", "TN_TURN_LOG" },
             new[] { "coop_pose_place", "TN_COOP_POSE_PLACE" }, new[] { "coop_stuck_hold", "TN_COOP_STUCK_HOLD" }, new[] { "sky_steady", "TN_SKY_STEADY" },
             new[] { "coop_beam_anchor", "TN_COOP_BEAM_ANCHOR" }, new[] { "coop_unit_settle", "TN_COOP_UNIT_SETTLE" },
-            new[] { "coop_eye_fresh", "TN_COOP_EYE_FRESH" }, new[] { "fail_box", "TN_FAIL_BOX" } })
+            new[] { "coop_eye_fresh", "TN_COOP_EYE_FRESH" }, new[] { "fail_box", "TN_FAIL_BOX" },
+            // (13/12/2026: guest-laser, live/coop_gun_flash.py, scripts/coop_motion.gd)
+            new[] { "coop_gun_flash_hist", "TN_COOP_GUN_FLASH_HIST" }, new[] { "coop_gun_pin", "TN_COOP_GUN_PIN" } })
             if (Cfg(sw[0]) == "0") env[sw[1]] = "0";
         // off unless "key = 1": the guest's suit down only while his Crouch key is held (live/coop_crouch.py, host's bridge)
         if (Cfg("coop_crouch_hold") == "1") env["TN_COOP_CROUCH_HOLD"] = "1";

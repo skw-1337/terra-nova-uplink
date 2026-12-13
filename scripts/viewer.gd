@@ -10632,7 +10632,7 @@ func _beam_flashes() -> void:
 				f[3] = true
 				_live_beam(-1 - keep.size(), b)
 				if coop_motion != null:
-					coop_motion.gun_beam(-1 - keep.size(), b)   # (kept on his gun as his view goes on)
+					coop_motion.gun_beam(-1 - keep.size(), b, int(f[0]) - GUN_FLASH_ID)   # (kept on his gun as his view goes on)
 			keep.append(f)
 		elif same:
 			f[3] = true                                 # in this view as it is (_live_beam)

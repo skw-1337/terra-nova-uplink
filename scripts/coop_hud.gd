@@ -201,6 +201,7 @@ var lobby: CanvasLayer               # the Mission Outfitting lobby ('GLB' packe
 var sound: Node                      # the game's sounds at his place ('SND' packets, coop_sound.gd)
 var views: Node                      # his own infrared, full view (G) and 360 view (B): coop_views.gd
 var equip: Node                      # his drone and A.S.F. panels ('GEQ' packets, guest_equipment.gd)
+var task_box: Node = null            # his specialist's task ('GTK' packets, coop_task.gd)
 var panels: Node                     # his cockpit's buttons and map zoom (coop_panels.gd)
 var info: Node                       # his objectives (F8), map options (F9-F12), helmet zoom (+ / -): coop_info.gd
 var pal_sum := -1                    # the brightness of the palette hud_pal was made from (its bytes' sum)
@@ -407,6 +408,11 @@ func _process(delta: float) -> void:
 			watch.lobby(lobby.st)                                 # (out of a mission: the next one starts afresh)
 		elif tag == "GEQ":
 			equip.feed(pk)
+		elif tag == "GTK":                                    # his specialist's task (live/coop_task.py)
+			if task_box == null:
+				task_box = preload("res://scripts/coop_task.gd").new()
+				add_child(task_box)
+			task_box.feed(pk, 3)
 		elif tag == "GMK" and pk.size() >= 12:
 			_map_more(pk)
 		elif tag == "SND":

@@ -33,6 +33,7 @@ import coop_build                    # the game's TN+ coop build against this Up
 import bridge_beat                   # the views to an online guest on the bridge's beat
 from coop_run import GuestRun, TAG as RUN_TAG
 from coop_crouch import GuestCrouch
+from coop_task import GuestTask       # his specialist's task with the game's own start and timer (coop_task.py)
 import coop_space_push
 from coop_spec_view import SpecView     # what the host's screen shows over its 3D, for a guest who watches him
 # his shots at what his crosshair is on (coop_aim.py; TN_COOP_AIM=0: 30 units along his view, as before), and each
@@ -617,6 +618,7 @@ class Guest:
         self.tgt = GuestTarget(self.g, print)                 # his lock as his shot's target, his "depleted" (coop_target.py)
         self.run = GuestRun(self.g, master, print)            # his own run, his suit's own pace (coop_run.py, TN+ coop7)
         self.crouch = GuestCrouch(self, print)                # his Crouch key (coop_crouch.py)
+        self.task = GuestTask(self, print)                    # his task key, the task in both windows (coop_task.py)
         self.gpick = None                                     # (time, 15 bytes): what it is on in his window (coop_fire_pick.gd)
         self.aim_on, self.pick_on = AIM_ON, os.environ.get('TN_COOP_PICK') != '0'
         self.view_delay, self.held_views, self.ctl_t = 0.0, [], 0.0   # (tests: test_ctl)
@@ -1222,6 +1224,14 @@ class Guest:
             g.write(a, struct.pack('<I', ready))
         g.write(R + SEL, bytes([s]))
         self.own_snd.selected(t)                               # (the game's selection sounds, for his window)
+
+    def task_port(self):
+        """his window's HUD port (coop_task.py): through the host window online"""
+        return REMOTE_VIEW if self.remote else HUD_PORT
+
+    def host_port(self):
+        """the host's own window (coop_task.py)"""
+        return HOST_LIVE
 
     def call_dropship(self):
         """the guest's "Call dropship": the game's command in the host's game, as if the host pressed it; once in 5 s,
@@ -1989,6 +1999,7 @@ class Guest:
         self.run.back()                                        # (the suit he had: its own pace, coop_run.py)
         if gid != self.gid:
             self.crouch.drop()                                 # (... and standing again, coop_crouch.py)
+            self.task.drop()                                   # (... and his brain's stuck mark put back, coop_task.py)
         g.write(G_ON, b'\x00')
         if self.gid and self.gid != gid:
             try:
@@ -2653,6 +2664,7 @@ class Guest:
             self.unit_hits.tick()                              # his shots on the unit he aims at (coop_unit_hits.py)
         turn = self.read_input(self.state == OK)
         self.equip.tick(self.state == OK)
+        self.task.tick(self.state == OK)                       # his specialist's task (coop_task.py)
         if self.state != OK:                                   # the guest watches through the host's eyes
             x, t = self.host_look_down
             if time.time() - t < 0.5 or x:                     # (his look past the game's limit: 'HLDN', look_down.gd;
@@ -2869,6 +2881,7 @@ class Guest:
                     self.call_dropship()
                 self.equip.key(sc, down, active)               # 5 his A.S.F., Ctrl+Home his drone back
                 self.crouch.key(sc, down, active)              # his Crouch key (coop_crouch.py)
+                self.task.key(sc, down, active)                # his task key (coop_task.py)
                 if sc in SHIFT:
                     self.shift = bool(down)
                 elif sc in JUMP_DIR and not down:
@@ -2982,6 +2995,7 @@ class Guest:
         self.run.forget()                                      # (his run choice: his window says it again)
         self.crouch.hold = False                               # (his Crouch key held: let go with the rest, and
         self.crouch.drop()                                     # his suit standing again, coop_crouch.py)
+        self.task.drop()                                       # (his brain's stuck mark put back, coop_task.py)
 
     def pad_angle(self):
         return math.atan2(self.rpad[0], self.rpad[1]) if abs(self.rpad[0]) + abs(self.rpad[1]) > 0.3 else 0.0

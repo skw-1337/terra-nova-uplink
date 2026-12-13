@@ -1132,7 +1132,7 @@ func _capture_input(event: InputEvent) -> bool:
 			return true
 		var sc: int = model.scancodes.get(pk, 0)
 		if sc == 0:
-			note_label.text = "Uplink can't use that key: another one."
+			note_label.text = "Uplink can't use that key: pick another one."
 			return true
 		var mods := (1 if event.shift_pressed else 0) | (2 if event.ctrl_pressed else 0) | (4 if event.alt_pressed else 0)
 		if c["kind"] != "uplink" and (mods & 3) and (mods & 4):

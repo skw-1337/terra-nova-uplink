@@ -2,15 +2,15 @@
 #
 # How (both ways replayed in a hidden game on 17/11/2026, into the new missions 18 and 28):
 #   1. a SAVE. The mission a save resumes at is in its header (resource 1776: +4 the mission's number, the n of
-#      MISSn.RES, +8 the campaign position + 3); the game copies it into its "current mission" (dword 0x359708)
-#      when the save is loaded. make_save() copies the player's most advanced save (pilots, equipment, progress)
+#      MISSn.RES, +8 the campaign position + 3); the game copies it into its "current mission" (dword 0x359708,
+#      0x359724 on the French exe) when the save is loaded. make_save() copies the player's most advanced save (pilots, equipment, progress)
 #      into a free slot under our own name with the header set on the wanted mission. The player's saves are
 #      never written: only a free slot, or the slot of an earlier save of ours. This alone is enough: the player
 #      loads the save and starts the briefing himself. It is the way to prefer (nothing is written in memory).
 #   2. the menus. start() takes the running game from its main menu into the mission: Load Game, the save's row,
 #      Enter Base, Start Mission Briefing, the text briefing's Exit, Outfit Complete; the keys go to the game's
 #      window as messages and the clicks into the game's own mouse queue (no focus taken, the real pointer never
-#      moves). With poke_only the mission's number is written at 0x359708 instead, on any save: it must be there
+#      moves). With poke_only the mission's number is written at that dword instead, on any save: it must be there
 #      before the briefing starts (written once the outfitting screen is up, the game has already loaded the
 #      save's own mission and only the script changes: a broken mix).
 # The squad: the game decides it from the mission's number when the outfitting screen comes up. For the new
@@ -25,6 +25,9 @@
 #   --base FILE: the save to start from instead of the player's most advanced one: a demo's own, see live/demo.py)
 # From the launcher or the bridge:  import mission_play; label, path = mission_play.make_save(tnova_dir, 18)
 #                                   mission_play.start(18, row=mission_play.slot_of(path))
+# The English exe (Steam, GOG in English) and the French one (GOG francised) keep the mission's number and the entity
+# table at different places: game_addresses() tells them apart by the game's own code, as live_bridge.py does, and
+# nothing is read or written at those places before that (this script runs alone, without the bridge).
 # Every failure is a PlayError whose text can be shown as it is.
 import os
 import re
@@ -32,6 +35,7 @@ import struct
 import sys
 import time
 
+import game_addr
 import lgres
 
 CAMPAIGN = [37, 38, 1, 2, 3, 4, 5, 6, 7, 8, 9, 32, 33, 10, 11, 12, 13, 34, 29, 15, 17, 16, 36,
@@ -40,13 +44,36 @@ NEW_SLOTS = (18, 28)                       # missions the game has no file for: 
 PREFIX = 'UPLINK Mission '
 OURS = ('UPLINK Mission ', 'COOP Mission ', 'LAB Mission ')
 MAGIC = 0x06EF0018                         # a save's header starts with it
-A_MISSION = 0x359708                       # the current mission's number
-A_ENTITIES = 0x3C3240                      # the entity table (0x25 bytes each): a mission is loaded when it has any
-A_FRAMES = 0x466124                        # counts the mission's pictures: it grows while the mission runs
+EN_MISSION = 0x359708                      # the current mission's number, in the English exe
+EN_ENTITIES = 0x3C3240                     # the entity table (0x25 bytes each), in the English exe: a mission is
+#                                            loaded when it has any. Both through game_addresses(), never as they are
+A_FRAMES = 0x466124                        # counts the mission's pictures: it grows while the mission runs (TN+'s
+#                                            own zone: the same in both exes)
+# the game's "camera" routine (live_bridge.py's SIG, the same bytes): its second operand is the entity table
+CAMERA = re.compile(re.escape(bytes.fromhex('8b15')) + b'(....)' + re.escape(bytes.fromhex('c1fa108d04d50000000001d0c1e00201d005')) +
+                    b'(....)' + re.escape(bytes.fromhex('668b15')) + b'(....)' + re.escape(bytes.fromhex('668b401b01d066a3')) +
+                    b'(....)' + re.escape(bytes.fromhex('66a1')) + b'(....)' + re.escape(bytes.fromhex('66a3')) + b'(....)', re.S)
+CODE = (0x244000, 0x111000)                # the game's code (0x244000 - 0x355000)
 
 
 class PlayError(Exception):
     pass
+
+
+def game_addresses(code):
+    """(the mission's number, the entity table, French exe) of the game whose code this is, None while the game's
+    code is not loaded (no camera routine with relocated operands). A game that is neither the English nor the
+    French exe is refused: nothing is ever written at a guessed place."""
+    for m in CAMERA.finditer(code):
+        cap = [struct.unpack('<I', m.group(i))[0] for i in range(1, 7)]
+        if not all(0x300000 <= v < 0x500000 for v in cap):       # (a raw copy of the file, not the relocated code)
+            continue
+        if cap[1] == EN_ENTITIES:
+            return EN_MISSION, EN_ENTITIES, False
+        if cap[1] == game_addr.FRENCH[EN_ENTITIES]:
+            return game_addr.FRENCH[EN_MISSION], game_addr.FRENCH[EN_ENTITIES], True
+        raise PlayError('Unknown game executable (entity table at %#x): nothing was changed.' % cap[1])
+    return None
 
 
 # ---------------------------------------------------------------- the save
@@ -198,7 +225,14 @@ def make_save(tnova_dir, mission, out_dir=None, prefix=PREFIX, data_dir=None, ov
 class Game:
     """The running game's memory, keys and menu clicks (tnre.py; TNRE_PID picks the DOSBox when several run)."""
 
-    def __init__(self, pid=None):
+    def __init__(self, pid=None, guest=None):
+        """guest: the game's memory given by a test (read / write), no game then"""
+        self._mouse = None
+        self._addr = None                           # (mission, entities, French), once the game's code is loaded
+        self.tnre = None
+        self.g = guest
+        if guest is not None:
+            return
         if pid:
             os.environ['TNRE_PID'] = str(pid)
         os.environ['TNRE_POST'] = '1'               # keys as window messages: no focus taken
@@ -208,25 +242,35 @@ class Game:
             self.g = tnre.Guest()
         except SystemExit as e:
             raise PlayError('The game is not running (%s).' % e)
-        self._mouse = None
 
     def dword(self, a):
         return struct.unpack('<I', self.g.read(a, 4))[0]
 
     def code_loaded(self):
-        try:
-            return any(self.g.read(0x29E746, 4))
-        except SystemExit:
-            return False
+        """the game's code is in memory and its exe is known (English or French)"""
+        if self._addr is None:
+            try:
+                self._addr = game_addresses(self.g.read(*CODE))
+            except SystemExit:
+                return False
+        return self._addr is not None
+
+    def addresses(self):
+        if not self.code_loaded():
+            raise PlayError('The game has not finished loading.')
+        return self._addr
+
+    def french(self):
+        return self.addresses()[2]
 
     def mission(self):
-        return self.dword(A_MISSION)
+        return self.dword(self.addresses()[0])
 
     def set_mission(self, n):
-        self.g.write(A_MISSION, struct.pack('<I', n))
+        self.g.write(self.addresses()[0], struct.pack('<I', n))
 
     def loaded(self):
-        return self.g.read(A_ENTITIES + 0x25, 1)[0] != 0
+        return self.g.read(self.addresses()[1] + 0x25, 1)[0] != 0
 
     def running(self):
         a = self.dword(A_FRAMES)
@@ -244,7 +288,7 @@ class Game:
         its "placed by hand" byte, and its event queue (write index, entries, size, clock)."""
         if self._mouse:
             return self._mouse
-        code = self.g.read(0x244000, 0x111000)       # the game's code (0x244000 - 0x355000)
+        code = self.g.read(*CODE)
         m = re.search(re.escape(bytes.fromhex('84d20f85')) + b'....' + re.escape(bytes.fromhex('803d')) + b'(....)'
                       + re.escape(bytes.fromhex('0074238b15')) + b'(....)', code, re.S)
         q = re.search(rb'\x0f\xbf\x35(....)\xc1\xe6\x04\x8d\xb6(....)', code, re.S)
@@ -294,6 +338,7 @@ def start(mission, row, game=None, poke_only=False, log=None, wait_menu=None, po
         time.sleep(0.5)
     else:
         raise PlayError('The game did not finish loading.')
+    say('French game' if gm.french() else 'English game')
     if gm.loaded() and gm.running():
         raise PlayError('A mission is already running in the game: finish or leave it first.')
     if wait_menu:

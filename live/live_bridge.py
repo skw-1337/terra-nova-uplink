@@ -3391,11 +3391,14 @@ def devant():
                             dos_vu and keep_front.over(devant_hw, devant_dos, lambda h: u.GetWindow(h, 3)),   # (GW_HWNDPREV)
                             dos_vu and bool(u.IsIconic(devant_dos)), bool(u.IsIconic(devant_hw)), not fg)
     if 'restack' in act:                      # DOSBox right under Uplink, at its place: no move, no size, not activated
+        # (posted to DOSBox's thread, SWP_ASYNCWINDOWPOS: the bridge's loop never waits on DOSBox's window, busy
+        # resetting itself at a video mode change)
         if u.GetWindowLongW(devant_dos, -20) & 8:                       # (DOSBox "always on top": not any more)
-            u.SetWindowPos(devant_dos, ctypes.c_void_p(keep_front.HWND_NOTOPMOST), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+            u.SetWindowPos(devant_dos, ctypes.c_void_p(keep_front.HWND_NOTOPMOST), 0, 0, 0, 0,
+                           0x0001 | 0x0002 | 0x0010 | 0x4000)
         dessus = bool(u.GetWindowLongW(devant_hw, -20) & 8)             # (Uplink "always on top", barre_loop)
         u.SetWindowPos(devant_dos, ctypes.c_void_p(keep_front.insert_after(devant_hw, dessus)), 0, 0, 0, 0,
-                       0x0001 | 0x0002 | 0x0010)
+                       0x0001 | 0x0002 | 0x0010 | 0x4000)
     if 'activate' in act:
         t_moi = tnre.k32.GetCurrentThreadId()
         if t_fg: u.AttachThreadInput(t_moi, t_fg, True)

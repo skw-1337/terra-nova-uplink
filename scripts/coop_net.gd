@@ -162,6 +162,10 @@ var jets_cut := false                 # host: his jets let go for his silence (h
 var jets_drop_s := 1.2
 const JETS_PINGS := 4
 var pnh_unanswered := 0               # host: our pings sent since his last packet
+var pnr_got: Array = []               # host: the stamps of our pings answered in this frame (coop_rate.gd answers)
+var frame_ms := 0.0                   # how long the last frame took (ms, by the engine's clock)
+var frame_at := -1
+var held_log_t := -100.0
 const HELD_KEYS := [0x11, 0x1F, 0x1E, 0x20, 0x39, 0x2A, 0x36, 0x5F]   # W S A D, Space (jets), both Shifts (Bound), his Stop (guest_keys.gd)
 var held := {}                        # guest: the keys of HELD_KEYS he holds, as his window sent them
 var fire_held := false                # guest: his fire button, the same
@@ -339,6 +343,9 @@ func _on_join_game(friend = 0, conn = "") -> void:
 
 func _process(delta: float) -> void:
 	clock += delta
+	var fnow := Time.get_ticks_msec()
+	frame_ms = float(fnow - frame_at) if frame_at >= 0 else 0.0
+	frame_at = fnow
 	if wait_panel:
 		_waiting()
 	if not steam:
@@ -456,8 +463,8 @@ func _read(ch: int) -> void:
 					pong.append_array(data.slice(3, 11))
 					steam.sendP2PPacket(peer, pong, SEND_UNRELIABLE_NO_DELAY, CH_VIEW)
 					link.sample(clock, float(ping_ms), false)       # (an older guest's only round trip: his own)
-				elif tag == "PNR" and data.size() >= 11:          # our ping answered (coop_rate.gd)
-					link.sample(clock, float(Time.get_ticks_msec() - data.decode_u64(3)), true)
+				elif tag == "PNR" and data.size() >= 11:          # our ping answered (coop_rate.gd): those of this frame
+					pnr_got.append(int(data.decode_u64(3)))        # together, once all are read (coop_rate.gd answers)
 				elif data.size() >= 5 and data.slice(0, 5).get_string_from_ascii() == "HELLO":
 					var said := data.get_string_from_ascii().substr(5).split(" ", false)    # HELLO<coop> [<uplink version> [+fx]]
 					var gc: String = said[0] if said.size() > 0 else ""
@@ -563,6 +570,14 @@ func _read(ch: int) -> void:
 					udp_out.put_packet(full)                   # the same packet as the local coop's
 					last_view = clock
 		n = steam.getAvailableP2PPacketSize(ch)
+	if not pnr_got.is_empty():
+		var hb: int = link.helds
+		link.answers(clock, Time.get_ticks_msec(), pnr_got, frame_ms)
+		if link.helds != hb and clock - held_log_t >= 10.0:
+			held_log_t = clock
+			_log("link: %d answers to our pings held by a window that stood still (%d ms frame here), not taken as a queue" % [
+				link.helds - hb, int(frame_ms)])
+		pnr_got = []
 
 
 # host: our ping (his answer gives the round trip), Steam's send queue, the view rate his link carries (coop_rate.gd)

@@ -1,0 +1,126 @@
+# Test of scripts/coop_rate.gd (the view rate the guest's link carries) with windows that stand still, without Steam:
+# the host's frames every 7 ms, a ping each 250 ms ('PNH'), the guest answering in his own frames (every 7 ms), the link
+# 3 ms each way; coop_net.gd's way of reading: the answers that came during a frame of ours given together after it,
+# with that frame's length (coop_rate.gd answers). Scenarios:
+#  - "guest stall": his window stands still 2 s (a mission's map built as it starts): the pings that came meanwhile
+#    answered in one go at its end;
+#  - "host stall": ours stands still 1.5 s right after a ping went: no ping goes, its answer read after it;
+#  - "both": his 1.2 s, then ours 1 s, 3 s later;
+#  - "queue": a real queue of ours (a slow upload: each ping waits behind 0.6 s more of views than the one before,
+#    for 4 s), no stall: the rate must still be cut;
+#  - "steady": nothing happens: 40 all through.
+# Checks: with TN_COOP_RATE_HELD on (held_on) the stalls never cut the rate (40 all through, no ping counted lost), the
+# queue still does, steady stays; off, the old way: his stalls cut it (to make sure the test sees what it tests; a stall
+# of ours alone never did: a fresh ping goes right after it).
+# No port, no window, no file written.
+#   godot --headless --path . --script res://live/test_coop_rate_held.gd
+extends SceneTree
+
+const Rate := preload("res://scripts/coop_rate.gd")
+
+var fails := 0
+var checks := 0
+
+
+func _check(ok: bool, what: String) -> void:
+	checks += 1
+	if not ok:
+		fails += 1
+	print(("ok   " if ok else "FAIL ") + what)
+
+
+func _initialize() -> void:
+	for sc in ["guest stall", "host stall", "both", "queue", "steady"]:
+		for fix in [true, false]:
+			_run(sc, fix)
+	print("%d / %d checks passed" % [checks - fails, checks])
+	quit(1 if fails else 0)
+
+
+# a stall of his: [start, end] (ms); of ours: [from, length] (ms): it starts right after the first ping that goes from then
+func _stalls(sc: String) -> Dictionary:
+	match sc:
+		"guest stall":
+			return {"guest": [[10000, 12000]], "host": []}
+		"host stall":
+			return {"guest": [], "host": [[10000, 1500]]}
+		"both":
+			return {"guest": [[10000, 11200]], "host": [[14200, 1000]]}
+	return {"guest": [], "host": []}
+
+
+static func _in(spans: Array, t: int) -> Array:
+	for s in spans:
+		if t >= int(s[0]) and t < int(s[1]):
+			return s
+	return []
+
+
+func _run(sc: String, fix: bool) -> void:
+	var r = Rate.new()
+	r.held_on = fix
+	var st := _stalls(sc)
+	var one_way := 3
+	var pings: Array = []          # [our ms it went, its stamp]
+	var answers: Array = []        # [our ms the answer reaches us, stamp]
+	var got: Array = []            # read this frame
+	var lowest := 99
+	var t := 0
+	var last_frame := 0
+	var pnh_t := -1000
+	var queue_extra := 0
+	var host_spans: Array = st["host"].duplicate()
+	var stall_at := -1
+	var stall_len := 0
+	while t < 30000:
+		if stall_at >= 0 and t > stall_at:
+			t = stall_at + stall_len   # (ours stood still: the next frame comes at its end)
+			stall_at = -1
+		var frame_ms := float(t - last_frame)
+		last_frame = t
+		var clock := t / 1000.0
+		if t - pnh_t >= 250:       # (coop_net.gd: _link_tick before _read)
+			pnh_t = t
+			if not host_spans.is_empty() and t >= int(host_spans[0][0]):
+				stall_at = t
+				stall_len = int(host_spans[0][1])
+				host_spans.pop_front()
+			var wait := 0
+			if sc == "queue" and t >= 10000 and t < 14000:
+				queue_extra += 150 # (a queue that grows: 0.6 s more a second)
+				wait = queue_extra
+			elif sc == "queue" and t >= 14000:
+				queue_extra = maxi(0, queue_extra - 100)
+				wait = queue_extra
+			var arrive := t + one_way + wait
+			var gs := _in(st["guest"], arrive)
+			var answered := arrive
+			if not gs.is_empty():
+				answered = int(gs[1])          # (his window answers it once it goes on)
+			else:
+				answered = arrive + (7 - arrive % 7) % 7   # (in his next frame)
+			answers.append([answered + one_way, t])
+			var hz: int = r.tick(clock, 0)
+			lowest = mini(lowest, hz)
+		got = []
+		var keep: Array = []
+		for a in answers:
+			if int(a[0]) <= t:
+				got.append(int(a[1]))
+			else:
+				keep.append(a)
+		answers = keep
+		if not got.is_empty():
+			r.answers(clock, t, got, frame_ms)
+		t += 7
+	var lost: float = r.loss(0.0, 28.0)
+	var name := "%s, held %s: lowest rate %d views a second, %d answers held, pings lost %.2f" % [sc, "on" if fix else "off", lowest, r.helds, lost]
+	match sc:
+		"guest stall", "both":
+			_check((lowest == 40 and lost <= 0.0) if fix else lowest < 40, name)
+		"host stall":               # (a stall of ours alone cut nothing before either: a fresh ping goes right after it,
+			_check(lowest == 40 and lost <= 0.0, name)   # its answer the least of the second; held only keeps it out)
+		"queue":
+			_check(lowest < 40, name)
+		_:
+			_check(lowest == 40 and r.helds == 0, name)

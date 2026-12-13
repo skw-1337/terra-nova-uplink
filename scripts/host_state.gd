@@ -141,7 +141,10 @@ func _process(delta: float) -> void:
 	_briefing_text()
 	if movie_node.is_playing() and state in [LOADING, AFTER]:
 		end_seen = true                                 # (the end's video: his debriefing comes after it)
-	debrief.show(debrief_due(state, end_seen, clock - end_t) and clock - last < 6.0 and not movie_node.is_playing())
+	# (nor while his copy of the host's video is still to come: 'want' set, decoding or held. LOADING sets end_seen as
+	# this packet comes, before his own video opens: the debriefing came up for the decoding's time, then the video)
+	debrief.show(debrief_due(state, end_seen, clock - end_t) and clock - last < 6.0 and not movie_node.is_playing()
+		and movie_node.want == "")
 	_note()
 	var t := _text()
 	if movie_node.is_playing():

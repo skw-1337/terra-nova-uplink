@@ -1541,11 +1541,15 @@ func _host_in_mission() -> bool:
 
 
 # an 'HST' says the host's game plays a video: its frame (a newer bridge: u16 at 16, 0xFFFF none, 0xFFFE not known),
-# or the launch (LAUNCH, 8: its video, then the mission loading)
+# or the launch (LAUNCH, 8: its video, then the mission loading). Not the main menu's own animation (HISPLASA, a Smacker
+# video under the menu) nor a frame read in the menus, the outfitting screen or a mission (2, 3, 7, 9, 10): as the
+# guest's coop_movie.gd host() (the host's panel stays up while he waits on the menu for the guest)
 static func hst_video(pk: PackedByteArray) -> bool:
 	if pk.size() >= 5 and pk[4] == 8:
 		return true
-	return pk.size() >= 18 and pk.decode_u16(16) < 0xFFFE
+	if pk.size() < 18 or pk[4] in [2, 3, 7, 9, 10] or pk.slice(7, 15).get_string_from_ascii().strip_edges() == "HISPLASA":
+		return false
+	return pk.decode_u16(16) < 0xFFFE
 
 
 # host: the state of our own game, from the bridge's 'HST' (it goes to the guest when one is connected). Its videos:

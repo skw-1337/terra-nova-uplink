@@ -103,6 +103,7 @@ func set_on(x: bool) -> void:
 	on = x
 	if not on:
 		_stop()
+		want = ""                                   # (nothing to wait for: host_state.gd's debriefing goes on)
 
 
 func is_playing() -> bool:
@@ -280,18 +281,22 @@ func _prune(dir: String, keep_name: String) -> void:
 
 # ---------------------------------------------------------------- playing
 # The mouse's arrow hidden while a video plays (the lobby, under it, shows it: it sat over RETBASEA, 13/12/2026); shown
-# again after, if nothing else took the mouse meanwhile (a mission: captured)
+# again after, if nothing else took the mouse meanwhile (a mission: captured). Hidden once, as the video begins: a menu
+# opened over it (Uplink's, Esc on a guest: uplink_menu.gd) shows the arrow and keeps it
 var hid_mouse := false
+var was_playing := false
 
 
 func _mouse_step() -> void:
-	if playing and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
-		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
-		hid_mouse = true
+	if playing and not was_playing:
+		if Input.mouse_mode == Input.MOUSE_MODE_VISIBLE:
+			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+			hid_mouse = true
 	elif not playing and hid_mouse:
 		hid_mouse = false
 		if Input.mouse_mode == Input.MOUSE_MODE_HIDDEN:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	was_playing = playing
 
 
 func _process(_delta: float) -> void:

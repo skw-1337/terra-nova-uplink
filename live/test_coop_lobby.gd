@@ -345,6 +345,17 @@ func _run() -> void:
 	hst[4] = 5
 	hst.encode_u16(16, 12)
 	_check(CN.hst_video(hst), "host: a video's frame: his panel hidden")
+	var menu_pk := hst.duplicate()
+	menu_pk[4] = 2
+	for i in 8:
+		menu_pk[7 + i] = "HISPLASA".unicode_at(i)
+	menu_pk.encode_u16(16, 5)
+	_check(not CN.hst_video(menu_pk), "host: the main menu's animation (state 2, HISPLASA, frame 5): his panel shown")
+	menu_pk[4] = 5
+	_check(not CN.hst_video(menu_pk), "host: HISPLASA in any state: his panel shown")
+	menu_pk[4] = 3
+	menu_pk[7] = 0x53
+	_check(not CN.hst_video(menu_pk), "host: a frame read in the saves list (state 3): his panel shown")
 	_check(Lobby.cols_on({"cols": [{"on": 1}, {"on": 1}]}) and not Lobby.cols_on({"cols": [{"on": 1}, {"on": 0}, {"on": 0}]}), "cols_on: a teammate's column on")
 	var wait_line: String = Lobby.info_text({"outfit": false, "squad": 0, "cols": [{"on": 1}, {"on": 0}, {"on": 0}, {"on": 0}]}, 0, false)
 	_check(not wait_line.contains("already take a column") and wait_line.contains("come with it"), "no column on yet: no \"take a column\" (%s)" % wait_line)

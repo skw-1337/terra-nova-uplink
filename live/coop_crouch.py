@@ -26,7 +26,8 @@
 # hold put him down and he is still crouched. Walking with it held stands him up as before (tick), and he crouches
 # again once he has stood still HOLD_AGAIN with it still held and his suit not destroyed. His window lets his keys go
 # when it loses the focus (viewer.gd _play_release_all: Alt-Tab), so he stands up then too. Known limit, as with the
-# toggle: on an AZERTY keyboard Alt Gr comes as left Ctrl + right Alt, so with Crouch on left Ctrl Alt Gr crouches.
+# toggle: where Windows' layout has Alt Gr (AZERTY, QWERTZ, UK or international QWERTY, Colemak...) Alt Gr comes as
+# left Ctrl + right Alt, so with Crouch on left Ctrl (the Counter-Strike presets) Alt Gr crouches.
 import os, struct, time
 
 ON = os.environ.get('TN_COOP_CROUCH') != '0'

@@ -998,8 +998,8 @@ func _controls(col: VBoxContainer) -> void:
 	var det := Controls.detect_layout()
 	for l in KEY_PRESETS.size():
 		preset_btn.add_item(str(KEY_PRESETS[l]) + ("  (your keyboard)" if l == det else ""), l)
-		if l == Controls.PRESET_CS_BASE and _cs_offered():   # (after its AZERTY base; a guest's only: controls.gd)
-			preset_btn.add_item(CS_PRESET_NAME, Controls.PRESET_CS)
+		if Controls.cs_preset(l) >= 0 and _cs_offered():    # (each after its own layout; a guest's only: controls.gd)
+			preset_btn.add_item(CS_PRESET_NAMES[l - 1], Controls.cs_preset(l))
 	preset_btn.add_item("Custom keys", 99)
 	preset_btn.item_selected.connect(func(i: int):
 		var l := preset_btn.get_item_id(i)
@@ -1168,9 +1168,11 @@ func _capture_input(event: InputEvent) -> bool:
 
 const KEY_PRESETS := ["Original game keys", "Modern: W A S D (QWERTY)", "Modern: Z Q S D (AZERTY)",
 		"Modern: W A S D (QWERTZ)", "Modern (Dvorak)", "Modern (Colemak)"]
-# Uplink's own preset (controls.gd PRESET_CS): in a co-op guest's window only, with TN_COOP_KEYS_EXT on. Its Crouch on
-# left Ctrl is his window's: a host's or a solo game's keys are TN+'s, which cannot crouch on a Ctrl alone
-const CS_PRESET_NAME := "Counter-Strike (AZERTY)"
+# Uplink's own presets (controls.gd PRESET_CS, one on each modern layout): in a co-op guest's window only, with
+# TN_COOP_KEYS_EXT on. Their Crouch on left Ctrl is his window's: a host's or a solo game's keys are TN+'s, which
+# cannot crouch on a Ctrl alone
+const CS_PRESET_NAMES := ["Counter-Strike (QWERTY)", "Counter-Strike (AZERTY)", "Counter-Strike (QWERTZ)",
+		"Counter-Strike (Dvorak)", "Counter-Strike (Colemak)"]
 var preset_btn: OptionButton
 var keys_said := ""                    # what the game said of the last Apply
 
@@ -1187,8 +1189,8 @@ func _preset_show() -> void:
 	if preset_btn == null or model == null:
 		return
 	var l: int = model.current_preset()
-	if l == Controls.PRESET_CS and not _cs_offered():
-		l = Controls.PRESET_CS_BASE                      # (picked in a guest's window: here its TN+ keys, AZERTY's)
+	if Controls.is_cs(l) and not _cs_offered():
+		l = Controls.cs_base(l)                          # (picked in a guest's window: here its TN+ keys, its layout's)
 	preset_btn.select(preset_btn.get_item_index(l if l >= 0 else 99))
 
 

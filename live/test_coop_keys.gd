@@ -10,7 +10,9 @@
 # wrote into TNPlus.ini move to viewer.cfg and leave both TN+ copies (tnplus\ and tnplus_coop\) at the next save; a new
 # one goes to viewer.cfg only; the panel shows both ("Ctrl, ²"); a preset or a reset clears them; a host's window
 # neither shows, changes nor turns them. Then Uplink's "Counter-Strike (AZERTY)" preset (controls.gd PRESET_CS): TN+'s
-# AZERTY keys and the wheel on weapons 1 / 2 in TNPlus.ini, its left Ctrl Crouch one of those Uplink-only binds.
+# AZERTY keys and the wheel on weapons 1 / 2 in TNPlus.ini, its left Ctrl Crouch one of those Uplink-only binds; and
+# the same preset on each of TN+'s modern layouts (QWERTY, AZERTY, QWERTZ, Dvorak, Colemak): saved, read again as its
+# own, left by a key changed or another preset, and an older viewer.cfg's uplink_preset = cs still AZERTY's.
 # Files: only its own, in a folder of Godot's user folder (TN_TNPLUS_INI, TN_TNPLUS_HOME, TN_VIEWER_CFG point there:
 # the real viewer.cfg and TNPlus.ini are never opened), removed at the end. It refuses to run unless Godot's user
 # folder is a private one under TEMP (APPDATA set to a temporary folder) or on a CI runner. No port, no window.
@@ -113,6 +115,7 @@ func _initialize() -> void:
 	_both_copies()
 	_host()
 	_cs()
+	_cs_layouts()
 	OS.set_environment("TN_TNPLUS_INI", "")
 	OS.set_environment("TN_TNPLUS_HOME", "")
 	OS.set_environment("TN_VIEWER_CFG", "")
@@ -400,6 +403,10 @@ func _host() -> void:
 	DirAccess.remove_absolute(ini)
 
 
+const AZ := 2                                             # TN+'s AZERTY layout
+const CS := 7                                             # Counter-Strike (AZERTY): Controls.cs_preset(AZ)
+
+
 # Uplink's Counter-Strike (AZERTY) preset, from TN+'s keys as they come
 func _cs() -> void:
 	print("--- the Counter-Strike (AZERTY) preset")
@@ -411,10 +418,10 @@ func _cs() -> void:
 	var c0 := ConfigFile.new()
 	c0.save(cfg_path)
 	var m := _guest_model()
-	_check(Controls.PRESET_CS == 6 and Controls.PRESET_COUNT == 7 and Controls.LAYOUT_NAMES.size() == 6,
-			"id 6 after TN+'s six layouts (theirs unchanged)")
-	m.apply_preset(Controls.PRESET_CS)
-	_check(m.current_preset() == Controls.PRESET_CS and m.cs_on() and m.mod_binds == {"crouch": 0x1D},
+	_check(Controls.PRESET_CS == 6 and Controls.PRESET_COUNT == 11 and Controls.LAYOUT_NAMES.size() == 6 and Controls.cs_preset(AZ) == CS,
+			"ids 6-10 after TN+'s six layouts (theirs unchanged), AZERTY's 7")
+	m.apply_preset(CS)
+	_check(m.current_preset() == CS and m.cs_on() and m.mod_binds == {"crouch": 0x1D},
 			"picked: it is the preset now, left Ctrl on Crouch as an Uplink-only bind")
 	_check(m.key_text(m.find("crouch")).begins_with("Ctrl, "), "the panel: \"%s\"" % m.key_text(m.find("crouch")))
 	_check(m.save_tnplus(), "saved")
@@ -426,8 +433,8 @@ func _cs() -> void:
 	_check(bad.is_empty() and not "key_game_crouch" in t and not "key_game_bound" in t and not "key_game_jump" in t
 			and not "key_game_w1" in t and not "key_game_w4" in t,
 			"TNPlus.ini: no Ctrl / Shift / Alt alone (TN+'s Crouch, Bound, jets, weapons as they come) %s" % [bad])
-	var az: Dictionary = m.preset_keys(Controls.PRESET_CS_BASE)
-	_check(m.preset_keys(Controls.PRESET_CS) == az and m.find("crouch")["key"] == [0x29, 0], "TN+'s part: AZERTY's keys, Crouch on its own key")
+	var az: Dictionary = m.preset_keys(AZ)
+	_check(m.preset_keys(CS) == az and m.find("crouch")["key"] == [0x29, 0], "TN+'s part: AZERTY's keys, Crouch on its own key")
 	var vc := ConfigFile.new()
 	vc.load(cfg_path)
 	_check(str(vc.get_value("keys", "uplink_preset", "")) == "cs" and str(vc.get_value("keys", "mod_crouch", "")) == "1D",
@@ -435,7 +442,7 @@ func _cs() -> void:
 	# a restart: read again from the files
 	var m2 := _guest_model()
 	var km: Dictionary = m2.key_map()
-	_check(m2.current_preset() == Controls.PRESET_CS and km.get(0x1D, -1) == 0x29 and not km.has(0x29),
+	_check(m2.current_preset() == CS and km.get(0x1D, -1) == 0x29 and not km.has(0x29),
 			"after a restart: still the preset, left Ctrl -> Crouch (29), Crouch's own key still his (%s)" % [km])
 	_check(int(m2.find("w1")["mouse"]) == 4 and int(m2.find("w2")["mouse"]) == 5, "after a restart: wheel up weapon 1, down weapon 2")
 	var v := _viewer(true)
@@ -469,34 +476,152 @@ func _cs() -> void:
 	OS.set_environment("TN_COOP_KEYS_EXT", "1")
 	# a host's window: AZERTY, no Ctrl
 	var h: RefCounted = Controls.new()
-	_check(h.current_preset() == Controls.PRESET_CS_BASE and not h.key_map().has(0x1D), "a host's window: AZERTY, no left Ctrl")
+	_check(h.current_preset() == AZ and not h.key_map().has(0x1D), "a host's window: AZERTY, no left Ctrl")
 	# another key changed by hand: custom keys, his left Ctrl Crouch kept
 	m2.set_key("sq1", [0x2F, 0])
 	_check(m2.current_preset() == -1 and m2.key_map().get(0x1D, -1) == 0x29, "Squadmate 1 moved by hand: custom keys, left Ctrl still Crouch")
 	m2.set_key("sq1", m2.find("sq1")["def"])
-	_check(m2.current_preset() == Controls.PRESET_CS, "... put back: the preset again")
+	_check(m2.current_preset() == CS, "... put back: the preset again")
 	# Crouch moved by hand: its left Ctrl goes (also once saved and read again)
 	m2.set_key("crouch", [0x2F, 0])
-	_check(m2.current_preset() != Controls.PRESET_CS and not m2.key_map().has(0x1D), "Crouch moved by hand: not the preset, no left Ctrl")
+	_check(m2.current_preset() != CS and not m2.key_map().has(0x1D), "Crouch moved by hand: not the preset, no left Ctrl")
 	m2.save_tnplus()
 	m2.save_uplink()
 	var m4 := _guest_model()
 	_check(m4.uplink_preset == "" and m4.mod_binds.is_empty() and not m4.key_map().has(0x1D), "... saved and read again: uplink_preset, mod_crouch cleared")
 	# another preset picked from it: its wheel and its Ctrl go too
-	m4.apply_preset(Controls.PRESET_CS)
+	m4.apply_preset(CS)
 	_check(m4.cs_on(), "picked again")
-	m4.apply_preset(Controls.PRESET_CS_BASE)
+	m4.apply_preset(AZ)
 	_check(m4.uplink_preset == "" and int(m4.find("w1")["mouse"]) == 0 and int(m4.find("w2")["mouse"]) == 0 and m4.mod_binds.is_empty()
-			and m4.current_preset() == Controls.PRESET_CS_BASE, "AZERTY picked from it: the wheel off weapons 1 / 2, no Ctrl, AZERTY")
-	m4.apply_preset(Controls.PRESET_CS)
+			and m4.current_preset() == AZ, "AZERTY picked from it: the wheel off weapons 1 / 2, no Ctrl, AZERTY")
+	m4.apply_preset(CS)
 	m4.reset()
 	_check(m4.uplink_preset == "" and m4.mod_binds.is_empty() and not m4.key_map().has(0x1D), "Reset all to defaults: not the preset")
 	# viewer.cfg of the Uplink before mod_ lines (uplink_preset = cs only): still his left Ctrl Crouch
-	m.apply_preset(Controls.PRESET_CS)
+	m.apply_preset(CS)
 	m.save_tnplus()
 	var old := ConfigFile.new()
 	old.set_value("keys", "uplink_preset", "cs")
 	old.save(cfg_path)
 	var m5 := _guest_model()
-	_check(m5.current_preset() == Controls.PRESET_CS and m5.key_map().get(0x1D, -1) == 0x29, "an older viewer.cfg (uplink_preset = cs): the preset, left Ctrl Crouch")
+	_check(m5.current_preset() == CS and m5.key_map().get(0x1D, -1) == 0x29, "an older viewer.cfg (uplink_preset = cs): the preset, left Ctrl Crouch")
+	DirAccess.remove_absolute(ini)
+
+
+# the Counter-Strike preset on each of TN+'s modern layouts (QWERTY, AZERTY, QWERTZ, Dvorak, Colemak): the same shape
+# on every one (the moves on the keys where W A S D are on QWERTY, Space jets, Shift Bound, weapons on the number row,
+# the wheel on weapons 1 / 2, left Ctrl alone on Crouch), kept and read again as its own; an older "cs" stays AZERTY's
+func _cs_layouts() -> void:
+	print("--- the Counter-Strike preset on each layout")
+	var cfg_path: String = Controls.cfg_file()
+	var ini := dir.path_join("csl_TNPlus.ini")
+	OS.set_environment("TN_TNPLUS_INI", ini)
+	OS.set_environment("TN_COOP_KEYS_EXT", "1")
+	var names: Array = load("res://scripts/uplink_menu.gd").get_script_constant_map()["CS_PRESET_NAMES"]
+	var presets: Array = load("res://scripts/uplink_menu.gd").get_script_constant_map()["KEY_PRESETS"]
+	_check(presets.size() == 6 and names == ["Counter-Strike (QWERTY)", "Counter-Strike (AZERTY)", "Counter-Strike (QWERTZ)",
+			"Counter-Strike (Dvorak)", "Counter-Strike (Colemak)"], "the menu: five names, TN+'s six presets unchanged")
+	var want_ids := ["", "cs_qwerty", "cs", "cs_qwertz", "cs_dvorak", "cs_colemak"]
+	var seen := {}
+	for l in range(1, 6):
+		var lname: String = Controls.LAYOUT_NAMES[l]
+		var p: int = Controls.cs_preset(l)
+		_check(p == 5 + l and Controls.is_cs(p) and Controls.cs_base(p) == l and not Controls.is_cs(l), "%s: id %d, its layout %d" % [lname, p, l])
+		_write(ini, "sound = 0\nkeys_version = 4\n")
+		var c0 := ConfigFile.new()
+		c0.save(cfg_path)
+		var m := _guest_model()
+		m.apply_preset(p)
+		_check(m.current_preset() == p and m.cs_layout() == l and m.mod_binds == {"crouch": 0x1D}, "%s: picked, it is the preset now" % lname)
+		var shape := true
+		for kv in [["fwd", 0x11], ["back", 0x1F], ["sidel", 0x1E], ["sider", 0x20], ["jump", 0x39], ["bound", 0x2A],
+				["crouch", 0x29], ["w1", 0x02], ["w2", 0x03], ["w3", 0x04], ["w4", 0x05]]:
+			if m.find(kv[0])["key"] != [kv[1], 0]:
+				shape = false
+				print("     %s: %s on %s" % [lname, kv[0], m.find(kv[0])["key"]])
+		_check(shape and m.preset_keys(p) == m.preset_keys(l), "%s: the moves on W A S D's places, Space jets, Shift Bound, weapons 1-4 on 1-4, TN+'s part its layout's" % lname)
+		seen[str(m.preset_keys(l))] = seen.get(str(m.preset_keys(l)), []) + [lname]
+		_check(m.save_tnplus(), "%s: saved" % lname)
+		m.save_uplink()
+		var t := FileAccess.get_file_as_string(ini)
+		_check(("keys_layout = %s" % lname) in t and "mouse_w1 = WHEELUP" in t and "mouse_w2 = WHEELDOWN" in t and _lone_lines(t).is_empty()
+				and not "key_game_crouch" in t, "%s: TNPlus.ini keys_layout = %s, the wheel on weapons 1 / 2, no Ctrl alone" % [lname, lname])
+		var vc := ConfigFile.new()
+		vc.load(cfg_path)
+		_check(str(vc.get_value("keys", "uplink_preset", "")) == want_ids[l] and str(vc.get_value("keys", "mod_crouch", "")) == "1D",
+				"%s: viewer.cfg uplink_preset = %s, mod_crouch = 1D" % [lname, want_ids[l]])
+		var m2 := _guest_model()
+		var km: Dictionary = m2.key_map()
+		_check(m2.current_preset() == p and m2.uplink_preset == want_ids[l] and km.get(0x1D, -1) == 0x29 and int(m2.find("w1")["mouse"]) == 4
+				and int(m2.find("w2")["mouse"]) == 5, "%s: after a restart, still that preset, left Ctrl -> Crouch, the wheel" % lname)
+		var v := _viewer(true)
+		v.key_map = km
+		var sent := []
+		for k in [[KEY_CTRL, KEY_LOCATION_LEFT], [KEY_W, 0], [KEY_A, 0], [KEY_S, 0], [KEY_D, 0], [KEY_SPACE, 0],
+				[KEY_SHIFT, KEY_LOCATION_LEFT], [KEY_1, 0], [KEY_2, 0]]:
+			sent.append(v._play_scancode(_key(k[0], k[1], true)))
+			v._play_scancode(_key(k[0], k[1], false))
+		v.free()
+		_check(sent == [0x29, 0x11, 0x1E, 0x1F, 0x20, 0x39, 0x2A, 0x02, 0x03], "%s: his window sends Crouch, the moves, jets, Bound, weapons 1 / 2 %s" % [lname, sent])
+		# a host's window on the same files: that layout, no left Ctrl
+		var h: RefCounted = Controls.new()
+		_check(h.current_preset() == l and not h.key_map().has(0x1D), "%s: a host's window shows %s, no left Ctrl" % [lname, lname])
+		# another key by hand: custom; back: the preset again; another CS layout, then its own modern one
+		m2.set_key("sq1", [0x2F, 0])
+		_check(m2.current_preset() == -1 and m2.key_map().get(0x1D, -1) == 0x29, "%s: a key moved by hand: custom keys, left Ctrl kept" % lname)
+		m2.set_key("sq1", m2.find("sq1")["def"])
+		_check(m2.current_preset() == p, "%s: ... put back: the preset again" % lname)
+		var other: int = Controls.cs_preset(l % 5 + 1)
+		m2.apply_preset(other)
+		_check(m2.current_preset() == other and m2.uplink_preset == want_ids[l % 5 + 1] and m2.mod_binds == {"crouch": 0x1D}, "%s: another layout's Counter-Strike picked from it" % lname)
+		m2.apply_preset(p)
+		m2.apply_preset(l)
+		_check(m2.current_preset() == l and m2.uplink_preset == "" and int(m2.find("w1")["mouse"]) == 0 and int(m2.find("w2")["mouse"]) == 0
+				and m2.mod_binds.is_empty(), "%s: its modern preset picked from it: the wheel and left Ctrl go" % lname)
+		m2.save_tnplus()
+		m2.save_uplink()
+		var vc3 := ConfigFile.new()
+		vc3.load(cfg_path)
+		_check(str(vc3.get_value("keys", "uplink_preset", "x")) == "" and not vc3.has_section_key("keys", "mod_crouch"),
+				"%s: ... saved: uplink_preset, mod_crouch cleared (%s, %s)" % [lname, vc3.get_value("keys", "uplink_preset", "x"), vc3.get_value("keys", "mod_crouch", "-")])
+		# TN_COOP_KEYS_EXT=0: not offered (the menu shows its layout), no left Ctrl
+		m2.apply_preset(p)
+		OS.set_environment("TN_COOP_KEYS_EXT", "0")
+		_check(not m2.cs_on() and not m2.key_map().has(0x1D), "%s: TN_COOP_KEYS_EXT=0, no left Ctrl Crouch" % lname)
+		OS.set_environment("TN_COOP_KEYS_EXT", "1")
+	var same := []
+	for k in seen:
+		if seen[k].size() > 1:
+			same.append(seen[k])
+	print("     layouts giving the same TN+ keys: %s" % [same])
+	# older files: what the tip before this wrote (uplink_preset = cs + mod_crouch = 1D, keys_layout = AZERTY), and
+	# the very first (uplink_preset = cs alone): Counter-Strike (AZERTY), kept as "cs"
+	for with_mod in [true, false]:
+		var m := _guest_model()
+		m.apply_preset(CS)
+		m.save_tnplus()
+		var old := ConfigFile.new()
+		old.set_value("keys", "uplink_preset", "cs")
+		if with_mod:
+			old.set_value("keys", "mod_crouch", "1D")
+		old.save(cfg_path)
+		var m5 := _guest_model()
+		_check(m5.current_preset() == CS and m5.cs_layout() == AZ and m5.key_map().get(0x1D, -1) == 0x29,
+				"an older viewer.cfg (uplink_preset = cs%s): Counter-Strike (AZERTY)" % (", mod_crouch = 1D" if with_mod else " alone"))
+		m5.save_uplink()
+		var vc2 := ConfigFile.new()
+		vc2.load(cfg_path)
+		_check(str(vc2.get_value("keys", "uplink_preset", "")) == "cs", "... saved again: still uplink_preset = cs")
+	_check(Controls.cs_layout_of("cs") == 2 and Controls.cs_layout_of("CS_QWERTY") == 1 and Controls.cs_layout_of("cs_colemak") == 5
+			and Controls.cs_layout_of("") == -1 and Controls.cs_layout_of("cs_azerty") == -1 and Controls.cs_layout_of("csx") == -1, "uplink_preset names read")
+	# a saved name whose keys are another layout's: the keys decide (cs_qwerty written, AZERTY's keys): AZERTY's
+	var m6 := _guest_model()
+	m6.apply_preset(CS)
+	m6.save_tnplus()
+	var odd := ConfigFile.new()
+	odd.set_value("keys", "uplink_preset", "cs_qwerty")
+	odd.set_value("keys", "mod_crouch", "1D")
+	odd.save(cfg_path)
+	_check(_guest_model().current_preset() == CS, "uplink_preset = cs_qwerty with AZERTY's keys: Counter-Strike (AZERTY), as the keys are")
 	DirAccess.remove_absolute(ini)

@@ -64,6 +64,19 @@ const GUARD_SPAN := 8.0           # s after learning it: our pings lost again: u
 const BLOCK_SPAN := 60.0          # ... and not learnt again for this long
 
 var on := OS.get_environment("TN_COOP_RATE") != "0"
+# A window that stands still a moment (the guest's or ours: a mission's map being built as it starts, a hitch) holds our
+# pings' answers: his window answers all those that came meanwhile in one go, ours reads all those that waited in one
+# go. Their round trips then grew by the stall, not by any queue on the way, and four of them in a second cut the rate
+# to 30 views a second, back at 40 only 7 s later, with 60 s of slow cockpit, panels and host's screen for a watching
+# guest after it (GCK_SLOW): the real sessions logged it right as a mission started (13/12/2026 14:43:34, mission 22,
+# the link's own round trip 3 ms; 12/12/2026 22:55:38: 250 ms over 3 ms, Steam's queue empty), the guest watching
+# saw a view "not smooth at first, smooth after a while". Answers read together whose pings went HELD_MS apart or more
+# (ours go every 250 ms: a queue on the way lets them out as far apart as they went in, or nearly), or read after a
+# frame of ours longer than HELD_MS: answered (no ping lost), their round trips not taken. TN_COOP_RATE_HELD=0: as
+# before, every answer's round trip taken.
+const HELD_MS := 150
+var held_on := OS.get_environment("TN_COOP_RATE_HELD") != "0"
+var helds := 0                    # (for the log) answers held by a stall, not taken as round trips
 var hz := hz_max
 var rtt := -1.0                   # ms: the last round trip (for the log)
 var rts: Array = []               # [t, ms] round trips
@@ -145,6 +158,31 @@ func sample(t: float, ms: float, fast: bool) -> void:
 	while not hist.is_empty() and t - float(hist[0][0]) > HIST_SPAN:
 		hist.pop_front()
 	samples += 1
+
+
+# our pings' answers read in one frame of ours (coop_net.gd _read): stamps, our ms when each ping went; now_ms: our ms
+# now; frame_ms: how long that frame of ours took (see HELD_MS)
+func answers(t: float, now_ms: int, stamps: Array, frame_ms: float = 0.0) -> void:
+	if stamps.is_empty():
+		return
+	var held := false
+	if held_on:
+		var lo := int(stamps[0])
+		var hi := lo
+		for s in stamps:
+			lo = mini(lo, int(s))
+			hi = maxi(hi, int(s))
+		held = frame_ms > HELD_MS or hi - lo >= HELD_MS
+	for s in stamps:
+		var ms := float(now_ms - int(s))
+		if not held:
+			sample(t, ms, true)
+		elif ms > 0.0:
+			fast_t = t                                     # (he answers: as sample, but no round trip of it)
+			answered.append(t - ms / 1000.0)
+			while not answered.is_empty() and t - float(answered[0]) > HIST_SPAN:
+				answered.pop_front()
+			helds += 1
 
 
 # the least of [t, v] over the last WINDOW s (keep_last: the last one while it is under max_age s old), -1 if none

@@ -386,6 +386,15 @@ CLEAN_COCKPIT = os.environ.get('TN_COOP_CLEAN_COCKPIT') != '0'
 # meanwhile). TN_COOP_GCK_THREAD=0: in the loop, as before.
 GCK_THREAD = os.environ.get('TN_COOP_GCK_THREAD') != '0'
 CK_SAMPLE_GAP = 0.2
+# ... but that copy also froze the host's live readouts outside the panels the guest's window draws: the mission's
+# clock by the COMM button stayed at the time of the last whole picture for the rest of the mission (13/12/2026, two
+# guests: 01:55, 00:05). Where the host's screen changed between two whole pictures of that cockpit (outside its 3D
+# window, CLEAR's boxes and the bars: his clock, heat, lights), grown CK_LIVE_GROW pixels (left, right, up / down: the
+# clock's other digits are left of its seconds) the host's live screen stays in it (ck_majority: his damage, which
+# moves, voted out). A step with more than CK_LIVE_MAX pixels changed is not a readout (not counted).
+# TN_COOP_CK_LIVE=0: the whole copy, as before.
+CK_LIVE = os.environ.get('TN_COOP_CK_LIVE') != '0'
+CK_LIVE_GROW, CK_LIVE_MAX = (28, 3, 2), 3000
 # A map marker for each player. The host's is the game's own nav marker. The guest's is Uplink's: his window asks for
 # it ('W' + world x, y, floats; x = 0: none), the bridge keeps it (the game is not told: it has one marker only) and
 # says it back to both windows: to his in the marks of his map (M_MATE), to the host's as 'GNAV' + x, y (floats; x = 0:
@@ -558,6 +567,7 @@ class Guest:
         self.lobby_in = None                                   # (in a mission when the lobby state was last sent)
         self.frames = {}                                       # 3D window -> its cockpit frame (mask, pixels), the host whole
         self.ck_clean = {}                                     # (3D window, panels) -> (scr, alpha) taken while the host was whole
+        self.ck_live = {}                                      # (same keys) -> where his screen changed between them (CK_LIVE)
         self.ck_samples, self.ck_sample_t = [], 0.0            # the host's last screens while he is hurt (ck_majority)
         self.tint_t, self.map_said = 0.0, False                 # his weapon box's colour tables: when last sent
         self.plant_top = {}                                    # suit record -> the most energy max seen (status_marks)
@@ -2155,10 +2165,19 @@ class Guest:
             if host_whole:
                 if ck_key not in self.ck_clean and len(self.ck_clean) >= 8:
                     self.ck_clean.clear()                          # (a few cockpit layouts at most: never a growing pile)
+                    self.ck_live.clear()
+                if CK_LIVE and ck_key in self.ck_clean:            # (his readouts: what moved since the last whole one)
+                    moved = self.ck_outside(scr != self.ck_clean[ck_key][0], reg, fx0, fy0, fw, fh)
+                    if 0 < moved.sum() <= CK_LIVE_MAX:
+                        self.ck_live[ck_key] = self.ck_live[ck_key] | moved if ck_key in self.ck_live else moved
                 self.ck_clean[ck_key] = (scr.copy(), alpha.copy())
                 self.ck_samples = []
             elif ck_key in self.ck_clean:
+                live = self.ck_majority(scr) if CK_LIVE and ck_key in self.ck_live else None
                 scr, alpha = (a.copy() for a in self.ck_clean[ck_key])
+                if live is not None:                           # (his clock, heat, lights: live, CK_LIVE)
+                    keep = self.ck_outside(self.ck_grow(self.ck_live[ck_key]), reg, fx0, fy0, fw, fh)
+                    scr[keep] = live[keep]
                 if not getattr(self, 'ck_said', False):
                     self.ck_said = True
                     print("coop: %s the host is hurt: the guest's cockpit from the last one taken while he was whole" % (
@@ -2232,6 +2251,32 @@ class Guest:
         out[ac] = a[ac]
         out[ab] = a[ab]
         return out
+
+    @staticmethod
+    def ck_outside(mask, reg, fx0, fy0, fw, fh):
+        """mask (400 x 320, bool) without the 3D window, CLEAR's boxes and the bars' rows (what the guest's window or
+        the frame's own handling draws there)"""
+        m = mask.copy()
+        m[max(0, fy0):fy0 + fh, max(0, fx0):fx0 + fw] = False
+        for (x0, y0, x1, y1), _, _ in Guest.clear_boxes(reg):
+            m[y0:y1, x0:x1] = False
+        m[BAR_ROWS[0]:BAR_ROWS[1]] = False
+        return m
+
+    @staticmethod
+    def ck_grow(mask):
+        """mask grown CK_LIVE_GROW pixels: (left, right, up and down)"""
+        left, right, ud = CK_LIVE_GROW
+        g = mask.copy()
+        for d in range(1, left + 1):
+            g[:, :-d] |= mask[:, d:]
+        for d in range(1, right + 1):
+            g[:, d:] |= mask[:, :-d]
+        h = g.copy()
+        for d in range(1, ud + 1):
+            h[:-d] |= g[d:]
+            h[d:] |= g[:-d]
+        return h
 
     @staticmethod
     def clear_boxes(reg):

@@ -428,6 +428,9 @@ func feed(pk: PackedByteArray) -> void:
 				built_sig = ""
 	st = j
 	last = clock
+	var hs := _host_state()
+	if hs and hs.has_method("host_name"):           # the mission's name in the host's language, for his banner
+		hs.host_name(str(st.get("msnfile", "")), str(st.get("op", "")))
 	_refresh()
 	_chat_refresh()
 	_mission_map()
@@ -466,21 +469,27 @@ var host_state_look := -100.0                        # (looked for once a second
 
 
 func _host_playing() -> bool:
+	var hs := _host_state()
+	if hs == null:
+		return false
+	return int(hs.state) in HOST_IN_MISSION and float(hs.clock) - float(hs.last) < 6.0
+
+
+# host_state.gd's node (null: none yet; looked for once a second meanwhile)
+func _host_state() -> Node:
 	if host_state_node == null or not is_instance_valid(host_state_node):
 		host_state_node = null
 		if clock - host_state_look < 1.0:
-			return false
+			return null
 		host_state_look = clock
 		var vp := _viewer()
 		if vp == null:
-			return false
+			return null
 		for n in vp.get_children():
 			if "movie_node" in n and "state" in n and "last" in n and "clock" in n:
 				host_state_node = n
 				break
-		if host_state_node == null:
-			return false
-	return int(host_state_node.state) in HOST_IN_MISSION and float(host_state_node.clock) - float(host_state_node.last) < 6.0
+	return host_state_node
 
 
 func _send(msg: Dictionary) -> void:
@@ -501,7 +510,9 @@ func _refresh() -> void:
 	title.text = "M I S S I O N   O U T F I T T I N G" + ("     " + op if op != "" else "")
 	brief_title.text = op
 	note_label.text = " ".join(str(st.get("note", "")).split("\n"))   # the game's line breaks: one paragraph
-	if not st.get("outfit", false):
+	if not mates_in(st.get("cols", [])):
+		info.text = "A one-man mission: no teammate's column to take.  You follow the host."
+	elif not st.get("outfit", false):
 		info.text = "Waiting for the host's Mission Outfitting screen.  You can already take a column."
 	elif col and locked:
 		info.text = "Column %d is yours.  The host has locked it." % (col + 1)
@@ -522,6 +533,15 @@ func _refresh() -> void:
 	picker.visible = true
 	_fill_picker(cols[col] if col > 0 and col < cols.size() else {}, locked, col > 0)
 	busy = false
+
+
+# the teammates' columns this mission has (the host's bridge sends a one-man mission's as off: coop_lobby.py squad_size)
+static func mates_in(cols: Array) -> int:
+	var n := 0
+	for i in range(1, cols.size()):
+		if typeof(cols[i]) == TYPE_DICTIONARY and int(cols[i].get("on", 1)):
+			n += 1
+	return n if not cols.is_empty() else 3              # (no columns said yet: as before)
 
 
 func _column_card(i: int, c: Dictionary, mine: int, locked: bool, editing: bool) -> Control:

@@ -418,7 +418,7 @@ func _process(delta: float) -> void:
 		toast.visible = clock - toast_t < TOAST_S
 	rate_t += delta
 	if rate_t >= 1.0:
-		rate = "%d KB/s out, %d KB/s in" % [sent / 1024, recv / 1024]
+		rate = "%s out, %s in" % [rate_text(sent, rate_t), rate_text(recv, rate_t)]
 		sent = 0
 		recv = 0
 		rate_t = 0.0
@@ -1273,6 +1273,17 @@ func _log(msg: String) -> void:
 	if log_f:
 		log_f.store_line(line)
 		log_f.flush()
+
+
+# the status line's rate: n bytes over secs seconds. Under 1 KB/s in B/s, under 10 KB/s with one decimal (the guest's
+# upload, his keys and mouse, is a few hundred bytes a second: "0 KB/s out" it read with a whole number of KB)
+static func rate_text(n: int, secs: float) -> String:
+	var bps := float(n) / maxf(secs, 0.001)
+	if bps < 1024.0:
+		return "%d B/s" % roundi(bps)
+	if bps < 10240.0:
+		return "%.1f KB/s" % (bps / 1024.0)
+	return "%d KB/s" % roundi(bps / 1024.0)
 
 
 # "2.8.0-beta.1" -> "Uplink 2.8 beta"; no version said: the release of that coop protocol ("Uplink 2.7"), or "another Uplink"

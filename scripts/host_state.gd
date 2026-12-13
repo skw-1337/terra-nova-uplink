@@ -13,6 +13,10 @@
 # 'TNB' (a newer host, live/coop_build.py; online through coop_net.gd): the host's game runs an older TN+ coop build
 # than his Uplink expects. A short notice (NOTE_S s, once nothing plays over the window), once: again only when it
 # changes, or after the host said nothing of it for NOTE_AGAIN s (another session).
+# The mission's name is the host's own, in his game's language (the lobby's 'GLB' state: its "op" and "msnfile", read
+# from the same dword as the number here; coop_lobby.gd passes them on, host_name()). The guest's own RESMISS.RES gave
+# it in his language: a French host on MISS22 read "Operation Sparkplug" on an English guest's banner while his own
+# screens said "Operation Delco" (13/12/2026: one mission, two languages, not a name left from another session).
 extends Node
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -40,6 +44,8 @@ var last := -100.0
 var clock := 0.0
 var names := PackedStringArray()
 var names_read := false
+var host_op_m := 0                                  # the host's own name of mission MISSn host_op_m (0: none said yet)
+var host_op := ""
 var briefs := PackedStringArray()
 var briefs_read := false
 var panel: PanelContainer
@@ -182,10 +188,25 @@ func mission_title(m: int) -> String:
 			var res = LGRes.open(v.data.data_dir().path_join("RESMISS.RES"))
 			if res and res.has(1706):
 				names = res.strings(1706)
-	var nm := names[m - 1].strip_edges().capitalize() if m - 1 < names.size() else ""
+	var nm := ""
+	if m == host_op_m and host_op != "":
+		nm = host_op.capitalize()                       # (the host's language: as his own screens and the lobby say it)
+	elif m - 1 < names.size():
+		nm = names[m - 1].strip_edges().capitalize()
 	var pos := CAMPAIGN.find(m)
 	var num := "Mission %d" % (pos + 1) if pos >= 0 else "MISS%d" % m
 	return num + (" (" + nm + ")" if nm != "" else "")
+
+
+# the host's name of his mission, from the lobby's state (coop_lobby.gd feed): "MISS22.RES" and "OPERATION DELCO".
+# A generated mission (no number, no name) or an older host (no "op") changes nothing.
+func host_name(msnfile: String, op: String) -> void:
+	var u := msnfile.strip_edges().to_upper()
+	var n := u.substr(4, u.length() - 8)
+	if not (u.begins_with("MISS") and u.ends_with(".RES") and n.is_valid_int()) or op.strip_edges() == "":
+		return
+	host_op_m = n.to_int()
+	host_op = op.strip_edges()
 
 
 # the text briefing, over the guest's view, while the host's game plays the briefing's video
@@ -233,8 +254,11 @@ func _briefing_text() -> void:
 		layer.add_child(panel)
 	if panel_of != mission:
 		panel_of = mission
-		(panel.get_child(0).get_node("head") as Label).text = "BRIEFING  ·  " + _mission_name()
 		panel_text.text = briefs[mission].strip_edges()
+	var head := panel.get_child(0).get_node("head") as Label
+	var ht := "BRIEFING  ·  " + _mission_name()             # (again each time: the host's name may come after)
+	if head.text != ht:
+		head.text = ht
 	var w := minf(vs.x * 0.62, 1100.0 * k)
 	panel_text.custom_minimum_size.x = w - 44 * k
 	panel.reset_size()

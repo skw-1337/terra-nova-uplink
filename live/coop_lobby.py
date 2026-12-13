@@ -15,6 +15,11 @@
 #   mission         number dword 0x359708 (its file MISSn.RES), name RESMISS 0x6AA string [n - 1], note 0x428BF0;
 #                   a Random Scenario Builder mission (dword 0x35CD9C != 0) has no number: its file is RESCUSTM
 #                   0x974 string 0x21 + byte 0x442F18 (FFLoadMission 0x244BE8), missaim.res, missice.res...
+#   squad size      RESMISS 0x6A6 (1702): one byte per MISSn number, the player included (1: a one-man mission,
+#                   MISS39 "Cold War", MISS14, MISS15, MISS37, the trainings). The guest was offered a column and
+#                   READY in MISS39 (13/12/2026): the squad table's slot flags (+0) did not say those slots are off
+#                   (left from the mission before?). The columns past that size are sent as off, never joined nor
+#                   written
 #   redraw          the screen's task [0x36F4B4] waits for event 0x101: posting 0x0B there (as 0x2E809C does)
 #                   redraws every column, no click; the column the host clicked last: byte 0x35CF20
 #   host's screen   the guest's name: resource 364's offset for his pilot pointed at a string of ours (the coop
@@ -78,6 +83,7 @@ class Lobby:
         self.names, self.wnames, self.snames, self.anames, self.opnames = {}, {}, {}, {}, []
         self.rsb_files = []              # RESCUSTM 0x974: the Random Scenario Builder's mission files
         self.wmask, self.amask, self.outfit_str = {}, {}, []
+        self.squad_sizes = []            # RESMISS 0x6A6: the squad's size, the player included, by MISSn number
         self.faces_file = b''            # RESBASE 215 as on disk: where it is in memory, its offsets
         self.tag = None                  # what the host's screen shows of the guest: (pilot, name, ready, face)
         self.face_done, self.face_t = False, 0.0   # his face put on that screen (RESBASE 215 is not always loaded)
@@ -113,6 +119,7 @@ class Lobby:
                 for i in range(len(fr) // 2):
                     out[i] = fr[2 * i + 1]
             self.opnames = lgres.strings(miss[0x6AA][2])
+            self.squad_sizes = list(lgres.frames(miss[0x6A6][2])[0])
             self.faces_file = lgres.load(os.path.join(d, 'RESBASE.RES'))[215][2]
         except (OSError, KeyError, IndexError, struct.error):
             pass
@@ -128,6 +135,19 @@ class Lobby:
         return struct.unpack('<H', self.g.read(a, 2))[0]
 
     # ---- reading
+    def squad_size(self):
+        """the mission's squad, the player included (1 to 4); 0 not known (a generated mission, no table)"""
+        if struct.unpack('<I', self.g.read(RSB_FLAG, 4))[0]:
+            return 0
+        no = struct.unpack('<I', self.g.read(MISSION_NO, 4))[0]
+        n = self.squad_sizes[no] if 0 < no < len(self.squad_sizes) else 0
+        return n if 1 <= n <= 4 else 0
+
+    def in_squad(self, c):
+        """column c is one this mission has (not known: as the game's table says)"""
+        n = self.squad_size()
+        return c < n if n else True
+
     def column(self, c):
         r = self.g.read(SQUAD + SQUAD_N * c, SQUAD_N)
         return {'on': r[0], 'pilot': r[6], 'suit': r[8], 'w': list(r[9:13]), 'asf': r[13]}   # on 0: no such slot here
@@ -179,8 +199,11 @@ class Lobby:
     def state(self, in_mission):
         suits, weapons, asf = self.items()
         cols = []
+        here = self.in_squad(self.col)                 # (his column, in this mission's squad)
         for c in range(4):
             col = self.column(c)
+            if not self.in_squad(c):
+                col['on'] = 0                          # (a one-man mission: no teammate's column at all)
             pid = col['pilot']
             spec = self.u8(ROWS + ROW_N * self.u8(ID2ROW + pid) + 5)
             cols.append(dict(col, name=self.names.get(pid, '#%d' % pid), spec=SPECS.get(spec, ''),
@@ -202,8 +225,8 @@ class Lobby:
             k = RSB_FIRST + self.u8(RSB_INDEX)
             f = self.rsb_files[k].strip().upper() if k < len(self.rsb_files) else ''
             op, msnfile = '', f if f.startswith('MISS') and f.endswith('.RES') else ''
-        return {**extra, 'outfit': outfit, 'mission': in_mission, 'col': self.col,
-                'locked': self.locked, 'ready': self.ready, 'host_col': self.u8(HOST_COL) & 3,
+        return {**extra, 'outfit': outfit, 'mission': in_mission, 'col': self.col if here else 0,
+                'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
                 'op': op, 'note': self.note,
                 'msnfile': msnfile, 'chat': self.chat[-12:],
                 'cols': cols, 'pilots': self.pilots(),
@@ -293,7 +316,8 @@ class Lobby:
     def tick(self, in_mission):
         """the guest on the host's screen (his name and face on his column), kept up to date; and the redraw"""
         want = None
-        if self.col and self.outfit_up(in_mission):
+        mine = self.col and self.in_squad(self.col)    # (a column this mission has: else none of his on the screen)
+        if mine and self.outfit_up(in_mission):
             want = (self.column(self.col)['pilot'], self.guest_name, self.ready, self.guest_face)
         if want != self.tag:
             self.untag()
@@ -307,7 +331,7 @@ class Lobby:
             self.face_t = time.time()                  # his face: the portraits were not loaded, again (written only:
             if self._put_face(want[0], want[3]):       # it shows at the next redraw, no redraw of its own)
                 self.dirty = True
-        if self.col and self.outfit_up(in_mission):
+        if mine and self.outfit_up(in_mission):
             self.guard()
         else:
             self.mine = None
@@ -460,11 +484,11 @@ class Lobby:
         if in_mission:
             return None
         if act == 'ready':
-            self.ready = bool(msg.get('on')) and self.col > 0
+            self.ready = bool(msg.get('on')) and self.col > 0 and self.in_squad(self.col)
             return 'ready' if self.ready else 'not ready'
         if act == 'join':
             c = int(msg.get('col', 0))
-            if c not in (1, 2, 3) or not self.column(c)['on']:
+            if c not in (1, 2, 3) or not self.column(c)['on'] or not self.in_squad(c):
                 return None
             if self.locked and self.col:
                 return 'join refused: locked'
@@ -475,7 +499,7 @@ class Lobby:
                 return 'leave refused: locked'
             self.col, self.ready, self.mine = 0, False, None
             return 'left the squad'
-        if not self.col or self.locked:
+        if not self.col or self.locked or not self.in_squad(self.col):
             return None
         base = SQUAD + SQUAD_N * self.col
         col = self.column(self.col)

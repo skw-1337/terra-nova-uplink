@@ -6,7 +6,8 @@
 // tn_model_light: xyz towards the sun (Godot axes), w 1 = on; tn_model_shade: x ambient, y diffuse (map res 82).
 // The haze: the ground's (tn_haze, the game's levels in its own colours), not Godot's fog: in linear light that lifted
 // the models' dark colours far more than the ground around them (buildings and vehicles washed out blue-grey in the
-// distance, on ground still green: seen 12/12/2026).
+// distance, on ground still green: seen 12/12/2026). And only up to the game's own cap for objects, level 6
+// (tn_haze_model: still too grey next to the game on 13/12/2026).
 shader_type spatial;
 render_mode unshaded, cull_back, fog_disabled;
 
@@ -59,6 +60,6 @@ void fragment() {
 	int frow = max(0, 15 - row);
 	int j = int(texelFetch(shade_idx, ivec2(idx, frow), 0).r * 255.0 + 0.5);
 	vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-	ALBEDO = tn_haze(tn_game_colour(texelFetch(pal_tex, ivec2(j, 0), 0).rgb) * (1.0 + tn_shot_light(wp)), wp, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);
+	ALBEDO = tn_haze_model(tn_game_colour(texelFetch(pal_tex, ivec2(j, 0), 0).rgb) * (1.0 + tn_shot_light(wp)), wp, CAMERA_POSITION_WORLD, CAMERA_VISIBLE_LAYERS);
 	}
 }

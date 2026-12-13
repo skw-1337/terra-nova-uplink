@@ -1540,9 +1540,13 @@ func _haze_fog(k: float) -> void:
 # colour in the palette's values (measured on the running game, MISS10, its table forced to one level: 0.11 at
 # level 4, 0.27 at 8, 0.49 at 12, 0.70 at 15, towards the sky's own haze colour, SKY 150 level 15); the colour is
 # taken back through the view's contrast and saturation (applied after, in sRGB: the haze then ends on the sky's own
-# colour, as in the game). The map viewer keeps its exponential fog. Godot's fog (env) still hazes the models.
+# colour, as in the game). The map viewer keeps its exponential fog. The models: the same, capped (OBJECT_HAZE_MAX).
 const HAZE_SHARE_A := 0.019      # share at level L: (A + B L) L
 const HAZE_SHARE_B := 0.00185
+# The models' haze (tn_haze_model): the game's objects stop at level 6 (0x2A23DB); TN_OBJECT_HAZE=0 hazes them as
+# the ground, as before (models up to 15)
+const OBJECT_HAZE_MAX := 6.0
+var object_haze_on := OS.get_environment("TN_OBJECT_HAZE") != "0"
 
 
 func _haze_globals() -> void:
@@ -1562,6 +1566,7 @@ func _haze_globals() -> void:
 		r = Vector4(env.fog_density, 0.0, 0.0, 2.0)
 	RenderingServer.global_shader_parameter_set("tn_haze_color", Vector4(c.r, c.g, c.b, b))
 	RenderingServer.global_shader_parameter_set("tn_haze_range", r)
+	RenderingServer.global_shader_parameter_set("tn_haze_obj", OBJECT_HAZE_MAX if object_haze_on else 15.0)
 	var on := live and env.adjustment_enabled
 	RenderingServer.global_shader_parameter_set("tn_view_bcs", Vector4(env.adjustment_brightness,
 			env.adjustment_contrast, env.adjustment_saturation, 1.0) if on else Vector4(1, 1, 1, 0))

@@ -1599,6 +1599,19 @@ var sky_clk_t := 0
 var sky_still := false                   # (no clock) two equal offsets 80 ms apart: paused till a new one
 var sky_held := false
 var sky_unheld := -100000.0              # (our ms) when the hold ended
+# The bridge's own word with each offset (SKYO's 17th byte, live_bridge.py): 1 the game stands still (its pause flag,
+# or its clock still for 0.25 s), 0 it runs. An online guest had only the views' stamp for it, and the offsets every
+# 2 s while they do not change: live (13/12/2026, French host, guest standing still) his clouds stopped 1.5 to 2.5 s
+# again and again in play and went on through a real pause. With the word: paused exactly when the host's game is,
+# the sky held where it is drawn (the offsets' line moved there: no jump after), and while the game runs the sky goes
+# on at the wind's speed across a gap of offsets up to SKY_GAP_RUN_MS (the guest's relay sends one at least every
+# 2 s). No word from the bridge (an older one), or none for SKY_FLAG_MS: the rules above.
+const SKY_FLAG_MS := 3000
+const SKY_GAP_MS := 1000                 # (no word: a longer gap is a new start, and 400 ms the farthest it goes on)
+const SKY_AHEAD_MS := 400
+const SKY_GAP_RUN_MS := 2600
+var sky_flag := -1                       # the bridge's word (-1: none)
+var sky_flag_t := -100000                # (our ms) when it came
 
 
 func _sky_reset() -> void:
@@ -1609,6 +1622,7 @@ func _sky_reset() -> void:
 	sky_still = false
 	sky_held = false
 	sky_unheld = -100000.0
+	sky_flag = -1
 	cloud_net = Vector2.ZERO
 	cloud_vel = Vector2.ZERO
 	cloud_net_sway = 0
@@ -1616,8 +1630,15 @@ func _sky_reset() -> void:
 	cloud_live_t = 0
 
 
+# the bridge's word on its game is fresh (see sky_flag)
+func _sky_word(now: int) -> bool:
+	return sky_flag >= 0 and now - sky_flag_t < SKY_FLAG_MS
+
+
 # 1 the game is paused, 0 it runs, -1 no clock to tell
 func _sky_paused(now: int) -> int:
+	if _sky_word(now):
+		return sky_flag
 	if gt_c < 0:
 		return -1
 	if gt_clock != sky_clk:
@@ -1636,6 +1657,18 @@ func _sky_in(now: int, off: Vector2, sway: int) -> void:
 		dv = Vector2(fposmod(dv.x + 128.0, 256.0) - 128.0, fposmod(dv.y + 128.0, 256.0) - 128.0)   # (it wraps at 256)
 		var ds := float(sway) - float(last[3])
 		var same := dv == Vector2.ZERO and ds == 0.0
+		var word := _sky_word(now)
+		if word and (sky_flag == 1 or sky_held) and clock_stop < 0 and dv.length() < 8.0 and ds >= 0.0 and ds < 400000.0:
+			# The bridge says the game stands still: the sky stays where it is drawn, and the offsets' line is moved
+			# there (what the game's offset did meanwhile, or the way the sky went on before the word came, is never
+			# a step once it runs again); its first offset once it runs again too. Its speed is kept (the wind's: it
+			# goes on at once, learnt again from that moment; from the last offset of the pause, 2 s before, it began
+			# at a tenth of the wind's, and from none it stood still 0.2 s and caught up). A jump while paused (a
+			# loaded game): afresh, below
+			sky_hist = [[now, float(sky_draw[0]), float(sky_draw[1]), float(sky_draw[2])]]
+			sky_wrapped = off
+			sky_still = false
+			return
 		if same and (sky_held or _sky_paused(now) == 1):
 			# The same offset, the game paused: the speed of the 1.5 s before drove the sky on for up to 1.5 s and
 			# back. Now it stops there, its speed taken again from here once the game goes on. (While our own clock
@@ -1644,7 +1677,8 @@ func _sky_in(now: int, off: Vector2, sway: int) -> void:
 				sky_hist = [[now, last[1], last[2], last[3]]]
 				sky_v = [0.0, 0.0, 0.0]
 			return
-		if now - int(last[0]) > 1000 or dv.length() >= 8.0 or ds < 0.0 or ds >= 400000.0:
+		var gap := SKY_GAP_RUN_MS if word and sky_flag == 0 else SKY_GAP_MS
+		if now - int(last[0]) > gap or dv.length() >= 8.0 or ds < 0.0 or ds >= 400000.0:
 			fresh = true                             # (a new mission, a loaded game, a long gap: afresh)
 		elif same:
 			# (the game's clock runs: a picture slower than the offsets, nothing new. No clock: 80 ms apart, paused)
@@ -1682,26 +1716,33 @@ func _sky_in(now: int, off: Vector2, sway: int) -> void:
 
 # every frame: the sky's offset and sway phase, on at the wind's speed, toward the offsets' line
 func _sky_steady() -> void:
+	_sky_steady_at(_ticks_usec() / 1000.0)           # (to the microsecond: whole ms made the frames' steps a quarter
+	                                                 # longer or shorter at 250 frames a second, some none)
+
+
+func _sky_steady_at(now: float) -> void:
 	if sky_hist.is_empty():
 		return
-	var now := _ticks_usec() / 1000.0                # (to the microsecond: whole ms made the frames' steps a quarter
-	var last: Array = sky_hist[-1]                   # longer or shorter at 250 frames a second, some none)
+	var last: Array = sky_hist[-1]
 	var dt := clampf(now - sky_draw_ms, 0.0, 100.0)
 	sky_draw_ms = now
-	var p := _sky_paused(_ticks())
+	var p := _sky_paused(int(now))
 	var hold := (p == 1 or (p < 0 and sky_still)) and clock_stop < 0
 	if hold != sky_held:
 		sky_held = hold
 		if not hold:
 			sky_unheld = now
 	var since := now - float(last[0])
-	var ahead := clampf(since, 0.0, 400.0)           # (nothing new for 0.4 s: it waits there)
+	# (nothing new for 0.4 s: it waits there. The bridge says the game runs: on at the wind's speed up to the gap
+	# that is still the same run of offsets)
+	var cap := float(SKY_GAP_RUN_MS if p == 0 and _sky_word(int(now)) else SKY_AHEAD_MS)
+	var ahead := clampf(since, 0.0, cap)
 	var after := now - sky_unheld < SKY_SPAN_MS
 	for k in 3:
 		if hold:
 			break                                    # (paused: where it is drawn)
 		var was := float(sky_draw[k])
-		if since < 400:
+		if since < cap:
 			sky_draw[k] = float(sky_draw[k]) + float(sky_v[k]) * dt
 		var to := float(last[k + 1]) + float(sky_v[k]) * ahead
 		var err := to - float(sky_draw[k])
@@ -7956,6 +7997,9 @@ func _live_update() -> void:
 				cloud_net = sky_new
 				cloud_net_sway = sway_new
 				cloud_live_t = sky_now
+			if q.size() >= 17:                          # (the bridge's word on its game: sky_flag)
+				sky_flag = 1 if q[16] == 1 else 0
+				sky_flag_t = sky_now
 			if cloud_steady:
 				_sky_in(sky_now, sky_new, q.decode_u32(12) if q.size() >= 16 else -1)
 			else:

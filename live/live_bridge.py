@@ -1869,11 +1869,17 @@ def en_mission_jeu():
 
 def boite_attend():
     """one of the game's Yes / No boxes waits for its answer over a mission (its 320 x 400 screen; the menus' and the
-    options page's are on their 640 x 480 screens, seen whole)"""
+    options page's are on their 640 x 480 screens, seen whole). Its list not read to its end (dialog_waiting None): a
+    box taken as waiting while the game is paused in the mission's video mode (the boxes pause it; Enter is their
+    Yes), not while the mission runs (Enter is the dropship's key)"""
     try:
         mf = globals().get('m_frame')
-        return bool(PLAY and BOX_DIALOG and mf) and struct.unpack('<hh', g.read(mf, 4)) == (320, 400) \
-            and fail_box.dialog_waiting(g.read, BOX_DIALOG)
+        if not (bool(PLAY and BOX_DIALOG and mf) and struct.unpack('<hh', g.read(mf, 4)) == (320, 400)): return False
+        w = fail_box.dialog_waiting(g.read, BOX_DIALOG)
+        if w is None:
+            ap = globals().get('A_PAUSE')
+            return bool(ap) and fail_box.held(g.read, ap, (320, 400))
+        return bool(w)
     except Exception:                         # (not BaseException: a SystemExit / Ctrl+C goes through)
         return False
 

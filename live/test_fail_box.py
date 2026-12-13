@@ -182,8 +182,32 @@ check('its handler taken out: not waiting', not fail_box.dialog_waiting(g.read, 
 handlers(0x275AB4, 0x245788)
 check('its handler further down the list: waiting', fail_box.dialog_waiting(g.read, DLG))
 m[0xA00000:0xA00004] = struct.pack('<I', 0xA00000)    # (a list that loops: given up)
-check('a looping list: not waiting, no hang', not fail_box.dialog_waiting(g.read, DLG))
-check('no dialog found: never waiting', not fail_box.dialog_waiting(g.read, None))
+check('a looping list: not known (None), no hang', fail_box.dialog_waiting(g.read, DLG) is None)
+check('no dialog found: never waiting', fail_box.dialog_waiting(g.read, None) is False)
+
+
+class FailAt:
+    """the game's memory, its reads failing (raise, or b'' as the bridge's read on an error) from the address lo on"""
+    def __init__(self, lo, how): self.lo, self.how = lo, how
+    def read(self, a, n):
+        if a >= self.lo:
+            if self.how == 'raise': raise OSError('read failed')
+            return b''
+        return bytes(m[a:a + n])
+
+
+handlers(0x275AB4, 0x244A30)
+check('the list not read (a read raises): not known (None)', fail_box.dialog_waiting(FailAt(0xA00000, 'raise').read, DLG) is None)
+check('the list not read (an empty read): not known (None)', fail_box.dialog_waiting(FailAt(0xA00000, 'empty').read, DLG) is None)
+check('the answered flag not read: not known (None)', fail_box.dialog_waiting(FailAt(DLG[1], 'empty').read, DLG) is None)
+handlers(0x275AB4, 0x244A30)
+m[0xA00040:0xA00044] = struct.pack('<I', 0x10)       # (a pointer out of the game's memory)
+check('a broken pointer in the list: not known (None)', fail_box.dialog_waiting(g.read, DLG) is None)
+handlers(0x275AB4, 0x244A30)
+check('the list read to its end, no box: False (not None)', fail_box.dialog_waiting(g.read, DLG) is False)
+handlers(*([0x275AB4] * 40))
+check('a list longer than the walk (40 handlers): not known (None)', fail_box.dialog_waiting(g.read, DLG) is None)
+handlers(0x275AB4, 0x244A30)
 
 # ---- the pause alone (plain_pause): Uplink keeps its view; a box waiting, the fail box open: the game's screen
 state(0, 0)                                         # (the fail box's "answered" is the dialog's: 0, a box could wait)
@@ -198,6 +222,14 @@ check('the fail box open (its flags): not plain', not fail_box.plain_pause(g.rea
 state(1, 1)
 check('the fail box answered No ("shown" left set): plain', fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr))
 state(0, 0)
+m[0xA00000:0xA00004] = struct.pack('<I', 0xA00000)    # (a list that loops: a box can't be ruled out)
+check('the list not read to its end (loop): not plain (a box may be up: the game\'s screen)',
+      not fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr))
+handlers(0x275AB4, 0x244A30)
+check('the list not read (a read fails): not plain', not fail_box.plain_pause(FailAt(0xA00000, 'raise').read, PAUSE,
+                                                                             (320, 400), DLG, adr))
+check('... nor with an empty read', not fail_box.plain_pause(FailAt(0xA00000, 'empty').read, PAUSE, (320, 400), DLG, adr))
+check('the list read again: plain', fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr))
 check('no dialog found in this exe: not plain (the screen as before)', not fail_box.plain_pause(g.read, PAUSE, (320, 400), None, adr))
 check('the options page (640 x 480): not plain (photographed whole)', not fail_box.plain_pause(g.read, PAUSE, (640, 480), DLG, adr))
 check('the photo mode\'s pause: not plain', not fail_box.plain_pause(g.read, PAUSE, (320, 400), DLG, adr, in_mission=False))
@@ -291,6 +323,10 @@ m[0x38FB20:0x38FB24] = struct.pack('<I', 0x3A0000)
 d = fail_box.describe(g.read, PAUSE2, DLG, adr, 0x38FB20)
 check('describe: no box, the map\'s view said (%s)' % d, d.startswith('no box') and 'map view 0x3a0000' in d)
 m[0x38FB20:0x38FB24] = bytes(4)
+m[0xA00000:0xA00004] = struct.pack('<I', 0xA00000)
+d = fail_box.describe(g.read, PAUSE2, DLG, adr, 0x38FB20)
+check('describe: the list not read to its end: said so (%s)' % d, d.startswith('a box not ruled out'))
+handlers(0x275AB4)
 check('describe: nothing found: no error', fail_box.describe(g.read, None, None, None, None).startswith('no box'))
 m[PAUSE2] = 0
 
@@ -404,6 +440,19 @@ class Boom:
     def read(self, a, n): raise SystemExit(3)
 
 
+# the list not read to its end (fail_box.dialog_waiting None): Enter held while the game is paused in the mission's
+# video mode (a box could be up: Enter is its Yes), passed on while the mission runs (the dropship's key)
+env['A_PAUSE'] = PAUSE
+gm2[0xA00000:0xA00004] = struct.pack('<I', 0xA00000)
+gm2[0xA0000D:0xA00011] = struct.pack('<I', 0x275AB4)
+gm2[HEAD:HEAD + 4] = struct.pack('<I', 0xA00000)
+gm2[DLG[1]] = 0
+gm2[PAUSE], gm2[0x449] = 1, 0x8A
+check('bridge boite_attend: the list not read, the game paused: a box may wait (True)', env['boite_attend']() is True)
+gm2[PAUSE] = 0
+check('bridge boite_attend: the list not read, the mission running: False (Enter is the dropship)',
+      env['boite_attend']() is False)
+box_waits(False)
 env['g'] = Boom()
 try:
     env['boite_attend']()

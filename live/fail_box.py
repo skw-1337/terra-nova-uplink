@@ -23,6 +23,9 @@
 # such handler. While a box waits in a mission the bridge does not pass Enter on (it is the game's Yes: Alt+X then
 # Enter quits to DOS, Ctrl+Esc then Enter aborts the mission, and Enter is also the key that calls the dropship).
 #   TN_BOX_ENTER=0: Enter passed on as before.
+#   The list not read to its end (a read that fails, a broken pointer, more than WALK handlers): not known (None), and
+# taken as "a box may be up" (laptop review, 13/12/2026: a read error said "no box" and a real Yes / No box was hidden
+# behind Uplink's "Paused"): the game's screen is sent, and Enter held while the game is paused.
 # The game's pause alone (P: no Yes / No box waits, plain_pause) is not sent as the game's screen (13/12/2026, laptop
 # host: its raw 320 x 400 picture, pixelated terrain and the "Paused" box, in place of Uplink's HD view): Uplink keeps
 # its 3D view with a small "Paused" note (the bridge's 'MOD' says so, viewer.gd). Only a real box (the fail box, Alt+X,
@@ -102,14 +105,16 @@ def mission_screen(read, pause_adr, frame, pal_adr, in_mission=True):
 def plain_pause(read, pause_adr, frame, dialog, fail_adr=None, in_mission=True):
     """the game holds the mission with its pause alone (P): the general rule's hold, and no Yes / No box waiting (the
     dialog's handler not in the list, the fail box not open). False when the dialog was not found (dialog None: a box
-    can't be told from the pause) or TN_PAUSE_VIEW=0"""
+    can't be told from the pause), when its list could not be read to its end (dialog_waiting None: a box may be up,
+    the game's screen is sent as before) or TN_PAUSE_VIEW=0"""
     if not (PAUSE_VIEW and GAME and in_mission and dialog) or not held(read, pause_adr, frame): return False
     try:
-        return not dialog_waiting(read, dialog) and not is_open(read, fail_adr, frame)
+        return dialog_waiting(read, dialog) is False and not is_open(read, fail_adr, frame)
     except Exception:
         return False
 
 
+WALK = 32                           # (dialog_waiting: the most handlers walked in the game's list)
 _DIALOG = re.escape(b'\xb8') + b'(....)' + re.escape(bytes.fromhex('30ed31d231db882d')) + b'(....)' + re.escape(b'\x88\x2d') + \
     b'(....)' + re.escape(bytes.fromhex('31c9e8')) + b'(....)'
 _HOOK = bytes.fromhex('5689c684c9740cb8')      # its handler's install: "push esi / mov esi, eax / test cl, cl / je / mov eax, [list]"
@@ -132,19 +137,25 @@ def find_dialog(code, base=0x200000):
 
 def dialog_waiting(read, d):
     """the game's Yes / No dialog waits for its answer: its key handler in the game's list (any screen: the caller
-    checks it is a mission's)"""
+    checks it is a mission's). True / False, or None when it can't be told (a read that fails, a pointer out of the
+    game's memory, the list not ended in WALK steps; a mission's list holds 4 or 5: snapshots of 12/12/2026): the
+    callers then take a box as possibly up (plain_pause sends the game's screen, Enter held while the game is paused).
+    No dialog found in this exe: False (the callers check it themselves)"""
     if not d: return False
     h, ans, head = d
     try:
-        if read(ans, 1) != b'\x00': return False
+        a = read(ans, 1)
+        if not a: return None
+        if a != b'\x00': return False
         p = struct.unpack('<I', read(head, 4))[0]
-        for _ in range(32):
-            if p == head + 8 or not 0x1000 <= p < 0x4000000: return False
+        for _ in range(WALK):
+            if p == head + 8: return False
+            if not 0x1000 <= p < 0x4000000: return None
             if struct.unpack('<I', read(p + 0xD, 4))[0] == h: return True
             p = struct.unpack('<I', read(p, 4))[0]
     except Exception:
-        return False
-    return False
+        return None
+    return None
 
 
 def is_enter(sc, mapped=None):
@@ -198,9 +209,12 @@ def describe(read, pause_adr, dialog, fail_adr, map_adr):
     screens over a mission (its big map, COMM, the mission's end, the death camera) set that flag is seen with this
     line, and the rule narrowed then if one does"""
     try:
-        if dialog_waiting(read, dialog):
+        w = dialog_waiting(read, dialog)
+        if w:
             what = 'the failed mission\'s box' if fail_adr and read(fail_adr[0], 1) == b'\x01' and \
                 read(fail_adr[1], 1) == b'\x00' else 'a Yes / No box'
+        elif w is None:
+            what = 'a box not ruled out (the game\'s list of handlers not read to its end)'
         else:
             what = 'no box (the game\'s pause, or another screen that pauses it)'
         pb = read(pause_adr, 1) if pause_adr else b''

@@ -190,6 +190,12 @@ var win := Rect2()                   # the game's 3D window (320 x 400 units), f
 # WEAPON, compass strip. Everything drawn in a panel moves with it
 const REG_HOME: Array[Vector2] = [Vector2(17, 276), Vector2(118, 264), Vector2(217, 264), Vector2(33, 6)]
 var reg_move: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+# With a suit of his (state 0), 'GPN' brings only the host's mission clock (coop_guest.py clock_tile: its cockpit picture
+# goes every 15 to 60 s, the clock stepped only then): taken only inside this box (the bridge's CLOCK_AREA: left of the
+# map panel, above the COMM panel, where the usual and the training cockpits have their clock) and clear of the 3D
+# window. TN_COOP_CLOCK_TILE=0: none taken with a suit
+const CLOCK_ZONE := Rect2i(0, 236, 112, 40)
+var clock_tiles := OS.get_environment("TN_COOP_CLOCK_TILE") != "0"
 var lobby: CanvasLayer               # the Mission Outfitting lobby ('GLB' packets, coop_lobby.gd)
 var sound: Node                      # the game's sounds at his place ('SND' packets, coop_sound.gd)
 var views: Node                      # his own infrared, full view (G) and 360 view (B): coop_views.gd
@@ -608,10 +614,12 @@ func _cockpit(pk: PackedByteArray) -> void:
 
 # No suit of his (state not 0: he watches the host, or the seconds of SUIT DESTROYED and EVAC MODE, when the host's
 # bridge sends them too): the host's panels and bars as his screen has them, live ('GPN', coop_guest.py spec_panels):
-# each region's pixels (the cockpit's palette indices) put into the cockpit's picture
+# each region's pixels (the cockpit's palette indices) put into the cockpit's picture. With a suit of his: only tiles
+# within CLOCK_ZONE (the host's clock), the others skipped
 func _panels_live(pk: PackedByteArray) -> void:
-	if state == 0 or cockpit_img == null or cockpit_pal.size() < 768 or not (cockpit.texture is ImageTexture):
+	if (state == 0 and not clock_tiles) or cockpit_img == null or cockpit_pal.size() < 768 or not (cockpit.texture is ImageTexture):
 		return
+	var took := false
 	var n: int = pk[3]
 	var at := 4 + 8 * n
 	if pk.size() <= at:
@@ -625,6 +633,10 @@ func _panels_live(pk: PackedByteArray) -> void:
 		var h := pk.decode_s16(10 + 8 * k)
 		if w <= 0 or h <= 0 or x0 < 0 or y0 < 0 or x0 + w > 320 or y0 + h > 400 or o + w * h > raw.size():
 			return
+		if state == 0 and (not CLOCK_ZONE.encloses(Rect2i(x0, y0, w, h)) or win.intersects(Rect2(x0, y0, w, h))):
+			o += w * h                                       # (with his suit: the clock only)
+			continue
+		took = true
 		var rgba := PackedByteArray()
 		rgba.resize(w * h * 4)
 		for i in w * h:
@@ -642,6 +654,8 @@ func _panels_live(pk: PackedByteArray) -> void:
 			cockpit_idx_img.blit_rect(Image.create_from_data(w, h, false, Image.FORMAT_RG8, rg), Rect2i(0, 0, w, h), Vector2i(x0, y0))
 		o += w * h
 		cockpit_img.blit_rect(Image.create_from_data(w, h, false, Image.FORMAT_RGBA8, rgba), Rect2i(0, 0, w, h), Vector2i(x0, y0))
+	if not took:
+		return
 	(cockpit.texture as ImageTexture).update(cockpit_img)
 	if cockpit_idx != null and cockpit_idx_img != null:
 		cockpit_idx.update(cockpit_idx_img)

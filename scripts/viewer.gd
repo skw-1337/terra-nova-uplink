@@ -8759,6 +8759,12 @@ var clock_follow_on := OS.get_environment("TN_COOP_CLOCK_FOLLOW") != "0"
 const CLOCK_FOLLOW_WIN := 2000                       # ms
 const CLOCK_FOLLOW_PCT := 0.04                       # of the game's step (the view 4 % slower while it catches up)
 var lat_win: Array = []                              # [our ms, lateness]: the least lateness of the window first
+# What clk_off went up by on top of CLOCK_DRIFT is let go again at most CLOCK_FOLLOW_FALL of each step (the view 2 %
+# faster, as coop_feel.gd's DELAY_DOWN), not at once: views later for a few seconds (a slower route, a busy Wi-Fi)
+# then on time again had the view thrown forward by all of it in one go (+80 ms for 6 s: 82 ms of the game in 10
+# states, 27 ms before; review of 13/12/2026). clk_base: clk_off as CLOCK_DRIFT alone has it (the old one).
+const CLOCK_FOLLOW_FALL := 0.02
+var clk_base := INF
 var state_due := 0.0                                 # when the state last received is due (our ms; 0: by its arrival)
 var state_new := false                               # ... and it is a new picture of the game (its clock moved)
 var cam_due := 0.0                                   # when the camera is due at cam_to
@@ -8792,6 +8798,7 @@ func _state_clock(now: int) -> void:
 	clk_last_t = now
 	if not ok:
 		clk_off = INF
+		clk_base = INF
 		state_due = 0.0
 		lat_win.clear()
 		if ease_path != "":
@@ -8812,7 +8819,14 @@ func _state_clock(now: int) -> void:
 		var floor_l := float(lat_win[0][1])
 		if clk_off < INF and floor_l > clk_off + CLOCK_DRIFT:
 			rise = minf(floor_l - clk_off, CLOCK_DRIFT + CLOCK_FOLLOW_PCT * float(step))
-	clk_off = minf(clk_off + rise, late)
+		var base := minf(clk_base + CLOCK_DRIFT, late)
+		var off := minf(clk_off + rise, late)
+		if clk_off < INF and clk_off > clk_base:         # (some of it the follow's own: let go slowly; never so
+			off = maxf(off, base + maxf(clk_off - clk_base - CLOCK_FOLLOW_FALL * float(step), 0.0))   # otherwise)
+		clk_base = base
+		clk_off = off
+	else:
+		clk_off = minf(clk_off + rise, late)
 	state_due = float(gt_clock) + clk_off + clock_delay
 	if ease_path != "":
 		_ease_log("S", now, step, rise)

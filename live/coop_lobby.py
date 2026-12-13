@@ -373,7 +373,8 @@ class Lobby:
         last is tried first: a scan of 12 MB cost about 90 ms of the bridge's loop at each change of the lobby)"""
         first = b'N. ap Io\x00B. ap Io\x00'
         old = getattr(self, 'names_at', 0)
-        if old and SCAN_CACHE and self.g.read(old + 0x3A2, len(first)) == first and self.u16(old) > 230:
+        if old and SCAN_CACHE and self.g.read(old + 0x3A2, len(first)) == first and self.u16(old) > 230 \
+                and struct.unpack('<I', self.g.read(old + 2, 4))[0] == 0x3A2:
             return old
         for chunk in range(0x400000, 0x1000000, 0x100000):
             m = self.g.read(chunk, 0x100000 + 32)

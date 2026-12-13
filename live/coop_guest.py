@@ -151,9 +151,9 @@ PTS_FAST = 1100               # online: the shots' dust with each view while its
 GCK_AGAIN, GCK_SLOW = 5.0, 60.0
 # online: the bridge's packets about the picture relayed to the guest (relay), and their least gap (s): the sky's
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
-X_GUARD = os.environ.get('TN_COOP_X_GUARD') != '0'
 RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1,
              b'HLDN': 0.05}
+X_GUARD = os.environ.get('TN_COOP_X_GUARD') != '0'   # (read_input: a packet late after his 'X' is not a join)
 KEYS = {0x11, 0x1F, 0x1E, 0x20, 0x39}   # the only keys a guest can hold: W S A D, Space (network input is filtered)
 if STOP_ON:
     KEYS.add(STOP_KEY)                  # ... and his Stop (half speed forward)

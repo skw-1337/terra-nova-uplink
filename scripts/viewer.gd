@@ -2913,7 +2913,8 @@ func _far_note_pose(node: Node3D, p: Array, now: int) -> void:
 	if not far_take or not (far_keep or far_near) or not node.has_meta("gk"):
 		return
 	var gk: Array = node.get_meta("gk")
-	if pose_far_walk(p, gk[6] if gk.size() > 6 and gk[6] is PackedFloat32Array else PackedFloat32Array()):
+	if pose_far_walk(p, gk[6] if gk.size() > 6 and gk[6] is PackedFloat32Array else PackedFloat32Array(),
+			_unit_velocity(node, now).length()):
 		node.set_meta("far_walk", now)                   # (a near one on its own steps too: far_near_walk)
 	else:
 		node.set_meta("far_game", now)                   # (kept only with far_keep: far_kept)
@@ -2933,9 +2934,12 @@ func _far_note_pose(node: Node3D, p: Array, now: int) -> void:
 # 0.019 at 1-2 units a second, 0.036 at 3-5, 0.09 at most). Read against the middle, a walking suit's poses were not
 # that walk 85 % of the time beyond 35 units, 44 % from 12 to 35: it kept the game's pose (FAR_KEEP_MS each time), its
 # feet still under it, and glided (seen by skw in 2.8 and v5.4). Each knee now against the middle moved by the two knees' mean offset, that
-# offset at most FAR_WALK_LAG.
+# offset at most FAR_WALK_LAG, or the suit's move in FAR_WALK_LAG_S (speed: its units a second, _unit_velocity): a picture
+# of the game is ~15 ms on that tape, but a slower host or a running suit moves further (review: at 6 to 10 units a
+# second half its poses were over 0.1, and 4 units a second at 35 pictures a second is 0.11: they glided again).
 const FAR_WALK_LAG := 0.1
-static func pose_far_walk(p: Array, aim: PackedFloat32Array = PackedFloat32Array()) -> bool:
+const FAR_WALK_LAG_S := 0.05                   # s: the game at 20 pictures a second
+static func pose_far_walk(p: Array, aim: PackedFloat32Array = PackedFloat32Array(), speed := 0.0) -> bool:
 	if p.size() < 16:
 		return false
 	var off: Array[Vector3] = []
@@ -2946,7 +2950,7 @@ static func pose_far_walk(p: Array, aim: PackedFloat32Array = PackedFloat32Array
 		tol.append(FAR_WALK_TOL * maxf(hip.distance_to(ank), 0.05))
 		off.append((p[leg[1]] as Vector3) - (hip + ank) * 0.5)
 	var lag := (off[0] + off[1]) * 0.5
-	if lag.length() > FAR_WALK_LAG or off[0].distance_to(lag) > tol[0] or off[1].distance_to(lag) > tol[1]:
+	if lag.length() > maxf(FAR_WALK_LAG, FAR_WALK_LAG_S * speed) or off[0].distance_to(lag) > tol[0] or off[1].distance_to(lag) > tol[1]:
 		return false
 	for arm in [[10, 12, 14, 2], [11, 13, 15, 5]]:
 		if aim.size() >= 6 and aim[arm[3]] > 0.0:

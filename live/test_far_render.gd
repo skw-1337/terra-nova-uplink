@@ -296,7 +296,7 @@ func _test_far_keep() -> void:
 # tape: knees at their middles on 15 % of such poses, on 90 % of the stepping ones). The game's walk read that way
 # (after its update, before its draw) is still that walk, walking, running, sideways, turning; drawn in full it never
 # is; a knee off on its own, or both further off than a picture's move, is not.
-func _lagged_poses(detail: int, vel: Vector2, turn: float, aim := PackedFloat32Array()) -> Array:
+func _lagged_poses(detail: int, vel: Vector2, turn: float, aim := PackedFloat32Array(), dt := 1.0 / 60.0) -> Array:
 	var sg := SuitGait.new()
 	sg.ground = func(_x: float, _y: float) -> float: return 0.0
 	sg.glances = false
@@ -305,7 +305,6 @@ func _lagged_poses(detail: int, vel: Vector2, turn: float, aim := PackedFloat32A
 		sg.aim = aim.duplicate()
 	var out := []
 	var t := 0.0
-	var dt := 1.0 / 60.0
 	for i in 180:
 		t += dt
 		sg.step(t * vel.x, t * vel.y, sg.zoff, 0.3 + turn * t, dt, t, 0.9, 0.0, 0, vel)
@@ -349,6 +348,24 @@ func _test_far_walk_lag() -> void:
 	for w in p0:
 		fall.append(pivot + ((w as Vector3) - pivot).rotated(Vector3.RIGHT, deg_to_rad(60.0)))
 	_check(not Viewer.pose_far_walk(fall), "a fall from a late pose: not the simplified walk, the game's pose kept")
+	# (review) a running suit on a slower host: 4.5 units a second, the game at 30 pictures a second, its knees 0.15 late
+	var fast: Array = _lagged_poses(14, Vector2(4.5, 0.0), 0.0, PackedFloat32Array(), 1.0 / 30.0)
+	var fast_full: Array = _lagged_poses(99, Vector2(4.5, 0.0), 0.0, PackedFloat32Array(), 1.0 / 30.0)
+	var n_fast := 0
+	var n_fixed := 0
+	var n_fast_full := 0
+	for p in fast:
+		n_fast += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(), 4.5) else 0
+		n_fixed += 1 if Viewer.pose_far_walk(p) else 0
+	for p in fast_full:
+		n_fast_full += 1 if Viewer.pose_far_walk(p, PackedFloat32Array(), 4.5) else 0
+	_check(n_fast == fast.size(), "running 4.5 units a second, the game at 30 pictures a second: read as the walk on %d of %d (a fixed %.2f cap: %d)" % [
+			n_fast, fast.size(), Viewer.FAR_WALK_LAG, n_fixed])
+	_check(n_fast_full == 0, "the same drawn in full: never the simplified walk (%d of %d)" % [n_fast_full, fast_full.size()])
+	var crouch: Array = p0.duplicate()
+	for j in [4, 5]:
+		crouch[j] = (crouch[j] as Vector3) + Vector3(0.0, 0.0, Viewer.FAR_WALK_LAG + 0.03)
+	_check(not Viewer.pose_far_walk(crouch, PackedFloat32Array(), 1.0), "both knees off further than a walking suit's picture: still not the walk")
 
 
 # 1g. (v55-walk-glide) real poses: walking suits as the bridge sent them on the stress scene's tape (11/12/2026,

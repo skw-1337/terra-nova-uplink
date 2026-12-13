@@ -1,6 +1,7 @@
 extends RefCounted
 # The co-op guest's own suit moved at once by his move keys, the host's views then taken in (his window only; made by
-# viewer.gd _coop_predict, only when TN_COOP_PREDICT is "1" or "views": otherwise this file is never loaded).
+# viewer.gd _coop_predict, only when TN_COOP_PREDICT is "1" / "true" / "on" or "views", spaces and case aside:
+# otherwise this file is never loaded).
 # His keys go to the host's game, which moves his suit at its next update; its views come back and his window draws
 # each a little after it came (coop_feel.gd). So walking, stepping aside or stopping took a round trip. Here his
 # window draws his view (and his suit's legs) where his keys are taking it, from where the views have him; the sums
@@ -8,8 +9,9 @@ extends RefCounted
 # nothing of this goes to the host, the bridge or TN+ (its only packets are the empty numbered moves coop_feel.gd
 # already sends, 'M' with no move, to keep the time his inputs take known).
 # Not predicted: his suit in the air (jets, a Bound, a fall), his gamepad, his fire, his lock, the other units.
-#  TN_COOP_PREDICT        unset / 0: off (nothing loaded, nothing changed); 1: on; views: the lead from the views'
-#                         own speed only (his keys not guessed: says which half makes an elastic)
+#  TN_COOP_PREDICT        unset / 0 / anything else: off (nothing loaded, nothing changed); 1, true or on: on;
+#                         views: the lead from the views' own speed only (his keys not guessed: says which half
+#                         makes an elastic). Spaces around and upper case are taken as well (" 1", "On", "VIEWS")
 #  TN_COOP_PREDICT_BREAKER=0   no automatic cut-off (bench only)
 #  TN_COOP_PREDICT_TRACE=1     every input of the sums (and the lead that came out) written as it goes, a line each,
 #                              to user://coop_logs/predict_trace_<date>.jsonl (live/test_coop_predict.gd replays one:
@@ -42,13 +44,14 @@ var log_f: FileAccess
 var sum_t := -1.0
 var dy := 0.0
 var tripped_said := false
+var trip_logs := 0                   # (cut-offs written to the log: tests)
 var run := OS.get_environment("TN_RUN") == "1"
 var trace_f: FileAccess
 
 
 static func wanted() -> int:
-	match OS.get_environment("TN_COOP_PREDICT"):
-		"1":
+	match OS.get_environment("TN_COOP_PREDICT").strip_edges().to_lower():
+		"1", "true", "on":
 			return 1
 		"views":
 			return 2
@@ -183,7 +186,10 @@ func _update(a: Vector3, now: float) -> void:
 	_trace_out()
 	if core.tripped and not tripped_said:
 		tripped_said = true
+		trip_logs += 1
 		_log("cut off until the mission ends: " + core.trip_reason)
+	elif not core.tripped:
+		tripped_said = false                                # (the core started again by itself: a game clock far back)
 	if sum_t < 0.0:
 		sum_t = now
 	elif now - sum_t >= SUMMARY_S * 1000.0:

@@ -1,7 +1,7 @@
 """The guest's prediction stays out of the way when it is off (scripts/coop_predict.gd, TN_COOP_PREDICT).
 
 Reads the files only (no game, no network): viewer.gd touches it at four places only, each behind the object that is
-made only when TN_COOP_PREDICT is "1" or "views"; coop_feel.gd's one change is behind predict_walk, which only
+made only when TN_COOP_PREDICT is "1" / "true" / "on" or "views"; coop_feel.gd's one change is behind predict_walk, which only
 coop_predict.gd sets; the coop protocol's version is unchanged; the prediction sends nothing but the empty numbered
 move coop_feel.gd already sends; the bridge and the host's side do not know of it.
   python live/test_coop_predict_hooks.py
@@ -43,9 +43,9 @@ expected = [
     'if coop_predict != null:',
     'coop_predict.apply()',
     'var coop_predict: RefCounted',
-    'var coop_predict_env := OS.get_environment("TN_COOP_PREDICT")',
+    'var coop_predict_env := OS.get_environment("TN_COOP_PREDICT").strip_edges().to_lower()',
     'func _coop_predict() -> RefCounted:',
-    'if coop_predict == null and guest_win and coop_predict_env in ["1", "views"]:',
+    'if coop_predict == null and guest_win and coop_predict_env in ["1", "true", "on", "views"]:',
     'coop_predict = load("res://scripts/coop_predict.gd").new()',
     'coop_predict.v = self',
     'return coop_predict',
@@ -63,8 +63,8 @@ for i, u in code_uses:
 # the factory: nothing made unless the switch says 1 / views, and only in the guest's window
 fac = '\n'.join(viewer)
 m = re.search(r'func _coop_predict\(\) -> RefCounted:\n(.*?)\n\n', fac, re.S)
-check(m is not None and 'guest_win' in m.group(1) and 'coop_predict_env in ["1", "views"]' in m.group(1),
-      'viewer.gd: _coop_predict makes nothing unless TN_COOP_PREDICT is 1 / views, in the guest window')
+check(m is not None and 'guest_win' in m.group(1) and 'coop_predict_env in ["1", "true", "on", "views"]' in m.group(1),
+      'viewer.gd: _coop_predict makes nothing unless TN_COOP_PREDICT is 1 / true / on / views, in the guest window')
 check('preload("res://scripts/coop_predict' not in fac, 'viewer.gd: the prediction is never preloaded (not loaded at all when off)')
 
 feel = read('scripts/coop_feel.gd')
@@ -84,6 +84,38 @@ for d in ('scripts', 'live', 'launcher', 'tools'):
                 if 'predict_walk' in t or 'coop_predict' in t or 'TN_COOP_PREDICT' in t:
                     others.append(f)
 check(not others, 'nothing else knows of it (bridge, host, TN+ side, launcher): %s' % (others or 'none'))
+
+# OFF byte for byte: against the files as they were before the hooks (BASE, the commit that only added the core),
+# viewer.gd and coop_feel.gd lose nothing and gain only lines that are comments, blank, or the guarded hooks above
+# (whose objects are never made when off): nothing else of the window changes with TN_COOP_PREDICT unset
+BASE = 'b2e762c'
+import difflib, subprocess
+HOOK_LINES = {
+    'scripts/viewer.gd': [l for l in expected] + ['p += Vector2(po.x, po.z)', 'ez += po.y'],
+    'scripts/coop_feel.gd': ['var predict_walk := false', 'if predict_walk and walking():', 'l = 0.0',
+                             'elif walk_lead_on and walking():'],
+}
+for rel, allowed in HOOK_LINES.items():
+    try:
+        old = subprocess.run(['git', 'show', '%s:%s' % (BASE, rel)], cwd=ROOT, capture_output=True, check=True)
+        old = old.stdout.decode('utf-8').replace('\r\n', '\n').split('\n')
+    except Exception as e:
+        check(False, '%s: compared with %s (git: %s)' % (rel, BASE, e))
+        continue
+    new = read(rel).split('\n')
+    gone, odd = [], []
+    for d in difflib.ndiff(old, new):
+        if d.startswith('- '):
+            gone.append(d[2:])
+        elif d.startswith('+ '):
+            c = d[2:].split('#')[0].strip()
+            if c and c not in allowed:
+                odd.append(c)
+    # (the one line coop_feel.gd changed: its 'if' became the 'elif' after the new branch)
+    if rel == 'scripts/coop_feel.gd':
+        gone = [g for g in gone if g.split('#')[0].strip() != 'if walk_lead_on and walking():']
+    check(not gone and not odd, '%s against %s: only comments and guarded hook lines added (removed %s, other %s)'
+          % (rel, BASE, gone or 'none', odd or 'none'))
 
 net = read('scripts/coop_net.gd')
 m = re.search(r'const COOP_VERSION := "(\d+)"', net)

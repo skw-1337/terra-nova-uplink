@@ -9570,13 +9570,14 @@ func _coop_feel() -> RefCounted:
 
 
 # The co-op guest's own suit moved at once by his move keys, the host's views then taken in (coop_predict.gd), his
-# window only. Off unless TN_COOP_PREDICT is "1" or "views": then nothing is loaded and this stays null
+# window only. Off unless TN_COOP_PREDICT is "1" (or "true", "on") or "views", spaces and case aside: otherwise nothing
+# is loaded and this stays null
 var coop_predict: RefCounted
-var coop_predict_env := OS.get_environment("TN_COOP_PREDICT")
+var coop_predict_env := OS.get_environment("TN_COOP_PREDICT").strip_edges().to_lower()
 
 
 func _coop_predict() -> RefCounted:
-	if coop_predict == null and guest_win and coop_predict_env in ["1", "views"]:
+	if coop_predict == null and guest_win and coop_predict_env in ["1", "true", "on", "views"]:
 		coop_predict = load("res://scripts/coop_predict.gd").new()
 		coop_predict.v = self
 	return coop_predict

@@ -84,6 +84,10 @@ def main():
     gu.gid = 0
     gu.cut_own_line(5, line)
     check(not g.writes, 'he drives no suit (left): nothing written')
+    snd = st.SOUND0 + 275 * 2 + 183                      # (squadmate 2's voice on Sara's channel: the game gave it on)
+    g, gu = setup(sound=snd)
+    gu.cut_own_line(5, snd)
+    check(not g.writes, "a line in another pilot's voice on her channel: nothing written")
 
     g, gu = setup(sound=2046)
     gu.cut_own_line(5, 2046)

@@ -188,6 +188,16 @@ class Subtitles:
                 return h if 0 <= h <= 63 else -1
         return -1
 
+    def voice_of(self, entity):
+        """the radio voice of the squadmate in that entity's suit (its pilot's, voice()), None if not a squadmate's"""
+        if not self.ok or not entity: return None
+        rec = self.g.read(self.pilots, 0x32 * 4)
+        for k in (1, 2, 3):
+            r = rec[0x32 * k:0x32 * k + 8]
+            if r[0] and struct.unpack_from('<H', r, 2)[0] == entity:
+                return voice(r[6])
+        return None
+
     def poll(self, now, in_mission=True, mute=0):
         """the 'SUBT' packets to send now: one when a squadmate starts a clip, again every fifth of a second while it
         plays (its last one says it is over). mute: the entity of a suit a co-op guest drives (its pilot's AI lines,

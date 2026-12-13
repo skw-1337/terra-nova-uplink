@@ -354,8 +354,8 @@ VOICE0, HOST_VOICE, VOICE_KEEP = 2650, range(2650, 2789), {2650 + 0x69}
 # A squadmate's suit the guest drives keeps its place in the host's squad (its pilot, its talker slot: the radio
 # voice), and the game's squad radio does not ask who drives it: "Enemy detected!", "All clear." in Sara's voice while
 # he was Sara (12/12/2026). That suit's clips (its talker slot's channel, subtitles.py handle_of) are not sent to his
-# window, and no subtitle is made for them (live_bridge.py). The host's own game still plays them: that needs TN+
-# coop (a piece at the game's 0x2CE188). TN_COOP_MUTE_OWN_SUIT=0: as before.
+# window, and no subtitle is made for them (live_bridge.py). The host's own game would still play them (the real fix
+# is a piece of TN+ coop at the game's 0x2CE188): see CUT_OWN_VOICE below. TN_COOP_MUTE_OWN_SUIT=0: as before.
 MUTE_OWN_SUIT = os.environ.get('TN_COOP_MUTE_OWN_SUIT') != '0'
 # Until TN+ coop has that piece, the bridge ends such a line on the host's speakers as laser_off ends his laser: its
 # driver sample (playing, a pass left) is told it is at its end; it ends by itself and the game frees the channel and
@@ -1716,6 +1716,11 @@ class Guest:
         drv = struct.unpack_from('<b', r, 0)[0]
         if struct.unpack_from('<H', r, 0x18)[0] != sound or not SPEECH0 <= sound < SPEECH_END or not 0 <= drv < 16:
             return
+        try:                                                   # (and in his suit's pilot's voice: a channel the game
+            if (sound - SPEECH0) // 275 + 1 != self.talkers.voice_of(self.gid):   # gave another line is left alone)
+                return
+        except (OSError, struct.error):
+            return
         key = (k, drv, sound)
         if self.line_cut == key:
             return                                             # (ended already: once a line)
@@ -1731,7 +1736,7 @@ class Guest:
                 print("coop voice: suit %d's radio line %d on channel %d NOT cut (sample %d, %d passes left)" % (
                     self.gid, sound, k, drv, loops), flush=True)
             return
-        g.write(p + 0x18, struct.pack('<i', length - 1024))    # (its end now: under a twentieth of a second)
+        g.write(p + 0x18, struct.pack('<i', length - 1024))    # (its end now: about 0.1 s at these clips' 11 kHz)
         self.line_cut = key
         print("coop voice: cut suit %d's radio line %d on channel %d (sample %d at %d of %d)" % (
             self.gid, sound, k, drv, pos, length), flush=True)

@@ -8,6 +8,8 @@
 #   godot --headless --path . --script res://live/test_mission_script.gd [-- dump N]
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const Babl := preload("res://scripts/babl.gd")
 const MissionScript := preload("res://scripts/mission_script.gd")
 const MissionBuild := preload("res://scripts/mission_build.gd")
@@ -28,6 +30,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	_synthetic()
 	var root := TNData.find_root(OS.get_environment("TN_GAME_DIR"))
 	if root == "":

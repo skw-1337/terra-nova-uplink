@@ -4,8 +4,11 @@
 # python live/test_coop_spec_view.py
 import os, struct, sys, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('coop_spec_view')
 import numpy as np
 import coop_spec_view as sv
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 WIN = (11, 42, 298, 199)
 fails = checks = 0

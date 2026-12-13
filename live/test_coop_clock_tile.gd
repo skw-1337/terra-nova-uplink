@@ -6,11 +6,15 @@
 #   godot --headless --path . --script res://live/test_coop_clock_tile.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 var fails := 0
 var checks := 0
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	_run()
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)

@@ -4,8 +4,11 @@
 # python live/test_coop_host_face.py
 import os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('coop_host_face')
 import numpy as np
 import coop_guest as cg
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 fails = 0
 

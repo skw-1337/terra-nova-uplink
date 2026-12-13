@@ -1,7 +1,8 @@
 # Test of scripts/coop_net.gd without Steam: a host and a guest coop_net in one process over scripts/fake_steam.gd,
-# the host bridge simulated by live/coop_net_sim_bridge.py (coop_view.py messages to the host's port 47841). This
-# script plays the rest: the bridge's coop port (47834: guest input, 'R' and 'VHZ' relayed to the simulator), the
-# guest's viewer (live port 47831, play port: here 47844) and the guest's coop_hud.gd (47832). Checks: the host's
+# the host bridge simulated by live/coop_net_sim_bridge.py (coop_view.py messages to the host's view port). This
+# script plays the rest: the bridge's coop port (guest input, 'R' and 'VHZ' relayed to the simulator), the guest's
+# viewer (live port, play port) and the guest's coop_hud.gd. Every port is the app's + 1000 (48834, 48831, 48841...):
+# never a real session's (its fake packets went into one on 18/11/2026). Checks: the host's
 # lobby, a guest turned away by a host with another coop version, a guest with another version (and one that never
 # says HELLO) whose input stays out of the bridge, a late guest (HELLO, peer_ok, 'R', views rebuilt on its live port,
 # HUD packets, mission name, the effects' frames, lightning and ground tiles (ANM, BLT, TXL: live/coop_fx_relay.py),
@@ -12,19 +13,24 @@
 # after a mission, an older TN+ coop build in the host's game (his line, the guest's notice), a link that never comes
 # up (both told, Retry), Steam's refusals in words (a lobby not created, a place taken, a game closed), the host
 # leaving.
-#   godot --headless --path . --script res://live/test_coop_net.gd     (PYTHON: the python to run, else python3)
+# Files: only in its own folder of Godot's user folder (coop_recent.json, the session logs, the simulator's output),
+# and it refuses to run unless that user folder is a temporary one (live/test_guard.gd).
+#   APPDATA=<temp folder> godot --headless --path . --script res://live/test_coop_net.gd   (PYTHON: the python, else python3)
 extends SceneTree
+
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
 
 const FakeSteam := preload("res://scripts/fake_steam.gd")
 const CoopNet := preload("res://scripts/coop_net.gd")
 const CoopView := preload("res://scripts/coop_view.gd")
-const BRIDGE_IN := 47834             # the bridge's coop port: coop_net.gd's input_out
-const LIVE := 47831
-const HUD := 47832
-const PLAY := 47844                  # the guest's play port (47834 is the bridge's here: one machine)
-const CTL := 47851                   # the simulator's control port
-const VIEW_IN := 47841               # the host's coop_net.gd: what the bridge sends the guest
-const VIEW_IN3 := 47862              # (a third coop_net, a host whose lobby Steam refuses)
+const BRIDGE_IN := 48834             # the bridge's coop port: coop_net.gd's input_out (the app's 47834 + 1000)
+const LIVE := 48831                  # (47831 + 1000)
+const HUD := 48832                   # (47832 + 1000)
+const PLAY := 48844                  # the guest's play port (the bridge's is BRIDGE_IN here: one machine)
+const CTL := 48851                   # the simulator's control port
+const VIEW_IN := 48841               # the host's coop_net.gd: what the bridge sends the guest (47841 + 1000)
+const VIEW_IN3 := 48862              # (a third coop_net, a host whose lobby Steam refuses)
+const HST := 48836                   # the guest's 'HST' to host_state.gd (47836 + 1000)
 const CH_INPUT := 1
 
 
@@ -64,6 +70,7 @@ var play := PacketPeerUDP.new()
 var ctl := PacketPeerUDP.new()
 var sim_pid := -1
 var sim_out := ""
+var own := ""                        # the test's folder in Godot's user folder
 var t0 := 0.0
 var inputs := []                     # [t, packet, host peer_ok then] at the bridge's coop port (not 'R')
 var resyncs := []                    # t of each 'R' at the bridge's coop port
@@ -83,6 +90,8 @@ func now() -> float:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	t0 = Time.get_ticks_usec() / 1e6
 	Engine.max_fps = 120
 	_run()
@@ -181,12 +190,14 @@ func _run() -> void:
 	hud.bind(HUD, "127.0.0.1")
 	play.set_dest_address("127.0.0.1", PLAY)
 	ctl.set_dest_address("127.0.0.1", CTL)
-	sim_out = ProjectSettings.globalize_path("user://coop_net_sim.txt")
+	own = OS.get_user_data_dir().path_join("test_coop_net")
+	DirAccess.make_dir_recursive_absolute(own)
+	sim_out = own.path_join("coop_net_sim.txt")
 	var py := OS.get_environment("PYTHON")
 	if py == "":
 		py = "python" if OS.get_name() == "Windows" else "python3"
 	sim_pid = OS.create_process(py, [ProjectSettings.globalize_path("res://live/coop_net_sim_bridge.py"),
-		"--out", sim_out, "--seconds", "180", "--ctl", str(CTL)])
+		"--out", sim_out, "--seconds", "180", "--ctl", str(CTL), "--view-port", str(VIEW_IN)])
 	if sim_pid <= 0:
 		check(false, "bridge simulator started", py)
 		_end()
@@ -208,6 +219,8 @@ func _run() -> void:
 	guest.role = "guest"
 	guest.fake_steam = gs
 	guest.play_in = PLAY
+	for cn in [host, guest]:
+		_test_ports(cn)
 	root.add_child(host_vp)
 	root.add_child(guest_vp)
 	host_vp.add_child(host)
@@ -347,7 +360,7 @@ func _run() -> void:
 	check(rate > 16.0, "views on the guest's live port, no loss", "%.1f a second (20 sent)" % rate)
 	check(not guest.wait_panel.visible and guest.label.text.contains("CONNECTED TO HOST"), "guest shows connected, no waiting screen",
 		guest.label.text.replace("\n", " "))
-	check(count(huds, t_join) >= 4, "GHD packets on the guest's 47832", "%d in %.1f s" % [count(huds, t_join), now() - t_join])
+	check(count(huds, t_join) >= 4, "GHD packets on the guest's HUD port", "%d in %.1f s" % [count(huds, t_join), now() - t_join])
 	check(guest_vp.loaded.has("M07.MIS"), "guest loads the host's mission (MSN)", str(guest_vp.loaded))
 	# what each 6/29 is (a jetpack's trail, a tree's smoke), as coop_guest.py fx29 sends it: FXS -> FX29 on his viewer
 	var pay := PackedByteArray([2, 0, 7, 0, 0, 0, 9, 9, 0, 0, 0, 8])   # entity 7 a jetpack's trail, 9 smoke
@@ -716,6 +729,7 @@ func _run() -> void:
 	# the host's status, what sits under it moved down; passed on to the guest, his window's notice (host_state.gd, on
 	# its own port here); as expected again: both gone, the column lock back in its place
 	var gstate = load("res://scripts/host_state.gd").new()
+	gstate.port = HST
 	guest_vp.add_child(gstate)
 	var tnb := func(ok: bool) -> void:
 		var j := {"v": 1, "want": 6, "ok": ok, "missing": [] if ok else ["target"],
@@ -802,6 +816,7 @@ func _run() -> void:
 	var host3 := CoopNet.new()
 	host3.role = "host"
 	host3.fake_steam = rs
+	_test_ports(host3)
 	host3.view_in = VIEW_IN3
 	var vp3 := Viewer.new()
 	root.add_child(vp3)
@@ -854,6 +869,17 @@ func _run() -> void:
 			snds += 1
 	check(snds > 0, "the game's sounds ('SND') reach the guest's coop_hud.gd", "%d" % snds)
 	_end()
+
+
+# a coop_net on the test's ports and files, never the app's
+func _test_ports(cn: CoopNet) -> void:
+	cn.view_in = VIEW_IN
+	cn.input_out = BRIDGE_IN
+	cn.live_in = LIVE
+	cn.hud_out_port = HUD
+	cn.hst_out_port = HST
+	cn.recent_file = own.path_join("coop_recent.json")
+	cn.log_dir = own.path_join("coop_logs")
 
 
 func _end() -> void:

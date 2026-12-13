@@ -6,9 +6,12 @@
 # ResolveToolClashes, BuildKeyMap and LoadSettings' key lines, compiled with csc from TerraNovaPlus ebf13f1). And
 # apply() on a fake game memory: written only where TN+'s code is in place.
 # python live/test_tnp_keys.py
-import json, os, struct, sys, tempfile
+import json, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('tnp_keys')
 import tnp_keys as tk
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 
 class Mem:
@@ -42,7 +45,7 @@ def main():
         check(got == want, '%s: %s' % (name, [(i, hex(got[i]), hex(want[i])) for i in range(512) if got[i] != want[i]][:6]))
     print('%d / %d tables as TN+ makes them' % (len(gold) - fails, len(gold)))
     # apply(): only where TN+'s code is in place
-    d = tempfile.mkdtemp()
+    d = test_guard.path()                               # (removed at exit)
     ini = os.path.join(d, 'TNPlus.ini')
     open(ini, 'w').write('keys_version = 4\nkey_game_back = 1F\nkey_game_stop = 2D\n')
     g = Mem()

@@ -12,6 +12,8 @@
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_guest_gun_pin.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const GUN_F := 0.04
 const SIDE := 0.12
 const LAG := 0.06                          # s: the view after the shot
@@ -27,6 +29,11 @@ func _check(ok: bool, what: String) -> void:
 
 
 var done := false
+
+
+func _initialize() -> void:
+	if TestGuard.stop(self):
+		done = true
 
 
 func _process(_delta: float) -> bool:

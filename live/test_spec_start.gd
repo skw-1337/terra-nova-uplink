@@ -12,6 +12,8 @@
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_spec_start.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const RATE := 90.0            # deg/s
 const STEP_BAD := 0.5         # a frame's yaw step off the steady one by more than half of it
 const JERK_OK := 3.0          # %
@@ -28,6 +30,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	var quick := OS.get_environment("TN_TEST_QUICK") == "1"
 	for net in [[2, 6, false], [30, 15, false], [30, 15, true], [60, 40, true]]:
 		for seed in ([3] if quick else [3, 11, 29]):

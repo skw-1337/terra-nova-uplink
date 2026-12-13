@@ -6,10 +6,13 @@
 # With Godot (GODOT, or godot on the PATH) the guest's decoder, scripts/coop_view.gd, is run on the same messages and
 # must give the same bytes as Decoder here.
 #   python live/test_coop_view.py [--seconds 10] [--no-godot]
-import math, os, random, shutil, struct, subprocess, sys, tempfile, zlib
+import math, os, random, shutil, struct, subprocess, sys, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('coop_view')
 import coop_view as cv
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SECONDS = float(sys.argv[sys.argv.index('--seconds') + 1]) if '--seconds' in sys.argv else 10.0
@@ -314,9 +317,11 @@ def godot_check(messages, outputs):
     exe = os.environ.get('GODOT') or shutil.which('godot') or shutil.which('godot4')
     if not exe:
         return 'skipped (no Godot: set GODOT)'
-    d = tempfile.mkdtemp()
+    d = test_guard.path('godot_check')                 # (Godot's user folder: under the test's APPDATA, named)
+    os.makedirs(d)
     try:
-        open(os.path.join(d, 'project.godot'), 'w').write('config_version=5\n')
+        open(os.path.join(d, 'project.godot'), 'w').write('config_version=5\n\n[application]\n\n'
+                                                         'config/name="uplink_test_coop_view"\n')
         shutil.copy(os.path.join(HERE, '..', 'scripts', 'coop_view.gd'), d)
         open(os.path.join(d, 'check.gd'), 'w').write(GD_CHECK)
         with open(os.path.join(d, 'messages.bin'), 'wb') as f:

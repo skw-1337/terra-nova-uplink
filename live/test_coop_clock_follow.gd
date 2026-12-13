@@ -11,6 +11,8 @@
 #   godot --headless --path . --script res://live/test_coop_clock_follow.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 var fails := 0
 var checks := 0
 
@@ -23,6 +25,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	# a game 1 % slow, 16 ms steps (a local session)
 	var on := _run(true, true, 0.01, 16, 0.0)
 	var off := _run(false, true, 0.01, 16, 0.0)

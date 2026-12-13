@@ -7,6 +7,8 @@
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_beam_foe.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const SPEED := Vector3(0.0, 20.0, 0.0)
 const DELAY := 60.0
 const STEP := 25.0
@@ -23,6 +25,11 @@ func _check(ok: bool, what: String) -> void:
 	if not ok:
 		fails += 1
 	print(("ok   " if ok else "FAIL ") + what)
+
+
+func _initialize() -> void:
+	if TestGuard.stop(self):
+		done = true
 
 
 func _process(_delta: float) -> bool:

@@ -4,7 +4,10 @@
 # python live/test_coop_crouch.py
 import os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('coop_crouch')
 import coop_crouch as cc
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 MASTER, REC1, REC2 = 0x100000, 0x200000, 0x201000
 

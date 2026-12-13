@@ -3,12 +3,15 @@
 # six strings while the pilot keeps his index (his radio voice), that nothing else of the resource changes, and that
 # everything comes back: restore(), a bridge closed hard, the lobby's tag still on, an undo file of the 2.8 betas.
 #   python live/test_coop_name.py
-import json, os, struct, sys, tempfile
+import json, os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('coop_name')
 import coop_name as cn
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
-cn.UNDO = os.path.join(tempfile.mkdtemp(prefix='coop_name_'), 'undo.json')
+cn.UNDO = test_guard.path('undo.json')   # (removed at exit)
 ok_all = True
 
 

@@ -11,6 +11,8 @@
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_object_haze.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const A := 0.019            # viewer.gd HAZE_SHARE_A / _B: share at level L = (A + B L) L
 const B := 0.00185
 const CAP := 6.0            # viewer.gd OBJECT_HAZE_MAX
@@ -58,6 +60,8 @@ func game_obj(d: float, k: float) -> int:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	var worst := 0.0
 	for k in [99.0, 37.0, 180.0]:
 		var d := 0.0

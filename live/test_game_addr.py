@@ -6,7 +6,10 @@ import io, json, os, subprocess, sys, tokenize, ast
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('game_addr')
 import game_addr
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 fails = []
 

@@ -15,6 +15,8 @@
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_far_render.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const Viewer = preload("res://scripts/viewer.gd")
 const SuitGait = preload("res://scripts/suit_gait.gd")
 
@@ -32,6 +34,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _init() -> void:
+	if TestGuard.stop(self):
+		return
 	_test_far_switch()
 	_test_far_pose()
 	_test_steep_compile()

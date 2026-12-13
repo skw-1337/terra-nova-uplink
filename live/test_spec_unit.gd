@@ -13,6 +13,8 @@
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_spec_unit.gd
 extends SceneTree
 
+const TestGuard := preload("res://live/test_guard.gd")   # (first: never the player's user folder, live/test_guard.gd)
+
 const OVER_OK := 0.002        # units
 const OVER_OLD := 0.03       # (0.08 to 0.09 on time; 0.034 to 0.07 with late pictures or every other picture)
 const SPEED := 4.0            # units/s
@@ -30,6 +32,8 @@ func _check(ok: bool, what: String) -> void:
 
 
 func _initialize() -> void:
+	if TestGuard.stop(self):
+		return
 	var halts := {}
 	for sc in ["walk", "half", "pause"]:
 		for jit in [2, 8, 30]:

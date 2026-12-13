@@ -5,10 +5,13 @@
 # memory (refused, said once a place), the last one said when the game closes, with DOSBox's exit code and what the
 # bridge was doing; and DOSBox's own last lines (its stderr.txt in the game's _DOSBOX folder) when it did not end by
 # its own exit or when they tell of a failure.   python live/test_tnre_gone.py
-import contextlib, ctypes, io, os, shutil, subprocess, sys, tempfile, time
+import contextlib, ctypes, io, os, shutil, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('tnre_gone')
 import tnre
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 ok_all = True
 
@@ -30,7 +33,7 @@ def read(g, lin):
 
 
 child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], stdin=subprocess.DEVNULL)
-tmp = tempfile.mkdtemp()                                         # ("the game's folder": DOSBox's stderr.txt in _DOSBOX)
+tmp = test_guard.fake_game()                                    # ("the game's folder", a fake one: DOSBox's stderr.txt in _DOSBOX)
 os.makedirs(os.path.join(tmp, '_DOSBOX'))
 ERR = os.path.join(tmp, '_DOSBOX', 'stderr.txt')
 PLAIN = ['2026-12-06 16:54:4%d.111 | DISPLAY: VESA 848x480 256-colour graphics mode 222h at 69.944 Hz VFR' % k for k in range(9)]

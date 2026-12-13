@@ -21,6 +21,7 @@ const PORTRAITS := 211               # RESBASE.RES: 33 portraits, by pilot (the 
 const SND_OPEN := 1937               # RESSOUND.RES: the outfitting screen's sounds (0x2B9A4B, 0x2B98E1)
 const SND_PICK := 1927
 const LOADOUTS := "user://coop_loadouts.json"
+var loadouts_file := LOADOUTS        # (live/test_coop_lobby.gd points it at its own file)
 
 const BG := Color(0.02, 0.035, 0.04, 0.97)
 const PANEL := Color(0.05, 0.08, 0.09)
@@ -784,7 +785,7 @@ func _send_item(act: String, o: OptionButton, i: int) -> void:
 
 # ---- saved loadouts (this PC): suit, the 4 weapon slots, the ASF
 func _loadouts() -> Array:
-	var a = JSON.parse_string(FileAccess.get_file_as_string(LOADOUTS)) if FileAccess.file_exists(LOADOUTS) else null
+	var a = JSON.parse_string(FileAccess.get_file_as_string(loadouts_file)) if FileAccess.file_exists(loadouts_file) else null
 	return a if typeof(a) == TYPE_ARRAY and a.size() == 3 else [null, null, null]
 
 
@@ -796,7 +797,7 @@ func _save_loadout(n: int) -> void:
 	var c: Dictionary = cols[col]
 	var a := _loadouts()
 	a[n] = {"suit": int(c["suit"]), "w": c["w"], "asf": int(c["asf"])}
-	var f := FileAccess.open(LOADOUTS, FileAccess.WRITE)
+	var f := FileAccess.open(loadouts_file, FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(a))
 	_sound(SND_PICK)

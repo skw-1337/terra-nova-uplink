@@ -3,7 +3,10 @@
 import math, os, struct, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import test_guard  # noqa: E402  (first: APPDATA / LOCALAPPDATA in a folder of its own, live/test_guard.py)
+test_guard.sandbox('noclip')
 import noclip as nc
+test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 ok_all = True
 

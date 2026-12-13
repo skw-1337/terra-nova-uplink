@@ -27,6 +27,7 @@ const LGRes = preload("res://scripts/lgres.gd")
 const CoopMovie = preload("res://scripts/coop_movie.gd")
 const CoopDebrief = preload("res://scripts/coop_debrief.gd")
 const PORT := 47836
+var port := PORT                                    # (live/test_coop_net.gd moves it off the app's)
 const BLUE := Color8(61, 139, 240)
 const ORANGE := Color8(232, 134, 42)
 # campaign order (mission 1..37) -> MISSn.RES (as the launcher's CAMPAIGN, tn_data.gd)
@@ -72,7 +73,7 @@ var note_label: Label
 
 func _ready() -> void:
 	v = get_parent()
-	udp.bind(PORT, "127.0.0.1")
+	udp.bind(port, "127.0.0.1")
 	layer = CanvasLayer.new()
 	layer.layer = 26                                    # over the HUD and the waiting panel, under Uplink's menu
 	add_child(layer)

@@ -25,7 +25,6 @@
 import math, os, random, struct, time
 
 import lgres
-from coop_own_sound import SHOT_VOICE
 from game_addr import ga
 
 PROJ, PROJ_N, SHOOTER = ga(0x39BDF0), 0x1E, 6
@@ -101,13 +100,14 @@ OWN_SENT = 0.1                                         # s: a game start of his 
 # was renewed above. A shot frozen by the bridge (coop_unit_hits.py / versus_hits: range left 0, its place set to its
 # target's, re-copied while that target moves), spent (0) or retired (-1) kept the same range left while coming nearer
 # his suit (a teleport onto the target, a target closing in on him): a "new bullet" each update until its slot was
-# freed. Now (TN_COOP_SHOT_SOUND_END, '0': as before):
-#   - nearer with the same range left is a new bullet only while that range left is above 0 (a frozen, spent or
-#     retired shot is never renewed by moving; range left up again still is: a new one in the slot);
-#   - a shot of his whose range left first reads 0 or less (it hit or ended; its impact is a sound of its own) ends
-#     his shot voice, once, if that voice is still its sound (no shot of his since, none due later).
+# freed. Now (TN_COOP_SHOT_SOUND_END, '0': as before): nearer with the same range left is a new bullet only while that
+# range left is above 0 (a frozen, spent or retired shot is never renewed by moving; range left up again still is: a
+# new one in the slot). His shot voice is never ended here: the game lets a shot's sound play out after its impact
+# (review of 524a27d: ending it at range 0 clipped his close shots).
+# Known limit: a new bullet of his that takes the same slot and record and hits within one update (range left 0 at
+# both reads, lf == lf0 == 0) is not renewed: that shot of his gets no shot sound.
 SHOT_END = os.environ.get('TN_COOP_SHOT_SOUND_END') != '0'
-RENEW_LOG = 1.0                                        # s: one log line of renewed at most this often
+RENEW_LOG = 1.0                                        # s: one log line of a distance renewal at most this often
 
 
 class WorldSounds:
@@ -136,9 +136,7 @@ class WorldSounds:
         self.own_left = {}                             # entity slot of a projectile of his -> (its range left, place)
         self.own_sent = {}                             # his shot sound -> when the game's start of it was sent
         self.tick_t = None                             # when the last update was
-        self.voice_slots = set()                       # SHOT_END: entity slots of the shots of his whose sound his shot
-        self.voice_until = 0.0                         # voice last started, and until when that sound plays
-        self.renew_t, self.renew_n = -1e9, 0           # renewed's log: when the last line went, how many since
+        self.renew_t, self.renew_n = -1e9, 0           # distance renewal's log: when the last line went, how many since
 
     def own_recent(self, sound, now=None):
         """a projectile of his made this shot sound (the player's) within OWN_RECENT s: the game's start of it is that
@@ -384,18 +382,14 @@ class WorldSounds:
                 self.made += 1
         return types
 
-    def own_base(self, tab, gid, wtype):
-        """the player's shot sound of his weapon type (the squadmates' variant less 13)"""
-        sound = self.shot_sound(tab, gid, wtype)
-        return sound - MATE if sound >= OWN_FIRST + MATE else sound
-
-    def renew_log(self, now, slot, rec, lf0, lf, drop):
-        """one line for renewed (a projectile of his read as a new one in the same slot and record), at most one every
+    def renew_log(self, now, slot, rec, lf, drop):
+        """SHOT_END: one line for a distance renewal (a projectile of his, its range left the same and above 0, read
+        as a new one because it came nearer him; not the usual range-up renewal of his machine gun), at most one every
         RENEW_LOG s, with how many since the last line"""
         self.renew_n += 1
         if now - self.renew_t >= RENEW_LOG:
-            print('coop: shot of the guest renewed (slot %d, record %d, range left %d -> %d, %.2f units nearer him; '
-                  '%d in all since the last line)' % (slot, rec, lf0, lf, drop, self.renew_n), flush=True)
+            print('coop: shot of the guest renewed by distance (slot %d, record %d, range left %d, %.2f units nearer '
+                  'him; %d in all since the last line)' % (slot, rec, lf, drop, self.renew_n), flush=True)
             self.renew_t, self.renew_n = now, 0
 
     # ------------------------------------------------------------------ each update
@@ -426,7 +420,7 @@ class WorldSounds:
         # record the next one took between two updates (his machine gun's bullet ending as the next is fired: the
         # same type, the same freed entity and record) has the same (type, record): its range left gone up again
         # tells it (renewed), else that shot of his had no sound
-        renewed, left, his_new, his_slots, ended = set(), {}, [], [], set()
+        renewed, left, his_new = set(), {}, []
         shot_end = SHOT_END
         for i, v in cur.items():
             was = self.proj.get(i)
@@ -436,11 +430,12 @@ class WorldSounds:
                     left[i] = (lf, v[2:5])
                     lf0, at0 = self.own_left[i]
                     drop = (math.dist(at0, guest[:3]) - math.dist(v[2:5], guest[:3])) if guest is not None else 0.0
-                    if lf > lf0 or (lf == lf0 and guest is not None and drop > MOVED and (lf > 0 or not shot_end)):
-                        renewed.add(i)
-                        self.renew_log(now, i, v[1], lf0, lf, drop)
-                    elif shot_end and lf <= 0 < lf0:
-                        ended.add(i)                           # (it hit or ended: SHOT_END, below)
+                    if lf > lf0:
+                        renewed.add(i)                         # (range left up again: a new one in the slot)
+                    elif lf == lf0 and guest is not None and drop > MOVED and (lf > 0 or not shot_end):
+                        renewed.add(i)                         # (nearer him: SHOT_END, only above range 0)
+                        if shot_end:
+                            self.renew_log(now, i, v[1], lf, drop)
                 if i not in renewed:
                     cur[i] = v + (was[5],)
                     continue
@@ -450,7 +445,6 @@ class WorldSounds:
             if gid and sh == gid:
                 left[i] = (struct.unpack_from('<i', rec, LEFT)[0], v[2:5])
                 his_new.append((v[0], v[2:5]))
-                his_slots.append(i)
             if 0 < sh < q.nent and sh != me and sh not in {s[0] for s in shots}:
                 shots.append((sh, v[0]))
         self.own_left = left
@@ -467,21 +461,12 @@ class WorldSounds:
                                                        # or the sound piece has gone, review 14/12/2026)
         if not ON or not gid or guest is None or host is None:
             self.proj, self.fx, self.units, self.ends = cur, fx_now, units, []
-            self.voice_slots = set()
             return out
         self.heard = [h for h in self.heard if now - h[0] < HEARD] + [(now,) + tuple(s) for s in started]
         made = []
         own_types = set()                                      # (his projectile types made into his shot voice here)
         if snd_piece and OWN_SHOTS:
-            made0 = self.made
             own_types = self.own_shots(tab, gid, his_new, now, dt, own_ok)
-            if self.made > made0:                              # (his shot voice started again now: these shots')
-                ts = {t for t in own_types if any(h[0] == t for h in his_new)}
-                self.voice_slots = {i for i, h in zip(his_slots, his_new) if h[0] in ts}
-                self.voice_until = now + min(dt, 0.5) + max([self.seconds(self.own_base(tab, gid, t)) for t in ts] or [1.0])
-            elif shot_end and ended & self.voice_slots and not q.own_snd.later and now < self.voice_until:
-                out.append(b'E' + bytes([SHOT_VOICE]))         # (SHOT_END: the shot whose sound it plays hit or ended)
-                self.voice_slots = set()
         for sh, wtype in shots:
             src = self.place(tab, sh)
             if sh == gid and wtype in own_types:

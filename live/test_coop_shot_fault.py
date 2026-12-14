@@ -134,12 +134,18 @@ check(tick()[0] == [], 'and the one after: none')
 # the fault on every update while his bullets fly: one sound each, no buzz
 boom[0] = True
 bolt(13, 3, 7, GUEST)
-n = []
+n, errs = [], []
 for k in range(5):
     left(3, 100 - 5 * k)
-    n.append(tick()[0])
+    bolt(15 + k, 15 + k, 7, ENEMY)                          # (an enemy shot each update: the fault is reached)
+    s, err = tick()
+    n.append(s)
+    errs.append(err is not None)
 boom[0] = False
+check(all(errs), 'the fault really raised at every update: %s' % errs)
 check(n == [[2049], [], [], [], []], 'a fault at every update: his new bullet sounded once: %s' % n)
+for k in range(5):
+    gone(15 + k)
 
 # (c) own_done alone: proj an update old (a fault before it was kept), the same projectile is not sounded again
 for e in (10, 11, 12, 13):

@@ -639,6 +639,7 @@ class Guest:
         self.spec_view, self.ck_src = SpecView(), None         # (... coop_spec_view.py; the last cockpit view: cockpit)
         self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
         self.pal_gck_t = -1e9                                  # (the last picture sent for pal_moved: PAL_GCK_GAP)
+        self.pal_gck_lvl = None                                # (... and the still palette it was sent for)
         self.snd_carry = []                                    # (sounds that did not fit the last 'SND': snd_pack)
         self.want = 0                                          # the squadmate he named ('T': his COMM panel)
         # the Mission Outfitting lobby (his column, pilot, loadout)
@@ -2074,7 +2075,7 @@ class Guest:
             g.write(G_FIRE, b'\x00')                           # (nor a shot asked for the suit he had)
             g.write(G_ON, b'\x01')
             self.amax, self.state, self.taken_t = self.armour_max(gid), OK, time.time()
-            self.pal_ok, self.pal_lvl, self.gck_lvl = None, None, None
+            self.pal_ok, self.pal_lvl, self.gck_lvl, self.pal_gck_lvl = None, None, None, None
             self.pending, self.jet_n, self.jet_air = [0, 0, 0], None, None
             self.jet_lit = self.jet_ignited = self.jet_snd = False
             self.steps, self.feet, self.stance, self.at, self.walk = 0, None, None, None, 0
@@ -2194,10 +2195,12 @@ class Guest:
         # of its own and shows the host's view. The host's panels then (they were empty in DOWN and EVAC, 07/12/2026),
         # and what the host's screen has over its 3D (coop_spec_view.py)
         spec = self.state != OK
-        pal_due = self.pal_resend_due(self.pal_moved(), now, getattr(self, 'pal_gck_t', -1e9))
+        pal_due = self.pal_resend_due(self.pal_moved(), now, getattr(self, 'pal_gck_t', -1e9),
+                                      sum(self.pal_ok) if self.pal_ok is not None else None,
+                                      getattr(self, 'pal_gck_lvl', None))
         if now - self.tpl_t > gap or pal_due or spec != self.gck_spec:
             if pal_due:
-                self.pal_gck_t = now
+                self.pal_gck_t, self.pal_gck_lvl = now, sum(self.pal_ok)
             self.cockpit()                                     # (at once as he starts or stops watching the host)
         if spec:
             self.spec_panels()
@@ -2667,9 +2670,15 @@ class Guest:
             self.pal_ok = src[3]                               # (a few of its colours turn: the same brightness)
 
     @staticmethod
-    def pal_resend_due(moved, now, last_t):
-        """a cockpit picture for a moved palette (pal_moved) now: at most one every PAL_GCK_GAP s"""
-        return bool(moved) and now - last_t >= PAL_GCK_GAP
+    def pal_resend_due(moved, now, last_t, lvl=None, last_lvl=None):
+        """a cockpit picture for a moved palette (pal_moved) now. The same still palette as the last one sent for it
+        (lvl, last_lvl: their sums; that picture did not take: too big, not sent): at most one every PAL_GCK_GAP s.
+        Another still palette (a short fade: dark and still, then bright again): at once"""
+        if not moved:
+            return False
+        if lvl is not None and (last_lvl is None or abs(lvl - last_lvl) > PAL_RESEND * max(lvl, 1)):
+            return True
+        return now - last_t >= PAL_GCK_GAP
 
     def pal_moved(self):
         """a still palette other than the one his cockpit was last sent in: the host's screen is back (or another)"""

@@ -53,6 +53,10 @@ check(cg.Guest.pal_resend_due(True, 100.0, -1e9), 'palette moved: a picture at o
 check(not cg.Guest.pal_resend_due(True, 103.0, 100.0), '... not again 3 s later')
 check(cg.Guest.pal_resend_due(True, 105.0, 100.0), '... again 5 s later')
 check(not cg.Guest.pal_resend_due(False, 200.0, 100.0), 'palette still: none for it')
+check(not cg.Guest.pal_resend_due(True, 102.0, 100.0, 30000, 30000), 'the same still palette again 2 s later: held')
+check(cg.Guest.pal_resend_due(True, 102.0, 100.0, 60000, 30000), 'another still palette 2 s later (a short fade): at once')
+check(cg.Guest.pal_resend_due(True, 102.0, 100.0, 30000, None), 'none sent for it yet: at once')
+check(not cg.Guest.pal_resend_due(False, 102.0, 100.0, 60000, 30000), 'not moved: none, whatever the level')
 
 # ---- the radar's tiles on the fast clock
 gu = cg.Guest.__new__(cg.Guest)

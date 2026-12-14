@@ -39,6 +39,24 @@ func _initialize() -> void:
 	_check(Lobby.map_wanted("miss13.res", "MISS13.RES"), "A: the same, another case: loaded")
 	_check(not Lobby.map_wanted("MISS13.RES", "MISS12.RES"), "A: the host's game on mission 12: the lobby's 13 not loaded")
 	_check(not Lobby.map_wanted("MISS13.RES", "USER01.RES"), "A: on a generated mission: not loaded")
+	# the same through the lobby's own look-up (_net_target: the viewer's child with map_target, a stub of coop_net.gd)
+	var stub_src := GDScript.new()
+	stub_src.source_code = "extends Node\nvar t := \"\"\nfunc map_target() -> String:\n\treturn t\n"
+	stub_src.reload()
+	var lob = Lobby.new()
+	var vp := Node.new()
+	_check(lob._net_target(vp) == "", "A: no coop_net node: no target (the lobby's mission loaded)")
+	var net = stub_src.new()
+	vp.add_child(Node.new())
+	vp.add_child(net)
+	net.t = "MISS12.RES"                                       # (in a mission on another map: a guest who joined mid-way)
+	_check(not Lobby.map_wanted("MISS13.RES", lob._net_target(vp)), "A: stub, host in mission 12: the lobby's 13 skipped")
+	net.t = "MISS13.RES"                                       # (in the lobby, MissionPick.target on the lobby's file)
+	_check(Lobby.map_wanted("MISS13.RES", lob._net_target(vp)), "A: stub, the lobby's own file: loaded")
+	net.t = ""                                                 # (nothing known yet)
+	_check(Lobby.map_wanted("MISS13.RES", lob._net_target(vp)), "A: stub, no target: loaded")
+	vp.free()
+	lob.free()
 	# ---- B (1)
 	_check(Hud.lock_bar(Hud.ARM_UNKNOWN) == 0, "B1: armour unknown: no bar (its end dots only)")
 	_check(Hud.lock_bar(100) == 12 and Hud.lock_bar(50) == 6 and Hud.lock_bar(0) == 1, "B1: a suit's %: as before")
@@ -65,6 +83,12 @@ func _initialize() -> void:
 	gpc.resize(300)
 	var hst := "HST".to_ascii_buffer()
 	hst.resize(16)
+	var gpw := "GPW".to_ascii_buffer()
+	gpw.resize(2000)
+	_check(Net.view_channel(gpw, true) == Net.CH_BIG and Net.view_channel(gpw, true) == Net.view_channel(gck, true),
+			"C: GPW to a newer guest: the cockpit picture's channel (its palette arrives first)")
+	_check(Net.view_channel(gpw, false) == Net.CH_VIEW and Net.view_channel(gpw, false) == Net.view_channel(gck, false),
+			"C: GPW to an older guest: the views' channel, with the picture")
 	_check(Net.view_channel(gck, true) == Net.CH_BIG and Net.view_channel(gpn, true) == Net.CH_BIG \
 			and Net.view_channel(gpc, true) == Net.CH_BIG, "C: GCK, GPN and GPC to a newer guest: their own channel")
 	_check(Net.view_channel(gck, false) == Net.CH_VIEW and Net.view_channel(gpn, false) == Net.CH_VIEW,
@@ -75,6 +99,8 @@ func _initialize() -> void:
 	_check(not Net.msn_due("MISS12.RES", "MISS12.RES", 2.5), "C: MSN: not every 2 s any more")
 	_check(Net.msn_due("MISS12.RES", "MISS12.RES", 10.0), "C: MSN: again after 10 s")
 	_check(Net.msn_due("MISS13.RES", "MISS12.RES", 0.1), "C: MSN: at once on a change")
+	_check(Net.hello_fresh(10.0, -100.0) and Net.hello_fresh(20.0, 10.0), "C: a first HELLO, or one after a silence: fresh")
+	_check(not Net.hello_fresh(12.0, 10.0), "C: his HELLO every 2 s: not fresh (MSN kept at its 10 s)")
 	# ---- D
 	_check(MissionNew.room_error(_units(296, 0)) == "", "D: 296 units and the squad: 300, fits")
 	_check(MissionNew.room_error(_units(297, 0)) != "", "D: 297 units and the squad: refused")

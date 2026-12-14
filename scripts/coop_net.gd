@@ -35,11 +35,15 @@ const UNRELIABLE_MAX := 1200         # Steam P2P: the biggest unreliable packet 
 const CH_VIEW := 0                   # host -> guest: view (coop_view messages), HUD and mission name
 const CH_INPUT := 1                  # guest -> host: HELLO, input packets (K / M / B) as the viewer sends them, gamepad (P), R
 # host -> guest: the cockpit's picture ('GCK', reliable, tens of KB), the host's panels while he is watched ('GPN', ~12 KB
-# every 0.25 to 0.5 s) and the clock tile sent after the picture ('GPC', kept in order behind it): on CH_VIEW they held
+# every 0.25 to 0.5 s), the clock tile sent after the picture ('GPC', kept in order behind it) and the host's screen over
+# its 3D while he is watched ('GPW', coloured with the picture's palette: kept behind it too): on CH_VIEW they held
 # the views' small reliable packets (HST, SKP, GTK, MSN) behind them. Only to a guest whose HELLO says he reads this
-# channel ("+ch2"): an older window polls CH_VIEW alone, and gets them there as before
+# channel ("+ch2"): an older window polls CH_VIEW alone, and gets them there as before. NOT MEASURED (14/12/2026):
+# sendP2PPacket is the old Steam P2P API, now built on one connection per peer, where reliable messages may still share
+# one ordered stream whatever the channel; then nothing is gained here and the cure is fewer GCK / GPN (to measure on
+# two PCs: HST's delay behind a GCK or GPN burst, with and without +ch2)
 const CH_BIG := 2
-const BIG_TAGS := ["GCK", "GPN", "GPC"]
+const BIG_TAGS := ["GCK", "GPN", "GPC", "GPW"]
 const MSN_EVERY := 10.0              # host: 'MSN' when his viewer's mission changes, and again this often
 const VIEW_IN := 47841               # host: the bridge's guest view
 const INPUT_OUT := 47834             # host: to the bridge's coop module
@@ -77,6 +81,7 @@ var peer_ok := false                 # ... with our coop version (only then its 
 var peer_fx := false                 # ... and that he reads ANM / BLT / TXL ("+fx")
 var peer_ch2 := false                # ... and that he reads CH_BIG ("+ch2")
 var msn_sent := ""                   # host: the mission last said in 'MSN' (msn_due)
+var hello_in_t := -100.0             # host: the guest's last HELLO (hello_fresh)
 var link: RefCounted = preload("res://scripts/coop_rate.gd").new()   # host: the view rate his link carries
 var rate_hz := 0                     # host: the rate the bridge was last told ('VHZ'; 0: not yet)
 var rate_told_t := -100.0
@@ -402,6 +407,13 @@ static func msn_due(name: String, last: String, since: float) -> bool:
 	return name != last or since >= MSN_EVERY
 
 
+# host: a HELLO after none for HELLO_GAP s (his window says one every 2 s): a window started again (or back after a
+# silence) without leaving the lobby: 'MSN' at once for it, not up to MSN_EVERY s later
+const HELLO_GAP := 6.0
+static func hello_fresh(now: float, last: float) -> bool:
+	return now - last > HELLO_GAP
+
+
 # the lobby of "+connect_lobby <id>" (or --connect-lobby) in a command line's words, 0 if none
 static func lobby_in(a: PackedStringArray) -> int:
 	for i in a.size() - 1:
@@ -568,6 +580,9 @@ func _read(ch: int) -> void:
 					peer_release = release_name(gu, gc)
 					peer_fx = said.has("+fx")
 					peer_ch2 = said.has("+ch2")
+					if hello_fresh(clock, hello_in_t):
+						msn_sent = ""                     # (MSN at once: msn_due)
+					hello_in_t = clock
 					if ok != peer_ok or not peer_hello or peer_release != was:
 						_log("guest %s said HELLO: %s" % [steam.getFriendPersonaName(peer), "same version" if ok else "ANOTHER VERSION: " + data.get_string_from_ascii()])
 						var back := guest_gone

@@ -11,7 +11,7 @@ It's a prototype: expect bugs. Help, bugs, or looking for someone to play with: 
 - Windows, and Steam running and logged in on both PCs.
 - Each other in your Steam friends, and neither of you set to **Invisible** in Steam: an invisible friend doesn't show up in Uplink's lists.
 - Your own Terra Nova (GOG or Steam). On GOG, use its Beta branch: [see the README](README.md#quick-start).
-- The host needs the English game. Steam's and GOG's both are. A copy in another language can join, not host (if you also have the English one, **HOST A GAME** switches to it by itself).
+- The host needs the English or the French game (Steam's and GOG's are English). A copy in another language can join, not host (if you also have the English one, **HOST A GAME** switches to it by itself).
 - **[Terra Nova Uplink.exe](https://github.com/skw-1337/terra-nova-uplink/releases/latest)** on both PCs: put it in an empty folder and run it. It downloads everything else and keeps it up to date. Windows may warn about an unknown app (not signed): More info, then Run anyway.
 - The same Uplink version on both PCs: both on the normal one, or both with **Beta updates** on (Settings).
 - For the host, an upload of about 0.5 Mbit/s, up to 1 Mbit/s for a second when the guest joins or in a big fight: his PC sends the whole mission to the guest. Between 0.5 and 1 Mbit/s it works, with fewer views a second for the guest while the link is full. With less, the one with the faster upload should host. A speed test tells you yours; pause what uploads in the background (cloud backups, streaming).
@@ -24,13 +24,13 @@ Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test a
 1. Click **HOST A GAME**. The game starts, then Uplink opens.
 2. In the game, go to **Mission Outfitting** (the screen with the pilots). Or pick a mission in **START AT** (Play page) first, then in the game: Load Game, `COOP Mission NN`.
 3. Invite your friend from the list at the top right of Uplink.
-4. When he has pressed **READY**, click **Outfit Complete** in the game and play (before that, Outfit Complete waits for him; if he is away, click it again within 3 seconds to start without him).
+4. When he has pressed **READY**, click **Outfit Complete** in the game and play. Before that, Outfit Complete and Enter wait for him, and Uplink says who you are waiting for. If he is away, click Outfit Complete again (or press Enter) within 3 seconds to start without him. A one-man mission doesn't wait.
 
 ## Guest
 
 1. Click **JOIN A FRIEND**.
 2. Click **JOIN** next to your friend (he must have clicked HOST A GAME). If he invited you, you can also accept his invite in Steam, with this window open.
-3. Click **TAKE THIS COLUMN** on a squadmate, pick your pilot, suit and weapons, then **READY**.
+3. Click **TAKE THIS COLUMN** on a squadmate, pick your pilot, suit and weapons, then **READY**. The host can't start the mission before your READY. If the mission sets a column's pilot, that column keeps him.
 4. When the mission starts, click in the window to take the mouse.
 
 The keys below are the game's defaults on a QWERTY keyboard. They go by the key's place, so on AZERTY or QWERTZ they sit at the same spots. Change any of them in **Controls** (launcher).
@@ -61,6 +61,7 @@ The keys below are the game's defaults on a QWERTY keyboard. They go by the key'
 | + / - | helmet zoom (numpad too) |
 | I / G / B | infrared / full view / 360 view (your own, whatever the host uses) |
 | F6 | next squadmate |
+| K | your specialist task, when the host gives you one (COMM > SPECIAL): go near the target and press K |
 | Enter | call the dropship |
 | F or Pause | free the mouse (or your **Free look** key; Y on an older installation) |
 | Esc | Uplink's menu: settings, Leave the game |
@@ -71,11 +72,13 @@ Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY key
 
 A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its buttons are on the **Controls** page.
 
-**Sound**: the guest hears the mission from where he stands: the game's sounds, his own weapons and jets, the radio voices with their subtitles, his suit's own warnings (fuel, systems and weapons hit), and the music. Briefing videos and launch cinematics play on both screens; to skip one, both players press SPACE (the guest can also use the pad's A button). The host can skip alone by pressing SPACE again a moment later, within 2 seconds (a quick double tap does not count), or by holding Esc, and after 20 seconds his own key skips it as before. His sound, music, subtitles, zoom, crosshair and HUD colours are his own settings.
+**Sound**: the guest hears the mission from where he stands: the game's sounds, his own weapons and jets, the radio voices with their subtitles, his suit's own warnings (fuel, systems and weapons hit), and the music. Briefing videos and launch cinematics play on both screens. To skip one, both players press SPACE or Enter (the host can also click, the guest can use the pad's A button). With no guest connected, the host skips alone as before. The host can also skip alone: press SPACE again within 2 seconds (a quick double tap does not count), or hold Esc for 1.5 seconds. After 20 seconds the host's keys work again: he can skip it alone. His sound, music, subtitles, zoom, crosshair and HUD colours are his own settings.
 
 ## Good to know
 
 - The campaign and its saves are the host's, and only he gives the squad orders.
+- **Strict orders** (launcher, **Squad** page, on unless you turn it off): the squad keeps the host's last order until he gives another. It works with the orders from the game's COMM panel and its keys; the order wheel isn't needed.
+- Only a specialist squadmate (demolitions, electronics, repair) gets SPECIAL orders, and the host's own suit can't do tasks. When the host gives one to the guest's squadmate, a box at the top of the guest's view says what to do: walk to the target, then press K. It looks like the game's F9 box and is in English on every game.
 - If the guest's suit is destroyed, he takes the next squadmate a few seconds later. With none left, he watches through the host's eyes.
 - In a mission where the host has no squadmate (the trainings and the campaign's first mission, for example), the guest watches through the host's eyes. To play together from the start, the host picks a later mission in **START AT** (Play page).
 - If the host dies, the mission is over for both of you, as in the game.
@@ -93,6 +96,8 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 - **Your friend isn't in the list**: you must be Steam friends, neither of you set to Invisible, and he must have clicked HOST A GAME.
 - **"Your friend is on Uplink 2.8 beta, you on Uplink 2.7"** (or the other way round): you must both run the same version. Both close Uplink and open it again so it updates; for a beta, both switch **Beta updates** on (Settings), or both off.
 - **The guest keeps firing**: a gamepad trigger that doesn't go back to zero. Switch **Gamepad** off.
+- **"This mission isn't in your game files"** (guest): the host plays a mission your game doesn't have (one he made, for example). You see his units on another map. Play a mission you both have.
+- **"The game runs as administrator"** (launcher): the game was started as administrator, so the launcher can't follow it. Start the launcher as administrator too, or take the "Run as administrator" setting off the game.
 - **The guest's view stutters**: a far link, or one that loses packets (Wi-Fi), shows on his screen. The player with the nearer, faster link should host.
 - **Anything else**: both of you click **Report a bug** (Settings) and send the zips it puts on your desktops on [Discord](https://discord.gg/UqtEpuUZh3), with the mission and a few words on what happened. Each zip holds the logs and settings of Uplink and Terra Nova Plus; your Windows user name, your folders and Steam names are taken out of it (it says so inside).
 

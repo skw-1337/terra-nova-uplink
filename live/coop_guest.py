@@ -857,6 +857,7 @@ class Guest:
                     uh.place(g, M, i, me)                     # (the host has moved since)
                 g.write(G_HIT + 2, struct.pack('<HHH', me, 0, i))
                 g.write(G_HIT, b'\x01')
+                uh.push(g, M, me, k[0], 'versus')              # (the game's knockback: the cave's HIT has none)
                 self.retire.append(i)
                 print('versus: hit on the host', flush=True)
                 break

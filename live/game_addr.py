@@ -145,6 +145,8 @@ FRENCH = {
     0x44B950: 0x44BA00,   # SLOT_N
     0x44B9E4: 0x44BA94,   # BODY_SLOT
     0x44E0DD: 0x44E18D,   # BODY_STATE
+    0x44F2EC: 0x44F39C,   # PHYS (bodies, 0xA0 each: +0x38/+0x3C/+0x40 the push the knockback adds; the imm32 of
+                          # 0x313B30 / FR 0x313DB0, the add of 0x2F0CA5 / FR 0x2F0E95, same 41 bytes otherwise)
 }
 
 _french = False

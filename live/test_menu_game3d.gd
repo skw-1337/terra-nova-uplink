@@ -8,7 +8,8 @@
 #  4. a film (demo_tape.py 'TAPE'): the windows divided by its speed (8x: a screen recorded 1 s after the last cockpit
 #     picture comes 125 ms after it, shown once the 125 ms hold went by; 0.25x: black for 4 s); after a jump on its time
 #     line (its last pictures sent again at once) not cut for MENU_JUMP_MS; no 'MOD' yet since the load (a clip cut
-#     mid-menu): the default 640 x 480 frame does not cut.
+#     mid-menu, or a jump back): the default 640 x 480 frame does not cut; a 'TAPE' handled late is not a jump; the
+#     jump's own cockpit picture handled after it does not count; a paused film keeps its answer.
 # The viewer node is never put in the tree (no _ready, no window, no port, no file).
 #   godot --headless --path . --script res://live/test_menu_game3d.gd
 extends SceneTree
@@ -107,6 +108,34 @@ func _initialize() -> void:
 	_check(v._menu_is_game3d(), "MENU_JUMP_MS after the jump, cockpit pictures flowing: black again")
 	v._tape_note(v.tape_pos - 20.0, true, 1.0)              # (Home / dragged back, paused)
 	_check(Time.get_ticks_msec() - v.tape_jump_t < 100, "a position 20 s back: a jump")
+	_check(not v.menu_mod_seen, "... back: the 640 x 480 rule waits for a 'MOD' again")
+	# a 'TAPE' handled late (a 1 s frame: the clock went on, the packet carries the older position): never a jump
+	v.menu_mod_seen = true
+	v.tape_jump_t = -100000
+	for spd in [1.0, 8.0]:
+		v._tape_note(v.tape_pos, false, spd)
+		v.tape_t = Time.get_ticks_msec() - 1000
+		v._tape_note(v.tape_pos + 0.1 * spd, false, spd)   # (the next one, 100 ms of the film later)
+		_check(v.tape_jump_t == -100000, "a 'TAPE' handled 1 s late at %sx: not a jump" % spd)
+	v._tape_note(v.tape_pos + 30.0, false, 8.0)
+	_check(Time.get_ticks_msec() - v.tape_jump_t < 100, "... a real jump at 8x (30 s on): still one")
+	# the jump's cockpit picture handled after its 'TAPE' (a slow film): not counted once MENU_JUMP_MS went by
+	v._tape_note(v.tape_pos, false, 0.25)
+	now = Time.get_ticks_msec()
+	v.tape_jump_t = now - v.MENU_JUMP_MS - 10
+	v.tape_jump_open = true
+	v.hud_t = v.tape_jump_t + 5
+	v.menu_img_t = v.tape_jump_t + 5
+	_check(not v._menu_is_game3d(), "film at 0.25x: the cockpit picture sent again by the jump, none since: shown")
+	v.hud_t = Time.get_ticks_msec()
+	_check(v._menu_is_game3d(), "... cockpit pictures flowing after it: black")
+	# a paused film: its answer stays as it was (no picture comes while paused)
+	v._tape_note(v.tape_pos, true, 0.1)
+	v.hud_t = Time.get_ticks_msec() - 60000
+	v.menu_img_t = v.hud_t
+	_check(v._menu_is_game3d(), "paused at 0.1x: black as it was, however long the pause")
+	v._tape_note(v.tape_pos, false, 0.1)
+	_check(not v._menu_is_game3d(), "... played again: 60 s with no cockpit picture, shown")
 	v.tape_t = Time.get_ticks_msec() - 5000                 # (the film closed: no more 'TAPE')
 	_check(is_equal_approx(v._menu_time_k(), 1.0), "no 'TAPE' for 5 s: the real clock again")
 	# a clip cut mid-menu: pictures, no 'MOD' since the load

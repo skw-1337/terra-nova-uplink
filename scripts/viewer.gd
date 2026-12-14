@@ -7728,18 +7728,26 @@ var tape_pos := -1.0
 var tape_paused := false
 var tape_t := -100000                            # (real clock) the last 'TAPE'
 var tape_jump_t := -100000
+var tape_jump_open := false                      # (a jump's MENU_JUMP_MS not yet closed by _menu_is_game3d)
+var menu_g3d_last := false                       # (its answer, kept while the film is paused)
 
 
-# the film's 'TAPE': its speed, and a jump on its time line (a position not where its pace would have it)
+# the film's 'TAPE': its speed, and a jump on its time line: ahead of where its pace would have it, or behind the last
+# one. A 'TAPE' handled late (a long frame, a map load) is behind the clock only: never a jump.
 func _tape_note(at: float, paused: bool, speed: float) -> void:
 	var now := Time.get_ticks_msec()
 	if tape_pos >= 0.0 and now - tape_t < 1500:
 		var want := tape_pos + (0.0 if tape_paused else (now - tape_t) / 1000.0 * tape_speed)
-		if absf(at - want) > 0.5 + 0.25 * maxf(tape_speed, 1.0):
+		var thr := 0.5 + 0.25 * maxf(tape_speed, 1.0)
+		if at > want + thr or at < tape_pos - thr:
 			tape_jump_t = now
+			tape_jump_open = true
+			menu_g3d_last = false
 			hud_t = -100000
 			menu_img_t = -100000
 			menu_size_t = -100000
+			if at < tape_pos:
+				menu_mod_seen = false                 # (back before its 'MOD' maybe: the 640 x 480 rule waits again)
 	tape_pos = at
 	tape_paused = paused
 	tape_speed = clampf(speed, 0.1, 8.0)
@@ -7870,11 +7878,19 @@ func _menu_is_game3d() -> bool:
 	var now := Time.get_ticks_msec()
 	if now - tape_jump_t < MENU_JUMP_MS:
 		return false                                  # (a film's jump: its last pictures all sent again at once)
+	if tape_jump_open:
+		tape_jump_open = false                        # the jump's window over: a cockpit picture of the jump's own
+		if hud_t - tape_jump_t < 150:                 # instant (sent again, handled after its 'TAPE') is not one
+			hud_t = -100000                           # that flows
+	if tape_paused and now - tape_t < 1500:
+		return menu_g3d_last                          # (a paused film: no picture comes, its answer stays as it was)
 	var k := _menu_time_k()
 	if menu_mod_seen and menu_frame == Vector2i(640, 480) and now - menu_size_t < MENU_STALE_MS / k:
+		menu_g3d_last = true
 		return true                                   # (its menus' mouse frame still, the picture already its 3D's)
 	var near := MENU_GAME3D_MS / k
-	return now - hud_t < near or (absi(menu_img_t - hud_t) < near and now - hud_t < MENU_GAME3D_HOLD_MS / k)
+	menu_g3d_last = now - hud_t < near or (absi(menu_img_t - hud_t) < near and now - hud_t < MENU_GAME3D_HOLD_MS / k)
+	return menu_g3d_last
 
 
 # a mission back in the game's 3D is ready to be seen: its map loaded (the one the bridge names) and its objects placed

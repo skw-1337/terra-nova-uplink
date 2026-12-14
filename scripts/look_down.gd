@@ -62,6 +62,17 @@ var hip_known := false                        # second (walking, they sway, and 
                                               # time: followed as they come, the eye stepped with them)
 var stand_k := 1.0                            # how much he stands (eased)
 var last_pos := Vector3.ZERO
+# Standing or walking (stand_step): from his body's speed over the last STAND_SPAN s, standing below STAND_BELOW,
+# walking above WALK_ABOVE, as it was in between. (Before: from one frame's move of his eased body against 0.08 units a
+# second, which flipped back and forth on the smallest move or a frame with none, and the eye with it while he looked
+# below the game's limit.) TN_LOOK_EYE_HYST=0: as before.
+var eye_hyst := OS.get_environment("TN_LOOK_EYE_HYST") != "0"
+const STAND_BELOW := 0.05                     # units a second
+const WALK_ABOVE := 0.15
+const STAND_SPAN := 0.15                      # s
+var standing := true
+var sp_hist := []                             # [his clock (s), place across]
+var sp_t := 0.0
 var size_set := -1.0                          # the camera's width last set here (another: the viewer's own again)
 var size_base := 0.0
 const BACK := 0.9                            # at the lowest, the eye this far back from the game's to over the hips
@@ -210,6 +221,7 @@ func _process(dt: float) -> void:
 	if not on:
 		eye_fwd = 0.0
 		hip_known = false
+		sp_hist.clear()                              # (his speed measured afresh when he looks down again)
 	if on and body_mode == "model":
 		_model_eye(dt)
 	elif on:
@@ -245,10 +257,7 @@ func _model_eye(dt: float) -> void:
 	var ks := k * k * (3.0 - 2.0 * k)
 	var body: Node3D = v.live_player_node
 	if body != null and is_instance_valid(body):
-		var p := body.global_position
-		var sp := Vector2(p.x - last_pos.x, p.z - last_pos.z).length() / maxf(dt, 1e-3)
-		last_pos = p
-		stand_k = lerpf(stand_k, 1.0 if sp < 0.08 else 0.0, 1.0 - exp(-dt * 4.0))
+		stand_step(body.global_position, dt)
 	var fwd := Vector3(-sin(v.yaw), 0.0, -cos(v.yaw))
 	var back := fwd * (-(EYE_BACK + EYE_BACK_STAND * stand_k) * ks) + Vector3(0.0, -EYE_DOWN * ks, 0.0)
 	v.camera.position += back
@@ -261,6 +270,32 @@ func _model_eye(dt: float) -> void:
 		var want := lerpf(fov, deg_to_rad(FOV_LOW), ks)
 		size_set = size_base * tan(want * 0.5) / tan(fov * 0.5)
 		v.camera.size = size_set
+
+
+# (model) how much he stands (stand_k, eased) from his body's place this frame
+func stand_step(p: Vector3, dt: float) -> float:
+	if not eye_hyst:
+		var sp0 := Vector2(p.x - last_pos.x, p.z - last_pos.z).length() / maxf(dt, 1e-3)
+		last_pos = p
+		stand_k = lerpf(stand_k, 1.0 if sp0 < 0.08 else 0.0, 1.0 - exp(-dt * 4.0))
+		return stand_k
+	last_pos = p
+	sp_t += maxf(dt, 0.0)
+	var q := Vector2(p.x, p.z)
+	if not sp_hist.is_empty() and q.distance_to(sp_hist[-1][1]) > 1.0:
+		sp_hist.clear()                              # (put elsewhere)
+	sp_hist.append([sp_t, q])
+	while sp_hist.size() > 2 and sp_t - float(sp_hist[1][0]) >= STAND_SPAN:
+		sp_hist.pop_front()
+	var span := sp_t - float(sp_hist[0][0])
+	if span >= STAND_SPAN * 0.5:
+		var sp := q.distance_to(sp_hist[0][1]) / span
+		if standing and sp > WALK_ABOVE:
+			standing = false
+		elif not standing and sp < STAND_BELOW:
+			standing = true
+	stand_k = lerpf(stand_k, 1.0 if standing else 0.0, 1.0 - exp(-dt * 4.0))
+	return stand_k
 
 
 # (model) the eye forward of the hips (HIP_CLEAR): how far the thighs' hip ends are from the plane of the view's lower

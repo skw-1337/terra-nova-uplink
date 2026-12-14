@@ -241,6 +241,7 @@ var pad_map: Node = null               # the gamepad's bindings and sticks (pad_
 var lobby_was_open := false
 var free_look := false
 var look_off := Vector2.ZERO
+var view_drift: RefCounted = preload("res://scripts/view_drift.gd").new()   # the view at rest: logs only (view_drift.gd)
 var play_dy := 0.0
 var mouse_sens := maxf(0.1, OS.get_environment("TN_MOUSE_SENS").to_float()) if OS.get_environment("TN_MOUSE_SENS") != "" else 1.0
 var invert_y := OS.get_environment("TN_INVERT_Y") == "1"    # the launcher's settings (its environment)
@@ -7487,6 +7488,8 @@ func _photo_shot() -> void:
 
 
 func _play_send(bytes: PackedByteArray) -> void:
+	if not bytes.is_empty() and bytes[0] in [0x4B, 0x42, 0x43]:
+		view_drift.input(_ticks())                     # (a key, a button: view_drift.gd)
 	play_udp.put_packet(bytes)
 
 
@@ -8057,9 +8060,56 @@ func _lobby_open() -> bool:
 	return false
 
 
+# The view at rest (view_drift.gd, logs only): what the player does, as it comes
+func _drift_input(event: InputEvent) -> void:
+	var now := _ticks()
+	if event is InputEventMouseMotion:
+		view_drift.mouse(event.relative, now)          # (the gamepad's look stick comes this way too, pad_map.gd)
+	elif event is InputEventJoypadMotion:
+		if absf(event.axis_value) > 0.25:              # (a stick pushed, not a worn one's drift)
+			view_drift.input(now)
+	elif (event is InputEventKey and not event.echo) or event is InputEventMouseButton or event is InputEventJoypadButton:
+		view_drift.input(now)
+
+
+# ... and every frame: a key, a button or a look key held (a turn key keeps sending small 'M's), a gamepad stick held
+func _drift_held() -> void:
+	if not play_held.is_empty() or not play_buttons.is_empty() or not guest_turn.is_empty() \
+			or (guest_keys != null and not guest_keys.held.is_empty()):
+		view_drift.input(_ticks())
+	var pads := Input.get_connected_joypads()          # (a stick held still sends no event)
+	if not pads.is_empty() and OS.get_environment("TN_NO_PAD") != "1":
+		var axes := []
+		for a in [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
+			axes.append(Input.get_joy_axis(pads[0], a))
+		view_drift.pad(axes, _ticks())
+
+
+# the game's view moving by itself, as it does (view_drift.gd: not a drift): why, or ""
+func _drift_scripted() -> String:
+	if photo_on:
+		return "photo"
+	if menu_mode:
+		return "menu"
+	if current.is_empty() or live_units_seen < 2:
+		return "loading"
+	if game_fade < 0.99:
+		return "fade"
+	if hd_movie_box != null and hd_movie_box.visible:
+		return "video"
+	if game_paused():
+		return "paused"
+	if demo_player != null or bench_film:
+		return "film"
+	if guest_win and coop_hud_node != null and is_instance_valid(coop_hud_node) and int(coop_hud_node.state) != 0:
+		return "watching"                                # (co-op guest: through another's eyes, or dead)
+	return ""
+
+
 func _input(event: InputEvent) -> void:
 	if not play:
 		return
+	_drift_input(event)
 	if uplink_menu and uplink_menu.menu_input(event):     # Uplink's menu (uplink_menu.gd): open, or its key
 		return
 	if guest_win and _lobby_open():                       # its buttons, lists and chat get the mouse and keys
@@ -8301,6 +8351,12 @@ func _notification(what: int) -> void:
 	if play and what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_play_hold_end()
 		_play_release_all()
+		# co-op guest: his free look (middle button, Alt) let go while the window was away left no key-up here; it held
+		# until a later frame, then swung back by itself with nothing touched. Back to his suit's view at once
+		if guest_win and (free_look or look_off != Vector2.ZERO):
+			print("look: free look cleared on leaving the window (%.3f, %.3f)" % [look_off.x, look_off.y])
+		free_look = false
+		look_off = Vector2.ZERO
 		if photo_on:                                       # (the mouse is free: a click in the window takes it again,
 			photo_held.clear()                             # and it stays free on leaving the photo mode)
 			photo_was["mouse"] = Input.MOUSE_MODE_VISIBLE
@@ -8321,6 +8377,9 @@ func _live_update() -> void:
 	if play and not guest_win and game_paused():
 		play_dx = 0.0                                    # (the game's pause kept as our 3D view: the mouse turns
 		play_dy = 0.0                                    # nothing, as on its own screen; the bridge would write it)
+	if play:
+		_drift_held()
+		view_drift.tick(_ticks())
 	if play and (absf(play_dx) >= 1.0 or absf(play_dy) >= 1.0):
 		var dx := clampi(int(play_dx), -32000, 32000)
 		var dy := clampi(int(play_dy), -32000, 32000)
@@ -8334,6 +8393,7 @@ func _live_update() -> void:
 		elif not guest_win and _own_look() != null:
 			b = own_look.look_sent(b, dx, dy)          # (the host, solo: with his totals, own_look.gd)
 		_play_send(b)
+		view_drift.sent_m(dx, dy, _ticks())             # (a few counts after the mouse rested: logged, view_drift.gd)
 		if look_dn != null:
 			look_dn.sent(dy)
 	if play and play_cursor != play_cursor_sent and play_cursor.x >= 0 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -8520,6 +8580,9 @@ func _live_update() -> void:
 	_state_clock(_ticks())                            # (TN_SMOOTH=2: this state's own time)
 	# game heading 0 = +x, then towards +y (Godot +z)
 	_cam_target(Vector3(pk.decode_float(0), pk.decode_float(8), pk.decode_float(4)), atan2(-cos(h), -sin(h)), pk.decode_float(16))
+	if play:                                        # (the game's view left its rest with nothing sent: logged, view_drift.gd)
+		view_drift.view(cam_to[0], cam_to[1], cam_to[2], pk.decode_s32(28) if pk.size() >= 32 else -1, _drift_scripted(),
+				"guest" if guest_win else "host/solo", _ticks())
 	if photo_on:                                    # (the photo mode's camera is its own: the game's field is kept
 		photo_game_fov = pk.decode_float(20)        # for the way back)
 	else:
@@ -9818,7 +9881,7 @@ func _live_smooth() -> void:
 	if not photo_on:                                  # (the photo mode flies its own camera, _photo_update)
 		camera.position = (cam_from[0] as Vector3).lerp(cam_to[0], a)
 		cam_extra = Vector3.ZERO
-		camera.rotation = Vector3(pitch + look_off.y + (look_dn.extra if look_dn != null else 0.0), yaw + look_off.x, 0)
+		camera.rotation = _look_rotation()
 	for node in smooth_nodes:
 		if is_instance_valid(node):
 			_unit_smooth(node, now)
@@ -12444,6 +12507,23 @@ func _jit_log() -> void:
 		jit_f.flush()
 
 
+# co-op guest: his free look let go, back to his suit's view in ~0.3 s; turned as _live_smooth turns the camera (his
+# look past the game's limit with it: without it the frame's camera was drawn without look_down.gd's turn until
+# _live_smooth set it again)
+func _guest_look_return(delta: float) -> void:
+	if not guest_win or look_off == Vector2.ZERO:
+		return
+	if not (free_look or _guest_alt_look() or (guest_keys != null and guest_keys.head_busy())):
+		look_off = look_off.move_toward(Vector2.ZERO, delta * 6.0)
+	if not photo_on:
+		camera.rotation = _look_rotation()
+
+
+# the camera's turn: the game's view, the guest's free look, the look past the game's limit (look_down.gd)
+func _look_rotation() -> Vector3:
+	return Vector3(pitch + look_off.y + (look_dn.extra if look_dn != null else 0.0), yaw + look_off.x, 0)
+
+
 func _process(delta: float) -> void:
 	if bench_film and not film_going:
 		_film_go()
@@ -12451,11 +12531,7 @@ func _process(delta: float) -> void:
 	_beam_held_tick()
 	if not live:
 		_oldschool_palette()
-	if guest_win and look_off != Vector2.ZERO:
-		if not (free_look or _guest_alt_look() or (guest_keys != null and guest_keys.head_busy())):
-			look_off = look_off.move_toward(Vector2.ZERO, delta * 6.0)   # back to the suit's view in ~0.3 s
-		if not photo_on:
-			camera.rotation = Vector3(pitch + look_off.y, yaw + look_off.x, 0)
+	_guest_look_return(delta)
 	if hd_movie_box != null and hd_movie_box.visible and hd_movie.get_video_texture() != null:
 		var vsz := hd_movie.get_video_texture().get_size()
 		if vsz.y > 0:

@@ -26,6 +26,8 @@ Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal 
 3. Inviter ton ami depuis la liste en haut à droite d'Uplink.
 4. Quand il a cliqué sur **READY**, cliquer sur **Outfit Complete** dans le jeu, et jouer. Avant, Outfit Complete et Entrée l'attendent, et Uplink dit qui on attend. S'il est absent, recliquer sur Outfit Complete (ou rappuyer sur Entrée) dans les 3 secondes (pas un double-clic rapide) pour partir sans lui. Une mission à un seul homme n'attend pas.
 
+Sur l'hôte, Échap sur **Mission Outfitting** et les autres écrans du jeu (briefing, débriefing, ses menus, la pause) reste la touche du jeu : le menu d'Uplink s'y ouvre avec **F5** (sauf si sa touche a été changée sur la page **Controls**). Dans la vue 3D d'une mission, Échap ouvre aussi le menu d'Uplink (ses **Options** peuvent rendre Échap au jeu).
+
 ## Invité
 
 1. Cliquer sur **JOIN A FRIEND**.
@@ -109,5 +111,5 @@ Les deux : Godot 4.7 (version Windows standard) à côté des fichiers `.bat` de
 - Hôte : dans Mission Outfitting, lancer `Coop online - host (prototype).bat`, attendre ONLINE · CONNECTABLE, puis inviter depuis la liste en haut à droite.
 - Invité : lancer `Coop online - join (prototype).bat`.
 
-Journaux : `%APPDATA%\Godot\app_userdata\Terra Nova Uplink\coop_logs`, et chez l'hôte `live\logs\coop_host_*.log`.
+Journaux : `%APPDATA%\Godot\app_userdata\Terra Nova Uplink\coop_logs`, et chez l'hôte `live\logs\coop_host_*.log`. Celui de l'hôte donne aussi le nom du programme (son exe, jamais le titre de la fenêtre) d'une fenêtre passée devant Uplink.
 </details>

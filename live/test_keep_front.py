@@ -257,5 +257,36 @@ keep_front.set_topmost(z, UP, False, fg=DESK, prev=lambda h: z.z[z.z.index(h) - 
 check('the desktop in front, every turn: nothing moved (%s)' % [hex(h) for h in z.z], z.z == n0)
 check('the desktop\'s classes: Progman, WorkerW', set(keep_front.DESKTOP_CLASSES) == {'Progman', 'WorkerW'})
 
+# ---- Uplink put under another window: said (title cut to 40 characters, class), at most once every 5 s (14/12/2026)
+z = Z([UP, LAUNCHER, DOS, OTHER], {UP: True})
+check('set_topmost: True when Uplink was put under the window in front', keep_front.set_topmost(z, UP, False, fg=LAUNCHER))
+check('set_topmost: False when nothing was put under it', not keep_front.set_topmost(z, UP, False, fg=LAUNCHER,
+      prev=lambda h: z.z[z.z.index(h) - 1] if z.z.index(h) else 0) and not keep_front.set_topmost(z, UP, True))
+z = Z([UP, LAUNCHER, DOS, DESK], {UP: True})
+check('set_topmost: the desktop in front: False', not keep_front.set_topmost(z, UP, False, fg=DESK, desk=desk))
+said = []
+ul = keep_front.UnderLog(said.append)
+check('under: said', ul.say(10.0, 'Terra Nova Uplink Launcher', 'WindowsForms10.Window.8.app.0.1') and
+      said == ['keep_front: under "Terra Nova Uplink Launcher" [WindowsForms10.Window.8.app.0.1]'])
+check('under: not again within 5 s, another window either', not ul.say(11.0, 'x', 'y') and not ul.say(14.9, 'Terra', 'z')
+      and len(said) == 1)
+check('under: again after 5 s, with the count of the quiet ones (%s)' % said[-1:], ul.say(15.0, 'Notepad', 'Notepad') and
+      said[-1] == 'keep_front: under "Notepad" [Notepad] (+2 since)')
+long = 'A very long window title of some document - Some Application'
+ul.say(30.0, long, 'C' * 100)
+t = said[-1].split('"')[1]
+check('under: title cut to 40 characters (%s)' % t, len(t) == 40 and t.endswith('...') and long.startswith(t[:-3]))
+check('under: class cut to 64 characters', len(said[-1].split('[')[1].split(']')[0]) == 64)
+ul.say(40.0, 'two\nlines\x07', '')
+check('under: one line, printable only (%r)' % said[-1], '\n' not in said[-1] and '\x07' not in said[-1]
+      and said[-1] == 'keep_front: under "two lines" []')
+ul.say(50.0, None, None)
+check('under: no title, no class', said[-1] == 'keep_front: under "" []')
+ul.say(60.0, None, None)
+check('under: the same window again: its title not said again (%s)' % said[-1],
+      said[-1] == 'keep_front: under the same window []')
+ul.say(70.0, 'Notepad', 'Notepad')
+check('under: another window: its title said', said[-1] == 'keep_front: under "Notepad" [Notepad]')
+
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

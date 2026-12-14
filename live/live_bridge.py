@@ -3670,6 +3670,7 @@ def barre_loop():
 
     class MI(ctypes.Structure):
         _fields_ = [('cbSize', wt.DWORD), ('rcMonitor', wt.RECT), ('rcWork', wt.RECT), ('dwFlags', wt.DWORD)]
+    sous = keep_front.UnderLog(lambda m: print(m, flush=True))   # (Uplink put under another window: keep_front.py)
     hw = None
     while True:
         time.sleep(0.25)
@@ -3692,8 +3693,20 @@ def barre_loop():
             autre = fg if fg and q.value not in (g.pid, viewer.pid) else None
             # (no move, no size, never activated; its flag read and set under devant's lock: keep_front.py)
             # (and every turn while that window is under Uplink: a turn on the Alt+Tab switcher had left it over)
-            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre, prev=lambda h: u.GetWindow(h, 3),
-                                   desk=bureau)
+            if keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre, prev=lambda h: u.GetWindow(h, 3),
+                                      desk=bureau):
+                # (said: the program of the window brought in front (its exe's name, never the window's title: a
+                # title can hold a mail's subject or a name, and host logs go into bug reports) and its class, at most
+                # once every 5 s)
+                nom = ''
+                hp = ctypes.windll.kernel32.OpenProcess(0x1000, False, q.value)
+                if hp:
+                    b = ctypes.create_unicode_buffer(260); n = ctypes.c_ulong(260)
+                    if ctypes.windll.kernel32.QueryFullProcessImageNameW(hp, 0, b, ctypes.byref(n)):
+                        nom = os.path.basename(b.value)
+                    ctypes.windll.kernel32.CloseHandle(hp)
+                c = ctypes.create_unicode_buffer(256); u.GetClassNameW(autre, c, 256)
+                sous.say(time.monotonic(), nom, c.value)
         except Exception:
             pass
 

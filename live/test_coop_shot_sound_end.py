@@ -175,6 +175,52 @@ check(log.getvalue().count('guest renewed') == 1 and '2 in all' not in log.getva
 w.renew_t = -1e9
 reset()
 
+# (3b) review of 14/12/2026 ("the distance is to his suit, which moves too"): the drop is measured from the shot's two
+# places to his suit's place now, so a shot that did not move has a drop of 0 whatever he does. Two updates in one
+# game tick (his shot not moved, range left the same) while he moves at speed: not renewed. A bullet flying on read
+# with its old range left (moved away from him): not renewed. A replacement (the same range left above 0, another
+# place, nearer him): renewed, logged.
+shot(18, 13, 100, 110.0)
+check(tick()[0] == [2049], 'a bullet of his in slot 18')
+log = io.StringIO()
+with contextlib.redirect_stdout(log):
+    rs = []
+    for gx in (103.0, 105.0, 107.0):                                 # he jets towards it, 2 units an update
+        unit(GUEST, gx, 100)
+        rs.append(tick())
+check(rs == [([], 0)] * 3, 'he moves fast, his shot the same (range left, place): not renewed: %s' % (rs,))
+check('guest renewed' not in log.getvalue(), '... and nothing logged: %r' % log.getvalue())
+unit(GUEST, 101, 100)
+tick()
+with contextlib.redirect_stdout(log):
+    shot(18, 13, 100, 111.5)                                         # flew on, read with its old range left
+    r = tick()
+check(r == ([], 0), 'moved away from him with its range left the same (read between two game ticks): not renewed')
+w.renew_t = -1e9
+log = io.StringIO()
+with contextlib.redirect_stdout(log):
+    shot(18, 13, 100, 107.5)                                         # a new one nearer his gun, the same range left
+    r = tick()
+check(r == ([2049], 0), 'a replacement (same range left above 0, another place, nearer him): renewed')
+check('renewed by distance (slot 18, record 13, range left 100, 4.00 units nearer' in log.getvalue(),
+      '... and logged: %r' % log.getvalue())
+# his shot spent (range 0, not moving), he comes towards it and past it; then moved onto him: never renewed
+shot(18, 13, 0, 104.0)
+tick()
+log = io.StringIO()
+with contextlib.redirect_stdout(log):
+    rs = []
+    for gx in (106.0, 105.0, 104.5):
+        unit(GUEST, gx, 100)
+        rs.append(tick())
+    shot(18, 13, 0, 104.2)                                           # and a frozen one moved onto him: never
+    rs.append(tick())
+check(rs == [([], 0)] * 4, 'spent (range 0), he comes towards it, or it moves nearer: never renewed: %s' % (rs,))
+check('guest renewed' not in log.getvalue(), '... and nothing logged')
+unit(GUEST, 101, 100)
+w.renew_t = -1e9
+reset()
+
 # (4) his shots hitting (range left first 0) never end his shot voice, close or not, while its sound plays
 shot(13, 8, 100, 110.0)
 tick()
@@ -213,6 +259,14 @@ with contextlib.redirect_stdout(log):
 check(r1 == ([2049], 0), 'gate off: at range 0, its target closing in on him: renewed (the old way)')
 check(r2 == ([2049], 0), 'gate off: ... and again the next update')
 check('guest renewed' not in log.getvalue(), 'gate off: no renewed line logged')
+reset()
+shot(17, 12, 100, 110.0)
+tick()
+unit(GUEST, 103.0, 100)
+r = tick()
+check(r == ([], 0), 'gate off: he moves fast towards his unmoved shot (range left above 0): not renewed either '
+      '(drop 0): %s' % (r,))
+unit(GUEST, 101, 100)
 ws.SHOT_END = True
 reset()
 

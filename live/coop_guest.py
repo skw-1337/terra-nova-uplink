@@ -720,6 +720,16 @@ class Guest:
     def u16(self, a):
         return struct.unpack('<H', self.g.read(a, 2))[0]
 
+    def heading_guard(self):
+        """his turns written into his suit's heading, watched: a write the game took back (heading_guard.py)"""
+        gd = getattr(self, '_heading_guard', None)
+        if gd is None:
+            import heading_guard
+            gd = self._heading_guard = heading_guard.HeadingGuard(
+                'guest', self.u16, lambda a, v: self.g.write(a, struct.pack('<H', v)), clock=self.clock,
+                log=lambda *a: print(*a, flush=True))
+        return gd
+
     def i32(self, a):
         return struct.unpack('<i', self.g.read(a, 4))[0]
 
@@ -2987,8 +2997,11 @@ class Guest:
             pad_jets = pj
         self.crouch.tick(bool(fwd or side))                    # (he walks: up, coop_crouch.py)
         self.walking = bool(fwd or side)                       # (coop_perf.py: walking or standing)
+        gd = self.heading_guard()                              # (his last turn: kept by the game? heading_guard.py)
+        if gd.vals:
+            gd.step(gd.addr == eg + 0x1B)
         if turn:
-            g.write(eg + 0x1B, struct.pack('<H', (self.u16(eg + 0x1B) + int(turn)) & 0xffff))
+            gd.turn(eg + 0x1B, int(turn))
         c = bytearray(0x28)
         struct.pack_into('<ii', c, 0, int(fwd * 0x10000), int(side * 0x10000))
         g.write(G_CTRL, bytes(c))

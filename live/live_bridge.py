@@ -2029,6 +2029,15 @@ def quitter():
 
 # The look mode's cursor: when the mouse last turned the head ('M'), the middle last written, when it was last looked at
 regard = {'t': 0.0, 'centre': None, 'vu': 0.0, 'tot': None}
+# his mouse's turn written into the game, and watched: a write the game took back is logged and written again once
+# (heading_guard.py; TN_VIEW_HEADING_RETRY, TN_VIEW_LOST_LOG)
+import heading_guard
+cap_garde = heading_guard.HeadingGuard('host', lambda a: u16(a), lambda a, v: g.write(a, struct.pack('<H', v)),
+                                       clock=lambda: d32(A_CLOCK), log=lambda *a: print(*a, flush=True))
+# ... and the view sent after his turn while the game's camera keeps its saved values in its dead band (look_band.py;
+# TN_VIEW_DEADBAND_HOLD, TN_VIEW_BAND_LOG)
+import look_band
+bande_regard = look_band.LookBand(log=lambda *a: print(*a, flush=True))
 
 
 def suit_en_jeu(e):
@@ -2092,6 +2101,8 @@ def skip_garde(sc=None, btn=None, down=True):
 def handle_input():
     global guest
     look = False
+    if cap_garde.vals:                                  # (his last turn: kept by the game? heading_guard.py)
+        cap_garde.step(suit_en_jeu(cap_garde.addr - 0x1B))
     while True:
         try:
             pk, _ = rx.recvfrom(64)
@@ -2150,7 +2161,7 @@ def handle_input():
             # heading written "in its entry" then lands in whatever is there, up to 2 MB past the table)
             if DEMO == 'play' and demo['state'] == 2: dx = dy = 0      # (a demo playing: his mouse is left out)
             if dx and 0 < moi < 0x400 and suit_en_jeu(e):
-                g.write(e + 0x1B, struct.pack('<H', (u16(e + 0x1B) + dx * SENS_X) & 0xffff))
+                cap_garde.turn(e + 0x1B, dx * SENS_X)
             if dy:
                 g.write(A_PITCH, struct.pack('<h', max(PITCH_MIN, min(PITCH_MAX, s16(A_PITCH) + dy * SENS_Y))))
             if dx or dy: demo_turn(e)
@@ -4267,10 +4278,12 @@ while True:
     # the view is the player's own and not the death camera; a value off by more than the largest shake (0x800) is
     # one left from before (mission start, a reload): rebuilt then
     mort = camera_mort() if vue == pid and not CAM else None
+    sav = None                                # (the saved camera's words, when it is this view's: look_band.py)
     if A_SAVH is not None and vue == pid and not mort:
         savh = u16(A_SAVH)
         if abs(((savh - u16(e + 0x1B) - u16(A_HEADYAW) + 0x8000) & 0xffff) - 0x8000) <= 0x800:
             cam_h, cam_p = savh / 65536 * 2 * math.pi, -s16(A_SAVP) / 65536 * 2 * math.pi
+            sav = (savh, u16(A_SAVP))
     cam = (x + eye[0], y + eye[1], z + eye[2], cam_h, cam_p)
     # His look at once (own_look.gd, TN_OWN_LOOK=0: not). The game draws his mouse's turn a picture of its own later
     # (65 to 72 a second: the view turned by steps of 14 to 24 ms on a screen of 240 pictures a second, 05/12/2026).
@@ -4282,13 +4295,16 @@ while True:
     if OWN_LOOK and PLAY and regard['tot'] is not None and vue == pid and not mort and not sonde and not CAM             and A_PENTE is not None:
         hp = s16(A_PITCH)
         u = 2 * math.pi / 65536
-        if time.time() - regard['t'] < 0.08:
-            # (the pitch: his head's as it is now with the ground's slope the game adds, see tangage; the camera's
-            # own is the last picture's, a turn up or down would step back and forth)
-            pv = hp if g.read(A_DRAPEAU, 1)[0] & 2 else ((hp + s16(A_PENTE) + 0x8000) & 0xffff) - 0x8000
+        # (the pitch: his head's as it is now with the ground's slope the game adds, see tangage; the camera's
+        # own is the last picture's, a turn up or down would step back and forth)
+        pv = hp if g.read(A_DRAPEAU, 1)[0] & 2 else ((hp + s16(A_PENTE) + 0x8000) & 0xffff) - 0x8000
+        # (and after the 80 ms, while the game's camera keeps its saved values within its dead band: look_band.py)
+        if bande_regard.live(time.time() - regard['t'] < 0.08, (round(head / u) & 0xffff, pv & 0xffff), sav):
             cam = (x + eye[0], y + eye[1], z + eye[2], head, -pv * u)
         regard_cam = b'HLK1' + struct.pack('<ii4f', regard['tot'][0], regard['tot'][1], SENS_X * u, SENS_Y * u,
                                            cam[4] - (PITCH_MAX - hp) * u, cam[4] + (hp - PITCH_MIN) * u)
+    else:
+        bande_regard.on_live = False          # (not his own look now: nothing held over)
     cam_jeu = (x + eye[0], y + eye[1], z + eye[2], cam_h, cam_p)
     if mort:
         cam = cam_jeu = mort

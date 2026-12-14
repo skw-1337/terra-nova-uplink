@@ -5,7 +5,8 @@
 # when the hit is handed; range -1 once the game took it. A slot reused by another entity or record, a spent shot: not
 # frozen, not handed, not retired. TN_COOP_HIT_FREEZE=0 (freeze off): the writes as before.
 # Range 0 already at the crossing (the ground ended it in that bridge tick): a direct weapon's hit handed unfrozen, an
-# explosive's skipped and logged. The retire (range -1) one bridge tick after G_HIT reads 0, never in that same tick.
+# explosive's skipped and logged. The retire (range -1) RETIRE_WAIT (0.15 s) after the tick that read G_HIT back at 0,
+# never before (a bridge tick later can still be the game's same frame: its blast not spawned yet), on a clock of ours.
 # python live/test_coop_hit_freeze.py   (numpy for coop_guest: not with python -I)
 import io, os, struct, sys
 from contextlib import redirect_stdout
@@ -17,6 +18,13 @@ import coop_guest as cg
 test_guard.seal()                    # (every known writer of those modules in that folder, else REFUSED)
 
 fails = 0
+T = [1000.0]                         # the retire's clock (coop_unit_hits.clock), moved by hand
+cu.clock = lambda: T[0]
+TICK = 1 / 60                        # a bridge tick
+
+
+def later(dt):
+    T[0] += dt
 
 
 def check(ok, what):
@@ -135,10 +143,21 @@ check(hit(g)[:8] == b'\x01\x00' + struct.pack('<HHH', UNIT, 0, SHOT), 'next tick
 check(pos(g, SHOT) == pos(g, UNIT), "handed: the unit's place on it again (it had moved)")
 check(left(g) == 0 and u.n == 1, 'handed: still frozen, one hit')
 g.write(cg.G_HIT, b'\x00')                           # the game took it
+later(TICK)
 quiet(u.tick)
 check(left(g) == 0, 'taken: not retired in the tick that reads G_HIT 0 (its blast spawns at the frame\'s end)')
+early = True
+for k in range(8):                                   # the bridge's next ticks, all before RETIRE_WAIT
+    later(TICK)
+    quiet(u.tick)
+    early = early and left(g) == 0
+check(early and len(u.pending) == 1, 'taken: not retired a tick later, nor in the ticks before 0.15 s')
+later(cu.RETIRE_WAIT - 8 * TICK - 0.001)             # just under 0.15 s since the take
 quiet(u.tick)
-check(left(g) == -1, 'taken: retired (range -1) one tick later')
+check(left(g) == 0, 'taken: not retired just under 0.15 s')
+later(0.001 + 1e-6)                                  # 0.15 s since the take (+1 us: float sums)
+quiet(u.tick)
+check(left(g) == -1 and u.pending == [], 'taken: retired (range -1) once 0.15 s passed')
 quiet(u.tick)
 check(hit(g)[0] == 0 and u.n == 1, 'no second hit for the same shot')
 
@@ -169,11 +188,29 @@ g, u = unit_case()
 quiet(u.tick)
 quiet(u.tick)                                        # handed
 g.write(cg.G_HIT, b'\x00')
-quiet(u.tick)                                        # taken: the retire for the next tick
+quiet(u.tick)                                        # taken: the retire RETIRE_WAIT later
 check(left(g) == 0, 'pending retire: nothing in the tick that reads G_HIT 0')
-shot(g, 101.0, rec=OTHER, left=50)                   # the slot now another shot
+later(0.1)
 quiet(u.tick)
-check(left(g, OTHER) == 50 and left(g, REC) == 0, 'reused before the delayed retire: neither record touched')
+shot(g, 101.0, rec=OTHER, left=50)                   # the slot now another shot, during the wait
+later(0.1)
+quiet(u.tick)
+check(left(g, OTHER) == 50 and left(g, REC) == 0 and u.pending == [],
+      'reused during the wait: neither record touched once it is over, retire dropped')
+
+# a hit handed while the last one's retire waits: each retired on its own time
+g, u = unit_case()
+quiet(u.tick)
+quiet(u.tick)                                        # handed
+g.write(cg.G_HIT, b'\x00')
+quiet(u.tick)                                        # taken at T
+check(left(g) == 0, 'own time: the first shot waits')
+later(0.1)
+quiet(u.tick)
+check(left(g) == 0, 'own time: still waiting at 0.1 s')
+later(0.05 + 1e-6)
+quiet(u.tick)
+check(left(g) == -1, 'own time: retired at 0.15 s')
 
 # reused before the crossing is seen: the slot taken by another shooter's projectile
 g, u = unit_case()
@@ -220,8 +257,12 @@ check(hit(g)[:8] == b'\x01\x00' + struct.pack('<HHH', UNIT, 0, SHOT) and pos(g, 
 g.write(cg.G_HIT, b'\x00')
 quiet(u.tick)
 check(left(g) == 0, 'ground first, direct: not retired in the tick that reads G_HIT 0')
+later(TICK)
 quiet(u.tick)
-check(left(g) == -1, 'ground first, direct: retired one tick later')
+check(left(g) == 0, 'ground first, direct: not retired a tick later')
+later(cu.RETIRE_WAIT)
+quiet(u.tick)
+check(left(g) == -1, 'ground first, direct: retired once 0.15 s passed')
 
 # retired already (range -1) when it crosses: nothing
 g, u = unit_case()
@@ -253,7 +294,8 @@ def versus_case():
     shot(g, 98.0, z=11.0)
     v = cg.Guest.__new__(cg.Guest)
     v.g, v.master, v.gid, v.nent = g, MASTER, GUEST, NENT
-    v.shots, v.hits, v.retire = {}, [], []           # (no vs_rec: versus_hits makes it)
+    v.shots, v.hits, v.retire = {}, [], []
+    v.vs_rec, v.vs_pending = {}, {}                  # (as Guest.__init__)
     quiet(v.versus_hits, HOST)
     move(g, SHOT, 102.0)
     return g, v
@@ -272,8 +314,18 @@ check(hit(g)[:8] == b'\x01\x00' + struct.pack('<HHH', HOST, 0, SHOT) and pos(g, 
 g.write(cg.G_HIT, b'\x00')
 quiet(v.versus_hits, HOST)
 check(left(g) == 0, 'versus taken: not retired in the tick that reads G_HIT 0')
+early = True
+for k in range(8):
+    later(TICK)
+    quiet(v.versus_hits, HOST)
+    early = early and left(g) == 0
+check(early and list(v.vs_pending) == [SHOT], 'versus taken: not retired a tick later, nor before 0.15 s')
+later(cu.RETIRE_WAIT - 8 * TICK - 0.001)
 quiet(v.versus_hits, HOST)
-check(left(g) == -1, 'versus taken: retired (range -1) one tick later')
+check(left(g) == 0, 'versus taken: not retired just under 0.15 s')
+later(0.001 + 1e-6)
+quiet(v.versus_hits, HOST)
+check(left(g) == -1 and v.vs_pending == {} and v.vs_rec == {}, 'versus taken: retired (range -1) once 0.15 s passed')
 
 g, v = versus_case()
 quiet(v.versus_hits, HOST)
@@ -295,10 +347,14 @@ g, v = versus_case()
 quiet(v.versus_hits, HOST)
 quiet(v.versus_hits, HOST)                            # handed
 g.write(cg.G_HIT, b'\x00')
-quiet(v.versus_hits, HOST)                            # taken: the retire for the next tick
-shot(g, 101.0, rec=OTHER, left=50, z=11.0)
+quiet(v.versus_hits, HOST)                            # taken: the retire RETIRE_WAIT later
+later(0.1)
 quiet(v.versus_hits, HOST)
-check(left(g, OTHER) == 50 and left(g, REC) == 0, 'versus reused before the delayed retire: neither record touched')
+shot(g, 101.0, rec=OTHER, left=50, z=11.0)            # the slot now another shot, during the wait
+later(0.1)
+quiet(v.versus_hits, HOST)
+check(left(g, OTHER) == 50 and left(g, REC) == 0 and v.vs_pending == {},
+      'versus reused during the wait: neither record touched once it is over, retire dropped')
 
 cu._said.clear()
 g, v = versus_case()                                  # ground first, explosive: the old retire of a spent shot
@@ -308,8 +364,9 @@ p0 = pos(g, SHOT)
 out = said(v.versus_hits, HOST)
 check(pos(g, SHOT) == p0 and v.hits == [], 'versus ground first, explosive: not moved, no hit')
 check('versus: hit after the ground (explosive, skipped)' in out, 'versus ground first, explosive: logged')
+check(v.vs_rec.get(SHOT) == (REC, GUEST, False, False), 'versus spent shot: its record in the one shape (4 values)')
 quiet(v.versus_hits, HOST)
-check(hit(g)[0] == 0 and left(g) == -1, 'versus ground first, explosive: retired as a spent shot, no hit')
+check(hit(g)[0] == 0 and left(g) == -1, 'versus ground first, explosive: retired as a spent shot at once, no hit')
 
 g, v = versus_case()                                  # ground first, direct: its hit handed unfrozen
 kind(g, 0)
@@ -323,8 +380,12 @@ check(hit(g)[:8] == b'\x01\x00' + struct.pack('<HHH', HOST, 0, SHOT) and pos(g, 
 g.write(cg.G_HIT, b'\x00')
 quiet(v.versus_hits, HOST)
 check(left(g) == 0, 'versus ground first, direct: not retired in the tick that reads G_HIT 0')
+later(TICK)
 quiet(v.versus_hits, HOST)
-check(left(g) == -1 and hit(g)[0] == 0, 'versus ground first, direct: retired one tick later, no second hit')
+check(left(g) == 0, 'versus ground first, direct: not retired a tick later')
+later(cu.RETIRE_WAIT)
+quiet(v.versus_hits, HOST)
+check(left(g) == -1 and hit(g)[0] == 0, 'versus ground first, direct: retired once 0.15 s passed, no second hit')
 
 cu.FREEZE = False
 g, v = versus_case()
@@ -340,5 +401,18 @@ check(left(g) == -1, 'versus freeze off: retired (range -1)')
 cu.FREEZE = saved
 
 check(cu.FREEZE == (os.environ.get('TN_COOP_HIT_FREEZE') != '0'), 'TN_COOP_HIT_FREEZE: on unless 0')
+saved = os.environ.get('TN_COOP_HIT_RETIRE_MS')
+os.environ.pop('TN_COOP_HIT_RETIRE_MS', None)
+w0 = cu._retire_wait()
+os.environ['TN_COOP_HIT_RETIRE_MS'] = '40'
+w1 = cu._retire_wait()
+os.environ['TN_COOP_HIT_RETIRE_MS'] = 'soon'
+w2 = cu._retire_wait()
+if saved is None:
+    os.environ.pop('TN_COOP_HIT_RETIRE_MS', None)
+else:
+    os.environ['TN_COOP_HIT_RETIRE_MS'] = saved
+check(w0 == 0.15 and abs(w1 - 0.04) < 1e-12 and w2 == 0.15, 'TN_COOP_HIT_RETIRE_MS: 150 ms unless set (a bad value: 150)')
+check(cu.RETIRE_WAIT == (0.15 if saved is None else cu._retire_wait()), 'RETIRE_WAIT: as the environment says')
 print('FAILS: %d' % fails if fails else 'ALL OK')
 sys.exit(1 if fails else 0)

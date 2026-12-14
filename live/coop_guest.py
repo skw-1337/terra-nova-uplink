@@ -226,7 +226,14 @@ SEL, SLOTS, SLOT_N = 0xCE, 0x45, 0xF                # selected slot, 4 weapon sl
 SLOT_READY, SUIT_B7, CLOCK = 0x0A, 0x07, ga(0x446AE8)
 W_TWO, W_DELAY, W_N = ga(0x395111), ga(0x395124), 0x24
 W_RANGE = ga(0x39511E)              # (a weapon's range, units: the game's lock text 0x26AA49)
-ARM_UNKNOWN = 255                    # lock_info's armour of a target with no suit's armour record (no bar drawn)
+ARM_UNKNOWN = 255                    # lock_info's armour when a read of it failed (no bar drawn)
+# The target's bar under the lock box (0x26AAE6 on the English exe, 0x26AAF6 on the French): % from the game's health
+# function 0x27DF14 (both exes), part 0, for vehicles (class 2), class 3 and buildings (class 4): record + part
+# offset, 5-byte slots, max u16 at +1 (0: 100), current u16 at +3, current*100 // max; the record index is the
+# entity's signed word +3. Scenery (class 0): the bar's own sum, hp u16 at DECOR_HP + 9*index over max u16 at
+# DECOR_MAX + 3*(entity byte +2). (Bases and operands read in both exes' code, 14/12/2026.)
+HEALTH_AT = {2: (ga(0x3A19E8), 0x128, 0x0D), 3: (ga(0x39E590), 0x14F, 0x1B), 4: (ga(0x39C750), 0x79, 0x51)}
+DECOR_HP, DECOR_MAX = ga(0x3BA087), ga(0x3960C5)
 HUD_PORT = 47832              # the guest window's coop_hud.gd: 'GHD' state, armour, max, entity (online: via 47841)
 PBA, PBA_N = ga(0x3A5608), 0x582   # suit records
 # the suit's power plant, 16.16 dwords: +0x86 the energy (shots draw from it), +0x8A its maximum (a hit on the
@@ -889,7 +896,7 @@ class Guest:
 
     def lock_info(self, e=None, who=None):
         """the end of 'GHD' while he has a target, what the game writes beside its player's (0x26A7C8): 'LCK', the
-        target's armour (% left, as its bar under the box; ARM_UNKNOWN for what has no suit's armour record: his
+        target's armour (% left, as its bar under the box: target_pct; ARM_UNKNOWN when it could not be read: his
         window draws no bar, an older one a full one as the 100 sent before), 1 when it is beyond
         his weapon's range (the game's "Out of Range" instead of "LOCKED": its range, word +0x1E of the weapon's
         record 0x395100, against the distance), the distance in the game's metres (6 a unit). e, who: another
@@ -901,13 +908,39 @@ class Guest:
         t = [v / 65536 for v in struct.unpack_from('<3i', b, 0x0F)]
         me = [v / 65536 for v in struct.unpack('<3i', g.read(self.master + 0x25 * who + 0x0F, 12))]
         d = math.dist(t, me)
-        arm = ARM_UNKNOWN
-        if b[1] == 1 and struct.unpack_from('<H', b, 3)[0] <= 200:
-            arm = max(0, min(100, self.armour(e) * 100 // self.armour_max(e)))
+        arm = self.target_pct(e, b)
         p = self.suit(who)
         wt = g.read(p + SLOTS + SLOT_N * (g.read(p + SEL, 1)[0] & 3), 1)[0]
         far = 1 if d >= self.u16(W_RANGE + W_N * wt) else 0
         return b'LCK' + struct.pack('<BBH', arm, far, min(65535, int(d * 6)))
+
+    def target_pct(self, e, b=None):
+        """the % the game's bar under the lock box shows for unit e (see HEALTH_AT): a suit by its armour as before,
+        vehicles, class 3, buildings and scenery by the game's own fields; ARM_UNKNOWN when a read fails (or a class-1
+        unit with no suit record). The game keeps the low byte of the quotient and draws anything from 100 up as a full
+        bar: sent as 100 (255 is ARM_UNKNOWN)"""
+        g = self.g
+        try:
+            b = g.read(self.master + 0x25 * e, 5) if b is None else b
+            cls, sub, idx = b[1], b[2], struct.unpack_from('<h', b, 3)[0]
+            if cls == 1:
+                if not 0 <= idx <= 200:
+                    return ARM_UNKNOWN
+                return max(0, min(100, self.armour(e) * 100 // self.armour_max(e)))
+            if cls == 0:
+                hp = self.u16(DECOR_HP + 9 * idx)
+                mx = self.u16(DECOR_MAX + 3 * sub)
+            elif cls in HEALTH_AT:
+                base, size, off = HEALTH_AT[cls]
+                slot = g.read(base + size * idx + off, 5)          # (part 0)
+                mx, hp = struct.unpack_from('<HH', slot, 1)
+            else:
+                return 0                                        # (the game's health of any other class)
+            if not mx:
+                return 100                                      # (the game's 100 for a zero max; scenery would fault)
+            return min(100, (hp * 100 // mx) & 0xFF)
+        except Exception:
+            return ARM_UNKNOWN
 
     def iff_colour(self, e, pilots, lock=None):
         """the game's colour of a unit (0x2769E8) for his screen: his target green (0x84)"""

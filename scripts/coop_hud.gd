@@ -1938,7 +1938,7 @@ func _draw_lock() -> void:
 
 
 # the armour bar's green part (of 12 points) for the % the host's bridge says; 0: no bar, its end dots only (ARM_UNKNOWN,
-# coop_guest.py lock_info: a target with no suit's armour record, whose armour is not known)
+# coop_guest.py target_pct: a target whose armour could not be read)
 const ARM_UNKNOWN := 255
 
 

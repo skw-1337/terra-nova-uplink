@@ -95,6 +95,7 @@ FRENCH = {
     0x395128: 0x3951D8,   # W_SOUNDS
     0x395BE7: 0x395C97,   # SUIT_SENSE
     0x3960C4: 0x396174,   # LOCK_FLAG
+    0x3960C5: 0x396175,   # DECOR_MAX (the lock bar's scenery max: u16 operand at 0x26AB6A / FR 0x26AB7A)
     0x396868: 0x396918,   # DRONE, DRONES, OBJ_SPECIAL
     0x397C90: 0x397D40,   # DRONE_TGT
     0x39A510: 0x39A5C0,   # NOTES
@@ -104,6 +105,7 @@ FRENCH = {
     0x39E590: 0x39E640,   # objects of class 3 (records)
     0x3A19E8: 0x3A1A98,   # objects of class 2 (records)
     0x3A5608: 0x3A56B8,   # PBA, SUITS
+    0x3BA087: 0x3BA137,   # DECOR_HP (the lock bar's scenery hp: u16 operand at 0x26AB3F / FR 0x26AB4F)
     0x3C3240: 0x3C32F0,   # M, MASTER +0
     0x3C3241: 0x3C32F1,   # MASTER +1
     0x3C3243: 0x3C32F3,   # MASTER +3

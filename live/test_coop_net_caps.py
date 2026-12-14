@@ -2,7 +2,7 @@
 #  - 'SND' kept within SND_MAX bytes, the rest carried to the next packet in order (snd_pack);
 #  - a cockpit picture for a moved palette at most every PAL_GCK_GAP s (pal_resend_due);
 #  - watching the host: the radar's tiles (the map panel) on the fast clock with the top (panel_clock);
-#  - the target's armour: ARM_UNKNOWN for what has no suit's armour record, the % for a suit (lock_info);
+#  - the target's armour as the game's bar under the lock box: suits, classes 2/3/4, scenery, ARM_UNKNOWN on a failed read;
 #  - 'GHD' and every 'GMK' within 1200 bytes at the worst (the biggest head and tail, tables, a full map: coop_map_split);
 #  - group numbers past the game's table not read (coop_squad.grp_ok, coop_guest activity, coop_task GuestTask._read).
 #   python live/test_coop_net_caps.py
@@ -72,35 +72,60 @@ reg_s = [(30, 272, 31, 273), (118, 256, 119, 257), (209, 272, 210, 273), (33, 6,
 check(gu.clear_boxes(reg_s)[2][0] == (118, 256, 202, 364), "the recon's radar 8 rows higher")
 
 
-# ---- the target's armour
+# ---- the target's armour (the game's bar under the lock box: coop_guest target_pct)
 class Mem:
-    def __init__(self, cls, rec):
-        self.cls, self.rec = cls, rec
+    def __init__(self, cls, rec, sub=0, fields=None, missing=()):
+        self.cls, self.rec, self.sub = cls, rec, sub
+        self.fields, self.missing = fields or {}, missing      # {address: u16}, addresses whose read fails
 
     def read(self, addr, n):
-        if addr == 0x10000 + 0x25 * 7:                       # the target (entity 7): class, its record word at +3
+        if addr == 0x10000 + 0x25 * 7:                       # the target (entity 7): class, sub, its record word at +3
             b = bytearray(0x1B)
-            b[1] = self.cls
-            struct.pack_into('<H', b, 3, self.rec)
+            b[1], b[2] = self.cls, self.sub
+            struct.pack_into('<h', b, 3, self.rec)
             struct.pack_into('<3i', b, 0x0F, 60 << 16, 0, 0)
             return bytes(b)
-        return bytes(n)
+        if any(a <= addr < a + 2 or addr <= a < addr + n for a in self.missing):
+            raise OSError('unreadable %#x' % addr)
+        out = bytearray(n)
+        for a, v in self.fields.items():
+            if addr <= a and a + 2 <= addr + n:
+                struct.pack_into('<H', out, a - addr, v)
+        return bytes(out)
 
 
-def lock(cls, rec=5):
+def lock(cls, rec=5, sub=0, fields=None, missing=()):
     g = cg.Guest.__new__(cg.Guest)
-    g.g, g.master, g.lock, g.gid = Mem(cls, rec), 0x10000, 7, 3
+    g.g, g.master, g.lock, g.gid = Mem(cls, rec, sub, fields, missing), 0x10000, 7, 3
     g.suit = lambda e: 0x20000
-    g.u16 = lambda a: 1000
+    g.u16 = lambda a: struct.unpack('<H', g.g.read(a, 2))[0] if a != cg.W_RANGE + cg.W_N * 0 else 1000
     g.armour = lambda e: 30
     g.armour_max = lambda e: 120
     return g.lock_info()
 
 
-check(lock(1)[3] == 25, 'a suit: its armour % (25)')
-check(lock(2)[3] == cg.ARM_UNKNOWN, 'a vehicle: unknown (%d), not a full bar' % lock(2)[3])
-check(lock(4)[3] == cg.ARM_UNKNOWN, 'a building: unknown')
+def slot(cls, rec, mx, cur):
+    base, size, off = cg.HEALTH_AT[cls]
+    p = base + size * rec + off                              # (part 0: its 5-byte slot, max at +1, current at +3)
+    return {p + 1: mx, p + 3: cur}
+
+
+check(lock(1)[3] == 25, 'a suit: its armour % (25), as before')
 check(lock(1, 300)[3] == cg.ARM_UNKNOWN, 'a class-1 entity with no suit record: unknown')
+check(lock(2, 5, fields=slot(2, 5, 400, 100))[3] == 25, 'a vehicle (class 2): 100 of 400 = 25 %')
+check(lock(3, 9, fields=slot(3, 9, 300, 200))[3] == 66, 'class 3: 200 of 300 = 66 % (the game rounds down)')
+check(lock(4, 2, fields=slot(4, 2, 50, 50))[3] == 100, 'a building (class 4): full = 100 %')
+check(lock(4, 2, fields=slot(4, 2, 50, 0))[3] == 0, '... destroyed = 0 %')
+check(lock(2, 5, fields=slot(2, 5, 0, 77))[3] == 100, 'max 0: 100 (the game\'s own answer)')
+check(lock(2, 5, fields=slot(2, 5, 100, 180))[3] == 100, 'current over max: a full bar (100, never 255)')
+dec = {cg.DECOR_HP + 9 * 6: 30, cg.DECOR_MAX + 3 * 4: 120}
+check(lock(0, 6, sub=4, fields=dec)[3] == 25, 'scenery (class 0): hp 30 of its kind\'s 120 = 25 %')
+check(lock(0, 6, sub=4, fields={cg.DECOR_HP + 9 * 6: 30})[3] == 100, 'scenery with max 0: 100')
+check(lock(2, 5, missing=(slot(2, 5, 1, 1).popitem()[0],))[3] == cg.ARM_UNKNOWN, 'a vehicle record that cannot be read: unknown')
+check(lock(0, 6, sub=4, missing=(cg.DECOR_MAX + 12,))[3] == cg.ARM_UNKNOWN, 'scenery whose max cannot be read: unknown')
+check(lock(7)[3] == 0, 'another class: 0, as the game\'s health function')
+check(cg.HEALTH_AT[2][0] == 0x3A19E8 and cg.HEALTH_AT[3][0] == 0x39E590 and cg.HEALTH_AT[4][0] == 0x39C750
+      and (cg.DECOR_HP, cg.DECOR_MAX) == (0x3BA087, 0x3960C5), 'the English addresses read in the exe')
 check(lock(1)[:3] == b'LCK' and len(lock(2)) == 7, "'LCK' and its size as before")
 
 # ---- 'GHD' / 'GMK' within 1200 at the worst

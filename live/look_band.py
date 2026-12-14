@@ -22,7 +22,8 @@ EVERY_S = 2.0
 
 
 def sdiff(a, b):
-    """a - b on the 16-bit circle"""
+    """a - b on the 16-bit circle (the game's dead band subtracts plainly, no wrap: the two differ only across 0, where
+    both send the live view; audit of 14/12/2026)"""
     return ((a - b + 0x8000) & 0xffff) - 0x8000
 
 

@@ -291,7 +291,7 @@ class HostState:
                                                                   # else a redraw of that screen
         elif movie.startswith('BRIEF'):
             st = BRIEFING
-        elif movie in ('LGA', 'OPENERA'):
+        elif movie in ('LGA', 'OPENERA', 'OPENERF'):  # (OPENERF: the French game's opening film)
             st = INTRO
         elif self.was_in:
             st = AFTER                                  # the mission over: its end, the debriefing, back to the base

@@ -5,6 +5,10 @@
 #  2. a still screen (the game's own menu entered from play) that came within 400 ms of the last cockpit picture: black
 #     at first, shown once no cockpit picture came for MENU_GAME3D_HOLD_MS, even with no new picture of it.
 #  3. as before: cockpit pictures still flowing -> black; the game's screen size or 320 x 400 (fail_box) -> shown.
+#  4. a film (demo_tape.py 'TAPE'): the windows divided by its speed (8x: a screen recorded 1 s after the last cockpit
+#     picture comes 125 ms after it, shown once the 125 ms hold went by; 0.25x: black for 4 s); after a jump on its time
+#     line (its last pictures sent again at once) not cut for MENU_JUMP_MS; no 'MOD' yet since the load (a clip cut
+#     mid-menu): the default 640 x 480 frame does not cut.
 # The viewer node is never put in the tree (no _ready, no window, no port, no file).
 #   godot --headless --path . --script res://live/test_menu_game3d.gd
 extends SceneTree
@@ -28,6 +32,7 @@ func _initialize() -> void:
 	var small := Image.create(320, 200, false, Image.FORMAT_RGB8)
 
 	# 1. the 640 x 480 rule
+	v.menu_mod_seen = true                                  # (a 'MOD' came: see 4 for none)
 	v.menu_img = small
 	v.menu_frame = Vector2i(640, 480)
 	v.hud_t = now - 100000
@@ -67,6 +72,53 @@ func _initialize() -> void:
 	_check(not v._menu_is_game3d(), "320 x 400 (fail_box): shown")
 	v.menu_img = null
 	_check(not v._menu_is_game3d(), "no picture: not cut")
+
+	# 4. a film
+	var half := Image.create(640, 360, false, Image.FORMAT_RGB8)
+	v.menu_img = half
+	v.menu_frame = Vector2i(320, 200)
+	v.menu_size_t = now - 5000
+	v._tape_note(10.0, false, 8.0)                          # (8x)
+	now = Time.get_ticks_msec()
+	v.hud_t = now - 200                                     # (1.6 s of the recording ago)
+	v.menu_img_t = now - 190
+	_check(not v._menu_is_game3d(), "film at 8x: a screen 200 ms after the last cockpit picture (1.6 s recorded): shown")
+	v.hud_t = now - 15
+	v.menu_img_t = now - 10
+	_check(v._menu_is_game3d(), "film at 8x: cockpit pictures still flowing (15 ms, the window 50): black")
+	v._tape_note(v.tape_pos, false, 0.25)                   # (0.25x: no jump, the same place)
+	_check(v.tape_jump_t < now - 1000, "the speed changed in place: not a jump")
+	now = Time.get_ticks_msec()
+	v.hud_t = now - 2000                                    # (0.5 s of the recording ago)
+	v.menu_img_t = now - 1990
+	_check(v._menu_is_game3d(), "film at 0.25x: a screen that came with the cockpit pictures, 2 s ago (0.5 s recorded): black")
+	v.hud_t = now - 4100
+	v.menu_img_t = now - 4090
+	_check(not v._menu_is_game3d(), "film at 0.25x: 4.1 s (1.02 s recorded) with no cockpit picture: shown")
+	# a jump on the time line: the last cockpit picture and the screen sent again at once
+	v._tape_note(v.tape_pos, false, 1.0)
+	v._tape_note(v.tape_pos + 30.0, false, 1.0)             # (TREL +30)
+	now = Time.get_ticks_msec()
+	_check(now - v.tape_jump_t < 100, "a position 30 s on: a jump")
+	v.hud_t = now
+	v.menu_img_t = now
+	_check(not v._menu_is_game3d(), "just after a jump, the last cockpit picture and the screen together: not cut")
+	v.tape_jump_t = now - v.MENU_JUMP_MS - 10
+	_check(v._menu_is_game3d(), "MENU_JUMP_MS after the jump, cockpit pictures flowing: black again")
+	v._tape_note(v.tape_pos - 20.0, true, 1.0)              # (Home / dragged back, paused)
+	_check(Time.get_ticks_msec() - v.tape_jump_t < 100, "a position 20 s back: a jump")
+	v.tape_t = Time.get_ticks_msec() - 5000                 # (the film closed: no more 'TAPE')
+	_check(is_equal_approx(v._menu_time_k(), 1.0), "no 'TAPE' for 5 s: the real clock again")
+	# a clip cut mid-menu: pictures, no 'MOD' since the load
+	var w = Viewer.new()
+	w.menu_img = small
+	now = Time.get_ticks_msec()
+	w.menu_size_t = now
+	w.menu_img_t = now
+	_check(w.menu_frame == Vector2i(640, 480) and not w._menu_is_game3d(), "no 'MOD' yet (640 x 480 the default): a 320 x 200 picture not cut")
+	w.menu_mod_seen = true
+	_check(w._menu_is_game3d(), "... the same once a 'MOD' said 640 x 480: black (the rule of 1)")
+	w.free()
 
 	v.free()
 	print("%d / %d checks pass" % [checks - fails, checks])

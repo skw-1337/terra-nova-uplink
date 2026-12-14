@@ -4696,6 +4696,7 @@ func _hud_update() -> void:
 			continue
 		if tag == "MOD" and pk.size() >= 12:
 			menu_frame = Vector2i(maxi(1, pk.decode_s16(8)), maxi(1, pk.decode_s16(10)))
+			menu_mod_seen = true
 			var own := pk.size() >= 13 and pk[12] == 1
 			if own != menu_cursor_own:
 				menu_cursor_own = own
@@ -7716,6 +7717,37 @@ const MENU_STALE_MS := 1000
 var menu_size_t := -100000                       # (real clock) when the game's screen picture took its size
 var menu_img_t := -100000                        # (real clock: the game's own stops in its pauses)
 var hud_t := -100000
+# A film (live/demo_tape.py, its 'TAPE' ten times a second): the windows above are the recording's time, so they are
+# divided by the film's speed (0.1 to 8); after a jump on its time line (the last pictures of each kind sent again at
+# once) the test is skipped for MENU_JUMP_MS. The 640 x 480 rule waits for a 'MOD' (a clip may start mid-menu with
+# its pictures only: 640 x 480 is just the default then).
+const MENU_JUMP_MS := 1000
+var menu_mod_seen := false
+var tape_speed := 1.0
+var tape_pos := -1.0
+var tape_paused := false
+var tape_t := -100000                            # (real clock) the last 'TAPE'
+var tape_jump_t := -100000
+
+
+# the film's 'TAPE': its speed, and a jump on its time line (a position not where its pace would have it)
+func _tape_note(at: float, paused: bool, speed: float) -> void:
+	var now := Time.get_ticks_msec()
+	if tape_pos >= 0.0 and now - tape_t < 1500:
+		var want := tape_pos + (0.0 if tape_paused else (now - tape_t) / 1000.0 * tape_speed)
+		if absf(at - want) > 0.5 + 0.25 * maxf(tape_speed, 1.0):
+			tape_jump_t = now
+			hud_t = -100000
+			menu_img_t = -100000
+			menu_size_t = -100000
+	tape_pos = at
+	tape_paused = paused
+	tape_speed = clampf(speed, 0.1, 8.0)
+	tape_t = now
+
+
+func _menu_time_k() -> float:
+	return tape_speed if Time.get_ticks_msec() - tape_t < 1500 else 1.0
 # The game's own fade to black (a mission that ends, the death screen: its palette, bridge 'FAD', 1 = as in play): the
 # black follows it over the whole window, and the 3D stays as it was (no removal, no unloading) until the game's
 # screen comes. The fade used to start only once the game had left its mission: the player saw its objects and its
@@ -7836,9 +7868,13 @@ func _menu_is_game3d() -> bool:
 	if menu_img == null or menu_img.get_size() == menu_frame or menu_img.get_size() == Vector2i(320, 400):
 		return false                                  # (320 x 400: the game's own Abort Mission box, fail_box.py)
 	var now := Time.get_ticks_msec()
-	if menu_frame == Vector2i(640, 480) and now - menu_size_t < MENU_STALE_MS:
+	if now - tape_jump_t < MENU_JUMP_MS:
+		return false                                  # (a film's jump: its last pictures all sent again at once)
+	var k := _menu_time_k()
+	if menu_mod_seen and menu_frame == Vector2i(640, 480) and now - menu_size_t < MENU_STALE_MS / k:
 		return true                                   # (its menus' mouse frame still, the picture already its 3D's)
-	return now - hud_t < MENU_GAME3D_MS or (absi(menu_img_t - hud_t) < MENU_GAME3D_MS and now - hud_t < MENU_GAME3D_HOLD_MS)
+	var near := MENU_GAME3D_MS / k
+	return now - hud_t < near or (absi(menu_img_t - hud_t) < near and now - hud_t < MENU_GAME3D_HOLD_MS / k)
 
 
 # a mission back in the game's 3D is ready to be seen: its map loaded (the one the bridge names) and its objects placed
@@ -8329,6 +8365,7 @@ func _live_update() -> void:
 				preview_done = true                         # (a demo recorded: its picture where the launcher collects it)
 				_preview_later(OS.get_environment("TN_DEMO_LOOK").get_base_dir())
 		elif q.size() == 17 and q.slice(0, 4).get_string_from_ascii() == "TAPE":
+			_tape_note(q.decode_float(4), q.decode_u8(12) != 0, q.decode_float(13))   # (_menu_is_game3d)
 			if bench_film:                                  # the film benchmark: it runs (no more 'TGO'), its second
 				if q.decode_u8(12) == 0:
 					film_going = true

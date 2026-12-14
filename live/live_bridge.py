@@ -3163,11 +3163,11 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
                     menu_step.mov_dbg = nom; print('cinematique : %r' % nom, file=sys.stderr, flush=True)
                 tx.sendto(b'MOV' + struct.pack('<I', n) + nom.encode(), ('127.0.0.1', 47823))
             # The intro skipped (TN_SKIP_INTRO): Esc once on the Looking Glass logo (LGA) and once on the opening film
-            # (OPENERA), at the game's start only. Never after the main menu has come: its own animation is a video too
+            # (OPENERA; OPENERF in the French game), at the game's start only. Never after the main menu has come: its own animation is a video too
             # (HISPLASA) and Esc there closes the game; and "Play Intro" is the player's wish. Once a video: a key that
             # is lost only lets it play.
             if SKIP_INTRO and PLAY and not getattr(menu_step, 'intro_over', False):
-                if nom not in ('', 'LGA', 'OPENERA') or mode == 0 or now - T_START > 180.0:
+                if nom not in ('', 'LGA', 'OPENERA', 'OPENERF') or mode == 0 or now - T_START > 180.0:
                     menu_step.intro_over = True
                 elif nom:
                     vues = menu_step.__dict__.setdefault('intro_vues', {})

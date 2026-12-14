@@ -264,8 +264,9 @@ func _end(clock: int) -> void:
 	running = false
 	if strip != null:
 		strip.visible = false
-	if v != null and v.get("fps_label") != null and not film:
-		v.fps_label.visible = fps_was                # (with the game: the mission goes on, his counter as it was)
+	if v != null and v.get("fps_label") != null:
+		v.fps_label.visible = fps_was                # (his counter as it was: the mission goes on; a film's Uplink
+		                                             # mostly closes, but stays open after a run too short to measure)
 	if v != null and not film and OS.get_environment("TN_OLDSCHOOL") == "1" and v.get("oldschool_rect") != null and v.oldschool_rect != null and v.oldschool_key != "":
 		v.oldschool_rect.visible = true              # (and his old school look, off for the run: back)
 		v._apply_look()

@@ -19,6 +19,12 @@ const OWN := {"p_fire": 1, "p_jumpto": 2, "p_lock": 4}
 const LOOK_PX := 1200.0                  # solo / host: the look stick fully over, mouse pixels a second (speed 1)
 const MOVE_PUSH := 0.5                   # solo / host: the move stick past this presses a move key
 const HOST_OWN := {"p_lock": "tnext", "p_jumpto": "jump"}
+# The look stick with hysteresis (14/12/2026: a stick resting near its dead zone came in and out of it, a few small
+# turns that stayed): it starts past its dead zone + LOOK_START - LOOK_STOP (0.25 as it comes) and stops only under the
+# dead zone (0.2); at rest, the mouse's sub-pixel left of it (look_acc) dropped. TN_VIEW_STICK_HYST=0: the dead zone
+# alone, as before
+const LOOK_START := 0.25
+const LOOK_STOP := 0.2
 
 var v: Node
 var model: Controls
@@ -31,6 +37,8 @@ var log_to: FileAccess                   # tests (TN_PAD_LOG): what the pad did
 var guest := false
 var move_held := {}                      # solo / host: move command id -> true while its key is down
 var look_acc := Vector2.ZERO
+var hyst := OS.get_environment("TN_VIEW_STICK_HYST") != "0"
+var look_on := false                     # the look stick moving (hyst)
 
 
 func _ready() -> void:
@@ -187,8 +195,22 @@ func sticks(dev := 0) -> Array:
 		lk = t
 	var dead := clampf(float(s["dead"]), 0.0, 0.9)
 	var inv := -1.0 if bool(s["invert_y"]) else 1.0
+	var look := true
+	if hyst:
+		look_on = look_step(look_on, Input.get_joy_axis(dev, lk[0]), Input.get_joy_axis(dev, lk[1]), dead)
+		look = look_on
 	return [_axis(dev, mv[0], 1.0, dead, 1.0), _axis(dev, mv[1], -1.0, dead, 1.0),
-			_axis(dev, lk[0], 1.0, dead, float(s["sens_x"])), _axis(dev, lk[1], -inv, dead, float(s["sens_y"]))]
+			_axis(dev, lk[0], 1.0, dead, float(s["sens_x"])) if look else 0,
+			_axis(dev, lk[1], -inv, dead, float(s["sens_y"])) if look else 0]
+
+
+# the look stick's hysteresis: moving (on) from past dead + LOOK_START - LOOK_STOP on either axis, until both are back
+# under the dead zone
+static func look_step(on: bool, x: float, y: float, dead: float) -> bool:
+	var m := maxf(absf(x), absf(y))
+	if on:
+		return m >= dead
+	return m > minf(dead + LOOK_START - LOOK_STOP, 0.95)
 
 
 static func _axis(dev: int, a: JoyAxis, sign_: float, dead: float, sens: float) -> int:
@@ -219,6 +241,8 @@ func _process(delta: float) -> void:
 				move_held[id] = true
 			else:
 				move_held.erase(id)
+	if hyst and st[2] == 0 and st[3] == 0:
+		look_acc = Vector2.ZERO                        # (the stick at rest: no sub-pixel left to come out later)
 	look_acc += Vector2(st[2], -st[3]) / 127.0 * LOOK_PX * delta
 	var mv := Vector2(int(look_acc.x), int(look_acc.y))
 	if mv != Vector2.ZERO:

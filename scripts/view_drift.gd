@@ -11,8 +11,12 @@
 #    for QUIET_MS ('M', key, button, pad). Not for the views the game moves by itself (a video, a game screen, a
 #    fade, the photo mode, a mission loading, the co-op guest watching through another's eyes: viewer.gd
 #    _drift_scripted), nor for a jump of more than POS_JUMP (a new place, a new mission) or another entity's view.
+#  - "look: first 'M' after N s quiet: dx dy counts" (14/12/2026): any 'M' after FIRST_QUIET_MS with none, whatever its
+#    size (a nudge of more than NUDGE_MAX counts, or one the mouse's own moves explain, said too). TN_VIEW_FIRST_M_LOG=0:
+#    not.
 # Each kind is printed at most once a second; more than that: held and summed up every SUM_MS (tick).
-# TN_VIEW_DRIFT_LOG=0: none.
+# TN_VIEW_DRIFT_LOG=0: none of the first two. A gamepad axis counts as held past pad_held: the look stick's stop
+# (0.2, pad_map.gd's hysteresis), TN_VIEW_STICK_HYST=0: PAD_HELD (0.25), as before.
 extends RefCounted
 
 const NUDGE_MAX := 3                         # |dx| + |dy| of an 'M' counted as a nudge
@@ -20,8 +24,10 @@ const STILL_MS := 1500
 const BIG_MOVE := 3.0                        # mouse counts within BIG_WIN ms: a real move
 const BIG_WIN := 100
 const NET_WIN := 500                         # ms: a slow aim's counts the same way, summed this long
-const PAD_HELD := 0.25                       # a gamepad axis past this: held (as viewer.gd _drift_input)
+const PAD_HELD := 0.25                       # a gamepad axis past this: held (as viewer.gd _drift_input)...
+const PAD_HELD_LOOK := 0.2                   # ... the look stick's stop (pad_map.gd LOOK_STOP): TN_VIEW_STICK_HYST
 const QUIET_MS := 1000
+const FIRST_QUIET_MS := 1000                 # "look: first 'M'": the first after this long with none, whatever its size
 const REST_MS := 500
 const YAW_MIN := 2e-4                        # rad
 const PITCH_MIN := 2e-4
@@ -31,6 +37,8 @@ const EVERY_MS := 1000                       # a kind printed at most this often
 const SUM_MS := 5000                         # ... the rest summed up this often
 
 var on := OS.get_environment("TN_VIEW_DRIFT_LOG") != "0"
+var first_on := OS.get_environment("TN_VIEW_FIRST_M_LOG") != "0"
+var pad_held := PAD_HELD_LOOK if OS.get_environment("TN_VIEW_STICK_HYST") != "0" else PAD_HELD
 var out := Callable()                        # (tests: the lines; else print)
 var last_big := -100000                      # (ms) the last real move of the mouse
 var last_input := -100000                    # ... key, button, pad (pressed, let go, or held)
@@ -72,14 +80,18 @@ func mouse(rel: Vector2, now: int) -> void:
 # every frame: the gamepad's axes as they stand (a stick held still sends no event: held past PAD_HELD, it is input)
 func pad(axes: Array, now: int) -> void:
 	for a in axes:
-		if absf(float(a)) > PAD_HELD:
+		if absf(float(a)) > pad_held:
 			last_input = now
 			return
 
 
 # an 'M' went out (whole counts)
 func sent_m(dx: int, dy: int, now: int) -> void:
+	var quiet_m := now - last_m
 	last_m = now
+	if first_on and quiet_m >= FIRST_QUIET_MS:
+		_say("first", "look: first 'M' after %.1f s quiet: %d %d counts (mouse still %.1f s)"
+				% [quiet_m / 1000.0, dx, dy, (now - maxi(last_big, last_input)) / 1000.0], now)
 	if not on or absi(dx) + absi(dy) > NUDGE_MAX:
 		return
 	var still := now - maxi(last_big, last_input)

@@ -48,6 +48,8 @@ func _drift() -> RefCounted:
 	lines = []
 	var d: RefCounted = ViewDrift.new()
 	d.on = true
+	d.first_on = false                               # (the "first 'M'" line: live/test_view_rest.gd)
+	d.pad_held = ViewDrift.PAD_HELD
 	d.out = func(s: String) -> void: lines.append(s)
 	return d
 

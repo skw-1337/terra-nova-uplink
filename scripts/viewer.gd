@@ -243,6 +243,12 @@ var free_look := false
 var look_off := Vector2.ZERO
 var view_drift: RefCounted = preload("res://scripts/view_drift.gd").new()   # the view at rest: logs only (view_drift.gd)
 var play_dy := 0.0
+# the sub-count rest of play_dx / play_dy dropped once nothing added to it for REST_DROP_MS (14/12/2026: kept for good,
+# a later one-count jitter of a still mouse sent it as a turn that stayed). TN_VIEW_REST_DROP=0: kept, as before
+const REST_DROP_MS := 250
+var rest_drop := OS.get_environment("TN_VIEW_REST_DROP") != "0"
+var play_rest_at := Vector2.ZERO                   # the rest as last seen...
+var play_rest_t := 0                               # ... since when (ms)
 var mouse_sens := maxf(0.1, OS.get_environment("TN_MOUSE_SENS").to_float()) if OS.get_environment("TN_MOUSE_SENS") != "" else 1.0
 var invert_y := OS.get_environment("TN_INVERT_Y") == "1"    # the launcher's settings (its environment)
 var play_held := {}
@@ -8066,7 +8072,7 @@ func _drift_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		view_drift.mouse(event.relative, now)          # (the gamepad's look stick comes this way too, pad_map.gd)
 	elif event is InputEventJoypadMotion:
-		if absf(event.axis_value) > 0.25:              # (a stick pushed, not a worn one's drift)
+		if absf(event.axis_value) > view_drift.pad_held:   # (a stick pushed, not a worn one's drift: view_drift.gd)
 			view_drift.input(now)
 	elif (event is InputEventKey and not event.echo) or event is InputEventMouseButton or event is InputEventJoypadButton:
 		view_drift.input(now)
@@ -8363,6 +8369,21 @@ func _notification(what: int) -> void:
 			photo_was["started"] = false
 
 
+# every frame, after the 'M': the mouse's sub-count rest, unchanged for REST_DROP_MS (no move, no key turn added to it),
+# dropped (rest_drop)
+func _play_rest_drop(now: int) -> void:
+	var r := Vector2(play_dx, play_dy)
+	if r != play_rest_at:
+		play_rest_at = r
+		play_rest_t = now
+		return
+	if rest_drop and r != Vector2.ZERO and now - play_rest_t >= REST_DROP_MS:
+		play_dx = 0.0
+		play_dy = 0.0
+		play_rest_at = Vector2.ZERO
+		play_rest_t = now
+
+
 func _live_update() -> void:
 	_smoke_linger()
 	if play and not guest_win and look_dn != null:
@@ -8396,6 +8417,8 @@ func _live_update() -> void:
 		view_drift.sent_m(dx, dy, _ticks())             # (a few counts after the mouse rested: logged, view_drift.gd)
 		if look_dn != null:
 			look_dn.sent(dy)
+	if play:
+		_play_rest_drop(_ticks())
 	if play and play_cursor != play_cursor_sent and play_cursor.x >= 0 and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 		var c := PackedByteArray([0x50, 0, 0, 0, 0])
 		c.encode_s16(1, play_cursor.x)

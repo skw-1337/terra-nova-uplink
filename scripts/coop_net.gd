@@ -91,6 +91,11 @@ var version_msg := ""                # guest: the host runs another coop version
 var hello_t := -100.0
 var pad_t := -100.0
 var pad_live := false                # guest: the last gamepad packet was not all zero
+var pad_zeros := 0                   # guest: all-zero packets still to send once the pad rests (PAD_ZEROS)
+# the pad let go: its all-zero 'P' sent PAD_ZEROS times (unreliable: one lost left the host turning his suit on his
+# last stick for its 0.3 s, 14/12/2026). TN_VIEW_PAD_ZERO=0: once, as before
+const PAD_ZEROS := 3
+var pad_zero_n := PAD_ZEROS if OS.get_environment("TN_VIEW_PAD_ZERO") != "0" else 1
 var udp_in := PacketPeerUDP.new()
 var udp_out := PacketPeerUDP.new()
 var hud_out := PacketPeerUDP.new()
@@ -1160,7 +1165,7 @@ func _pad() -> void:
 		if Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT) > 0.25:
 			fire |= 8                                     # bit 3: jump jets
 	var used := lx != 0 or ly != 0 or rx != 0 or ry != 0 or fire != 0
-	if not used and not pad_live:                         # idle pad: nothing to send (one last all-zero packet)
+	if not _pad_due(used):                               # idle pad: nothing to send (its last all-zero packets sent)
 		return
 	pad_live = used
 	pad_t = clock
@@ -1171,6 +1176,17 @@ func _pad() -> void:
 	pk.encode_s8(4, ry)
 	steam.sendP2PPacket(peer, pk, SEND_UNRELIABLE_NO_DELAY, CH_INPUT)
 	sent += pk.size()
+
+
+# a 'P' to send: the pad in use, or one of its PAD_ZEROS all-zero packets once it rests
+func _pad_due(used: bool) -> bool:
+	if used:
+		pad_zeros = pad_zero_n
+		return true
+	if pad_zeros <= 0:
+		return false
+	pad_zeros -= 1
+	return true
 
 
 func _axis(a: JoyAxis, sign_: float) -> int:

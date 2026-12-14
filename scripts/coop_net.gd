@@ -34,6 +34,13 @@ const SEND_RELIABLE := 2
 const UNRELIABLE_MAX := 1200         # Steam P2P: the biggest unreliable packet (the bridge cuts deltas to fit)
 const CH_VIEW := 0                   # host -> guest: view (coop_view messages), HUD and mission name
 const CH_INPUT := 1                  # guest -> host: HELLO, input packets (K / M / B) as the viewer sends them, gamepad (P), R
+# host -> guest: the cockpit's picture ('GCK', reliable, tens of KB), the host's panels while he is watched ('GPN', ~12 KB
+# every 0.25 to 0.5 s) and the clock tile sent after the picture ('GPC', kept in order behind it): on CH_VIEW they held
+# the views' small reliable packets (HST, SKP, GTK, MSN) behind them. Only to a guest whose HELLO says he reads this
+# channel ("+ch2"): an older window polls CH_VIEW alone, and gets them there as before
+const CH_BIG := 2
+const BIG_TAGS := ["GCK", "GPN", "GPC"]
+const MSN_EVERY := 10.0              # host: 'MSN' when his viewer's mission changes, and again this often
 const VIEW_IN := 47841               # host: the bridge's guest view
 const INPUT_OUT := 47834             # host: to the bridge's coop module
 const LIVE_IN := 47831               # guest: its viewer's live port
@@ -68,6 +75,8 @@ var peer := 0                        # the other player's Steam ID
 var peer_hello := false              # host: the guest said HELLO...
 var peer_ok := false                 # ... with our coop version (only then its input goes to the bridge)
 var peer_fx := false                 # ... and that he reads ANM / BLT / TXL ("+fx")
+var peer_ch2 := false                # ... and that he reads CH_BIG ("+ch2")
+var msn_sent := ""                   # host: the mission last said in 'MSN' (msn_due)
 var link: RefCounted = preload("res://scripts/coop_rate.gd").new()   # host: the view rate his link carries
 var rate_hz := 0                     # host: the rate the bridge was last told ('VHZ'; 0: not yet)
 var rate_told_t := -100.0
@@ -383,6 +392,16 @@ static func send_fast(pk: PackedByteArray) -> bool:
 	return tag in ["VDL", "VDP", "BMS", "BMX", "SBV", "PTS", "GHD", "GMK", "SND", "MUS", "ANM", "BLT"]
 
 
+# host: the channel a bridge packet goes to the guest on (CH_BIG: the big cockpit pictures, to a guest that reads it)
+static func view_channel(pk: PackedByteArray, ch2: bool) -> int:
+	return CH_BIG if ch2 and pk.size() >= 3 and pk.slice(0, 3).get_string_from_ascii() in BIG_TAGS else CH_VIEW
+
+
+# host: 'MSN' due now: his viewer's mission changed since the last one said, or MSN_EVERY s went by
+static func msn_due(name: String, last: String, since: float) -> bool:
+	return name != last or since >= MSN_EVERY
+
+
 # the lobby of "+connect_lobby <id>" (or --connect-lobby) in a command line's words, 0 if none
 static func lobby_in(a: PackedStringArray) -> int:
 	for i in a.size() - 1:
@@ -445,17 +464,21 @@ func _process(delta: float) -> void:
 						guest_pos = Vector3.ZERO           # host's view: no name over a suit that is gone)
 					guest_ent = pk.decode_u16(8)
 					guest_seen = clock
-				steam.sendP2PPacket(peer, pk, SEND_UNRELIABLE_NO_DELAY if fast else SEND_RELIABLE, CH_VIEW)
+				steam.sendP2PPacket(peer, pk, SEND_UNRELIABLE_NO_DELAY if fast else SEND_RELIABLE, view_channel(pk, peer_ch2))
 				sent += pk.size()
 		mission_t += delta
 		var vp := get_parent()
-		if peer_ok and mission_t > 2.0 and vp and not vp.current.is_empty():
-			mission_t = 0.0
-			steam.sendP2PPacket(peer, ("MSN" + str(vp.current["entry"]["file"]).get_file().to_upper()).to_ascii_buffer(), SEND_RELIABLE, CH_VIEW)
+		if peer_ok and vp and not vp.current.is_empty():
+			var mname := str(vp.current["entry"]["file"]).get_file().to_upper()
+			if msn_due(mname, msn_sent, mission_t):
+				mission_t = 0.0
+				msn_sent = mname
+				steam.sendP2PPacket(peer, ("MSN" + mname).to_ascii_buffer(), SEND_RELIABLE, CH_VIEW)
 		if peer_ok and clock - pnh_t >= PING_FAST:
 			_link_tick()
 		_read(CH_INPUT)
 		_drop(CH_VIEW)                                  # nothing comes this way: never let it pile up
+		_drop(CH_BIG)
 		_watch_guest()
 	else:
 		while udp_in.get_available_packet_count() > 0:
@@ -477,6 +500,7 @@ func _process(delta: float) -> void:
 				_hello()
 			_pad()
 		_read(CH_VIEW)
+		_read(CH_BIG)                                   # (the cockpit's pictures: a newer host, "+ch2")
 		_follow_mission()
 		for fl in fx_relay.tick(clock):                 # (a lightning or effects whose end was lost: ended)
 			udp_out.put_packet(fl)
@@ -543,6 +567,7 @@ func _read(ch: int) -> void:
 					var was := peer_release
 					peer_release = release_name(gu, gc)
 					peer_fx = said.has("+fx")
+					peer_ch2 = said.has("+ch2")
 					if ok != peer_ok or not peer_hello or peer_release != was:
 						_log("guest %s said HELLO: %s" % [steam.getFriendPersonaName(peer), "same version" if ok else "ANOTHER VERSION: " + data.get_string_from_ascii()])
 						var back := guest_gone
@@ -1089,8 +1114,8 @@ func _on_lobby_joined(id: int, _permissions: int, _locked: int, response: int) -
 
 func _hello() -> void:
 	hello_t = clock
-	# (+fx: we read ANM / BLT / TXL; only after a version: an older host takes the second word for it)
-	steam.sendP2PPacket(peer, ("HELLO" + COOP_VERSION + (" " + uplink_version + " +fx" if uplink_version != "" else "")).to_ascii_buffer(), SEND_RELIABLE, CH_INPUT)
+	# (+fx: we read ANM / BLT / TXL; +ch2: we read CH_BIG; only after a version: an older host takes the second word for it)
+	steam.sendP2PPacket(peer, ("HELLO" + COOP_VERSION + (" " + uplink_version + " +fx +ch2" if uplink_version != "" else "")).to_ascii_buffer(), SEND_RELIABLE, CH_INPUT)
 
 
 # guest: gamepad 0 through Godot, XInput signs (stick up = positive), at most 60 packets a second while it is used:
@@ -1283,6 +1308,8 @@ func _on_lobby_update(lobby: int, changed: int, _maker: int, change: int) -> voi
 			peer_ok = false
 			_link_reset()
 			peer_fx = false
+			peer_ch2 = false
+			msn_sent = ""
 			link.reset()
 			rate_hz = 0
 			if peer:

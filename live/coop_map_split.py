@@ -12,8 +12,10 @@
 # it draws the 'GHD' marks (the newest), the rest of his map is missing there until both sides are up to date.
 import os, struct
 
-BUDGET = int(os.environ.get('TN_COOP_HUD_BUDGET') or 1100)   # bytes (Steam's 1200 less a margin for the relay;
-                                                              # tests: lower, to split all the time)
+BUDGET = min(1200, int(os.environ.get('TN_COOP_HUD_BUDGET') or 1100))   # bytes (Steam's 1200 less a margin for the
+                                                              # relay; tests: lower, to split all the time). The 'GHD'
+# head and tail stay far under it: head 89 bytes, tail at most 162 (lock_info 7, iff_block IFF_MAX 48 x 3 + 4, the
+# target camera's 7), so the 'GHD' kept and every 'GMK' fit (test_coop_net_caps.py)
 
 
 def marks_of(block):

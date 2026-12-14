@@ -163,6 +163,11 @@ PTS_FAST = 1100               # online: the shots' dust with each view while its
 # upload cap, 02/12/2026); his window is up when he joins online (his coop_net.gd is in it) and the picture comes
 # reliable
 GCK_AGAIN, GCK_SLOW = 5.0, 60.0
+PAL_GCK_GAP = 5.0                  # s: a cockpit picture sent again because the host's palette moved (pal_moved) at most
+                                   # this often (a fade that kept moving sent one each tick: tens of KB each, reliable)
+# 'SND' kept under Steam's fast path (coop_net.gd UNRELIABLE_MAX 1200): what does not fit goes with the next update,
+# in order (snd_pack)
+SND_MAX = 1195
 CKQ_GAP = 2.0                      # s: his window's asks for the cockpit again ('CKQ', cockpit_again) taken this far apart
 # online: the bridge's packets about the picture relayed to the guest (relay), and their least gap (s): the sky's
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
@@ -291,6 +296,19 @@ HELMET_BOX = (((17, 276), (118, 264), (217, 264), (146, 226, 172, 252)),   # RES
               ((28, 272), (118, 260), (210, 272), (147, 226, 173, 252)),   # RESHLMHN
               ((30, 272), (118, 256), (209, 272), (147, 218, 173, 244)),   # RESHLMHS (recon)
               ((3, 258), (117, 284), (234, 258), (147, 30, 172, 55)))      # RESHLMHP (pirate)
+
+
+def snd_pack(vol, items, cap=SND_MAX):
+    """('SND' packet, the items left for the next one): the items in order while the packet stays within cap bytes
+    (at least one, 255 at most); online a bigger one left Steam's unreliable path and waited behind the big reliable
+    packets"""
+    size, n = 5, 0
+    for it in items[:255]:
+        if n and size + len(it) > cap:
+            break
+        size += len(it)
+        n += 1
+    return b'SND' + bytes([vol, n]) + b''.join(items[:n]), list(items[n:])
 
 
 def box_rect(reg):
@@ -619,6 +637,8 @@ class Guest:
         self.gpn_t = [0.0, 0.0]                                # (when the top's tiles and the others last went)
         self.spec_view, self.ck_src = SpecView(), None         # (... coop_spec_view.py; the last cockpit view: cockpit)
         self.pal_ok, self.pal_lvl, self.pal_t, self.gck_lvl = None, None, 0.0, None   # (pal_watch)
+        self.pal_gck_t = -1e9                                  # (the last picture sent for pal_moved: PAL_GCK_GAP)
+        self.snd_carry = []                                    # (sounds that did not fit the last 'SND': snd_pack)
         self.want = 0                                          # the squadmate he named ('T': his COMM panel)
         # the Mission Outfitting lobby (his column, pilot, loadout)
         self.data_dir = coop_lobby.find_data(g)
@@ -1981,8 +2001,10 @@ class Guest:
         if time.time() - self.voices_t > 0.5:                 # twice a second, the voices playing: online the sounds
             self.voices_t = time.time()                        # go unreliable, an end lost is caught up this way
             out.append(b'A' + bytes([len(now)]) + b''.join(struct.pack('<BH', k, v[0]) for k, v in sorted(now.items())))
+        out = getattr(self, 'snd_carry', []) + out
+        self.snd_carry = []
         if out:
-            pk = b'SND' + bytes([g.read(SFX_VOLUME, 1)[0], min(len(out), 255)]) + b''.join(out[:255])
+            pk, self.snd_carry = snd_pack(g.read(SFX_VOLUME, 1)[0], out)
             self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
 
     def voice_mine(self, sound):
@@ -2169,7 +2191,10 @@ class Guest:
         # of its own and shows the host's view. The host's panels then (they were empty in DOWN and EVAC, 07/12/2026),
         # and what the host's screen has over its 3D (coop_spec_view.py)
         spec = self.state != OK
-        if now - self.tpl_t > gap or self.pal_moved() or spec != self.gck_spec:
+        pal_due = self.pal_resend_due(self.pal_moved(), now, getattr(self, 'pal_gck_t', -1e9))
+        if now - self.tpl_t > gap or pal_due or spec != self.gck_spec:
+            if pal_due:
+                self.pal_gck_t = now
             self.cockpit()                                     # (at once as he starts or stops watching the host)
         if spec:
             self.spec_panels()
@@ -2341,6 +2366,8 @@ class Guest:
 
         def send(raw=raw, head=head, lvl=sum(pal)):
             pk = head + zlib.compress(raw, 6)
+            print('coop: %s cockpit picture %d bytes%s' % (time.strftime('%H:%M:%S'), len(pk),
+                  '' if len(pk) < 60000 else ', too big: not sent'), flush=True)
             if len(pk) < 60000:
                 self.s.sendto(pk, ('127.0.0.1', REMOTE_VIEW if self.remote else HUD_PORT))
                 self.gck_lvl = lvl
@@ -2635,6 +2662,11 @@ class Guest:
             if self.pal_ok is None or abs(lvl - sum(self.pal_ok)) > PAL_RESEND * lvl:
                 print('coop: %s cockpit palette still (%d)' % (time.strftime('%H:%M:%S'), lvl), flush=True)
             self.pal_ok = src[3]                               # (a few of its colours turn: the same brightness)
+
+    @staticmethod
+    def pal_resend_due(moved, now, last_t):
+        """a cockpit picture for a moved palette (pal_moved) now: at most one every PAL_GCK_GAP s"""
+        return bool(moved) and now - last_t >= PAL_GCK_GAP
 
     def pal_moved(self):
         """a still palette other than the one his cockpit was last sent in: the host's screen is back (or another)"""

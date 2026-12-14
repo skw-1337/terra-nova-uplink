@@ -5,8 +5,11 @@
 # when the hit is handed; range -1 once the game took it. A slot reused by another entity or record, a spent shot: not
 # frozen, not handed, not retired. TN_COOP_HIT_FREEZE=0 (freeze off): the writes as before.
 # Range 0 already at the crossing (the ground ended it in that bridge tick): a direct weapon's hit handed unfrozen, an
-# explosive's skipped and logged. The retire (range -1) RETIRE_WAIT (0.15 s) after the tick that read G_HIT back at 0,
-# never before (a bridge tick later can still be the game's same frame: its blast not spawned yet), on a clock of ours.
+# explosive's skipped and logged. The retire (range -1) once the game's clock changed twice (two frames) AND RETIRE_WAIT
+# (0.15 s) passed since the tick that read G_HIT back at 0, never before (a bridge tick later can still be the game's same
+# frame: its blast not spawned yet), on a clock of ours and a game clock in the fake memory; a paused game (clock still)
+# never retires; his next shot frozen in the same slot and record (queued or handed) is not retired by the old one's
+# wait; a new shot in a slot marked 'done' (another record, or range back above 0) is tracked.
 # python live/test_coop_hit_freeze.py   (numpy for coop_guest: not with python -I)
 import io, os, struct, sys
 from contextlib import redirect_stdout
@@ -21,10 +24,19 @@ fails = 0
 T = [1000.0]                         # the retire's clock (coop_unit_hits.clock), moved by hand
 cu.clock = lambda: T[0]
 TICK = 1 / 60                        # a bridge tick
+GT = [5000]                          # the game's clock (ms) in every fake memory (coop_unit_hits.CLOCK)
+AUTO = [True]                        # later() moves it too (a game frame per call); False: frame() by hand
 
 
 def later(dt):
     T[0] += dt
+    if AUTO[0]:
+        GT[0] += max(1, int(dt * 1000))
+
+
+def frame(n=1):
+    """n game frames (its clock moves; ours does not)"""
+    GT[0] += 33 * n
 
 
 def check(ok, what):
@@ -39,6 +51,8 @@ class Mem:
         self.writes = []
 
     def read(self, a, n):
+        if a == cu.CLOCK:
+            return struct.pack('<I', GT[0] & 0xFFFFFFFF)[:n]
         return bytes(self.m.get(a + k, 0) for k in range(n))
 
     def write(self, a, b):
@@ -205,6 +219,7 @@ quiet(u.tick)
 g.write(cg.G_HIT, b'\x00')
 quiet(u.tick)
 later(0.05)
+quiet(u.tick)                                        # (a game frame: one clock change)
 shot(g, 95.0, rec=REC, shooter=GUEST, left=100)      # the game freed it and gave his new shot the same record
 later(0.12)
 quiet(u.tick)
@@ -297,6 +312,119 @@ g.write(cg.G_HIT, b'\x00')
 quiet(u.tick)
 check(left(g) == -1, 'freeze off: retired (range -1)')
 
+# the retire in game frames (the game's clock moved by hand from here)
+AUTO[0] = False
+
+
+def taken_case():
+    """his shot frozen on the unit, handed, and taken (the tick that reads G_HIT 0)"""
+    g, u = unit_case()
+    quiet(u.tick)
+    quiet(u.tick)
+    g.write(cg.G_HIT, b'\x00')
+    quiet(u.tick)
+    return g, u
+
+
+g, u = taken_case()
+later(0.5)
+quiet(u.tick)
+check(left(g) == 0, 'frames: not retired with the game clock still, 0.5 s on')
+frame()
+later(TICK)
+quiet(u.tick)
+check(left(g) == 0 and len(u.pending) == 1, 'frames: not retired after one game clock change')
+frame()
+later(TICK)
+quiet(u.tick)
+check(left(g) == -1 and u.pending == [], 'frames: retired after two game clock changes (and 0.15 s)')
+
+g, u = taken_case()
+still = True
+for k in range(300):                                 # 5 s of bridge ticks, the game paused
+    later(TICK)
+    quiet(u.tick)
+    still = still and left(g) == 0
+check(still and len(u.pending) == 1, 'paused game (clock still): never retired')
+
+g, u = taken_case()                                  # a fast game: two frames in 40 ms, under the 0.15 s floor
+for k in range(2):
+    frame()
+    later(0.02)
+    quiet(u.tick)
+check(left(g) == 0, 'floor: two frames but under 0.15 s: not retired yet')
+later(0.2)
+quiet(u.tick)
+check(left(g) == -1, 'floor: retired once 0.15 s passed too')
+
+g, u = taken_case()                                  # a slow game: 0.15 s is one frame
+later(0.3)
+frame()
+quiet(u.tick)
+check(left(g) == 0, 'slow game: 0.3 s but one frame: not retired')
+frame()
+quiet(u.tick)
+check(left(g) == -1, 'slow game: retired at the second frame')
+
+# his next shot in the SAME slot and record, frozen while the old one waits: queued (the game busy with another hit)
+for busy in (True, False):
+    g, u = taken_case()
+    if busy:
+        g.write(cg.G_HIT, b'\x01')                   # another hit not taken yet: his next one stays queued
+    later(0.05)
+    shot(g, 98.0, rec=REC, shooter=GUEST, left=100)  # the game freed the record and gave it to his next shot
+    u.aimed('unit %d' % UNIT)
+    quiet(u.tick)
+    move(g, SHOT, 102.0)
+    later(0.05)
+    quiet(u.tick)                                    # it crosses: frozen (range 0), queued
+    frame()
+    later(0.1)
+    quiet(u.tick)                                    # (not busy: handed here, in self.retire)
+    where = 'queued' if busy else 'handed'
+    check(left(g) == 0 and ((SHOT, UNIT, REC, GUEST, True) in u.queue if busy else (SHOT, REC, GUEST) in u.retire),
+          'next shot in the same slot and record: frozen and %s' % where)
+    frame()
+    later(0.1)
+    quiet(u.tick)                                    # the old shot's wait is over
+    check(left(g) == 0 and u.pending == [],
+          'next shot %s: not retired by the old shot\'s wait (its -1 skipped, that wait dropped)' % where)
+    if busy:
+        g.write(cg.G_HIT, b'\x00')
+        quiet(u.tick)
+        check(hit(g)[:8] == b'\x01\x00' + struct.pack('<HHH', UNIT, 0, SHOT) and u.n == 2,
+              'next shot queued: its hit handed after')
+
+# a new shot in a slot marked done, on another record: tracked and hit
+g, u = taken_case()
+frame()
+quiet(u.tick)
+frame()
+later(0.2)
+quiet(u.tick)                                        # the first retired
+shot(g, 98.0, rec=OTHER, left=60)
+u.aimed('unit %d' % UNIT)
+quiet(u.tick)
+move(g, SHOT, 102.0)
+quiet(u.tick)
+check(left(g, OTHER) == 0 and [q[:3] for q in u.queue] == [(SHOT, UNIT, OTHER)],
+      'new shot in a done slot (another record): tracked, frozen and queued')
+
+# freeze off: a done slot stays done (as before)
+g, u = unit_case(freeze=False)
+quiet(u.tick)
+quiet(u.tick)
+g.write(cg.G_HIT, b'\x00')
+quiet(u.tick)
+shot(g, 98.0, rec=OTHER, left=60)
+u.aimed('unit %d' % UNIT)
+quiet(u.tick)
+move(g, SHOT, 102.0)
+quiet(u.tick)
+quiet(u.tick)
+check(left(g, OTHER) == 60 and u.queue == [] and u.n == 1, 'freeze off: a done slot stays done (as before)')
+AUTO[0] = True
+
 
 # --- versus: his shot on the host (coop_guest.versus_hits) ---
 def versus_case():
@@ -374,6 +502,7 @@ quiet(v.versus_hits, HOST)
 g.write(cg.G_HIT, b'\x00')
 quiet(v.versus_hits, HOST)
 later(0.05)
+quiet(v.versus_hits, HOST)
 shot(g, 95.0, rec=REC, shooter=GUEST, left=100, z=11.0)
 later(0.12)
 quiet(v.versus_hits, HOST)
@@ -410,6 +539,75 @@ later(cu.RETIRE_WAIT)
 quiet(v.versus_hits, HOST)
 check(left(g) == -1 and hit(g)[0] == 0, 'versus ground first, direct: retired once 0.15 s passed, no second hit')
 
+AUTO[0] = False
+
+
+def vs_taken():
+    g, v = versus_case()
+    quiet(v.versus_hits, HOST)
+    quiet(v.versus_hits, HOST)
+    g.write(cg.G_HIT, b'\x00')
+    quiet(v.versus_hits, HOST)
+    return g, v
+
+
+g, v = vs_taken()
+later(0.5)
+quiet(v.versus_hits, HOST)
+check(left(g) == 0, 'versus frames: not retired with the game clock still, 0.5 s on')
+frame()
+quiet(v.versus_hits, HOST)
+check(left(g) == 0 and list(v.vs_pending) == [SHOT], 'versus frames: not retired after one game clock change')
+frame()
+quiet(v.versus_hits, HOST)
+check(left(g) == -1 and v.vs_pending == {}, 'versus frames: retired after two game clock changes (and 0.15 s)')
+
+g, v = vs_taken()
+still = True
+for k in range(300):
+    later(TICK)
+    quiet(v.versus_hits, HOST)
+    still = still and left(g) == 0
+check(still and list(v.vs_pending) == [SHOT], 'versus paused game (clock still): never retired')
+
+g, v = vs_taken()
+for k in range(2):
+    frame()
+    later(0.02)
+    quiet(v.versus_hits, HOST)
+check(left(g) == 0, 'versus floor: two frames but under 0.15 s: not retired yet')
+later(0.2)
+quiet(v.versus_hits, HOST)
+check(left(g) == -1, 'versus floor: retired once 0.15 s passed too')
+
+for busy in (True, False):
+    g, v = vs_taken()
+    if busy:
+        g.write(cg.G_HIT, b'\x01')
+    later(0.05)
+    shot(g, 98.0, rec=REC, shooter=GUEST, left=100, z=11.0)   # his next shot: same slot and record
+    quiet(v.versus_hits, HOST)
+    move(g, SHOT, 102.0)
+    later(0.05)
+    quiet(v.versus_hits, HOST)                        # it crosses: frozen, in self.hits
+    frame()
+    later(0.1)
+    quiet(v.versus_hits, HOST)                        # (not busy: handed here, in self.retire)
+    where = 'queued' if busy else 'handed'
+    check(left(g) == 0 and pos(g, SHOT) == pos(g, HOST) and (v.hits if busy else v.retire) == [SHOT],
+          'versus next shot in the same slot and record: tracked while the old waits, frozen and %s' % where)
+    frame()
+    later(0.1)
+    quiet(v.versus_hits, HOST)                        # the old shot's wait is over
+    check(left(g) == 0 and v.vs_pending == {} and v.vs_rec.get(SHOT, (0,))[0] == REC,
+          'versus next shot %s: not retired by the old shot\'s wait' % where)
+    if busy:
+        g.write(cg.G_HIT, b'\x00')
+        quiet(v.versus_hits, HOST)
+        check(hit(g)[:8] == b'\x01\x00' + struct.pack('<HHH', HOST, 0, SHOT) and v.retire == [SHOT],
+              'versus next shot queued: its hit handed after')
+AUTO[0] = True
+
 cu.FREEZE = False
 g, v = versus_case()
 p0 = pos(g, SHOT)
@@ -421,6 +619,12 @@ check(hit(g)[:8] == b'\x01\x00' + struct.pack('<HHH', HOST, 0, SHOT) and pos(g, 
 g.write(cg.G_HIT, b'\x00')
 quiet(v.versus_hits, HOST)
 check(left(g) == -1, 'versus freeze off: retired (range -1)')
+shot(g, 98.0, rec=OTHER, left=60, z=11.0)              # a new shot in that slot: done stays done (as before)
+quiet(v.versus_hits, HOST)
+move(g, SHOT, 102.0)
+quiet(v.versus_hits, HOST)
+check(left(g, OTHER) == 60 and v.hits == [] and pos(g, SHOT) != pos(g, HOST),
+      'versus freeze off: a done slot stays done (as before)')
 cu.FREEZE = saved
 
 check(cu.FREEZE == (os.environ.get('TN_COOP_HIT_FREEZE') != '0'), 'TN_COOP_HIT_FREEZE: on unless 0')

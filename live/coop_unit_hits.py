@@ -24,9 +24,18 @@
 # The retire (range -1) of a handed shot waits (same gate): the game's blast for that hit spawns at the end of its frame
 # and needs the shot still a live projectile, and the bridge may read G_HIT back at 0 in that same frame, before the end;
 # range -1 makes the game's next move put it away (a range-0 record lingers until freed). A bridge tick later is not
-# enough (the bridge loops ~60 times a second, the DOS game makes 15-30 frames: often the same game frame), so the wait
-# is a time: RETIRE_WAIT (0.15 s, TN_COOP_HIT_RETIRE_MS) from the tick that first read G_HIT back at 0, its slot and
-# record checked again then. clock: the time it is measured on (a test sets its own).
+# enough (the bridge loops ~60 times a second, the DOS game makes 15-30 frames: often the same game frame), and a time
+# alone is not either (the game is CPU-bound under DOSBox: under ~13 frames a second in a busy mission, 0.15 s is less
+# than 2 frames). So the wait is in the game's frames: the game's clock (CLOCK, ms, advances once per mission frame) as
+# read in the tick that first read G_HIT back at 0, then the shot is retired only once that clock has changed at least
+# twice on later ticks (two frame boundaries: the take's frame is over and its blast out), AND RETIRE_WAIT (0.15 s,
+# TN_COOP_HIT_RETIRE_MS) has passed since that tick: kept as a floor, it is the timing tested on the rig at normal frame
+# rates, and a clock read gone wrong (a value that keeps changing) cannot retire before it. A paused game (the clock
+# still) never retires the shot: harmless (it is frozen at range 0). Its slot and record are checked again then, and
+# it is not retired when that slot and record are queued or handed again (his NEXT shot, given them by the game and
+# frozen there: the -1 would end it before its hit is handed). clock: the time it is measured on (a test sets its own).
+# A crossing already seen marks the slot 'done' with its record; with the freeze on, a new shot in that slot (another
+# record, or the same record with its range back above 0: a frozen, spent or retired shot has 0 or less) is tracked.
 import os, struct, time
 from coop_aim import UNIT_BODY
 from game_addr import ga
@@ -37,6 +46,7 @@ G_HIT = 0x46C200                  # (coop_guest.py) 1 = a hit to take, +2 the en
 PROJ, PROJ_N = ga(0x39BDF0), 0x1E      # projectile records: +6 the shooter, +0x16 range left
 LEFT = 0x16
 W_TABLE, W_N = ga(0x395110), 0x24  # weapon table: +7 the blast type (0: a direct weapon)
+CLOCK = ga(0x446AE8)               # the game's clock (u32, ms): advances once per mission frame (coop_guest.py)
 FRESH = 0.4                        # a projectile of his that appears this long after his fire is that shot's (s)
 SLACK = 0.05                       # (the body a little wider than the cast's: the projectile's steps are long)
 
@@ -51,6 +61,25 @@ def _retire_wait():
 
 RETIRE_WAIT = _retire_wait()       # a handed shot retired this long after the game took its hit, not before (s)
 clock = time.monotonic             # (the retire's clock: a test puts its own here)
+
+
+def game_clock(g):
+    """the game's clock (ms; changes once per mission frame)"""
+    return struct.unpack('<I', g.read(CLOCK, 4))[0]
+
+
+def waited(w, now, c):
+    """w: [the take's tick (clock()), the game clock last seen, its changes since], updated with c, the game clock
+    of this tick: True once the game clock changed at least twice since the take (two frame boundaries) and
+    RETIRE_WAIT passed (call it once per tick)"""
+    if c != w[1]:
+        w[1], w[2] = c, w[2] + 1
+    return w[2] >= 2 and now - w[0] >= RETIRE_WAIT
+
+
+def done(s):
+    """a shot's tracking says 'done' (hit or spent): ('done', its record)"""
+    return s is not None and s[0] == 'done'
 
 
 def crosses(a, b, c, r, lo, hi):
@@ -118,9 +147,11 @@ class UnitHits:
     def __init__(self, guest):
         self.cg = guest
         self.fired = (0.0, 0)          # (when, the entity his shot was aimed at; 0: none)
-        self.shots = {}                # his projectile -> [its target, its last place] ('done': hit or spent)
+        self.shots = {}                # his projectile -> [its target, its last place, its record] (('done', its
+        # record): hit or spent)
         self.queue, self.retire = [], []   # queue: (shot, unit, record, shooter, frozen); retire: (shot, record, shooter)
-        self.pending = []                  # (shot, record, shooter, when the game took it): retired RETIRE_WAIT later
+        self.pending = []                  # (shot, record, shooter, [the take's tick, game clock, its changes]): retired
+        # once the game clock changed twice and RETIRE_WAIT passed (waited)
         self.n = 0
         self.on = ON
         self.freeze = FREEZE
@@ -139,10 +170,14 @@ class UnitHits:
         cg = self.cg
         g, M, gid = cg.g, cg.master, cg.gid
         now = clock()
+        gc = game_clock(g) if self.freeze else None
+        busy = {(q[0], q[2]) for q in self.queue} | {(r[0], r[1]) for r in self.retire}
         wait = []
-        for i, rec, who, t in self.pending:                   # taken RETIRE_WAIT ago: its blast is out by now
-            if now - t < RETIRE_WAIT:
-                wait.append((i, rec, who, t))
+        for i, rec, who, w in self.pending:                   # taken two game frames ago: its blast is out by now
+            if not waited(w, now, gc):
+                wait.append((i, rec, who, w))
+            elif (i, rec) in busy:
+                pass                                          # his next shot, frozen in that slot and record: not it
             elif his_shot(g, M, i, who, rec) is not None and left(g, rec) == 0:
                 # (not another entity's slot or record by now, and still the handed shot: range 0. His next shot,
                 # given the same slot and record by the game while this one waited, flies with range > 0)
@@ -150,7 +185,7 @@ class UnitHits:
         self.pending = wait
         if g.read(G_HIT, 1)[0] == 0:                          # the game took the last hit: retire it, send the next
             if self.freeze:
-                self.pending += [(i, rec, who, now) for i, rec, who in self.retire]   # (RETIRE_WAIT from now)
+                self.pending += [(i, rec, who, [now, gc, 0]) for i, rec, who in self.retire]   # (frames from now)
             else:
                 for i, rec, who in self.retire:
                     if his_shot(g, M, i, who, rec) is not None:
@@ -177,14 +212,18 @@ class UnitHits:
             b = tab[0x25 * i:0x25 * i + 0x1B]
             if not (b[0] and b[1] == 5):
                 continue
-            rec = g.read(PROJ + PROJ_N * struct.unpack_from('<h', b, 3)[0], PROJ_N)
+            k = struct.unpack_from('<h', b, 3)[0]
+            rec = g.read(PROJ + PROJ_N * k, PROJ_N)
             if struct.unpack_from('<h', rec, 6)[0] != gid:
                 continue
             p = tuple(v / 65536 for v in struct.unpack_from('<3i', b, 0x0F))
             s = self.shots.get(i)
+            if self.freeze and s is not None and (s[-1] != k or (done(s) and struct.unpack_from('<i', rec, LEFT)[0] > 0)):
+                s = None                                      # a new shot of his in that slot (another record, or the
+                # same one flying again: a frozen, spent or retired shot has range 0 or less)
             if s is None:                                     # new: the shot of his last fire, if recent
-                s = [self.fired[1] if now - self.fired[0] < FRESH else 0, p]
-            if s == 'done' or not s[0]:
+                s = [self.fired[1] if now - self.fired[0] < FRESH else 0, p, k]
+            if done(s) or not s[0]:
                 seen[i] = s
                 continue
             e = s[0]
@@ -193,7 +232,7 @@ class UnitHits:
                 r, lo, hi = UNIT_BODY[u[1]]
                 c = tuple(v / 65536 for v in struct.unpack_from('<3i', u, 0x0F))
                 if crosses(s[1], p, c, r, lo, hi):
-                    seen[i] = 'done'
+                    seen[i] = ('done', k)
                     k = his_shot(g, M, i, gid)
                     if k is None or left(g, k) < 0:            # gone, reused, or retired already: no hit
                         continue

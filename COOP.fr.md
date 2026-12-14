@@ -111,5 +111,5 @@ Les deux : Godot 4.7 (version Windows standard) à côté des fichiers `.bat` de
 - Hôte : dans Mission Outfitting, lancer `Coop online - host (prototype).bat`, attendre ONLINE · CONNECTABLE, puis inviter depuis la liste en haut à droite.
 - Invité : lancer `Coop online - join (prototype).bat`.
 
-Journaux : `%APPDATA%\Godot\app_userdata\Terra Nova Uplink\coop_logs`, et chez l'hôte `live\logs\coop_host_*.log`. Celui de l'hôte donne aussi le début (40 caractères) du titre d'une fenêtre passée devant Uplink.
+Journaux : `%APPDATA%\Godot\app_userdata\Terra Nova Uplink\coop_logs`, et chez l'hôte `live\logs\coop_host_*.log`. Celui de l'hôte donne aussi le nom du programme (son exe, jamais le titre de la fenêtre) d'une fenêtre passée devant Uplink.
 </details>

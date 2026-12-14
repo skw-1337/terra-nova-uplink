@@ -90,10 +90,10 @@ def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK, fg=None, prev=Non
 
 
 # Uplink put under another application's window brought in front (set_topmost True): said in the host's log, at most
-# once every UNDER_EVERY s (the turns between counted: '+N since'), with that window's title (cut to TITLE_MAX characters) and class
-# only: nothing else of the player's (14/12/2026: to tell, from the log, which window took Uplink's place). The same
-# window as the last line said: its title not said again ("the same window"; a title can hold a mail's subject or a
-# name, and host logs go into bug reports: COOP.md says the log has it).
+# once every UNDER_EVERY s (the turns between counted: '+N since'), with that window's program (its exe's name, cut to
+# TITLE_MAX characters) and class only, never its title: a title can hold a mail's subject or a name, and host logs go
+# into bug reports (14/12/2026: to tell, from the log, which program took Uplink's place). The same window as the last
+# line said: "the same window".
 UNDER_EVERY, TITLE_MAX, CLASS_MAX = 5.0, 40, 64
 
 
@@ -109,7 +109,7 @@ class UnderLog:
         self.said_t, self.quiet, self.last = None, 0, None
 
     def say(self, now, title, cls):
-        """Uplink went under the window (title, cls) this turn: said unless said less than every s ago (whatever the
+        """Uplink went under the window (title: its program's exe name, cls) this turn: said unless said less than every s ago (whatever the
         window: never a line a turn); True when said"""
         w = (clip(title, TITLE_MAX), clip(cls, CLASS_MAX))
         if self.said_t is not None and now - self.said_t < self.every:

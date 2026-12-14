@@ -3695,10 +3695,18 @@ def barre_loop():
             # (and every turn while that window is under Uplink: a turn on the Alt+Tab switcher had left it over)
             if keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre, prev=lambda h: u.GetWindow(h, 3),
                                       desk=bureau):
-                # (said: the window brought in front, its title cut and class only, at most once every 5 s)
-                t = ctypes.create_unicode_buffer(256); u.GetWindowTextW(autre, t, 256)
+                # (said: the program of the window brought in front (its exe's name, never the window's title: a
+                # title can hold a mail's subject or a name, and host logs go into bug reports) and its class, at most
+                # once every 5 s)
+                nom = ''
+                hp = ctypes.windll.kernel32.OpenProcess(0x1000, False, q.value)
+                if hp:
+                    b = ctypes.create_unicode_buffer(260); n = ctypes.c_ulong(260)
+                    if ctypes.windll.kernel32.QueryFullProcessImageNameW(hp, 0, b, ctypes.byref(n)):
+                        nom = os.path.basename(b.value)
+                    ctypes.windll.kernel32.CloseHandle(hp)
                 c = ctypes.create_unicode_buffer(256); u.GetClassNameW(autre, c, 256)
-                sous.say(time.monotonic(), t.value, c.value)
+                sous.say(time.monotonic(), nom, c.value)
         except Exception:
             pass
 

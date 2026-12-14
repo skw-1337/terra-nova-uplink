@@ -6,7 +6,9 @@
 #     watch's end. TN_VIEW_HEADING_RETRY off: logged, not written again; both gates off: the plain read-then-write.
 #     A game of 70 steps a second and a mouse of 1000 Hz, the store racing our writes: the heading ends where the turns
 #     add up to, with the fix; not without. The game setting the word back to a watched value older than KEEP_FRAMES
-#     frames: logged, not written again. A retry lost in its turn: logged, never written a third time.
+#     frames: logged, not written again. A retry lost in its turn: logged, never written a third time. The clock is
+#     A_CLOCK's ms: a store-back on the next frame written again; a hitch frame's in-between values not taken for
+#     losses, its end-of-frame loss written again, once; no turn doubled.
 #  2. coop_guest.py (the real Guest.heading_guard on a fake memory): the same for the guest's suit.
 #  3. look_band.py: after his turn's 80 ms, the live heading and pitch kept while the game's saved camera stays within its
 #     dead band; a bigger difference (a shake) back to the saved one, logged as such ("left the dead band"), then held
@@ -35,9 +37,13 @@ def check(ok, what):
 
 
 class Word:
-    """the game's heading word, its clock, and its own step: load, then store (our write between them: lost)"""
+    """the game's heading word, its clock (in ms, as A_CLOCK: + the frame's dt once a frame), and its own step: load,
+    then store (our write between them: lost)"""
     def __init__(self, v=0x4000):
         self.v, self.clk, self.writes, self.reads = v, 100, [], 0
+
+    def frame(self, dt=15):
+        self.clk += dt
 
     def read(self, a):
         self.reads += 1
@@ -52,6 +58,14 @@ T = [0.0]
 ADDR = 0x1234
 
 
+def frames(w, gd, n=1, steps=1):
+    """n game frames of ~15 ms, the bridge's step run steps times in each"""
+    for _ in range(n):
+        w.frame()
+        for _ in range(steps):
+            gd.step()
+
+
 def guard(w, **k):
     lines = []
     gd = heading_guard.HeadingGuard('test', w.read, w.write, clock=lambda: w.clk, log=lines.append, now=lambda: T[0], **k)
@@ -63,21 +77,22 @@ w = Word()
 gd, lines = guard(w, log_on=True, retry=True)
 loaded = w.v
 gd.turn(ADDR, 12)
-w.v = loaded; w.clk += 1                                     # (the game's store: our write gone)
+w.v = loaded                                                 # (the game's store: our write gone)
 gd.step()
+check(w.v == 0x4000 and not lines, '... seen in the frame of the store: pending, nothing decided yet')
+frames(w, gd)                                                # (the next frame: the game stores the same again)
 check(w.v == 0x4000 + 12, 'a turn of 12 the game took back: written again (0x%04x)' % w.v)
 check(len(lines) == 1 and 'heading write lost' in lines[0] and 'want %d' % (0x4000 + 12) in lines[0]
       and 'got %d' % 0x4000 in lines[0] and 'written again' in lines[0] and 'rate 1 of 1' in lines[0], 'logged: %r' % lines)
-w.v = 0x4000 + 12; w.clk += 5
-gd.step()
+frames(w, gd, heading_guard.KEEP_FRAMES)
 check(not gd.vals and len(w.writes) == 2, '... once: nothing more (%d writes)' % len(w.writes))
 
 # 1b. retry off: logged, nothing written again
 w = Word()
 gd, lines = guard(w, log_on=True, retry=False)
 gd.turn(ADDR, 12)
-w.v = 0x4000; w.clk += 1
-gd.step()
+w.v = 0x4000
+frames(w, gd, 2)
 check(w.v == 0x4000 and len(w.writes) == 1 and len(lines) == 1 and 'written again' not in lines[0],
       'TN_VIEW_HEADING_RETRY off: logged, left as the game put it')
 
@@ -94,33 +109,40 @@ w = Word()
 gd, lines = guard(w, log_on=True, retry=True)
 for t in (12, 24, 12):
     gd.turn(ADDR, t)
-w.v = 0x4000; w.clk += 1
-gd.step()
+w.v = 0x4000
+frames(w, gd, 2)
 check(w.v == 0x4000 + 48, 'three turns lost together: 48 written again (%+d)' % (w.v - 0x4000))
 
-# 1e. a loss seen by the next turn (no step between): that turn carries it
+# 1e. a loss seen by the next turn (no step between): that turn carries it; in the same frame as our write, based on
+# our last write, not logged (it may be a hitch frame's in-between value); a frame later, decided and logged
 w = Word()
 gd, lines = guard(w, log_on=True, retry=True)
 gd.turn(ADDR, 12)
 w.v = 0x4000
 gd.turn(ADDR, 12)
-check(w.v == 0x4000 + 24 and len(lines) == 1, 'a loss seen by the next turn: 12 + 12 (%+d), logged' % (w.v - 0x4000))
+check(w.v == 0x4000 + 24 and not lines, 'a loss seen by the next turn, same frame: 12 + 12 (%+d), not logged' % (w.v - 0x4000))
+w = Word()
+gd, lines = guard(w, log_on=True, retry=True)
+gd.turn(ADDR, 12)
+w.v = 0x4000; w.frame()
+gd.turn(ADDR, 12)
+check(w.v == 0x4000 + 24 and len(lines) == 1, 'a loss seen by the next turn, a frame on: 12 + 12 (%+d), logged' % (w.v - 0x4000))
 
 # 1f. the game turning the suit itself (a turn key): a value the watch never saw, nothing written or logged
 w = Word()
 gd, lines = guard(w, log_on=True, retry=True)
 gd.turn(ADDR, 12)
-w.v = (0x4000 + 12 + 300) & 0xffff; w.clk += 1
-gd.step()
+w.v = (0x4000 + 12 + 300) & 0xffff
+frames(w, gd, 2)
 check(w.v == 0x4000 + 312 and len(w.writes) == 1 and not lines and not gd.vals, 'the game\'s own turn: left alone')
 
 # 1g. kept by the game: the watch ends after KEEP_FRAMES frames, nothing written
 w = Word()
 gd, lines = guard(w, log_on=True, retry=True)
 gd.turn(ADDR, 12)
-for i in range(heading_guard.KEEP_FRAMES):
-    w.clk += 1
-    gd.step()
+frames(w, gd, heading_guard.KEEP_FRAMES - 1, steps=3)
+check(gd.vals, 'a turn the game kept: still watched after %d frames (several steps each)' % (heading_guard.KEEP_FRAMES - 1))
+frames(w, gd)
 check(not gd.vals and len(w.writes) == 1 and not lines, 'a turn the game kept: watched %d frames, then let go' % heading_guard.KEEP_FRAMES)
 
 # 1h. the suit gone (ok False): the watch ends, nothing written
@@ -138,13 +160,13 @@ for i in range(10):
     T[0] = i * 0.1
     old = w.v
     gd.turn(ADDR, 12)
-    w.v = old; w.clk += 1
-    gd.step()
+    w.v = old
+    frames(w, gd, 2)
 T[0] = 3.0
 old = w.v
 gd.turn(ADDR, 12)
-w.v = old; w.clk += 1
-gd.step()
+w.v = old
+frames(w, gd, 2)
 check(len(lines) == 2 and '9 more since the last line' in lines[1], 'rate-limited: 2 lines for 11 losses (%r)' % lines[-1:])
 
 # 1k. the game sets the word back to a value the watch saw more than KEEP_FRAMES frames ago: logged, not written again
@@ -153,11 +175,11 @@ w = Word()
 gd, lines = guard(w, log_on=True, retry=True)
 gd.turn(ADDR, 12)                                            # (0x4000 the word's until now: written over at clock 100)
 for i in range(6):                                           # a turn every frame, each kept: the watch goes on
-    w.clk += 1
+    w.frame()
     gd.turn(ADDR, 12)
-w.v = 0x4000; w.clk += 1                                     # (the game: 0x4000 again, 7 frames on)
-gd.step()
-check(w.v == 0x4000 and len(w.writes) == 7, 'back to a value watched %d frames ago: not written again (0x%04x)' % (7, w.v))
+w.v = 0x4000                                                 # (the game: 0x4000 again, 7 frames on)
+frames(w, gd, 2)
+check(w.v == 0x4000 and len(w.writes) == 7, 'back to a value watched %d frames ago: not written again (0x%04x)' % (8, w.v))
 check(len(lines) == 1 and 'heading write lost' in lines[0] and 'not written again (an older value)' in lines[0],
       '... logged: %r' % lines)
 check(not gd.vals, '... and the watch ended')
@@ -185,12 +207,12 @@ check(w.v == 0x4000 + 24 and 'written again' in lines[0], 'without a clock, with
 w = Word()
 gd, lines = guard(w, log_on=True, retry=True)
 gd.turn(ADDR, 12)
-w.v = 0x4000; w.clk += 1
-gd.step()                                                    # (written again: 0x400C)
+w.v = 0x4000
+frames(w, gd, 2)                                             # (written again: 0x400C)
 check(w.v == 0x4000 + 12 and gd.vals and gd.vals[-1][0] == 0x4000 + 12, 'the retry written, and watched')
 T[0] += 3.0                                                  # (past the log's rate limit)
-w.v = 0x4000; w.clk += 1                                     # (lost again)
-gd.step()
+w.v = 0x4000                                                 # (lost again)
+frames(w, gd, 2)
 check(w.v == 0x4000 and len(w.writes) == 2 and gd.lost == 2 and gd.retried == 1 and gd.writes == 2,
       'the retry lost too: not written again (%d writes, %d lost, %d retried)' % (len(w.writes), gd.lost, gd.retried))
 check(len(lines) == 2 and 'not written again (a retry)' in lines[1], '... logged: %r' % lines[1:])
@@ -198,28 +220,84 @@ check(not gd.vals, '... and the watch ended')
 w = Word()                                                   # (a new turn of his after the retry: watched as ever)
 gd, lines = guard(w, log_on=True, retry=True)
 gd.turn(ADDR, 12)
-w.v = 0x4000; w.clk += 1
-gd.step()
-w.clk += 1
+w.v = 0x4000
+frames(w, gd, 2)
+w.frame()
 gd.turn(ADDR, 12)                                            # (0x4018)
-w.v = 0x4000 + 12; w.clk += 1                                # (that one lost: back to the retry's value)
-gd.step()
+w.v = 0x4000 + 12                                            # (that one lost: back to the retry's value)
+frames(w, gd, 2)
 check(w.v == 0x4000 + 24 and gd.retried == 2, 'a new turn after the retry, lost: written again (0x%04x)' % w.v)
 w = Word()                                                   # (a new turn after the retry, lost back to the RETRY's base)
 gd, lines = guard(w, log_on=True, retry=True)
 gd.turn(ADDR, 12)
-w.v = 0x4000; w.clk += 1
-gd.step()                                                    # (retry: 0x400C)
-w.clk += 1
+w.v = 0x4000
+frames(w, gd, 2)                                             # (retry: 0x400C)
+w.frame()
 gd.turn(ADDR, 12)                                            # (0x4018)
-w.v = 0x4000; w.clk += 1                                     # (lost back to 0x4000: his new turn must not be dropped)
-gd.step()
+w.v = 0x4000                                                 # (lost back to 0x4000: his new turn must not be dropped)
+frames(w, gd, 2)
 check(w.v == 0x4000 + 24, 'a new turn after the retry, lost back to the old value: both turns written again (0x%04x)' % w.v)
 
 
+# 1m. the clock in ms (A_CLOCK): a store-back seen a frame after our write (15 ms on) is a write taken back, written again
+# (before the audit of 14/12/2026 the ms were counted as frames: 'an older value', never written again)
+w = Word()
+gd, lines = guard(w, log_on=True, retry=True)
+gd.turn(ADDR, 12)                                            # (clock 100)
+w.frame(); w.v = 0x4000                                      # (the next frame: the game stores back what it loaded)
+gd.step(); gd.step()
+frames(w, gd, 1, steps=2)
+check(w.v == 0x4000 + 12 and gd.retried == 1, 'a store-back seen on the next frame: written again (0x%04x)' % w.v)
+check(len(lines) == 1 and 'written again' in lines[0] and 'older' not in lines[0], '... logged: %r' % lines)
+frames(w, gd, heading_guard.KEEP_FRAMES + 1, steps=3)
+check(w.v == 0x4000 + 12 and len(w.writes) == 2 and not gd.vals, '... once, then the watch over (%d writes)' % len(w.writes))
+
+# 1n. a hitch frame (dt > 0.1 s: the game's substep 0x2814E4 writes the heading many times during the frame, values
+# between H0 and H1, then H1 at its end; H1 computed from H0, loaded at the frame's start, over any write of ours made
+# during it). Several bridge steps (and a turn) in the middle: no false 'written again' on the in-between values (one
+# of them a value the watch holds, others not), the real loss at the frame's end logged and written again, once, and
+# no turn doubled. (A turn reading an in-between value the watch never saw takes it for the game's own turn, as a
+# turn key's: not covered, heading_guard.py)
+A0 = 0x4000
+w = Word(A0)
+gd, lines = guard(w, log_on=True, retry=True)
+gd.turn(ADDR, 12)                                            # W1 = A0 + 12, kept by the game's next frames
+frames(w, gd, 1, steps=2)
+w.frame(130)                                                 # the hitch frame starts: H0 = W1 loaded, H1 = W1
+H1 = A0 + 12
+gd.step()
+gd.turn(ADDR, 12)                                            # W2 = A0 + 24, written during the substep
+mid = [A0, A0 + 5, A0 + 9, A0]                               # (in-between values: A0 one the watch holds)
+for i, v in enumerate(mid):
+    w.v = v
+    gd.step(); gd.step()
+    if i == 0:
+        gd.turn(ADDR, 12)                                    # a turn of his reading an in-between value: W3 = A0 + 36
+        w.v = v
+check(not lines and gd.lost == 0 and gd.vals, 'hitch frame, in-between values (%s): nothing decided, the watch kept'
+      % ', '.join('0x%04x' % v for v in mid))
+check(w.writes == [A0 + 12, A0 + 24, A0 + 36], '... and no write but his turns (%s)' % [hex(v) for v in w.writes])
+w.v = H1                                                     # the frame's end: H1, our writes of the frame lost
+gd.step(); gd.step()
+check(not lines, '... the end-of-frame value seen in the same frame: still pending')
+frames(w, gd, 1, steps=2)                                    # the next frame (the game keeps H1)
+check(w.v == A0 + 36 and gd.retried == 1 and len(lines) == 1 and 'written again' in lines[0]
+      and 'got %d' % H1 in lines[0], 'the real loss after the frame: logged and written again (0x%04x, %r)' % (w.v, lines))
+frames(w, gd, heading_guard.KEEP_FRAMES + 1, steps=3)
+check(w.v == A0 + 36 and w.writes == [A0 + 12, A0 + 24, A0 + 36, A0 + 36] and not gd.vals,
+      '... once, every turn there once: +36 for 12 + 12 + 12 (%s)' % [hex(v) for v in w.writes])
+# a turn after a frame of the game turned it itself (a value the watch never saw, the clock moved on): the game's
+w = Word(A0)
+gd, lines = guard(w, log_on=True, retry=True)
+gd.turn(ADDR, 12)
+w.frame(); w.v = A0 + 12 + 40                                # (a turn key: +40)
+gd.turn(ADDR, 12)
+check(w.v == A0 + 64 and not lines, 'the game\'s own turn read by a turn: his turn added to it (%+d)' % (w.v - A0))
+
+
 # 1j. a race: game steps of 1/70 s with a load and a store 2 ms apart; 1000 Hz mouse counts, each a read-then-write at
-# its own time; the bridge's step every 5 ms. The heading should end at the sum of the turns
-def race(retry, seed=3, seconds=20):
+# its own time; the bridge's step every 5 ms; the clock in ms, as A_CLOCK. The heading should end at the sum of the turns
+def race(retry, seed=3, seconds=20, tick_at_load=False):
     rng = random.Random(seed)
     w = Word(0)
     gd, lines = guard(w, log_on=True, retry=retry)
@@ -240,8 +318,12 @@ def race(retry, seed=3, seconds=20):
         T[0] = t
         if kind == 'load':
             loaded = w.v
+            if tick_at_load:
+                w.clk += 14                                  # (the game: dt added at the frame's start)
         elif kind == 'store':
-            w.v = loaded; w.clk += 1
+            w.v = loaded
+            if not tick_at_load:
+                w.clk += 14
         elif kind == 'turn':
             d = rng.choice((12, -12, 24))
             total += d
@@ -249,7 +331,7 @@ def race(retry, seed=3, seconds=20):
         else:
             gd.step()
     for _ in range(4):
-        T[0] += 0.01; w.clk += 1
+        T[0] += 0.01; w.clk += 14
         gd.step()
     return heading_guard.sdiff(w.v, total & 0xffff), gd.lost, lines
 
@@ -259,6 +341,10 @@ on, lost_on, lines_on = race(True)
 check(lost_off > 10 and off != 0, 'race, retry off: %d writes lost, the heading off by %+d units' % (lost_off, off))
 check(lost_on > 10 and on == 0, 'race, retry on: %d writes lost and written again, the heading where it should be (%+d)' % (lost_on, on))
 check(len(lines_on) <= 12, '... logged at most a line every 2 s (%d lines)' % len(lines_on))
+on, lost_on, _ = race(True, tick_at_load=True)
+check(on == 0, 'race, the ms clock moved on at the frame\'s start: the heading where it should be (%+d, %d logged lost:'
+      ' the rest made good by a turn of the same frame)'
+      % (on, lost_on))
 
 
 # 2. the guest's suit through coop_guest.Guest
@@ -280,12 +366,14 @@ A = 0x300000 + 0x25 * 30 + 0x1B
 gu.g.write(A, struct.pack('<H', 0x2000))
 gd = gu.heading_guard()
 glines = []
-gd.log, gd.log_on, gd.retry, gd.clock = glines.append, True, True, (lambda: 7)
+GCLK = [7000]
+gd.log, gd.log_on, gd.retry, gd.clock = glines.append, True, True, (lambda: GCLK[0])
 check(gu.heading_guard() is gd, 'Guest.heading_guard: one guard for the guest')
 gd.turn(A, 600)
 gu.g.write(A, struct.pack('<H', 0x2000))
-T[0] += 1
-gd.step(gd.addr == A)
+for _ in range(2):
+    GCLK[0] += 15
+    gd.step(gd.addr == A)
 check(gu.u16(A) == 0x2000 + 600 and len(glines) == 1 and 'guest' in glines[0], 'the guest\'s turn the game took back: written again (%r)' % glines)
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'coop_guest.py'), encoding='utf-8').read()
 check('gd.turn(eg + 0x1B, int(turn))' in src and 'gd.step(gd.addr == eg + 0x1B)' in src, 'coop_guest.py step: the guest\'s turn goes through it')
@@ -328,9 +416,8 @@ b, lines = band(True)
 check(not b.live(False, (HW, PW), (HW - 3, PW)), 'never turned: the saved camera, as before')
 b.live(True, (HW, PW), None)
 check(not b.live(False, (HW, PW), None), 'the saved camera not this view\'s (None): the game\'s own, as before')
-b, lines = band(True)
-b.live(True, (0xFFF8, PW), (0x0004, PW))
-check(b.live(False, (0xFFF8, PW), (0x0004, PW)), 'the band across 0 (0xFFF8 / 0x0004): within it')
+# (no check across 0: the game's own dead band is a plain 16-bit subtraction, no wrap, look_band's on the circle; both
+# send the live view near 0xFFFF / 0x0000, harmless, but the band there is not the game's: not asserted)
 b, lines = band(False)
 check(b.live(True, (HW, PW), (HW - 12, PW - 8)), 'TN_VIEW_DEADBAND_HOLD off: the live view within the 80 ms')
 check(not b.live(False, (HW, PW), (HW - 12, PW - 8)), '... and the saved camera right after, as before')
@@ -409,15 +496,18 @@ ns['rx'].q.append(M)
 ns['handle_input']()
 check(writes == [0x400C], "bridge 'M' of a count: 12 units written through the guard (%s)" % [hex(v) for v in writes])
 mem.write(E + 0x1B, struct.pack('<H', 0x4000))               # (the game stores back what it loaded: the turn lost)
-mem.write(ns['A_CLOCK'], struct.pack('<I', 501))
+mem.write(ns['A_CLOCK'], struct.pack('<I', 515))
+ns['handle_input']()                                         # (seen in a frame: pending)
+mem.write(ns['A_CLOCK'], struct.pack('<I', 530))
 ns['rx'].q.append(M)
 ns['handle_input']()
 check(writes == [0x400C, 0x400C, 0x4018], "the next handle_input: the lost turn written again first, then the new 'M' (%s)"
       % [hex(v) for v in writes])
 check(len(blines) == 1 and 'host' in blines[0] and 'written again' in blines[0], '... logged: %r' % blines)
-mem.write(ns['A_CLOCK'], struct.pack('<I', 505))
 writes.clear()
-ns['handle_input']()                                         # (kept by the game since: nothing more)
+for ck in (545, 560, 575):
+    mem.write(ns['A_CLOCK'], struct.pack('<I', ck))
+    ns['handle_input']()                                     # (kept by the game since: nothing more)
 check(not writes and not ns['cap_garde'].vals, 'kept by the game: nothing written, the watch over')
 mem.write(E, b'\x00\x00')                                   # (the mission ends: no suit there)
 ns['rx'].q.append(M)

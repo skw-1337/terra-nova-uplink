@@ -49,14 +49,22 @@ func _initialize() -> void:
 	_check(w.call(0, true) == "" and w.call(0, false) == "", "no vote: no line")
 	_check(w.call(O, true) == "Press SPACE to skip the video   0/2", "host, nobody: %s" % w.call(O, true))
 	_check(w.call(O, false) == "Press SPACE (pad: A) to skip the video   0/2", "guest, nobody: %s" % w.call(O, false))
-	_check(w.call(O | H, true) == "Waiting for Bob to skip   1/2", "host voted, host's line: %s" % w.call(O | H, true))
+	_check(w.call(O | H, true) == "Waiting for Bob to skip   1/2   (SPACE again: skip alone)", "host voted, host's line: %s" % w.call(O | H, true))
 	_check(w.call(O | H, false) == "The host wants to skip: press SPACE (pad: A)   1/2", "host voted, guest's line: %s" % w.call(O | H, false))
 	_check(w.call(O | G, true) == "Bob wants to skip: press SPACE   1/2", "guest voted, host's line: %s" % w.call(O | G, true))
 	_check(w.call(O | G, false) == "Waiting for the host to skip   1/2", "guest voted, guest's line: %s" % w.call(O | G, false))
 	_check(w.call(O | H | G | S, false) == "Skipping...   2/2", "both: %s" % w.call(O | H | G | S, false))
 	_check(w.call(O | H | S, true) == "Skipping...", "the host alone (guest gone): %s" % w.call(O | H | S, true))
 	_check(w.call(O | H | G | S | C, true) == "This video can't be skipped.", "refused: %s" % w.call(O | H | G | S | C, true))
-	_check(CoopSkip.words(O | H, true, "") == "Waiting for your friend to skip   1/2", "no name yet: your friend")
+	_check(CoopSkip.words(O | H, true, "").begins_with("Waiting for your friend to skip   1/2"), "no name yet: your friend")
+	var A := CoopSkip.ALONE
+	var F := CoopSkip.FREE
+	_check(w.call(O | H | S | A, false) == "The host skipped." and w.call(O | H | S | A, true) == "You skipped the video.",
+		"the host's override, both lines: %s / %s" % [w.call(O | H | S | A, true), w.call(O | H | S | A, false)])
+	_check(w.call(O | F, true) == "Press SPACE to skip the video" and w.call(O | F, false) == "The host can skip the video now",
+		"held long enough, both lines: %s / %s" % [w.call(O | F, true), w.call(O | F, false)])
+	_check(w.call(O | F | H | G | S, true) == "Skipping...   2/2", "held long enough but already sent: Skipping")
+	_check(CoopSkip.ALONE == 32 and CoopSkip.FREE == 64, "flags as coop_skip.py's (ALONE 32, FREE 64)")
 	var k = CoopSkip.new()                            # (not in the tree: no port used, no layer)
 	k.feed(_skp(7, O, "BRIEF30A"))
 	_check(k.num == 7 and k.flags == O and k.name_ == "BRIEF30A", "SKP read: number, flags, video")
@@ -107,6 +115,10 @@ func _initialize() -> void:
 	click.pressed = true
 	k2._input(click)
 	_check(k2.voted == 0, "a click is no vote (it only focuses the window or the chat)")
+	k2.feed(_skp(6, O | H | S | A, "BRIEF30A"))
+	k2._input(ev)
+	_check(k2.voted == 0, "the host skipped alone: no vote of his any more")
+	k2.feed(_skp(5, O, "BRIEF30A"))
 	k2._input(ev)                                    # (its socket is not set up outside a ready tree: Godot says
 	_check(k2.voted == 5, "SPACE: his vote")      # ERR_UNCONFIGURED, nothing is sent)
 	fake_v.free()

@@ -2035,10 +2035,24 @@ def suit_en_jeu(e):
 # refusal said to both windows (the lobby state, at once). Nothing without an online guest joined. True: kept; False:
 # it goes; (x, y): a left release on the button whose press went (pressed beside it, dragged onto it), sent there
 # instead, off the button
+def boite_jeu():
+    """one of the game's Yes / No boxes waits for its answer, on any screen (fail_box.dialog_waiting; not known: no):
+    over the outfitting screen, Enter and the clicks are its own, never the READY guard's (coop_lobby.py box_up).
+    Its read measured on missions' screens only: True on two reads in a row (a list changing between reads is no box),
+    and the lobby logs each press it lets go"""
+    if not (PLAY and globals().get('fail_box') and globals().get('BOX_DIALOG')): return False
+    try:
+        return (fail_box.dialog_waiting(g.read, BOX_DIALOG) is True
+                and fail_box.dialog_waiting(g.read, BOX_DIALOG) is True)
+    except Exception:                         # (not BaseException: a SystemExit / Ctrl+C goes through)
+        return False
+
+
 def depart_refuse(what, down):
     if guest is None or getattr(guest, 'lobby', None) is None:
         return False
     try:
+        guest.lobby.box_up = boite_jeu
         kept = guest.lobby.start_input(what, bool(down))
     except Exception as ex:                       # (never a host's click lost to a fault of the guard: it goes)
         print('lobby: Outfit Complete guard: %r' % (ex,), flush=True)
@@ -2137,8 +2151,12 @@ def handle_input():
             regard['t'] = time.time()
         elif pk[:1] == b'B' and len(pk) >= 3:
             btn, down = pk[1], pk[2]
-            if skip_garde(btn=btn, down=down): pass     # (a video's skip vote: skip_garde)
-            elif btn == 1: mouse_evt(2 if down else 4, 1 if down else 0)
+            # (the cursor captured: the click goes at centre(), as mouse_evt puts it. The READY guard weighs it there
+            # too, as a 'C' click: never on Outfit Complete today, but a press it kept has its release seen here)
+            if skip_garde(btn=btn, down=down): garde = True     # (a video's skip vote: skip_garde)
+            else: garde = depart_refuse(('C', btn, centre()), down) if btn == 1 else False
+            if garde is True: pass
+            elif btn == 1: mouse_evt(2 if down else 4, 1 if down else 0, garde or None)
             elif btn == 2: mouse_evt(8 if down else 16, 2 if down else 0)
         elif pk[:1] == b'P' and len(pk) >= 5:
             regard['t'] = 0.0                           # (the mouse is free: the cursor is the player's)

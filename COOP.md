@@ -24,7 +24,7 @@ Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test a
 1. Click **HOST A GAME**. The game starts, then Uplink opens.
 2. In the game, go to **Mission Outfitting** (the screen with the pilots). Or pick a mission in **START AT** (Play page) first, then in the game: Load Game, `COOP Mission NN`.
 3. Invite your friend from the list at the top right of Uplink.
-4. When he has pressed **READY**, click **Outfit Complete** in the game and play (before that, Outfit Complete waits for him).
+4. When he has pressed **READY**, click **Outfit Complete** in the game and play (before that, Outfit Complete waits for him; if he is away, click it again within 3 seconds to start without him).
 
 ## Guest
 
@@ -71,7 +71,7 @@ Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY key
 
 A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its buttons are on the **Controls** page.
 
-**Sound**: the guest hears the mission from where he stands: the game's sounds, his own weapons and jets, the radio voices with their subtitles, his suit's own warnings (fuel, systems and weapons hit), and the music. Briefing videos and launch cinematics play on both screens; to skip one, both players press SPACE (the guest can also use the pad's A button). His sound, music, subtitles, zoom, crosshair and HUD colours are his own settings.
+**Sound**: the guest hears the mission from where he stands: the game's sounds, his own weapons and jets, the radio voices with their subtitles, his suit's own warnings (fuel, systems and weapons hit), and the music. Briefing videos and launch cinematics play on both screens; to skip one, both players press SPACE (the guest can also use the pad's A button). The host can skip alone by pressing SPACE again a moment later, within 2 seconds (a quick double tap does not count), or by holding Esc, and after 20 seconds his own key skips it as before. His sound, music, subtitles, zoom, crosshair and HUD colours are his own settings.
 
 ## Good to know
 

@@ -308,7 +308,7 @@ func _run() -> void:
 	_check(off.contains("GUEST NOT READY") and off.contains("as he is") and CN.guest_not_ready({"outfit": true, "col": 1, "hold": "", "guard": false}), "host: guard off, not READY: warned as before (%s)" % off)
 	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "ready": true, "hold": "", "guard": false}) and not CN.guest_not_ready({"outfit": true, "col": 0, "hold": "", "guard": false}), "host: guard off, READY or no column: no warning")
 	_check(not CN.guest_not_ready({"outfit": true, "col": 1, "hold": "", "guard": true}), "host: guard on, nothing held: no warning")
-	_check(CN.refused_text({"hold": "ready"}, "Callum") == "Waiting for Callum to press READY" and CN.refused_text({"hold": "column"}, "Callum").contains("take a column"), "host: the refusal's toast")
+	_check(CN.refused_text({"hold": "ready"}, "Callum") == "Waiting for Callum to press READY. Click again to start without him." and CN.refused_text({"hold": "column"}, "Callum").contains("take a column"), "host: the refusal's toast")
 	# the guest's line over the columns (coop_lobby.gd info_text): the host waits for him
 	_check(Lobby.info_text({"outfit": true, "squad": 4, "hold": "ready", "cols": []}, 2, false).contains("The host is waiting for you: press READY"), "guest: his column, not READY: the host waits for him")
 	_check(Lobby.info_text({"outfit": true, "squad": 4, "hold": "ready", "cols": []}, 2, true).contains("press READY"), "guest: locked column, not READY: READY still asked")

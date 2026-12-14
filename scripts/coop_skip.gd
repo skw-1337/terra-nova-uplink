@@ -18,6 +18,8 @@ const HOST := 2
 const GUEST := 4
 const SENT := 8
 const CANT := 16
+const ALONE := 32                                   # the host skipped alone (his vote key twice, or Esc held)
+const FREE := 64                                    # held long enough: the host's own press skips it, as before
 const BLUE := Color8(61, 139, 240)
 const ORANGE := Color8(232, 134, 42)
 const STALE := 1.5                                  # no 'SKP' that long: the line goes (the host's window closed...)
@@ -104,7 +106,7 @@ func _typing() -> bool:
 
 
 func _input(event: InputEvent) -> void:
-	if host_side or not _open() or (flags & (SENT | CANT)) != 0 or voted == num or _menu_open() or _typing():
+	if host_side or not _open() or (flags & (SENT | CANT | ALONE)) != 0 or voted == num or _menu_open() or _typing():
 		return
 	var press := false
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -136,6 +138,8 @@ static func words(fl: int, host: bool, mate_name: String) -> String:
 		return "This video can't be skipped."
 	if fl & OPEN == 0:
 		return ""
+	if fl & ALONE:
+		return "You skipped the video." if host else "The host skipped."
 	var n := (1 if fl & HOST else 0) + (1 if fl & GUEST else 0)
 	if fl & SENT:
 		return "Skipping...   %d/2" % n if n == 2 else "Skipping..."
@@ -143,8 +147,10 @@ static func words(fl: int, host: bool, mate_name: String) -> String:
 	var key := "SPACE" if host else "SPACE (pad: A)"
 	var mine := fl & (HOST if host else GUEST) != 0
 	var theirs := fl & (GUEST if host else HOST) != 0
+	if fl & FREE:
+		return "Press SPACE to skip the video" if host else "The host can skip the video now"
 	if mine:
-		return "Waiting for %s to skip   %d/2" % [other, n]
+		return "Waiting for %s to skip   %d/2%s" % [other, n, "   (SPACE again: skip alone)" if host else ""]
 	if theirs:
 		return "%s wants to skip: press %s   %d/2" % [other if host else "The host", key, n]
 	return "Press %s to skip the video   0/2" % key

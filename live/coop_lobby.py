@@ -104,7 +104,16 @@ POPUP = ga(0x447090)
 # once each REFUSE_SAY s), and 'refused' (a count) and 'hold' in the lobby state: the host's window shows why, the
 # guest's window that the host waits for him. TN_COOP_READY_GUARD=0: as before (the warning only: the state's
 # 'guard' false, coop_net.gd warns from his column and READY as it did).
+# Never the host trapped by it (review of 14/12/2026): a guest away from his keyboard, or whose window froze with the
+# link still up, never presses READY. The host's override: refused once, his next press of Outfit Complete (or Enter)
+# OVERRIDE_MIN to OVERRIDE_S s later starts the mission all the same (a double click is not one: it must follow the
+# refusal he was told of), said in the log and the lobby chat of both windows ("The host started without <name>: not
+# READY"); the refusal's toast on his window says "Click again to start without him" (coop_net.gd refused_text).
+# One of the game's own Yes / No boxes up over the screen (box_up, the bridge's: fail_box.dialog_waiting): Enter and the
+# clicks are the box's, never kept, and no launch taken from them.
 READY_GUARD = os.environ.get('TN_COOP_READY_GUARD', '1') != '0'
+OVERRIDE_MIN, OVERRIDE_S = 0.5, 3.0
+REPEAT_S = 0.6                         # a key's press that soon after the last one kept, its release not seen: a repeat
 OUTFIT_BUTTON = (440, 426, 592, 464)   # x0, y0, x1, y1 (included) on the game's 640 x 480: the button, a few pixels around
 START_KEYS = (0x1C, 0xE01C)            # Enter, the keypad's Enter
 REFUSE_SAY = 4.0
@@ -118,9 +127,13 @@ REFUSE_SAY = 4.0
 # the outfitting screen (launch_t). host_state.py reads a launch with no video name of its own as OUTFIT (the screen's
 # last video '' too: after Replay Mission, a save loaded), so that launch was open to his changes. Held once that screen
 # is gone, until the mission begins or LAUNCH_MAX s; the screen still waiting LAUNCH_SETTLE s after the press: forgotten
-# (the press did nothing).
+# (the press did nothing). Forgotten too on a sure sign that the press did not launch: one of the game's boxes up, or
+# the host's game read in his main menu or his saves list (host_state's MENU, SAVES: host_screen, coop_guest.py
+# lobby_step). Never on a timer alone shorter than LAUNCH_MAX: a launch with no video of its own stays OUTFIT in
+# host_state's eyes for all of its loading, however long that is.
 LAUNCH_SETTLE = 1.5
 LAUNCH_MAX = 120.0
+NOT_LAUNCH = (2, 3)                    # host_state.py's MENU, SAVES (test_coop_launch.py checks them)
 
 
 def on_outfit_button(pos):
@@ -192,8 +205,15 @@ class Lobby:
         self.hold = ''                   # why Outfit Complete is refused now (start_hold, each tick; '' it is not)
         self.refused, self.refused_t = 0, -1e9   # how many host's starts were refused, the last said in the chat
         self.kept_down = set()           # the host's presses kept from the game ('C', 1) / ('K', sc): their release too
+        self.kept_t = {}                 # when each was last pressed (a key's repeat: REPEAT_S)
         self.launching = False           # the host's mission is launching (coop_guest.py lobby_step): no change of his
         self.launch_t = None             # the host's Outfit Complete went to the game (start_input): when (launch_seen)
+        self.host_screen = None          # host_state's state of the host's game (coop_guest.py lobby_step; None not known)
+        self.refuse_t = None             # the host's last start refused (a new press: his override, OVERRIDE_S)
+        self.forced_key = None           # the press his override let through: its release goes as it is
+        self.forced = 0                  # how many starts he forced (the lobby state's 'forced')
+        self.forced_on = False           # the last start was forced (follow's log line)
+        self.box_up = None               # the bridge's: one of the game's Yes / No boxes is up (start_input)
         self.note_of = None              # the mission (_mission_key) the screen's note was read in
         self._load(data_dir)
         self._undo_old_run()
@@ -265,10 +285,13 @@ class Lobby:
                 # (the guard keeps Outfit Complete from the game while he is not READY: start_hold. Said if a start got
                 # by: the guard off, the guest gone a moment, the game's own window clicked, a key of the game's)
                 print('lobby: the host started the mission with the guest NOT READY (column %d)%s' % (
-                    self.col + 1, '' if READY_GUARD and self.joined and not self.versus else ' (no guard: %s)' % (
+                    self.col + 1, ' (the host\'s override)' if self.forced_on else
+                    '' if READY_GUARD and self.joined and not self.versus else ' (no guard: %s)' % (
                         'TN_COOP_READY_GUARD=0' if not READY_GUARD else 'versus' if self.versus else
                         'no online guest joined')), flush=True)
             self.ready, self.mine = False, None
+            if now[0]:
+                self.forced_on = False
         self.seen = now
 
     def column(self, c):
@@ -373,7 +396,7 @@ class Lobby:
                     if w and w not in weapons and w in self.wnames:
                         inames['w'][str(w)] = self.wnames[w]
         return {**extra, 'outfit': outfit, 'mission': in_mission, 'col': self.col if here else 0,
-                'hold': self.hold if outfit else '', 'refused': self.refused,
+                'hold': self.hold if outfit else '', 'refused': self.refused, 'forced': self.forced,
                 'guard': READY_GUARD and not self.versus,   # (off: the host's window warns as before, coop_net.gd)
                 'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
                 'op': op, 'note': self.note if self.note_of == self._mission_key() else '', 'squad': self.squad_size(),
@@ -511,6 +534,7 @@ class Lobby:
                 'held: the guest is not READY (column %d)' % (self.col + 1) if hold == 'ready' else
                 'held: the guest has no column yet' if hold == 'column' else 'free'), flush=True)
             self.hold = hold
+            self.refuse_t = None                       # (his override answers only the refusal he was just shown)
 
     def start_input(self, what, down, now=None):
         """one of the host's clicks (('C', btn, (x, y)): on the game's screen) or keys (('K', sc)) on its way to the
@@ -530,11 +554,17 @@ class Lobby:
             if key in self.kept_down:
                 self.kept_down.discard(key)
                 return True
+            if key == self.forced_key:
+                self.forced_key = None                 # (his override's press went: its release goes as it is)
+                return False
             if (self.hold and what[0] == 'C' and what[1] == 1 and on_outfit_button(what[2])
-                    and (now - self.outfit_t < 1.0 or self.on_screen())):
+                    and (now - self.outfit_t < 1.0 or self.on_screen())
+                    and not self._box('the release goes to it, not the READY guard')):
                 return off_outfit_button(what[2])
             return False
-        repeat = key in self.kept_down                 # (a key held: Windows repeats its press)
+        # (a key held: Windows repeats its press, ~30 a second. A button never repeats, and a key's press long after
+        # the last is a new one: a release lost on the way never made every later press a "repeat", never counted)
+        repeat = key in self.kept_down and what[0] == 'K' and now - self.kept_t.get(key, -1e9) < REPEAT_S
         self.kept_down.discard(key)
         if what[0] == 'C':
             if what[1] != 1 or not on_outfit_button(what[2]):
@@ -543,14 +573,29 @@ class Lobby:
             return False
         if not (now - self.outfit_t < 1.0 or self.on_screen()):
             return False
+        if self._box('the %s goes to it, not the READY guard' % ('click' if what[0] == 'C' else 'Enter')):
+            return False                               # (one of the game's boxes: the press is its answer)
+        if self.forced_key == key:
+            self.forced_key = None
         if not self.hold:
             self.launch_t = now                        # (let through: the mission launches, launch_seen)
             return False
+        who = self.guest_name or 'Player 2'
+        if (not repeat and self.refuse_t is not None and OVERRIDE_MIN <= now - self.refuse_t <= OVERRIDE_S):
+            # (his override: refused, told, and pressed again: the mission starts without him)
+            self.refuse_t, self.forced_key, self.launch_t, self.forced_on = None, key, now, True
+            self.forced += 1
+            print('lobby: Outfit Complete forced by the host (%s): started without %s, not READY' % (
+                'click' if what[0] == 'C' else 'Enter', who), flush=True)
+            self.say('host', '* The host started without %s: not READY *' % who)
+            self.refused_t = -1e9
+            return False
         self.kept_down.add(key)
+        self.kept_t[key] = now
         if repeat:
             return True                                # (a repeat of a key kept: kept, not counted or said again)
+        self.refuse_t = now
         self.refused += 1
-        who = self.guest_name or 'Player 2'
         why = ('%s to press READY' % who) if self.hold == 'ready' else ('%s to take a column and press READY' % who)
         print('lobby: Outfit Complete refused (%s): waiting for %s' % ('click' if what[0] == 'C' else 'Enter', why),
               flush=True)
@@ -558,6 +603,17 @@ class Lobby:
             self.refused_t = now
             self.say('host', '* Waiting for %s: the mission starts once he is READY *' % why)
         return True
+
+    def _box(self, why=None):
+        """one of the game's Yes / No boxes is up (the bridge's box_up; not known: no). why: what it lets go, said in
+        the log each time (the box's read on this screen not measured yet: every time it turns the guard off, audited)"""
+        try:
+            up = self.box_up is not None and self.box_up() is True
+        except Exception:
+            return False
+        if up and why:
+            print('lobby: a game box is up: %s' % why, flush=True)
+        return up
 
     def launch_seen(self, now=None):
         """the host's Outfit Complete went to the game (start_input) and the mission is on its way: off the outfitting
@@ -569,6 +625,14 @@ class Lobby:
         if self.on_screen():
             if now - self.launch_t >= LAUNCH_SETTLE:
                 self.launch_t = None
+            return False
+        if self.host_screen in NOT_LAUNCH:
+            self.launch_t = None                       # (his main menu, his saves: the press did not launch)
+            print('lobby: no launch after all (the host\'s game in its %s)' % (
+                'main menu' if self.host_screen == NOT_LAUNCH[0] else 'saves list'), flush=True)
+            return False
+        if self._box('the launch is forgotten'):
+            self.launch_t = None                       # (a box of the game's came up: the press did not launch)
             return False
         if now - self.launch_t > LAUNCH_MAX:
             self.launch_t = None

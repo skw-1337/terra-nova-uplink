@@ -1339,11 +1339,13 @@ static func guard_on(j: Dictionary) -> bool:
 	return bool(j.get("guard", j.has("hold")))
 
 
-# host: the toast when his Outfit Complete was refused
+# host: the toast when his Outfit Complete was refused; his next press within 3 s starts without the guest (the
+# bridge's override, coop_lobby.py OVERRIDE_S: a guest away from his keyboard never holds him for good)
 static func refused_text(j: Dictionary, who: String) -> String:
+	var again := ". Click again to start without him."
 	if str(j.get("hold", "")) == "column":
-		return "Waiting for %s to take a column and press READY" % who
-	return "Waiting for %s to press READY" % who
+		return "Waiting for %s to take a column and press READY%s" % [who, again]
+	return "Waiting for %s to press READY%s" % [who, again]
 
 
 static func lock_text(locked: bool, squad: int) -> String:

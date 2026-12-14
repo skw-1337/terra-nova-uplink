@@ -12016,7 +12016,7 @@ func _live_place(node: Node3D, e, m: Dictionary) -> void:
 			f = objects.draw_offset(e[0], e[1])
 		var y: float = e[5] - f
 		if node.has_meta("foot"):
-			y += _ship_lift(node, m, e[3], e[4], e[6])
+			y += ship_lift(node.get_meta("foot"), m, e[3], e[4], e[6], y)
 		node.set_meta("ez", y)
 		node.set_meta("ez_f", e[5] - y)                  # (the entity's own z less this: the target camera aims at it)
 		node.set_meta("pkt", Vector2(e[3], e[4]))
@@ -12055,13 +12055,16 @@ func _ground_pitch(m: Dictionary, x: float, y: float, heading: float, half: floa
 	return atan2(TNData.height_at(m, x + c, y + s) - TNData.height_at(m, x - c, y - s), 2.0 * half)
 
 
-# Landed ships (class 3, types 8 to 14: the dropships, the shuttles, the recon aircraft) on a slope. The game draws
-# them level at z - 0.667 (0x29B3AC, no pitch for class 3) and, drawing its objects over its ground (no depth
-# test between the two), shows the whole ship even where its hull goes below the slope. Here the ground hides what is
-# under it: on a steep pickup point half the dropship sank into the hill. Raised so: level as the game has it, by
-# what the ground under its lowest part (the bottom quarter of its height, measured on the model; sampled at its
-# corners, edges and middle) rises above the ground under its origin; on flat ground nothing changes.
-const SHIP_FIRST := 8
+# Ships (class 3, types 7 to 14: the pickup dropship 3/7, the transports, the shuttles, the recon aircraft) on a slope.
+# The game draws them level (0x29B3AC, no pitch for class 3; 3/7 at z - 0.5, 8 to 14 at z - 0.667) and, drawing its
+# objects over its ground (no depth test between the two), shows the whole ship even where its hull goes below the
+# slope. Here the ground hid what is under it: on a steep pickup point the dropship sank into the hill (its lower hull
+# and pod cut along the slope on mission 25, against the game's own picture at the same instant). Raised so: level as
+# the game has it, until the ground under its lowest part (the bottom quarter of its height, measured on the model;
+# sampled at its corners, edges and middle) no longer rises above its drawn bottom. On flat ground and in the air
+# nothing changes: the game's height, flight and heading are kept (its dropship really flies low, 1.7 above the
+# ground under it, as its own picture shows). The pickup dropship (type 7) was left out until now.
+const SHIP_FIRST := 7
 const SHIP_LAST := 14
 
 
@@ -12083,9 +12086,15 @@ func _foot_of(mesh: Mesh) -> Array:
 	return [lo, r]
 
 
-func _ship_lift(node: Node3D, m: Dictionary, x: float, y: float, heading: float) -> float:
-	var ft: Array = node.get_meta("foot")
-	var r: Rect2 = ft[1]
+# How much a ship whose origin is drawn at height oy (the entity's z less its draw offset) is raised: by what the
+# highest ground under its foot rises above its drawn bottom (oy + the model's lowest point), that bottom taken no
+# lower than the ground under its origin (the game itself draws types 8 to 14 0.133 into flat ground, z - 0.667 with z
+# 0.533 above it, MISS31's shuttle and cruiser; that is kept). Landed: the rise of the ground under its foot over the
+# ground under its origin, as before. In the air: 0, unless the ground under it reaches its hull (the game holds the
+# dropship only 0.2 to 0.4 above a ridge's crest at its origin). The highest of the ground's planes under points
+# moving with it: continuous along its path and its turns, no jump from one draw to the next.
+static func ship_lift(foot: Array, m: Dictionary, x: float, y: float, heading: float, oy: float) -> float:
+	var r: Rect2 = foot[1]
 	var c := cos(-heading)
 	var s := sin(-heading)
 	var top := -INF
@@ -12094,9 +12103,7 @@ func _ship_lift(node: Node3D, m: Dictionary, x: float, y: float, heading: float)
 		var lz := r.position.y + r.size.y * 0.5 * float(k / 3)
 		# (local to world as Basis(UP, -heading) turns it: x' = x cos + z sin, z' = -x sin + z cos)
 		top = maxf(top, TNData.height_at(m, x + lx * c + lz * s, y - lx * s + lz * c))
-	# (measured from the ground under its origin, not from its hull: the game itself draws it 0.133 into flat ground,
-	# z - 0.667 with z 0.533 above it, MISS31's shuttle and cruiser; that is kept)
-	return maxf(0.0, top - TNData.height_at(m, x, y))
+	return maxf(0.0, top - maxf(oy + float(foot[0]), TNData.height_at(m, x, y)))
 
 
 # Half the model's length by class and type, when its node has none (no model in the data: a box).

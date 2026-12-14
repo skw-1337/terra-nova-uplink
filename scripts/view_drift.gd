@@ -3,7 +3,8 @@
 # the camera: what moved it came from upstream. Two lines tell which side it came from (viewer.gd calls them, solo,
 # host and co-op guest alike; nothing here changes what is sent or drawn):
 #  - "look: idle mouse nudge dx dy (N s still)": an 'M' of 3 counts or less sent after more than STILL_MS with no real
-#    move of the mouse (more than BIG_MOVE counts within BIG_WIN ms) and no key, button or pad. The sub-count rest
+#    move of the mouse (more than BIG_MOVE counts within BIG_WIN ms, or the same way within NET_WIN ms: a slow aim) and
+#    no key, button or pad (a stick held past PAD_HELD included). The sub-count rest
 #    viewer.gd keeps in play_dx / play_dy, topped up by a mouse's own one-count jitter, goes out this way.
 #  - "view: moved with no input: dyaw dpitch dpos (entity, state)": the game's view (viewer.gd cam_to) left where it
 #    stood still (for REST_MS at least) by more than YAW_MIN / PITCH_MIN rad or POS_MIN units while nothing was sent
@@ -18,6 +19,8 @@ const NUDGE_MAX := 3                         # |dx| + |dy| of an 'M' counted as 
 const STILL_MS := 1500
 const BIG_MOVE := 3.0                        # mouse counts within BIG_WIN ms: a real move
 const BIG_WIN := 100
+const NET_WIN := 500                         # ms: a slow aim's counts the same way, summed this long
+const PAD_HELD := 0.25                       # a gamepad axis past this: held (as viewer.gd _drift_input)
 const QUIET_MS := 1000
 const REST_MS := 500
 const YAW_MIN := 2e-4                        # rad
@@ -32,8 +35,10 @@ var out := Callable()                        # (tests: the lines; else print)
 var last_big := -100000                      # (ms) the last real move of the mouse
 var last_input := -100000                    # ... key, button, pad (pressed, let go, or held)
 var last_m := -100000                        # ... 'M' sent
-var acc := 0.0                               # mouse counts since acc_t
-var acc_t := -100000
+var marks := []                              # [ms, counts] the mouse's moves of the last NET_WIN ms...
+var net := Vector2.ZERO                      # ... summed
+var near_q := []                             # [ms, |counts|] the last BIG_WIN ms...
+var near := 0.0                              # ... summed
 var ref = null                               # [place, yaw, pitch] where the view stands
 var ref_ent := -2
 var rest_t := 0                              # since when it stands there
@@ -44,13 +49,32 @@ func input(now: int) -> void:
 	last_input = now
 
 
+# a real move: more than BIG_MOVE counts within the last BIG_WIN ms (a sliding window: a move cut in two by a window's
+# edge counts too), or a slow aim drawing more than BIG_MOVE counts the same way within NET_WIN ms (a worn mouse's
+# jitter goes back and forth: its sum stays small)
 func mouse(rel: Vector2, now: int) -> void:
-	if now - acc_t > BIG_WIN:
-		acc = 0.0
-		acc_t = now
-	acc += absf(rel.x) + absf(rel.y)
-	if acc > BIG_MOVE:
+	marks.append([now, rel])                      # (running sums: a 1000 Hz mouse costs a few steps an event)
+	net += rel
+	near_q.append([now, absf(rel.x) + absf(rel.y)])
+	near += absf(rel.x) + absf(rel.y)
+	while marks.size() > 1 and now - int(marks[0][0]) > NET_WIN:
+		net -= marks.pop_front()[1]
+	while near_q.size() > 1 and now - int(near_q[0][0]) > BIG_WIN:
+		near -= float(near_q.pop_front()[1])
+	if marks.size() == 1:                          # (the sums afresh when the mouse rested: no float creep)
+		net = marks[0][1]
+	if near_q.size() == 1:
+		near = float(near_q[0][1])
+	if near > BIG_MOVE + 1e-3 or absf(net.x) + absf(net.y) > BIG_MOVE + 1e-3:
 		last_big = now
+
+
+# every frame: the gamepad's axes as they stand (a stick held still sends no event: held past PAD_HELD, it is input)
+func pad(axes: Array, now: int) -> void:
+	for a in axes:
+		if absf(float(a)) > PAD_HELD:
+			last_input = now
+			return
 
 
 # an 'M' went out (whole counts)

@@ -34,6 +34,7 @@ func _initialize() -> void:
 		return
 	_nudge()
 	_view_moves()
+	_pad_held()
 	_viewer_scripted()
 	_viewer_still(false)
 	_viewer_still(true)
@@ -107,6 +108,61 @@ func _nudge() -> void:
 	d.mouse(Vector2(40, 0), 0)
 	d.sent_m(1, 0, 5000)
 	_check(lines.is_empty(), "TN_VIEW_DRIFT_LOG=0: nothing")
+
+	d = _drift()                                     # a move of 4 counts across 100 ms windows' edge, back and forth
+	d.mouse(Vector2(1, 0), 1000)
+	d.mouse(Vector2(-2, 0), 1090)
+	d.mouse(Vector2(2, 0), 1105)
+	_check(d.last_big == 1105, "4 counts within 100 ms across a window's edge: a real move (sliding window, last %d)" % d.last_big)
+
+	d = _drift()
+	t = 1000
+	d.mouse(Vector2(40, 0), t)
+	for i in 100:                                    # a slow aim: a count every 60 ms the same way, for 6 s
+		t += 60
+		d.mouse(Vector2(1, 0), t)
+		if i % 3 == 2:
+			d.sent_m(1, 0, t)
+	_check(lines.is_empty(), "a slow aim (a count every 60 ms the same way, 6 s): nothing logged (%s)" % str(lines))
+
+	d = _drift()
+	d.mouse(Vector2(40, 0), 0)
+	t = 0
+	for i in 16:                                     # a worn mouse's jitter: a count back and forth every 300 ms
+		t += 300
+		d.mouse(Vector2(1 if i % 2 == 0 else -1, 0), t)
+	d.sent_m(1, 0, t + 10)
+	_check(_count("look: idle mouse nudge 1 0") == 1, "a worn mouse's jitter back and forth: still a nudge (%s)" % str(lines))
+
+	d = _drift()                                     # 1000 Hz for 60 s: the window stays small
+	t = 0
+	for i in 60000:
+		t += 1
+		d.mouse(Vector2(1 if i % 2 == 0 else -1, 0), t)
+	_check(d.marks.size() <= 501 and d.near_q.size() <= 101 and absf(d.net.x) <= 1.0,
+			"60 s of a 1000 Hz mouse: kept to its windows (%d, %d marks, net %.1f)" % [d.marks.size(), d.near_q.size(), d.net.x])
+
+
+# a stick held still (no event): input, as a key held is (viewer.gd _drift_held gives the axes every frame)
+func _pad_held() -> void:
+	var p := Vector3(201.37, 14.41, 187.91)
+	for held in [true, false]:
+		var d := _drift()
+		var t := 0
+		for i in 130:
+			t += 15
+			d.view(p, 1.0, -0.06, 29, "", "host/solo", t)
+		var q := p
+		for i in 200:                                # 3 s: pushed against a wall, then sliding slowly along it
+			t += 15
+			d.pad([0.0, -0.9 if held else -0.1, 0.0, 0.0, 0.0, 0.0], t)
+			if i > 100:
+				q += Vector3(0.004, 0, 0)
+			d.view(q, 1.0, -0.06, 29, "", "host/solo", t)
+		if held:
+			_check(lines.is_empty(), "a stick held (no event) and he slides: nothing logged (%s)" % str(lines))
+		else:
+			_check(_count("view: moved with no input") == 1, "a stick at rest (0.1) and he slides by himself: logged (%d)" % lines.size())
 
 
 # ---- 2. view moved with no input (view_drift.gd alone)
@@ -273,6 +329,7 @@ func _viewer_still(guest: bool) -> void:
 		v.gt_c = views
 		v.gt_clock = clock
 		v._state_clock(v._ticks())
+		v._drift_held()                              # (no key, no pad here)
 		var h := 0x5A3C / 65536.0 * TAU
 		v._cam_target(Vector3(201.37, 14.4136, 187.91), atan2(-cos(h), -sin(h)), -0.0612)
 		v.view_drift.view(v.cam_to[0], v.cam_to[1], v.cam_to[2], 29, v._drift_scripted(), "guest" if guest else "host/solo", v._ticks())

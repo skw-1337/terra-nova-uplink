@@ -8005,11 +8005,17 @@ func _drift_input(event: InputEvent) -> void:
 		view_drift.input(now)
 
 
-# ... and every frame: a key, a button or a look key held (a turn key keeps sending small 'M's)
+# ... and every frame: a key, a button or a look key held (a turn key keeps sending small 'M's), a gamepad stick held
 func _drift_held() -> void:
 	if not play_held.is_empty() or not play_buttons.is_empty() or not guest_turn.is_empty() \
 			or (guest_keys != null and not guest_keys.held.is_empty()):
 		view_drift.input(_ticks())
+	var pads := Input.get_connected_joypads()          # (a stick held still sends no event)
+	if not pads.is_empty() and OS.get_environment("TN_NO_PAD") != "1":
+		var axes := []
+		for a in [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
+			axes.append(Input.get_joy_axis(pads[0], a))
+		view_drift.pad(axes, _ticks())
 
 
 # the game's view moving by itself, as it does (view_drift.gd: not a drift): why, or ""

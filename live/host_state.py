@@ -320,7 +320,7 @@ class HostState:
             st = LAUNCH                                 # Outfit Complete: its video, the mission loading
         elif movie.startswith('BRIEF'):
             st = BRIEFING
-        elif movie in ('LGA', 'OPENERA'):
+        elif movie in ('LGA', 'OPENERA', 'OPENERF'):  # (OPENERF: the French game's opening film)
             st = INTRO
         elif self.was_in:
             st = AFTER                                  # the mission over: its end, the debriefing, back to the base

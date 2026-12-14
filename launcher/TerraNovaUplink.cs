@@ -2701,15 +2701,17 @@ static partial class Uplink
         return IntPtr.Zero;
     }
 
-    static Dictionary<int, bool> ourUplink = new Dictionary<int, bool>();
+    // (keyed by the pid and its start time: a later program given the same pid by Windows is looked up afresh)
+    static Dictionary<string, bool> ourUplink = new Dictionary<string, bool>();
 
     static bool OurUplink(Process p)
     {
         bool b = false;
+        string key = ProcKey(p);
         lock (ourUplink)
         {
-            if (ourUplink.TryGetValue(p.Id, out b)) return b;
-            if (UnreadLately(p.Id)) return false;
+            if (ourUplink.TryGetValue(key, out b)) return b;
+            if (UnreadLately(key)) return false;
             try
             {
                 using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + p.Id))
@@ -2721,7 +2723,7 @@ static partial class Uplink
                     }
             }
             catch { return false; }
-            return ourUplink[p.Id] = b;
+            return ourUplink[key] = b;
         }
     }
 
@@ -3784,7 +3786,10 @@ static partial class Uplink
         while (!stopping)
         {
             if ((tnp == null || tnp.HasExited) && !GameOpen())
-            { Status("The game was closed.", CText); Session("No session.", CDim); return; }
+            {   // (a game run as administrator: not readable from here, not "closed")
+                bool admin = ElevatedGame();
+                Status(admin ? ADMIN_HINT : "The game was closed.", admin ? CRed : CText); Session("No session.", CDim); return;
+            }
             if ((DateTime.Now - t0).TotalMinutes > 5)
             {   // (a game on the sandbox copy is not left behind: a later PLAY would attach to it)
                 if (sandbox != null && tnp != null) CloseOurGame();
@@ -3856,9 +3861,10 @@ static partial class Uplink
         if (!stopping)
         {
             bool closed = tnp != null && CloseOurGame();
-            Status(bench ? "Closed: starting the benchmark..." : closed ? "Closed." :
+            bool admin = !closed && !bench && !GameOpen() && ElevatedGame();
+            Status(bench ? "Closed: starting the benchmark..." : closed ? "Closed." : admin ? ADMIN_HINT :
                 !GameOpen() ? "The game was closed." :
-                "Uplink was closed. Click " + (host ? "HOST A GAME" : "PLAY") + " to open it again.", bench ? CAmber : CText);
+                "Uplink was closed. Click " + (host ? "HOST A GAME" : "PLAY") + " to open it again.", bench ? CAmber : admin ? CRed : CText);
             Session("No session.", CDim);
             if (bench) pendingBench = true;
         }
@@ -3906,9 +3912,9 @@ static partial class Uplink
     static bool Ours(Process p, string dir)
     {
         bool b;
-        string key = p.Id + "|" + dir;
+        string pk = ProcKey(p), key = pk + "|" + dir;
         if (ours.TryGetValue(key, out b)) return b;
-        if (UnreadLately(p.Id)) return false;
+        if (UnreadLately(pk)) return false;
         try
         {
             using (ManagementObjectSearcher s = new ManagementObjectSearcher("SELECT CommandLine FROM Win32_Process WHERE ProcessId = " + p.Id))
@@ -3928,23 +3934,78 @@ static partial class Uplink
     // kept for good (a program just started may not have it yet), but asked again UNREAD_MS later at most: another
     // program run as administrator (a Godot editor, another DOSBox game) no longer costs a WMI query at every look
     // (UplinkWindow every 100 ms, KeepGameBehind every 2 s)
-    static HashSet<int> elevatedSaid = new HashSet<int>();
-    static Dictionary<int, DateTime> unreadAt = new Dictionary<int, DateTime>();
-    const int UNREAD_MS = 5000;
+    // A program younger than YOUNG_MS (its command line not written yet) is asked again UNREAD_YOUNG_MS later, and is not
+    // said in the log: a brand-new Uplink window was found up to 5 s late. Kept by pid and start time (ProcKey).
+    static HashSet<string> elevatedSaid = new HashSet<string>();
+    static Dictionary<string, DateTime> unreadUntil = new Dictionary<string, DateTime>();
+    const int UNREAD_MS = 5000, UNREAD_YOUNG_MS = 300, YOUNG_MS = 2000;
+    const string ADMIN_HINT = "The game runs as administrator: start the launcher as administrator too, or remove the admin flag.";
 
-    static bool UnreadLately(int pid)
+    static bool UnreadLately(string key)
     {
         DateTime t;
-        lock (unreadAt) return unreadAt.TryGetValue(pid, out t) && (DateTime.UtcNow - t).TotalMilliseconds < UNREAD_MS;
+        lock (unreadUntil) return unreadUntil.TryGetValue(key, out t) && DateTime.UtcNow < t;
     }
 
     static void Elevated(Process p)
     {
-        lock (unreadAt) unreadAt[p.Id] = DateTime.UtcNow;
+        string key = ProcKey(p);
+        DateTime start = StartUtc(p.Id);
+        bool young = start != DateTime.MinValue && (DateTime.UtcNow - start).TotalMilliseconds < YOUNG_MS;
+        lock (unreadUntil) unreadUntil[key] = DateTime.UtcNow.AddMilliseconds(young ? UNREAD_YOUNG_MS : UNREAD_MS);
+        if (young) return;
         string n = "?";
         try { n = p.ProcessName; } catch { }
-        lock (elevatedSaid) if (!elevatedSaid.Add(p.Id)) return;
+        lock (elevatedSaid) if (!elevatedSaid.Add(key)) return;
         Log(n + " pid " + p.Id + ": its command line can't be read (run as administrator?). If it is the game or Uplink: start Steam, the game and Uplink the same way");
+        // the game's own programs (not a Godot: the player's own editor may run as administrator): said on the status line,
+        // only when no game of ours is open (another DOSBox game run as administrator is not the player's Terra Nova)
+        if (busy && (n.Equals("dosbox-staging", StringComparison.OrdinalIgnoreCase) || n.Equals("TNPlus", StringComparison.OrdinalIgnoreCase)) &&
+            !GameOpen())
+            Status(ADMIN_HINT, CRed);
+    }
+
+    // a DOSBox whose command line and file can't be read: one run as administrator (the launcher is not)
+    static bool ElevatedGame()
+    {
+        return Procs("Name = 'dosbox-staging.exe'").Exists(p => p.Cmd == "" && p.Exe == "" && StartUtc(p.Id) != DateTime.MinValue &&
+                                                               (DateTime.UtcNow - StartUtc(p.Id)).TotalMilliseconds >= YOUNG_MS);
+    }
+
+    // pid and start time: a pid Windows gives again to another program is another key
+    static string ProcKey(Process p) { return p.Id + "@" + StartUtc(p.Id).Ticks; }
+
+    // A process's start time and whether it still runs, with the rights Windows gives even for a program run as
+    // administrator (PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE; Process.HasExited / StartTime ask for more, and
+    // threw "access denied" there: read as exited)
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr h, uint ms);
+    [DllImport("kernel32.dll")] static extern bool GetProcessTimes(IntPtr h, out long created, out long exited, out long kernel, out long user);
+    const uint PROC_QUERY_LIMITED = 0x1000, PROC_SYNCHRONIZE = 0x100000;
+
+    // 1: running, 0: exited or gone, -1: can't tell (access refused)
+    static int ProcState(int pid, out DateTime startUtc)
+    {
+        startUtc = DateTime.MinValue;
+        IntPtr h = OpenProcess(PROC_QUERY_LIMITED | PROC_SYNCHRONIZE, false, pid);
+        if (h == IntPtr.Zero && Marshal.GetLastWin32Error() == 5)
+            h = OpenProcess(PROC_SYNCHRONIZE, false, pid);                // (some give the wait alone: no start time)
+        if (h == IntPtr.Zero) return Marshal.GetLastWin32Error() == 5 ? -1 : 0;
+        try
+        {
+            long c, e, k, u;
+            if (GetProcessTimes(h, out c, out e, out k, out u) && c > 0) startUtc = DateTime.FromFileTimeUtc(c);
+            return WaitForSingleObject(h, 0) == 0x102 ? 1 : 0;           // (WAIT_TIMEOUT: still running)
+        }
+        finally { CloseHandle(h); }
+    }
+
+    static DateTime StartUtc(int pid)
+    {
+        DateTime t;
+        try { ProcState(pid, out t); } catch { t = DateTime.MinValue; }
+        return t;
     }
 
     static Process Bridge(bool host, string dir, string sandbox = null)
@@ -5349,7 +5410,8 @@ static partial class Uplink
     {
         try
         {
-            long t = p.StartTime.ToUniversalTime().Ticks;
+            DateTime s = StartUtc(p.Id);
+            long t = s != DateTime.MinValue ? s.Ticks : p.StartTime.ToUniversalTime().Ticks;
             lock (startedLock)
             {
                 List<string> keep = new List<string>();
@@ -5373,9 +5435,18 @@ static partial class Uplink
 
     static bool SameStart(DateTime a, long ticks) { return Math.Abs((a - new DateTime(ticks, DateTimeKind.Utc)).TotalSeconds) < 1.5; }
 
+    // (a program run as administrator: an access refused is not "exited"; its start time still tells a reused pid)
     static bool Alive(int id, long ticks)
     {
-        try { using (Process p = Process.GetProcessById(id)) return !p.HasExited && SameStart(p.StartTime.ToUniversalTime(), ticks); }
+        try
+        {
+            DateTime start;
+            int st = ProcState(id, out start);
+            if (st == 0) return false;
+            if (start != DateTime.MinValue) return SameStart(start, ticks);
+            if (st == -1) return false;     // (not even its wait given: a protected program, never one of ours)
+            return true;                    // (running, its start unknown: kept; Tracked still checks it)
+        }
         catch { return false; }
     }
 
@@ -5657,8 +5728,10 @@ static partial class Uplink
                 // Steam started as administrator: HasExited needs rights the launcher has not (access denied, which
                 // read as "not running": the friend's launcher waited for Steam until its timeout). The name needs no
                 // rights, and also tells a pid of the registry reused by another program
+                // ... and its session this launcher's (another Windows user's Steam, fast user switching, is not his)
                 using (Process p = Process.GetProcessById((int)pid))
-                    return string.Equals(p.ProcessName, "steam", StringComparison.OrdinalIgnoreCase);
+                using (Process me = Process.GetCurrentProcess())
+                    return string.Equals(p.ProcessName, "steam", StringComparison.OrdinalIgnoreCase) && p.SessionId == me.SessionId;
             }
         }
         catch { return false; }

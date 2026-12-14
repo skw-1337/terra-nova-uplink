@@ -430,6 +430,19 @@ for tag in ("pk[:1] == b'K'", "pk[:1] == b'B'", "pk[:1] == b'C'"):
     check('bridge %s: skip vote, then the READY guard' % tag, 'skip_garde(' in part and 'depart_refuse(' in part
           and part.index('skip_garde(') < part.index('depart_refuse('))
 check("bridge 'B': its left click weighed at centre()", "depart_refuse(('C', btn, centre()), down)" in hi)
+# (sweep of 14/12/2026) a press kept by the skip vote or the READY guard is never repeated once they let go: the
+# repeats come from tenues alone, which only post_key fills, and post_key is reached after both guards only
+kp = hi[hi.index("pk[:1] == b'K'"):]
+kp = kp[:kp.index('\n        elif ', 10)]
+check("bridge 'K': post_key only after the skip vote and the READY guard let the press go",
+      kp.count('post_key(') == 1 and kp.index('skip_garde(') < kp.index('depart_refuse(') < kp.index('post_key('))
+rt = src[src.index('def repeter_touches'):]
+rt = rt[:rt.index('\ndef ')]
+check('bridge: repeats taken from tenues only (not joueur, which every press of his goes in)',
+      'tenues.items()' in rt and 'joueur' not in rt and 'skip_tient()' in rt)
+pkd = src[src.index('def post_key'):]
+pkd = pkd[:pkd.index('\ndef ')]
+check('bridge: post_key puts a press in tenues only when it is sent', pkd.index('entree_retenue(sc, down)') < pkd.index('tenues.setdefault('))
 check('bridge: the game\'s boxes given to the guard', 'guest.lobby.box_up = boite_jeu' in src)
 bj = src[src.index('def boite_jeu'):]
 bj = bj[:bj.index('\ndef ')]

@@ -4696,6 +4696,7 @@ func _hud_update() -> void:
 			continue
 		if tag == "MOD" and pk.size() >= 12:
 			menu_frame = Vector2i(maxi(1, pk.decode_s16(8)), maxi(1, pk.decode_s16(10)))
+			menu_mod_seen = true
 			var own := pk.size() >= 13 and pk[12] == 1
 			if own != menu_cursor_own:
 				menu_cursor_own = own
@@ -4732,6 +4733,8 @@ func _hud_update() -> void:
 					if raw.size() == zw * zh * 3 and (whole or (menu_img != null and menu_img.get_size() == Vector2i(sw, sh))):
 						var zone := Image.create_from_data(zw, zh, false, Image.FORMAT_RGB8, raw)
 						if whole:
+							if menu_img == null or menu_img.get_size() != Vector2i(sw, sh):
+								menu_size_t = Time.get_ticks_msec()
 							menu_img = zone
 						else:
 							menu_img.blit_rect(zone, Rect2i(0, 0, zw, zh), Vector2i(zx, zy))
@@ -7704,9 +7707,55 @@ var menu_mode_t := 0
 # 21:01, 21:05, 21:07). A screen not at the game's own screen size (the bridge's half-window grab) is not shown
 # while the game sends its cockpit pictures, or when it came with them (it draws its 3D: no menu); the black stays.
 # (Its own pause, cockpit pictures stopped: shown as before.)
+# Bounded (sweep of 14/12/2026, solo and co-op alike): the 640 x 480 rule (the bridge's 'MOD' not yet caught up with
+# the game's new mode, at most 0.2 s) holds only MENU_STALE_MS after the picture took that size; a picture that came
+# with the cockpit pictures stays black only MENU_GAME3D_HOLD_MS after the last of them (the bridge sends the whole
+# screen again each second: the same as before when it does, and a still screen is shown even if it does not).
 const MENU_GAME3D_MS := 400
+const MENU_GAME3D_HOLD_MS := 1000
+const MENU_STALE_MS := 1000
+var menu_size_t := -100000                       # (real clock) when the game's screen picture took its size
 var menu_img_t := -100000                        # (real clock: the game's own stops in its pauses)
 var hud_t := -100000
+# A film (live/demo_tape.py, its 'TAPE' ten times a second): the windows above are the recording's time, so they are
+# divided by the film's speed (0.1 to 8); after a jump on its time line (the last pictures of each kind sent again at
+# once) the test is skipped for MENU_JUMP_MS. The 640 x 480 rule waits for a 'MOD' (a clip may start mid-menu with
+# its pictures only: 640 x 480 is just the default then).
+const MENU_JUMP_MS := 1000
+var menu_mod_seen := false
+var tape_speed := 1.0
+var tape_pos := -1.0
+var tape_paused := false
+var tape_t := -100000                            # (real clock) the last 'TAPE'
+var tape_jump_t := -100000
+var tape_jump_open := false                      # (a jump's MENU_JUMP_MS not yet closed by _menu_is_game3d)
+var menu_g3d_last := false                       # (its answer, kept while the film is paused)
+
+
+# the film's 'TAPE': its speed, and a jump on its time line: ahead of where its pace would have it, or behind the last
+# one. A 'TAPE' handled late (a long frame, a map load) is behind the clock only: never a jump.
+func _tape_note(at: float, paused: bool, speed: float) -> void:
+	var now := Time.get_ticks_msec()
+	if tape_pos >= 0.0 and now - tape_t < 1500:
+		var want := tape_pos + (0.0 if tape_paused else (now - tape_t) / 1000.0 * tape_speed)
+		var thr := 0.5 + 0.25 * maxf(tape_speed, 1.0)
+		if at > want + thr or at < tape_pos - thr:
+			tape_jump_t = now
+			tape_jump_open = true
+			menu_g3d_last = false
+			hud_t = -100000
+			menu_img_t = -100000
+			menu_size_t = -100000
+			if at < tape_pos:
+				menu_mod_seen = false                 # (back before its 'MOD' maybe: the 640 x 480 rule waits again)
+	tape_pos = at
+	tape_paused = paused
+	tape_speed = clampf(speed, 0.1, 8.0)
+	tape_t = now
+
+
+func _menu_time_k() -> float:
+	return tape_speed if Time.get_ticks_msec() - tape_t < 1500 else 1.0
 # The game's own fade to black (a mission that ends, the death screen: its palette, bridge 'FAD', 1 = as in play): the
 # black follows it over the whole window, and the 3D stays as it was (no removal, no unloading) until the game's
 # screen comes. The fade used to start only once the game had left its mission: the player saw its objects and its
@@ -7826,9 +7875,22 @@ func _menu_fade() -> void:
 func _menu_is_game3d() -> bool:
 	if menu_img == null or menu_img.get_size() == menu_frame or menu_img.get_size() == Vector2i(320, 400):
 		return false                                  # (320 x 400: the game's own Abort Mission box, fail_box.py)
-	if menu_frame == Vector2i(640, 480):              # (its menus' mouse frame still, the picture already its 3D's)
-		return true
-	return Time.get_ticks_msec() - hud_t < MENU_GAME3D_MS or absi(menu_img_t - hud_t) < MENU_GAME3D_MS
+	var now := Time.get_ticks_msec()
+	if now - tape_jump_t < MENU_JUMP_MS:
+		return false                                  # (a film's jump: its last pictures all sent again at once)
+	if tape_jump_open:
+		tape_jump_open = false                        # the jump's window over: a cockpit picture of the jump's own
+		if hud_t - tape_jump_t < 150:                 # instant (sent again, handled after its 'TAPE') is not one
+			hud_t = -100000                           # that flows
+	if tape_paused and now - tape_t < 1500:
+		return menu_g3d_last                          # (a paused film: no picture comes, its answer stays as it was)
+	var k := _menu_time_k()
+	if menu_mod_seen and menu_frame == Vector2i(640, 480) and now - menu_size_t < MENU_STALE_MS / k:
+		menu_g3d_last = true
+		return true                                   # (its menus' mouse frame still, the picture already its 3D's)
+	var near := MENU_GAME3D_MS / k
+	menu_g3d_last = now - hud_t < near or (absi(menu_img_t - hud_t) < near and now - hud_t < MENU_GAME3D_HOLD_MS / k)
+	return menu_g3d_last
 
 
 # a mission back in the game's 3D is ready to be seen: its map loaded (the one the bridge names) and its objects placed
@@ -8322,6 +8384,7 @@ func _live_update() -> void:
 				preview_done = true                         # (a demo recorded: its picture where the launcher collects it)
 				_preview_later(OS.get_environment("TN_DEMO_LOOK").get_base_dir())
 		elif q.size() == 17 and q.slice(0, 4).get_string_from_ascii() == "TAPE":
+			_tape_note(q.decode_float(4), q.decode_u8(12) != 0, q.decode_float(13))   # (_menu_is_game3d)
 			if bench_film:                                  # the film benchmark: it runs (no more 'TGO'), its second
 				if q.decode_u8(12) == 0:
 					film_going = true

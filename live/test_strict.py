@@ -491,4 +491,102 @@ look(1.1, 14)
 check('left standing, the player far from the point: "go to nav point" typed, never "follow me"',
       any(a[0] == MOVE for a in o.sent) and any('the player far from it' in l for l in logs)
       and not any('(366, 300): "follow me" for a moment' in l for l in logs))
+
+# ---------------------------------------------------------------- without the order wheel (14/12/2026)
+# The launcher's switches as the bridge reads them: strict orders with TN_STRICT_ORDERS=1 (the launcher always says
+# 1 or 0), the wheel on or off; neither said (a bridge started by a prototype .bat or a tool): nothing of either
+check('switches: strict orders on with the wheel off', strict.wanted({'TN_STRICT_ORDERS': '1'}) == (False, True)
+      and strict.wanted({'TN_ORDER_WHEEL': '0', 'TN_STRICT_ORDERS': '1'}) == (False, True))
+check('switches: the wheel and strict orders', strict.wanted({'TN_ORDER_WHEEL': '1', 'TN_STRICT_ORDERS': '1'}) == (True, True))
+check('switches: not said (prototype .bat, the rig\'s tools): strict orders off, the wheel off', strict.wanted({}) == (False, False)
+      and strict.wanted({'TN_ORDER_WHEEL': '1'}) == (True, False))
+check('switches: strict orders off (the old way: no reader at all with the wheel off)',
+      strict.wanted({'TN_STRICT_ORDERS': '0'}) == (False, False)
+      and strict.wanted({'TN_ORDER_WHEEL': '1', 'TN_STRICT_ORDERS': '0'}) == (True, False))
+# a game where no order of the wheel ever comes: only the game's own COMM panel and Alt keys (solo, or the co-op host)
+for e_ in (63, 64, 65):
+    g.write(o.ai + 0x14E * (28 + (e_ - 63)) + 6, bytes([14]))         # (the squad in one group again)
+    g.write(o.pilots + 0x32 * (e_ - 62), struct.pack('<2H', 1, e_))
+g.write(G + 7, b'\x01'); g.write(G + 0x24, b'\x01')
+g.write(o.master + 0x25 * 9, b'\x01'); g.write(o.master + 0x25 * 9 + 0x21, b'\x05')
+g.write(o.ai + 0x14E * 5 + 6, bytes([16])); GE = o.groups + 0x170 * 16
+g.write(GE + 7, b'\x02'); game(GE, st=1, fol=9, hold=(10, 10))          # the enemy's group: entity 9, group 16
+enemy = lambda: g.read(GE, 0x170)
+was_enemy = enemy()
+del o.sent[:], logs[:]
+o.sent_n, o.sent_block = 0, None
+s = strict.Strict(o, log=logs.append, quiet=0.0)                       # (a bridge with the wheel off: given() never)
+place(1, 340); squad_at(350); game(st=1, fol=0, out=0)
+look(1.1, 5)
+check('no wheel, no order given yet: nothing written, nothing typed', state() == 1 and not s.want and not o.sent)
+keys(0x0A, 7); game(st=4, hold=(310, 305)); look(); game(st=1); look()
+check('no wheel: "stay at location" from the game\'s COMM panel kept in force', (state(), held()) == (4, (350, 300))
+      and [kept(e) for e in (63, 64, 65)] == [(HOLD, (350, 300), True)] * 3 and not o.sent)
+for _ in range(5):
+    game(st=1, fol=1); look(1.1, 2)
+check('... the game changing its mind again and again: held each time', (state(), held(), follows()) == (4, (350, 300), 0))
+keys(0x07); game(st=4); look()
+check('no wheel: a later order ("follow me", COMM panel) replaces it', (state(), follows()) == (8, 1)
+      and [kept(e)[0] for e in (63, 64, 65)] == [FOLLOW] * 3)
+game(st=1, fol=0); look()
+check('... and is kept in force in its turn', (state(), follows()) == (8, 1))
+alt(0x0A, 7); game(st=4); look(); game(st=1); look()
+check('no wheel: an Alt key of the game ("stay at location") replaces it too', state() == 4
+      and [kept(e)[0] for e in (63, 64, 65)] == [HOLD] * 3)
+# "go to nav point" from the COMM panel, a far point: the straight way, then held there
+s.want.clear(); s.leaps.clear(); squad_at(300); place(1, 300); far_group()
+keys(0x0D, x=450, y=300); look(0.5)
+look(1.1)
+check('no wheel: "go to nav point" from the COMM panel, a far point: the straight way',
+      gplace() == (340, 300) and dest() == (450, 300) and any('straight way to (450, 300)' in l for l in logs))
+squad_at(449); look()
+check('... arrived: held there', (state(), held()) == (4, (450, 300)) and not o.sent)
+game(st=1); look()
+check('... and kept there', (state(), held()) == (4, (450, 300)))
+check('no wheel: the enemy\'s group never touched', enemy() == was_enemy)
+
+# ---------------------------------------------------------------- the bridge's gating, read in its source (never run)
+# live_bridge.py: the orders reader made for the wheel or strict orders, Strict for strict orders alone, and the
+# wheel's parts (its 'O' packets, its status, the map's orders) only with the wheel; co-op's keep_apart types with
+# that same reader when there is one (its keys then counted in sent_n, never taken for the player's)
+import ast
+src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'live_bridge.py'), encoding='utf-8').read()
+tree = ast.parse(src)
+up = {}
+for nd in ast.walk(tree):
+    for ch in ast.iter_child_nodes(nd):
+        up[ch] = nd
+
+
+def guard(nd):
+    """the test of the innermost if around nd, as source text (None: no if around it)"""
+    while nd in up:
+        p = up[nd]
+        if isinstance(p, ast.If) and nd is not p.test:
+            return ast.unparse(p.test)
+        nd = p
+    return None
+
+
+def calls(name):
+    return [nd for nd in ast.walk(tree) if isinstance(nd, ast.Call) and ast.unparse(nd.func) == name]
+
+
+sets = [nd for nd in ast.walk(tree) if isinstance(nd, ast.Assign) and ast.unparse(nd.targets[0]).strip('()') == 'ROUE, STRICT_ON']
+check('bridge: the switches read with strict.wanted (only with --play)', len(sets) == 1
+      and ast.unparse(sets[0].value) == 'strict_orders.wanted(os.environ) if PLAY else (False, False)')
+check('bridge: the orders reader made for the wheel or strict orders',
+      any(guard(c) == 'ROUE or STRICT_ON' for c in calls('orders.Orders')))
+check('bridge: Strict made only with strict orders and the reader',
+      [guard(c) for c in calls('strict_orders.Strict')] == ['ordres is not None and STRICT_ON'])
+packet = [nd for nd in ast.walk(tree) if isinstance(nd, ast.If) and "pk[:1] == b'O'" in ast.unparse(nd.test)]
+check('bridge: the wheel\'s \'O\' packets only with the wheel', len(packet) == 1 and 'ROUE' in ast.unparse(packet[0].test).split(' and '))
+check('bridge: the wheel\'s status only with the wheel', calls('ordres.status')
+      and all((guard(c) or '').startswith('ROUE and ') for c in calls('ordres.status')))
+check('bridge: the map\'s orders only with the wheel', calls('carte_ordres')
+      and all((guard(c) or '').startswith('ROUE and ') for c in calls('carte_ordres')))
+apart = calls('coop_squad.keep_apart')
+check('bridge: co-op\'s keep_apart types with the same reader when there is one (its keys counted)', len(apart) == 1
+      and isinstance(apart[0].args[1], ast.Lambda) and isinstance(apart[0].args[1].body, ast.BoolOp)
+      and isinstance(apart[0].args[1].body.op, ast.Or) and ast.unparse(apart[0].args[1].body.values[0]) == 'ordres')
 print('strict orders: %d checks passed' % n[0])

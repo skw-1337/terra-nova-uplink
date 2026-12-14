@@ -631,13 +631,12 @@ static partial class Uplink
         // squad orders on one button, held: Uplink's order wheel (off unless asked; TN_ORDER_WHEEL, TN_ORDER_KEY)
         Surface c = Card(pg, "ORDERS", CBlue, null, 18, 16, MW - 36, 74 + RH);
         wheelTick = Row(c, "Order wheel", X, 32, 296, CBlue, save);
-        wheelTick.CheckedChanged += delegate { StrictUi(); };
         wheelKeyBtn = Key(c, X + 296 - 38 - 92, 32, 92); wheelKeyBtn.Click += delegate { AskOrderKey(); };
         Btn custom = Key(c, X + 296 - 38 - 92 - 8 - 74, 32, 74);
         custom.Text = "Customise"; custom.Line = CBlue; custom.Ink = Color.FromArgb(156, 196, 255);
         custom.Click += delegate { ShowPage(P_WHEEL); };
-        // the squad keeps the last order until the next one (live\strict.py; with the wheel only: TN_STRICT_ORDERS,
-        // on unless turned off; greyed while the wheel is off, see StrictUi)
+        // the squad keeps the last order until the next one, the order wheel's and the game's own orders (its COMM
+        // panel, its keys), with or without the wheel (live\strict.py: TN_STRICT_ORDERS, on unless turned off)
         strictTick = Row(c, "Strict orders", X + 296 + 26, 32, MW - 36 - 13 - (X + 296 + 26), CBlue, save);
         // units called back walk over a gentle slope instead of going round the hill (the bridge's slope prices for the
         // game's route finder, the enemy's routes too; and far points walked to on a straight way, strict.py: TN_ROUTES,
@@ -3136,7 +3135,7 @@ static partial class Uplink
         oldBox.Checked = Cfg("old_school") == "1";          // off unless the player turned it on (2.8: new installs start modern)
         wheelTick.Checked = Cfg("order_wheel") == "1";           // (off unless asked for)
         routesTick.Checked = Cfg("squad_routes") != "0";
-        strictTick.Checked = Cfg("strict_orders") != "0";        // (on unless turned off; it needs the wheel)
+        strictTick.Checked = Cfg("strict_orders") != "0";        // (on unless turned off)
         AccessLoad();
         for (int i = 0; i < FX.Length; i++) fxTicks[i].Checked = Cfg("fx_" + FX[i]) != "0";   // (the extras: on unless turned off)
         smokeTick.Checked = Cfg("fx_smoke") != "0"; mirrorTick.Checked = Cfg("fx_mirror") != "0";
@@ -3161,18 +3160,6 @@ static partial class Uplink
         string start = Cfg("start_at") != "" ? Cfg("start_at") : Cfg("lab_mission");   // (1.x: the lab's selector)
         missionBox.Selected = int.TryParse(start, out mi) && mi >= 0 && mi < missionBox.Items.Count ? mi : 0;
         ReadSharp();
-        StrictUi();
-    }
-
-    // Strict orders only work with the order wheel (the bridge makes them with it, live_bridge.py): while the wheel is
-    // off their switch is greyed and says so (its own setting is kept for when the wheel is on). ("needs the order
-    // wheel" is cut short there: the wheel's switch is on the same line)
-    static void StrictUi()
-    {
-        bool wheel = wheelTick.Checked;
-        strictTick.Enabled = wheel;
-        strictTick.Em = wheel ? null : "needs the wheel";
-        strictTick.Invalidate();
     }
 
     // every option of the pages into the ini (at each change, before each start, when the window closes)

@@ -6,7 +6,7 @@
 # read: the guest window's coop_net.gd sends its own gamepad as 'P' packets (lx, ly, rx, ry int8 with XInput signs,
 # fire 0 / 1), used only while fresh (0.3 s). The guest window's HUD gets 'GHD' packets (coop_hud.gd). Online the
 # view goes as coop_view.py messages (keyframes, deltas, decor), view_hz a second; 'R' from the guest: decor again.
-import builtins, ctypes, json, math, os, random, socket, struct, threading, time, zlib
+import builtins, ctypes, json, math, os, random, socket, struct, threading, time, traceback, zlib
 from game_addr import ga
 import game_addr
 import host_state
@@ -400,6 +400,8 @@ GROUP_MAX = 32                       # the game's group table's records
 SOUND, VOICES, VOICE_N, SAMPLES = 0x82, ga(0x370738), 0x4F, ga(0x44B600)
 SND_PIECE = 0x29055D              # TN+ coop's sound piece there (a call): his shots already sound like a squadmate's
 LASER_SOUNDS = {2046}             # the one weapon sound the player's path plays until stopped (weapon 4, table 0x39512A)
+WORLD_ERR_LOG = 5.0               # s: a fault in the world / hit sounds logged at most this often, with how many since
+                                  # (once a type hid it going on every update: laptop review, 14/12/2026)
 # With TN+ coop's sound piece his shots take the squadmates' path (0x29079C): their own variant of the sound (+13 for
 # the player's side, the laser's 2059), played once, a shot dropped while the suit's voice still plays. The game's
 # laser is a beam heard for as long as its player holds the fire (the player's path loops it, stopped when he lets
@@ -634,6 +636,7 @@ class Guest:
         self.own_snd = OwnSounds(self.g)                       # his own cockpit sounds (coop_own_sound.py)
         self.voice = SuitVoice(self.g, self.own_snd.voice)     # his suit's computer voice (coop_voice.py)
         self.world_snd = None                                  # the world's sounds far from the host (coop_world_sound.py)
+        self.world_err_t, self.world_err_n = None, 0           # (sounds: a fault there, its log; world_fault)
         self.raw_voices = {}                                   # (sounds) the game's voices as it plays them: slot -> key
         self.private_said = set()                              # the host's own cockpit sounds seen (sounds: logged once)
         self.voice_said = {}                                   # voice -> (sound, his): the suit's voice playing (sounds)
@@ -2053,6 +2056,20 @@ class Guest:
             self.gid, sound, k, drv, pos, length), flush=True)
         return (length - pos) / 11025.0
 
+    def world_fault(self, ex):
+        """a fault in the world / hit sounds (sounds): one line every WORLD_ERR_LOG s at most, with how many since the
+        last one; the first one with its traceback"""
+        n = getattr(self, 'world_err_n', 0) + 1
+        last = getattr(self, 'world_err_t', None)
+        t = time.time()
+        if last is not None and t - last < WORLD_ERR_LOG:
+            self.world_err_n = n
+            return
+        print('coop: world / hit sounds: %r (%d since the last line)' % (ex, n), flush=True)
+        if last is None:
+            print(''.join(traceback.format_exception(type(ex), ex, ex.__traceback__)).rstrip(), flush=True)
+        self.world_err_t, self.world_err_n = t, 0
+
     def sounds(self, me):
         """the game's sounds started and ended since the last update, for the guest's window (see VOICE_MAX)"""
         g = self.g
@@ -2158,13 +2175,11 @@ class Guest:
         if self.world_snd is None:
             self.world_snd = WorldSounds(self)
         gid = self.gid if self.state == OK else 0
-        try:                                                   # (a fault there: logged once, never the bridge down)
+        try:                                                   # (a fault there: logged, never the bridge down)
             out += self.world_snd.tick(me, gid, now, started, bool(self.snd_piece))   # (coop_world_sound.py)
             self.own_snd.hurt(self.suit(gid) if gid else 0, lambda: self.world_snd.hit_kind(gid))   # his hits (coop_own_sound.py)
         except Exception as ex:
-            if ('w', type(ex)) not in self.private_said:
-                self.private_said.add(('w', type(ex)))
-                print('coop: world / hit sounds:', repr(ex), flush=True)
+            self.world_fault(ex)
         # the game's starts of his shot sound: dropped when a projectile of his made that shot's already (his window's
         # shot voice, coop_world_sound.py OWN_SHOTS), else sent as before (a weapon with no projectile: the SIR)
         for snd, s in pend:                                    # (one sent: the projectile of his that comes next is

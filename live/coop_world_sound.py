@@ -26,6 +26,7 @@ import math, os, random, struct, time
 
 import lgres
 from game_addr import ga
+from coop_own_sound import shot_log                    # (TN_COOP_SHOT_VOICE_LOG=1: his shot voice's path)
 
 PROJ, PROJ_N, SHOOTER = ga(0x39BDF0), 0x1E, 6
 W_SOUNDS, W_REC = ga(0x395128), 0x24                       # weapon type t: +0 selection, +2 shot, +4 flight sounds
@@ -108,6 +109,14 @@ OWN_SENT = 0.1                                         # s: a game start of his 
 # both reads, lf == lf0 == 0) is not renewed: that shot of his gets no shot sound.
 SHOT_END = os.environ.get('TN_COOP_SHOT_SOUND_END') != '0'
 RENEW_LOG = 1.0                                        # s: one log line of a distance renewal at most this often
+# 14/12/2026, laptop review: own_shots ran before the other steps of tick, and what the next update compares against
+# (proj, fx, units) was only kept at its end. A fault in a later step (coop_guest.py logs it, the bridge goes on) left
+# proj as it was an update before: at the next one all his projectiles still flying looked new, his shot voice started
+# again at every update while the fault lasted (a buzz on voice 23), and that update's world sounds were lost. Now
+# proj, fx and units are kept whatever happens once they are read (try / finally), and own_shots remembers the slots
+# it has sounded (own_done: slot -> (type, record), kept at once, before any sound starts): the same projectile read
+# as new again (not renewed: renewed is a new one in the slot) is never sounded twice. A slot that no longer holds
+# that (type, record) is forgotten.
 
 
 class WorldSounds:
@@ -137,6 +146,7 @@ class WorldSounds:
         self.own_sent = {}                             # his shot sound -> when the game's start of it was sent
         self.tick_t = None                             # when the last update was
         self.renew_t, self.renew_n = -1e9, 0           # distance renewal's log: when the last line went, how many since
+        self.own_done = {}                             # entity slot of a projectile of his sounded -> (type, record)
 
     def own_recent(self, sound, now=None):
         """a projectile of his made this shot sound (the player's) within OWN_RECENT s: the game's start of it is that
@@ -352,31 +362,54 @@ class WorldSounds:
         return b'S' + struct.pack('<BHBBBH3f', VOICE0 + k, sound, kind, 1, max(1, min(127, vol)), ent, *where)
 
     def own_shots(self, tab, gid, news, now, dt, own_ok):
-        """his new projectiles this update [(type, (x, y, z))] -> his shot voice's starts (OWN_SHOTS): one a shot, of
-        each sound; returns the projectile types taken so (his suit's weapons with a player's shot sound, not his
-        laser: the others the old way). own_ok: his suit at the last update too (else its shots in flight are not his
-        new ones: none)"""
+        """his new projectiles this update [(type, (x, y, z)[, slot, record, renewed, range left])] -> his shot voice's
+        starts (OWN_SHOTS): one a shot, of each sound; returns the projectile types taken so (his suit's weapons with a
+        player's shot sound, not his laser: the others the old way). own_ok: his suit at the last update too (else its
+        shots in flight are not his new ones: none). A slot sounded already with that type and record (own_done), not
+        renewed: the same projectile, no sound again"""
         by, types = {}, set()
-        for wtype, p in news:
+        for new in news:
+            wtype, p = new[0], new[1]
+            slot, rec, renew, lf = new[2:6] if len(new) >= 6 else (None, None, False, None)
             if wtype == LOOPED or not 0 < wtype < OWN_TYPES:
                 continue
             sound = self.shot_sound(tab, gid, wtype)
             base = sound - MATE if sound >= OWN_FIRST + MATE else sound
             if OWN_FIRST <= base < 2300:
                 types.add(wtype)
-                by.setdefault(base, []).append(p)
+                if slot is not None and not renew and self.own_done.get(slot) == (wtype, rec):
+                    shot_log('skip', 'sounded already: sound %d type %d slot %d record %d left %s', base, wtype, slot,
+                             rec, lf)
+                    continue
+                by.setdefault(base, []).append((p, wtype, slot, rec, lf))
         if not own_ok:
+            if by:
+                shot_log('skip', 'his suit just taken (own_ok 0): %s', {b: len(ps) for b, ps in by.items()})
             return types
+        for ps in by.values():                                 # (kept at once: a fault later in this update cannot
+            for _, wtype, slot, rec, _ in ps:                  # sound them again)
+                if slot is not None:
+                    self.own_done[slot] = (wtype, rec)
         for base, ps in by.items():
             self.own_made[base] = now
-            n = self.shots_of(ps)
+            n = n0 = self.shots_of([x[0] for x in ps])
+            if n < len(ps):
+                shot_log('skip', 'merged by distance: sound %d, %d projectiles -> %d shots', base, len(ps), n)
             sent = self.own_sent.pop(base, None)
-            if sent is not None and now - sent < OWN_SENT:
-                n -= 1                                         # (that shot's sound went with the game's start)
-            elif now - self.own_t.get(base, -1e9) < OWN_GAP:
-                n -= 1                                         # (the same shot's second projectile: once)
+            is_sent = sent is not None and now - sent < OWN_SENT
+            is_gap = not is_sent and now - self.own_t.get(base, -1e9) < OWN_GAP
+            if is_sent or is_gap:
+                n -= 1                                         # (sent: that shot's sound went with the game's start;
+                                                               # gap: the same shot's second projectile, once)
             self.own_t[base] = now                             # (seen now, started or not: OWN_GAP is the game's time,
             step = min(dt, 0.5) / n if n > 1 else 0.0          # not when a spread sound plays; the others: spread over
+            shot_log('start', 'sound %d types %s slots %s records %s left %s: n %d of %d, sent %d gap %d', base,
+                     [x[1] for x in ps], [x[2] for x in ps], [x[3] for x in ps], [x[4] for x in ps], n, n0,
+                     is_sent, is_gap)
+            if n <= 0:
+                shot_log('skip', 'sound %d: %s', base, 'sent by the game just before' if is_sent else 'gap (same shot)')
+            elif n > 1:
+                shot_log('spread', 'scheduled %d of sound %d, %.3f s apart', n - 1, base, step)
             for k in range(n):                                 # when they were fired)
                 self.q.own_snd.shot_now(base, k * step)
                 self.made += 1
@@ -415,6 +448,7 @@ class WorldSounds:
                     fx_born.append((ty,) + tuple(v / 65536 for v in struct.unpack_from('<3i', tab, o + 0x0F)))
             elif 1 <= c <= 4:
                 units[i] = (c,) + tuple(v / 65536 for v in struct.unpack_from('<3i', tab, o + 0x0F)) + (ty,)
+        self.own_done = {i: tr for i, tr in self.own_done.items() if cur.get(i, ())[:2] == tr}
         out, shots = [], []
         # projectiles fired this update (one shot a shooter), and the ones gone. A projectile of his whose slot and
         # record the next one took between two updates (his machine gun's bullet ending as the next is fired: the
@@ -444,7 +478,7 @@ class WorldSounds:
             cur[i] = v + (sh,)
             if gid and sh == gid:
                 left[i] = (struct.unpack_from('<i', rec, LEFT)[0], v[2:5])
-                his_new.append((v[0], v[2:5]))
+                his_new.append((v[0], v[2:5], i, v[1], i in renewed, left[i][0]))
             if 0 < sh < q.nent and sh != me and sh not in {s[0] for s in shots}:
                 shots.append((sh, v[0]))
         self.own_left = left
@@ -456,74 +490,84 @@ class WorldSounds:
         self.near_now = [(v[0],) + v[2:6] for v in cur.values()]
         own_ok = self.own_gid == gid                   # (his suit at the last update too: see own_gid)
         self.own_gid = gid
-        if not (own_ok and gid and ON and guest is not None and host is not None and snd_piece and OWN_SHOTS):
-            q.own_snd.later = []                       # (his shot sounds spread later: not after his suit, the mission
-                                                       # or the sound piece has gone, review 14/12/2026)
-        if not ON or not gid or guest is None or host is None:
-            self.proj, self.fx, self.units, self.ends = cur, fx_now, units, []
-            return out
-        self.heard = [h for h in self.heard if now - h[0] < HEARD] + [(now,) + tuple(s) for s in started]
-        made = []
-        own_types = set()                                      # (his projectile types made into his shot voice here)
-        if snd_piece and OWN_SHOTS:
-            own_types = self.own_shots(tab, gid, his_new, now, dt, own_ok)
-        for sh, wtype in shots:
-            src = self.place(tab, sh)
-            if sh == gid and wtype in own_types:
-                continue                                       # (each shot of his, as the game's player path: OWN_SHOTS)
-            if src is None or self.busy.get(sh, 0.0) > now:
-                continue
-            sound = self.shot_sound(tab, sh, wtype)
-            if not sound or self.volume(sound, src, host) > 0 or self.game_has(sound, 2, sh, src):
-                continue                                       # (the game's own, heard at the host's suit)
-            if sh == gid:
-                if not snd_piece:
-                    continue                                   # (older TN+ coop: his shots are the player's)
-                base = sound - MATE if sound >= OWN_FIRST + MATE else sound
+        try:                                           # (kept whatever a later step does: a fault there must
+                                                       # not leave proj an update old, review 14/12/2026)
+            if not (own_ok and gid and ON and guest is not None and host is not None and snd_piece and OWN_SHOTS):
+                if q.own_snd.later:
+                    shot_log('spread', 'dropped %d (suit kept %d, suit %d, guest %d, host %d, piece %d)',
+                             len(q.own_snd.later), own_ok, bool(gid), guest is not None, host is not None,
+                             bool(snd_piece))
+                q.own_snd.later = []                   # (his shot sounds spread later: not after his suit, the
+                                                       # mission or the sound piece has gone, review 14/12/2026)
+            if not ON or not gid or guest is None or host is None:
+                self.ends = []
+                return out
+            self.heard = [h for h in self.heard if now - h[0] < HEARD] + [(now,) + tuple(s) for s in started]
+            made = []
+            own_types = set()                                      # (his projectile types made into his shot voice here)
+            if snd_piece and OWN_SHOTS:
+                own_types = self.own_shots(tab, gid, his_new, now, dt, own_ok)
+            for sh, wtype in shots:
+                src = self.place(tab, sh)
+                if sh == gid and wtype in own_types:
+                    continue                                   # (each shot of his, as the game's player path: OWN_SHOTS)
+                if src is None or self.busy.get(sh, 0.0) > now:
+                    if sh == gid and src is not None:
+                        shot_log('skip', 'busy: type %d, his last shot sound plays %.2f s more', wtype,
+                                 self.busy[sh] - now)
+                    continue
+                sound = self.shot_sound(tab, sh, wtype)
+                if not sound or self.volume(sound, src, host) > 0 or self.game_has(sound, 2, sh, src):
+                    continue                                       # (the game's own, heard at the host's suit)
+                if sh == gid:
+                    if not snd_piece:
+                        continue                                   # (older TN+ coop: his shots are the player's)
+                    base = sound - MATE if sound >= OWN_FIRST + MATE else sound
+                    self.busy[sh] = now + self.seconds(sound)
+                    q.own_snd.queue.append(base)                   # (his own: not placed, coop_own_sound.py)
+                    self.made += 1
+                    continue
+                vol = self.volume(sound, src, guest)
+                if vol > 0:
+                    made.append((math.dist(src[:3], guest[:3]), sh, sound, src, vol))
+            for _, sh, sound, src, vol in sorted(made)[:2]:        # (the game: the two nearest an update)
                 self.busy[sh] = now + self.seconds(sound)
-                q.own_snd.queue.append(base)                   # (his own: not placed, coop_own_sound.py)
-                self.made += 1
-                continue
-            vol = self.volume(sound, src, guest)
-            if vol > 0:
-                made.append((math.dist(src[:3], guest[:3]), sh, sound, src, vol))
-        for _, sh, sound, src, vol in sorted(made)[:2]:        # (the game: the two nearest an update)
-            self.busy[sh] = now + self.seconds(sound)
-            out.append(self.item(sound, 2, sh, src[:3], vol))
-        # projectiles gone: their impact, once the effect they leave has had an update to show
-        ends, self.ends = self.ends + [(e, fx_born, now) for e in gone], []
-        for end, born, t0 in ends:
-            if not born and not fx_born and now - t0 < 0.05:
-                self.ends.append((end, born, t0))              # (nothing yet: one more update)
-                continue
-            hit = self.impact(end, born + fx_born, tab)
-            if hit is None:
-                continue
-            sound, most, where = hit
-            if self.volume(sound, where, host) > 0 or self.game_has(sound, 1, 0, where):
-                continue
-            vol = self.volume(sound, where, guest)
-            if vol > 0 and self.playing(sound, game) < most:
-                out.append(self.item(sound, 1, 0, where, vol))
-        # units destroyed: their blast (0x28C300), then the game frees them (0x2894A0). Not the squad's suits (one
-        # flown out in EVAC MODE leaves without a blast) nor many at once (a mission's end)
-        lost = [e for e, u in self.units.items() if (e not in units or units[e][0] != u[0]) and e not in (me, gid)]
-        if lost and len(lost) <= LOST_MAX:
-            pr = q.g.read(PILOTS, 4 * PILOT_N)
-            squad = {struct.unpack_from('<H', pr, PILOT_N * k + 2)[0] for k in range(4)}
-            lost = [e for e in lost if e not in squad]
-        for e in lost if len(lost) <= LOST_MAX else ():
-            u = self.units[e]
-            t = self._tables()
-            c = u[0]
-            if c > 4 or not t['destroy'][c] or (c == 4 and u[4] == NO_BLAST):
-                continue
-            sound = t['destroy'][c] + random.randrange(max(1, t['destroy_n'][c]))
-            where = u[1:4]
-            if self.volume(sound, where, host) > 0 or self.game_has(sound, 1, 0, where):
-                continue
-            vol = self.volume(sound, where, guest)
-            if vol > 0 and self.playing(sound, game) < DESTROY_MAX:
-                out.append(self.item(sound, 1, 0, where, vol))
-        self.proj, self.fx, self.units = cur, fx_now, units
-        return out
+                out.append(self.item(sound, 2, sh, src[:3], vol))
+            # projectiles gone: their impact, once the effect they leave has had an update to show
+            ends, self.ends = self.ends + [(e, fx_born, now) for e in gone], []
+            for end, born, t0 in ends:
+                if not born and not fx_born and now - t0 < 0.05:
+                    self.ends.append((end, born, t0))              # (nothing yet: one more update)
+                    continue
+                hit = self.impact(end, born + fx_born, tab)
+                if hit is None:
+                    continue
+                sound, most, where = hit
+                if self.volume(sound, where, host) > 0 or self.game_has(sound, 1, 0, where):
+                    continue
+                vol = self.volume(sound, where, guest)
+                if vol > 0 and self.playing(sound, game) < most:
+                    out.append(self.item(sound, 1, 0, where, vol))
+            # units destroyed: their blast (0x28C300), then the game frees them (0x2894A0). Not the squad's suits (one
+            # flown out in EVAC MODE leaves without a blast) nor many at once (a mission's end)
+            lost = [e for e, u in self.units.items() if (e not in units or units[e][0] != u[0]) and e not in (me, gid)]
+            if lost and len(lost) <= LOST_MAX:
+                pr = q.g.read(PILOTS, 4 * PILOT_N)
+                squad = {struct.unpack_from('<H', pr, PILOT_N * k + 2)[0] for k in range(4)}
+                lost = [e for e in lost if e not in squad]
+            for e in lost if len(lost) <= LOST_MAX else ():
+                u = self.units[e]
+                t = self._tables()
+                c = u[0]
+                if c > 4 or not t['destroy'][c] or (c == 4 and u[4] == NO_BLAST):
+                    continue
+                sound = t['destroy'][c] + random.randrange(max(1, t['destroy_n'][c]))
+                where = u[1:4]
+                if self.volume(sound, where, host) > 0 or self.game_has(sound, 1, 0, where):
+                    continue
+                vol = self.volume(sound, where, guest)
+                if vol > 0 and self.playing(sound, game) < DESTROY_MAX:
+                    out.append(self.item(sound, 1, 0, where, vol))
+            return out
+        finally:
+            self.proj, self.fx, self.units = cur, fx_now, units

@@ -21,6 +21,12 @@
 # 255: "the sound's own volume";
 # a hit's pan goes in x (kind 0: an older window plays it in the middle). So does his suit's "... depleted" with TN+
 # coop6 (coop_target.py), as the suit's voice (kind 4) at the game's 0x4C.
+# 14/12/2026, laptop review: TN_COOP_SHOT_VOICE_LOG=1 (off by default) logs the path of his shot voice: each new start
+# (coop_world_sound.py own_shots: sound, types, slots, records, range left, how many, sent / gap), the spread ones
+# scheduled, due or dropped (why), each send of the voice here (how many 'shot' entries it collapsed) and the skips
+# (his suit just taken, sent, gap, merged by distance, sounded already, busy); at most one line per SHOT_LOG_GAP s a
+# path, with how many held back since.
+import os
 import random
 import struct
 import time
@@ -39,6 +45,23 @@ PAN_LEFT = 1                    # the game's left (0) sent as 1, as far left in 
 HURT, HURT_VOL = 40, 127                                # pilot's health under this %: base + 3, 127, the middle
 PARTS = [0x15 + 7 * k for k in range(4)]                # the suit's armour parts (current values, signed words)
 HEALTH_PTR = 0x9C
+SHOT_LOG = os.environ.get('TN_COOP_SHOT_VOICE_LOG') == '1'
+SHOT_LOG_GAP = 0.2                                      # s: one line a path at most this often (5 a second)
+_log_t, _log_n = {}, {}                                 # path -> when its last line went, how many held back since
+
+
+def shot_log(path, msg, *args):
+    """SHOT_LOG: one line of his shot voice's path ('start', 'spread', 'send', 'skip'), rate-limited per path"""
+    if not SHOT_LOG:
+        return
+    now = time.time()
+    if now - _log_t.get(path, -1e9) < SHOT_LOG_GAP:
+        _log_n[path] = _log_n.get(path, 0) + 1
+        return
+    held = _log_n.pop(path, 0)
+    _log_t[path] = now
+    print('coop: shot voice %s: %s%s' % (path, msg % args if args else msg,
+                                         '  (%d held back)' % held if held else ''), flush=True)
 
 
 class OwnSounds:
@@ -138,15 +161,17 @@ class OwnSounds:
     def packets(self):
         """'S' starts for the sounds made since the last update (not placed, own volume or a hit's, played once)"""
         out = []
-        shot = None
+        shot, shots = None, 0
         if self.later:                                  # (his shots due by now, the earliest first: the last one kept)
             now = time.time()
             due = sorted(x for x in self.later if x[0] <= now)
             self.later = [x for x in self.later if x[0] > now]
             self.queue += [('shot', s) for _, s in due]
+            if due:
+                shot_log('spread', 'due %d %s, %d still later', len(due), [s for _, s in due], len(self.later))
         for q in self.queue:                            # a sound, or (sound, kind, volume, pan: a hit's side in x)
             if isinstance(q, tuple) and q[0] == 'shot':
-                shot = q[1]                             # (several in one update: the last one, the game's player
+                shot, shots = q[1], shots + 1           # (several in one update: the last one, the game's player
                 continue                                # path keeps only that one too)
             sound, kind, vol, pan = q if isinstance(q, tuple) else (q, 0, OWN_VOL, 0)
             out.append(b'S' + struct.pack('<BHBBBH3f', OWN_VOICE0 + self.n % (OWN_VOICES - 1), sound, kind, 1, vol, 0,
@@ -154,5 +179,6 @@ class OwnSounds:
             self.n += 1
         if shot is not None:
             out.append(b'S' + struct.pack('<BHBBBH3f', SHOT_VOICE, shot, 0, 1, OWN_VOL, 0, 0.0, 0.0, 0.0))
+            shot_log('send', 'voice %d sound %d (%d shot entries, %d collapsed)', SHOT_VOICE, shot, shots, shots - 1)
         self.queue = []
         return out

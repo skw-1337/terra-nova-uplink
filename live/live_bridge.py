@@ -3915,6 +3915,15 @@ try:
     atexit.register(faute.close)               # (a burst still going as the bridge ends: summed up; no read of the game)
 except Exception as ex:
     print('illegal watch: %r' % (ex,), flush=True)
+# The 3D's index table cleaned once the game's Options screen, opened in a mission, has been drawn over it and left
+# (options_clean.py: the next mission's first frames read its pixels as vertex numbers). TN_OPTIONS_CLEAN=0: none of it.
+opt_clean = None
+try:
+    import options_clean
+    opt_clean = options_clean.OptionsClean(code, 0x200000, g.read, g.write, en_mission_jeu, lambda s: print(s, flush=True))
+    print(opt_clean.describe(), flush=True)
+except Exception as ex:
+    print('options clean: %r' % (ex,), flush=True)
 fin_t, fin_graph, fin_texte = 0.0, False, 0.0
 n = 0
 import bridge_beat                         # the loop's beat (bridge_beat.py)
@@ -3925,6 +3934,11 @@ perf = coop_perf.CoopPerf(lambda *a: print(*a, flush=True))
 while True:
     perf_t = time.perf_counter()
     beat_st.started(bridge_beat.clock())  # (the tick's work from here: bridge_beat.Beat)
+    if opt_clean:
+        try:
+            opt_clean.step(time.time())
+        except Exception as ex:               # (not BaseException: a game gone ends the bridge as elsewhere)
+            print('options clean: %r' % (ex,), flush=True); opt_clean = None
     if time.time() - fin_t > 0.25:
         fin_t = time.time()
         md = g.read(0x449, 1)

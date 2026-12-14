@@ -90,7 +90,7 @@ const NO_HAZE_LAYER := 1 << 16    # a camera without it sees no haze (tn_haze.gd
 var live_ents := {}               # coop guest's map: the last live entities (index -> class, type, active, x, y, z, h),
                                   # but the shots and effects (classes 5 and 6: _live_units)
 var live_player := -1             # the entity whose body is hidden (the view's own suit)
-var live_player_node: Node3D        # its node (an extra, or one of the mission's units)
+var live_player_node: Node3D        # its node (an extra, or one of the mission's units); read it through _player_node
 var sub_views := {}               # panel -> {"vp", "cam", "rect", "seen", "node"}
 # The target camera (panel 2) turned every frame towards the target as it is drawn (on unless TN_TCAM_AIM=0): the
 # bridge aims it at the target's place in the game's table, once a packet, while the target is drawn eased a little
@@ -839,6 +839,7 @@ func _load(index: int) -> void:
 	var nveg := _add_vegetation(m)
 	var counts := {}
 	live_nodes.clear()
+	live_player_node = null                   # (freed with the old world: never read as a freed instance, _player_node)
 	live_off = -1
 	live_alarm = false                        # (cleared by the game at each mission start)
 	live_sizes.clear()
@@ -2907,7 +2908,7 @@ func _far_eye() -> Vector3:
 		return far_eye
 	far_eye_frame = fr
 	far_eye = camera.global_position if camera != null else Vector3.ZERO
-	var pn: Node3D = live_player_node
+	var pn: Node3D = _player_node()
 	if guest_win:
 		var hs := coop_own_suit().y
 		pn = _live_node(hs) if hs > 0 else null
@@ -8773,7 +8774,7 @@ func _live_units(pk: PackedByteArray) -> void:
 	body = _coop_body_guard(body)
 	var pn: Node3D = _live_node(body) if body >= 0 else null
 	if body != live_player or pn != live_player_node:
-		var was: Node3D = live_player_node
+		var was: Node3D = _player_node()
 		# (the old body made after the view first named it, as an extra below: its node was never kept here, and the
 		# host's suit, watched through until the guest had his own, stayed hidden as "his own body" for the whole
 		# mission: the real sessions of 2026-11-18)
@@ -8934,6 +8935,8 @@ func _live_units(pk: PackedByteArray) -> void:
 			if old.has_meta("soldier") or old.has_meta("mech"):
 				_make_corpse(old, m)                    # the soldier that was there died: its body stays
 			else:
+				if old == live_player_node:
+					live_player_node = null
 				old.queue_free()
 			live_extra.erase(idx)
 		if not live_extra.has(idx) and e[2] != 0:
@@ -9535,7 +9538,7 @@ func _cam_settle() -> void:
 # the eye for 0.49 to 0.53 in the host's window: his legs juddered and the view passed into them). Each frame it is
 # moved as the camera is from the view's place: the two keep the game's own distance, and move together.
 func _own_body_follow() -> void:
-	var n: Node3D = live_player_node
+	var n: Node3D = _player_node()
 	if n == null or not is_instance_valid(n):
 		return
 	if n.has_meta("own_to"):                         # (his own body placed as his eased camera is, below)
@@ -9578,6 +9581,12 @@ const AIR_SPAN := 0.4
 const AIR_HANG := 0.05
 
 
+# the view's own body's node, null once it was freed (a typed variable given a freed instance raises before any check:
+# a spectator whose watched suit's slot was reused, a map loaded again)
+func _player_node() -> Node3D:
+	return live_player_node if is_instance_valid(live_player_node) else null
+
+
 func _own_body_mode(n: Node3D) -> bool:
 	return own_body_on and smooth and not photo_on and n != null and is_instance_valid(n) \
 			and n.has_meta("soldier") and n.has_meta("player_body")
@@ -9585,7 +9594,7 @@ func _own_body_mode(n: Node3D) -> bool:
 
 # a view came (after _live_units): his suit's place in it, to be reached as the camera reaches the view's
 func _own_body_capture() -> void:
-	var n: Node3D = live_player_node
+	var n: Node3D = _player_node()
 	if own_node != null and (not is_instance_valid(own_node) or own_node != n or not _own_body_mode(n)):
 		if is_instance_valid(own_node):
 			for k in OWN_KEYS:
@@ -10176,7 +10185,7 @@ const OWN_SHADOW_TALL := 0.4                 # (a suit's height)
 
 
 func _own_shadow_fit() -> void:
-	var pn: Node3D = live_player_node
+	var pn: Node3D = _player_node()
 	if pn == null or not is_instance_valid(pn) or current.is_empty():
 		return
 	var was: bool = pn.get_meta("own_shadow", true)

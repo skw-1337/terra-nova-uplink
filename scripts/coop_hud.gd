@@ -1917,9 +1917,10 @@ func _draw_lock() -> void:
 	var by := cy + 12.0
 	_gline(cx - 7.0, by, cx - 7.0, by, white)
 	_gline(cx + 7.0, by, cx + 7.0, by, white)
-	_gline(cx - 6.0, by, cx + 6.0, by, green)
-	var keep := maxi(1, arm * 12 / 100)
-	if keep < 12:
+	var keep := lock_bar(arm)
+	if keep > 0:
+		_gline(cx - 6.0, by, cx + 6.0, by, green)
+	if keep > 0 and keep < 12:
 		_gline(cx - 6.0 + keep, by, cx + 6.0, by, red)
 	# the text
 	var name := "Unknown"
@@ -1934,6 +1935,17 @@ func _draw_lock() -> void:
 	for t in lines:
 		_glyphs(str(t), cx + 12.0, y, red)
 		y += 12.0
+
+
+# the armour bar's green part (of 12 points) for the % the host's bridge says; 0: no bar, its end dots only (ARM_UNKNOWN,
+# coop_guest.py lock_info: a target with no suit's armour record, whose armour is not known)
+const ARM_UNKNOWN := 255
+
+
+static func lock_bar(arm: int) -> int:
+	if arm == ARM_UNKNOWN:
+		return 0
+	return clampi(arm * 12 / 100, 1, 12)
 
 
 # the game's brackets (0x26A380) around cx, cy of its screen: x - 5 to x + 5, y - 9 to y + 8 (the 400-row screen),

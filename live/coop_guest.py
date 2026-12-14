@@ -221,6 +221,7 @@ SEL, SLOTS, SLOT_N = 0xCE, 0x45, 0xF                # selected slot, 4 weapon sl
 SLOT_READY, SUIT_B7, CLOCK = 0x0A, 0x07, ga(0x446AE8)
 W_TWO, W_DELAY, W_N = ga(0x395111), ga(0x395124), 0x24
 W_RANGE = ga(0x39511E)              # (a weapon's range, units: the game's lock text 0x26AA49)
+ARM_UNKNOWN = 255                    # lock_info's armour of a target with no suit's armour record (no bar drawn)
 HUD_PORT = 47832              # the guest window's coop_hud.gd: 'GHD' state, armour, max, entity (online: via 47841)
 PBA, PBA_N = ga(0x3A5608), 0x582   # suit records
 # the suit's power plant, 16.16 dwords: +0x86 the energy (shots draw from it), +0x8A its maximum (a hit on the
@@ -307,7 +308,7 @@ BAR_LEDS = [x for x in range(73, 149) if (x - 75) % 5] + [x for x in range(165, 
 # ('GPN' + count + x, y, width, height <4h each + zlib of their pixels, the cockpit's palette indices, row by row;
 # coop_hud.gd), in tiles of PANEL_TILE (the mission's clock, the suit's heat and lights are where each cockpit has
 # them), with what CLEAR empties inside that window (the small box over the map): the top (compass, bars) at most every
-# PANEL_FAST s, the rest every PANEL_SLOW s (on a full link, PANEL_FULL). An older window: the host's panels as each
+# PANEL_FAST s with the map panel (its radar, panel_clock), the rest every PANEL_SLOW s (on a full link, PANEL_FULL). An older window: the host's panels as each
 # cockpit picture has them
 PANEL_FAST, PANEL_SLOW, PANEL_FULL, PANEL_TILE, PANEL_TOP = 0.25, 0.5, 2.0, 16, 48
 BEAMS_MISSED = os.environ.get('TN_COOP_BEAMS_MISSED') != '0'   # online: the beams between two views (extras)
@@ -866,7 +867,8 @@ class Guest:
 
     def lock_info(self, e=None, who=None):
         """the end of 'GHD' while he has a target, what the game writes beside its player's (0x26A7C8): 'LCK', the
-        target's armour (% left, as its bar under the box; 100 for what has no armour record), 1 when it is beyond
+        target's armour (% left, as its bar under the box; ARM_UNKNOWN for what has no suit's armour record: his
+        window draws no bar, an older one a full one as the 100 sent before), 1 when it is beyond
         his weapon's range (the game's "Out of Range" instead of "LOCKED": its range, word +0x1E of the weapon's
         record 0x395100, against the distance), the distance in the game's metres (6 a unit). e, who: another
         target and whose (the host's, while the guest watches: spec_marks)"""
@@ -877,7 +879,7 @@ class Guest:
         t = [v / 65536 for v in struct.unpack_from('<3i', b, 0x0F)]
         me = [v / 65536 for v in struct.unpack('<3i', g.read(self.master + 0x25 * who + 0x0F, 12))]
         d = math.dist(t, me)
-        arm = 100
+        arm = ARM_UNKNOWN
         if b[1] == 1 and struct.unpack_from('<H', b, 3)[0] <= 200:
             arm = max(0, min(100, self.armour(e) * 100 // self.armour_max(e)))
         p = self.suit(who)
@@ -2476,6 +2478,16 @@ class Guest:
                 boxes.append((x0, y0, x1, y1))
         return boxes
 
+    @staticmethod
+    def panel_clock(b, radar):
+        """which clock a tile of his cockpit is sent on (spec_panels): 0 every PANEL_FAST s, the top (compass, bars)
+        and the radar (the map panel, radar: x0, y0, x1, y1; it lagged half a second behind his turns), else 1"""
+        x0, y0, x1, y1 = b
+        if y1 <= PANEL_TOP:
+            return 0
+        rx0, ry0, rx1, ry1 = radar
+        return 0 if x0 < rx1 and rx0 < x1 and y0 < ry1 and ry0 < y1 else 1
+
     def spec_panels(self):
         """watching the host: his cockpit live, each part as it changes (see PANEL_FAST)"""
         src = self.hud_src() if self.hud_src else None
@@ -2490,13 +2502,15 @@ class Guest:
         # the top and the rest each as one picture: all their tiles that changed go together. Each tile on its own
         # clock, the compass came out of two moments while the host turned ("WW ... EE", 07/12/2026)
         due = [now - self.gpn_t[k] >= gap for k, gap in enumerate((PANEL_FAST, PANEL_FULL if full else PANEL_SLOW))]
-        for b in self.spec_boxes(self.regions(), fx0, fy0, fw, fh):
+        reg = self.regions()
+        radar = self.clear_boxes(reg)[2][0]                    # (the map panel's box where this cockpit has it)
+        for b in self.spec_boxes(reg, fx0, fy0, fw, fh):
             x0, y0, x1, y1 = b
             if x1 <= x0 or y1 <= y0:
                 continue
             px = scr[y0:y1, x0:x1].tobytes()
             last = self.gpn_last.get(b)
-            k = 0 if y1 <= PANEL_TOP else 1
+            k = self.panel_clock(b, radar)
             if last is not None and (last == px or not due[k]):
                 continue
             if len(heads) == 255:

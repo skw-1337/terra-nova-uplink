@@ -36,12 +36,23 @@
 # frozen there: the -1 would end it before its hit is handed). clock: the time it is measured on (a test sets its own).
 # A crossing already seen marks the slot 'done' with its record; with the freeze on, a new shot in that slot (another
 # record, or the same record with its range back above 0: a frozen, spent or retired shot has 0 or less) is tracked.
+# The knockback (14/12/2026): after every unit-contact HIT the game pushes the target's body (0x2D9892 / FR 0x2D99E2:
+# k = 8 x W_TABLE[type] byte +0x20, type the i16 at +0x1A of the projectile's record; X = vx * k, Y = vy * k,
+# Z = vz * k / 4 rounded toward 0, 32-bit products, v the record's i32 +0xA, +0xE, +0x12; then 0x2F0CA5 / FR 0x2F0E95
+# with the body's handle: slot = BODY_SLOT[4 x handle], PHYS + 0xA0 x slot +0x38, +0x3C, +0x40 += X, Y, Z, at
+# 0x313B30 / FR 0x313DB0). The cave only calls HIT: his hits never pushed. So the same push, once per handed hit, when
+# G_HIT is written (push): units and suits only (class 1, 2), a body (handle not 0, slot under 0x60). The freeze does
+# not touch v (range and place only), nor do the game's moves at range 0. TN_COOP_HIT_PUSH=0: off.
 import os, struct, time
 from coop_aim import UNIT_BODY
 from game_addr import ga
 
 ON = os.environ.get('TN_COOP_UNIT_HITS') != '0'
 FREEZE = os.environ.get('TN_COOP_HIT_FREEZE') != '0'
+PUSH = os.environ.get('TN_COOP_HIT_PUSH') != '0'
+BODY, BODY_SLOT, BODY_MAX = 0x22, ga(0x44B9E4), 0x60   # the entity's body handle (byte); its slot (i32 per handle)
+PHYS, PHYS_N, PHYS_V = ga(0x44F2EC), 0xA0, 0x38       # the bodies: +0x38, +0x3C, +0x40 the push the game adds to
+V, W_TYPE, W_PUSH = 0x0A, 0x1A, 0x20                  # record: v (3 i32), its weapon type (i16); W_TABLE: push byte
 G_HIT = 0x46C200                  # (coop_guest.py) 1 = a hit to take, +2 the entity hit, +6 the projectile
 PROJ, PROJ_N = ga(0x39BDF0), 0x1E      # projectile records: +6 the shooter, +0x16 range left
 LEFT = 0x16
@@ -138,6 +149,53 @@ def after_the_ground(g, M, i, who='guest'):
     return case == 'direct, handed'
 
 
+def _i32(v):
+    v &= 0xFFFFFFFF
+    return v - 0x100000000 if v & 0x80000000 else v
+
+
+def knock(v, k):
+    """the game's push for velocity v (3 i32) and k (8 x the weapon's push byte): X, Y, Z as its code (32-bit products,
+    Z / 4 rounded toward 0)"""
+    z = _i32(v[2] * k)
+    return _i32(v[0] * k), _i32(v[1] * k), (z + 3 if z < 0 else z) >> 2
+
+
+pushes = 0
+_pushed = [-1e9]
+
+
+def push(g, M, e, rec, who='guest'):
+    """the game's knockback for the hit of record rec on entity e (call it once, when the hit is handed): its body's
+    push += X, Y, Z. The X, Y, Z added, or None (off, not a unit or suit, no body, or a push of 0)"""
+    global pushes
+    if not PUSH:
+        return None
+    b = g.read(M + 0x25 * e, BODY + 1)
+    if b[1] not in (1, 2) or b[BODY] == 0:
+        return None
+    slot = struct.unpack('<i', g.read(BODY_SLOT + 4 * b[BODY], 4))[0]
+    if not 0 <= slot < BODY_MAX:
+        return None
+    r = g.read(PROJ + PROJ_N * rec, PROJ_N)
+    t = struct.unpack_from('<h', r, W_TYPE)[0]
+    if not 0 <= t < 0x100:
+        return None
+    k = 8 * g.read(W_TABLE + W_N * t + W_PUSH, 1)[0]
+    xyz = knock(struct.unpack_from('<3i', r, V), k)
+    if not any(xyz):
+        return None
+    a = PHYS + PHYS_N * slot + PHYS_V
+    old = struct.unpack('<3i', g.read(a, 12))
+    g.write(a, struct.pack('<3i', *(_i32(o + d) for o, d in zip(old, xyz))))
+    pushes += 1
+    now = time.monotonic()
+    if now - _pushed[0] >= 2.0:
+        _pushed[0] = now
+        print('%s: push on %d (%d, %d, %d) (%d so far)' % (who, e, xyz[0], xyz[1], xyz[2], pushes), flush=True)
+    return xyz
+
+
 def place(g, M, i, e):
     """e's x, y, z on the frozen shot i again (when the hit is handed: e has moved since)"""
     g.write(M + 0x25 * i + 0x0F, g.read(M + 0x25 * e + 0x0F, 12))
@@ -200,6 +258,7 @@ class UnitHits:
                     place(g, M, i, e)
                 g.write(G_HIT + 2, struct.pack('<HHH', e, 0, i))
                 g.write(G_HIT, b'\x01')
+                push(g, M, e, rec)                        # (the game's knockback, which the cave's HIT leaves out)
                 self.retire.append((i, rec, who))
                 self.n += 1
                 print('guest: hit on %d (his shot %d)' % (e, i), flush=True)

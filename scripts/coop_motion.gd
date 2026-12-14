@@ -360,7 +360,19 @@ func _guns() -> void:
 # (3) His gun and his crosshair in his suit's frame (yaw, pitch and the look down past the game's limit, as
 # coop_fire_pick.gd line() and _guns): free look turns his camera, not his gun nor where his shot goes. (4) Only the
 # pieces near his gun are looked at for the chain (a fight's hundreds of beams are not).
+# 14/12/2026, second review: (5) only in his own eye's view (coop_fire_pick.gd eye_view: not through his drone, not in
+# the photo mode); else the gun piece as before. (6) Whether his shot went at his lock is the bridge's decision, taken
+# with his suit's heading of then: near LOCK_KEEP's edge his window, turned on since, could take the other one. The
+# game's first chain of that shot tells it (it lies along the line the bridge aimed): within LOCK_MATCH of the line to
+# his lock, his lock; else along his crosshair; no chain: his window's LOCK_KEEP as above. (7) The game's pieces his
+# flash stands for stay hidden after the flash while their entity is the same piece (the next view replaces them), up
+# to OWN_HOLD: drawn again at the flash's end, they came back from where the cave fired, bent off his line, until that
+# view. (8) Pieces end to end within CHAIN_TOL, not only exactly.
 const OWN_MS := 30                                # ms his shot's flash is drawn (the game: one picture; at least a frame)
+const OWN_HOLD := 150                             # ms the game's pieces it stands for stay hidden, the same pieces
+const LOCK_MATCH := deg_to_rad(10.0)              # his first chain this near the line to his lock: aimed at it
+const CHAIN_TOL := 0.02                           # units: two pieces' ends this near: end to end
+const CoopFirePick := preload("res://scripts/coop_fire_pick.gd")
 const OWN_LEN := Vector2(0.6, 6.0)                # units: its length (the game's first chain from his gun), least, most
 const OWN_FRESH := 150                            # ms: his crosshair's distance (coop_fire_pick.gd) taken this fresh
 const OWN_FAR := 150.0                            # ... else this far (coop_fire_pick.gd REACH)
@@ -369,7 +381,8 @@ const LOCK_KEEP := deg_to_rad(30.0)               # the bridge's: his lock aimed
 const LOCK_KEEP_V := deg_to_rad(60.0)             # ... and up or down (coop_guest.py LOCK_KEEP, LOCK_KEEP_V)
 const LOCK_UP := 0.35                             # its middle: this above its node (coop_guest.py target_pos, classes 1-3)
 var own_on := OS.get_environment("TN_COOP_OWN_BEAM") != "0"
-var owns := {}                                    # side (1, 2) -> [length, colour, msec born, frames drawn]
+var owns := {}                                    # side (1, 2) -> [length, colour, msec born, frames drawn, at his lock:
+												  # 1 yes, 0 no, -1 not known (his window's LOCK_KEEP)]
 var own_mi := {}                                  # side -> its ribbon (a child of the camera)
 var own_hide := {}                                # 6/28 entity -> [its two ends, msec until, side, msec born]: not drawn
 var own_hide_pieces := []                         # [its two ends, msec until, side, msec born]: a missed one ('BEAX')
@@ -380,10 +393,10 @@ func own_ready() -> bool:
 	if not on or not own_on:
 		return false
 	var h = v.get("coop_hud_node")
-	return h != null and is_instance_valid(h) and int(h.state) == 0
+	return h != null and is_instance_valid(h) and CoopFirePick.eye_view(v, h)
 
 
-# the pieces end to end with near (transitively): their indexes in pool ([[a, b], ...]); each piece taken once
+# the pieces end to end with near (transitively, within CHAIN_TOL): their indexes in pool ([[a, b], ...]); each once
 static func chain(near: Vector3, pool: Array) -> Array:
 	var got := {}
 	var todo: Array = [near]
@@ -392,10 +405,10 @@ static func chain(near: Vector3, pool: Array) -> Array:
 		for i in pool.size():
 			if got.has(i):
 				continue
-			if (pool[i][0] as Vector3).is_equal_approx(e):
+			if (pool[i][0] as Vector3).distance_to(e) <= CHAIN_TOL:
 				got[i] = true
 				todo.append(pool[i][1])
-			elif (pool[i][1] as Vector3).is_equal_approx(e):
+			elif (pool[i][1] as Vector3).distance_to(e) <= CHAIN_TOL:
 				got[i] = true
 				todo.append(pool[i][0])
 	return got.keys()
@@ -455,23 +468,32 @@ func own_shot(b: Array, side: int) -> bool:
 				keys.append(null)
 	var got := chain(b[1], pool)
 	var far := gun.distance_to(b[1])
+	var tip: Vector3 = b[1]                          # (the chain's end furthest from its near end: the line aimed)
 	for i in got:
 		far = maxf(far, maxf(gun.distance_to(pool[i][0]), gun.distance_to(pool[i][1])))
+		for p in pool[i]:
+			if (p as Vector3).distance_to(b[1]) > tip.distance_to(b[1]):
+				tip = p
+	var at_lock := -1
+	var lk = _lock_at()
+	if lk != null and tip.distance_to(b[1]) > 0.2:
+		at_lock = 1 if (tip - (b[1] as Vector3)).angle_to((lk as Vector3) - (b[1] as Vector3)) < LOCK_MATCH else 0
 	var length := clampf(far, OWN_LEN.x, OWN_LEN.y)
 	for i in got:
 		var p: Array = pool[i]
 		if maxf(gun.distance_to(p[0]), gun.distance_to(p[1])) > length + 0.01:
 			continue                                  # (past the flash's end: the game's, drawn)
-		var h := [p[0], p[1], now + OWN_MS, side, now]
+		var h := [p[0], p[1], now + OWN_HOLD, side, now]
 		if int(i) < nb:
 			own_hide[keys[i]] = h
 		else:
 			own_hide_pieces.append(h)
-	owns[side] = [length, int(b[2]), now, 0]
+	owns[side] = [length, int(b[2]), now, 0, at_lock]
 	return true
 
 
-# a hidden piece's flash still on: within OWN_MS of it, or that flash not drawn yet (at least a frame)
+# a hidden piece still stood for: within OWN_HOLD of its flash (own_hidden: while the same piece), or that flash not
+# drawn yet (at least a frame)
 func _own_hiding(h: Array, now: int) -> bool:
 	if now < int(h[2]):
 		return true
@@ -501,19 +523,28 @@ func own_hidden_piece(b: Array) -> bool:
 	return false
 
 
-# where his shot goes (the world): his lock as drawn while the bridge aims at it (within LOCK_KEEP of his view), else
-# what his crosshair is on (coop_fire_pick.gd: its distance along his crosshair's line), else OWN_FAR along that line
-func _own_aim(body: Transform3D) -> Vector3:
+# his lock's middle as drawn (its node, coop_hud.gd _draw_lock), null: none
+func _lock_at():
+	var h = v.get("coop_hud_node")
+	var lk = h.get("lock") if h != null and is_instance_valid(h) else null
+	if lk == null or int(lk) == 0:
+		return null
+	var n = h.call("_drawn", int(h.lock)) if h.has_method("_drawn") else null
+	return (n as Node3D).global_position + Vector3(0.0, LOCK_UP, 0.0) if n != null else h.lock_pos
+
+
+# where his shot goes (the world): his lock as drawn when the bridge aimed at it (at_lock: as his first chain says,
+# -1 not known: within LOCK_KEEP of his view), else what his crosshair is on (coop_fire_pick.gd: its distance along his
+# crosshair's line), else OWN_FAR along that line
+func _own_aim(body: Transform3D, at_lock := -1) -> Vector3:
 	var origin := body.origin
 	var dir := -body.basis.z
 	var h = v.get("coop_hud_node")
-	var lk = h.get("lock") if h != null and is_instance_valid(h) else null
-	if lk != null and int(lk) != 0:
-		var n = h.call("_drawn", int(h.lock)) if h.has_method("_drawn") else null
-		var at: Vector3 = (n as Node3D).global_position + Vector3(0.0, LOCK_UP, 0.0) if n != null else h.lock_pos
-		var off := off_aim(dir, at - origin)
-		if off.x < LOCK_KEEP and off.y < LOCK_KEEP_V:
-			return at
+	var lk = _lock_at() if at_lock != 0 else null
+	if lk != null:
+		var off := off_aim(dir, (lk as Vector3) - origin)
+		if at_lock == 1 or (off.x < LOCK_KEEP and off.y < LOCK_KEEP_V):
+			return lk
 	var dist := OWN_FAR
 	var fp = h.get("fire_pick") if h != null and is_instance_valid(h) else null
 	if fp != null and is_instance_valid(fp) and Time.get_ticks_msec() - int(fp.aim_t) < OWN_FRESH:
@@ -542,7 +573,7 @@ func _own_frame() -> void:
 			own_mi[s] = mi
 		var body := _own_body()
 		var gun: Vector3 = body * own_gun(int(s))
-		var e := own_ends(gun, _own_aim(body), float(o[0]))
+		var e := own_ends(gun, _own_aim(body, int(o[4]) if o.size() > 4 else -1), float(o[0]))
 		v._beam_ribbon(mi, [e[0], e[1], int(o[1])], v.camera.global_transform.affine_inverse())
 		mi.transform = Transform3D.IDENTITY
 		mi.visible = true

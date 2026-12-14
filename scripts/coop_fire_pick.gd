@@ -37,6 +37,35 @@ func _vp() -> Node:
 	return hud.get_parent() if hud != null else null
 
 
+# 14/12/2026, review: his window's camera is his suit's eye (the line his crosshair is on) only while he drives his
+# suit (state 0), not looking through his drone (its VIEW swapped with the main one, guest_equipment.gd) nor in the
+# photo mode (its own camera). Otherwise nothing is picked (zeros: the bridge aims along his view, as before) and his
+# own shot's flash is not drawn (coop_motion.gd own_ready). Free look turns his camera, not this line (line(): his
+# suit's), and hides his crosshair (coop_hud.gd): his aim stays where it shows again.
+static func eye_view(vp: Node, h: Node) -> bool:
+	if vp == null or h == null or h.get("state") == null or int(h.get("state")) != 0 or vp.get("photo_on") == true:
+		return false
+	var eq = h.get("equip")
+	if eq != null and is_instance_valid(eq):
+		var s = eq.get("s")
+		if typeof(s) == TYPE_DICTIONARY and bool((s as Dictionary).get("view", false)):
+			return false
+	return true
+
+
+# his fire held: his left button, or his gamepad's fire (coop_net.gd _pad sends it online; the host's bridge reads the
+# same pad on one PC). 14/12/2026, review: fired from the pad, no pick was sent, his flash aimed at a stale distance
+func firing(vp: Node) -> bool:
+	if vp.play_buttons.has(1):
+		return true
+	if OS.get_environment("TN_NO_PAD") == "1" or not (0 in Input.get_connected_joypads()):
+		return false
+	var pm = vp.get("pad_map")
+	if pm != null and is_instance_valid(pm):
+		return int(pm.bits) & 1 != 0                       # (pad_map.gd: bit 0 fire)
+	return Input.get_joy_axis(0, JOY_AXIS_TRIGGER_RIGHT) > 0.25
+
+
 # his crosshair's line: from his camera, along his view (the game's head) turned down past its limit as his camera is
 func line() -> Array:
 	var vp := _vp()
@@ -69,7 +98,7 @@ func pick() -> PackedByteArray:
 	var out := PackedByteArray()
 	out.resize(15)
 	var vp := _vp()
-	if vp == null or vp.current.is_empty() or not vp.current.has("map") or hud.state != 0:
+	if vp == null or vp.current.is_empty() or not vp.current.has("map") or not eye_view(vp, hud):
 		return out
 	var l := line()
 	var eye: Vector3 = l[0]
@@ -166,7 +195,7 @@ func _process(_dt: float) -> void:
 			get_tree().create_timer(0.06).timeout.connect(func():
 				vp._play_send(PackedByteArray([0x42, 1, 0]))
 				vp.play_buttons.erase(1))
-	if not on or hud.state != 0 or not vp.play_buttons.has(1):
+	if not on or hud.state != 0 or not firing(vp):
 		return
 	var now := Time.get_ticks_msec() / 1000.0
 	if now - sent_t < RATE:

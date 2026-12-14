@@ -73,6 +73,23 @@ LEFT = 0x16                                            # a projectile record's r
                                                        # = a new projectile there (see renewed in tick)
 OWN_TYPES = 18                                         # his suit's weapons: types 1-17 (coop_own_sound.py W_TYPES), the
                                                        # only ones with a player's shot sound (1900-2299)
+# 14/12/2026, review of the above:
+#   - OWN_GAP merges only the same sound (own_t by sound): a second weapon of his with another sound an update later is
+#     its own shot, started too (one voice: the second cuts the first, as the game's player path does).
+#   - several shots of his in one update (a slow update, a hitch longer than his weapon's pace): one sound each. His new
+#     projectiles of one sound more than SAME_SHOT apart are as many shots (a two-missile weapon's pair, side by side,
+#     is one); the first now, the others spread over the time since the last update (when they were fired), at most
+#     OWN_MAX.
+#   - renewed: the game's projectile move (0x2D9540) takes range left down at each move it makes, so the same slot and
+#     record with its range left the same but moved (more than MOVED) is another projectile too (the last one read
+#     before it had moved).
+#   - the game's start of his shot sound sent (no projectile of his yet: the game's sound came an update before it, as
+#     the bridge reads the voices then the entities) is that shot's: the projectile that comes within OWN_SENT of it
+#     starts no second sound (game_sent, coop_guest.py sounds).
+SAME_SHOT = 1.0                                        # units: two new projectiles of his of one sound nearer: one shot
+OWN_MAX = 4                                            # shots of his counted in one update, at most
+MOVED = 0.05                                           # units: renewed, a projectile moved with its range left the same
+OWN_SENT = 0.1                                         # s: a game start of his shot sent this soon before his projectile
 
 
 class WorldSounds:
@@ -97,14 +114,31 @@ class WorldSounds:
         self.own_made = {}                             # his shot sound (the player's) -> when a projectile of his made it
         self.own_gid = 0                               # his suit at the last update (another one now: its shots in
                                                        # flight are not his new ones)
-        self.own_t = 0.0                               # when the last shot sound of his was started (OWN_GAP)
-        self.own_left = {}                             # entity slot of a projectile of his -> its range left then
+        self.own_t = {}                                # his shot sound -> when it was last started (OWN_GAP)
+        self.own_left = {}                             # entity slot of a projectile of his -> (its range left, place)
+        self.own_sent = {}                             # his shot sound -> when the game's start of it was sent
+        self.tick_t = None                             # when the last update was
 
     def own_recent(self, sound, now=None):
         """a projectile of his made this shot sound (the player's) within OWN_RECENT s: the game's start of it is that
         shot's, not sent again (coop_guest.py sounds)"""
         t = self.own_made.get(sound)
         return t is not None and (time.time() if now is None else now) - t < OWN_RECENT
+
+    def game_sent(self, sound, now=None):
+        """the game's start of his shot sound went to his window (no projectile of his had made it): the projectile of
+        his that comes within OWN_SENT is that shot, its sound not started again (coop_guest.py sounds)"""
+        self.own_sent[sound] = time.time() if now is None else now
+
+    @staticmethod
+    def shots_of(news):
+        """his new projectiles of one sound this update [(x, y, z)] -> how many shots: those more than SAME_SHOT from
+        every one before them (a two-missile weapon's pair is one), at most OWN_MAX"""
+        kept = []
+        for p in news:
+            if all(math.dist(p, k) > SAME_SHOT for k in kept):
+                kept.append(p)
+        return max(1, min(len(kept), OWN_MAX))
 
     def hit_kind(self, gid):
         """the type of the projectile that hit his suit (the one gone nearest him lately, else one flying at him;
@@ -298,6 +332,37 @@ class WorldSounds:
         self.made += 1
         return b'S' + struct.pack('<BHBBBH3f', VOICE0 + k, sound, kind, 1, max(1, min(127, vol)), ent, *where)
 
+    def own_shots(self, tab, gid, news, now, dt, own_ok):
+        """his new projectiles this update [(type, (x, y, z))] -> his shot voice's starts (OWN_SHOTS): one a shot, of
+        each sound; returns the projectile types taken so (his suit's weapons with a player's shot sound, not his
+        laser: the others the old way). own_ok: his suit at the last update too (else its shots in flight are not his
+        new ones: none)"""
+        by, types = {}, set()
+        for wtype, p in news:
+            if wtype == LOOPED or not 0 < wtype < OWN_TYPES:
+                continue
+            sound = self.shot_sound(tab, gid, wtype)
+            base = sound - MATE if sound >= OWN_FIRST + MATE else sound
+            if OWN_FIRST <= base < 2300:
+                types.add(wtype)
+                by.setdefault(base, []).append(p)
+        if not own_ok:
+            return types
+        for base, ps in by.items():
+            self.own_made[base] = now
+            n = self.shots_of(ps)
+            sent = self.own_sent.pop(base, None)
+            if sent is not None and now - sent < OWN_SENT:
+                n -= 1                                         # (that shot's sound went with the game's start)
+            elif now - self.own_t.get(base, -1e9) < OWN_GAP:
+                n -= 1                                         # (the same shot's second projectile: once)
+            step = min(dt, 0.5) / n if n > 1 else 0.0          # (the others: spread over when they were fired)
+            for k in range(n):
+                self.q.own_snd.shot_now(base, k * step)
+                self.own_t[base] = now + k * step
+                self.made += 1
+        return types
+
     # ------------------------------------------------------------------ each update
     def tick(self, me, gid, game, started, snd_piece):
         """the 'S' starts for the guest's window: the world sounds the game did not start near him this update.
@@ -326,13 +391,15 @@ class WorldSounds:
         # record the next one took between two updates (his machine gun's bullet ending as the next is fired: the
         # same type, the same freed entity and record) has the same (type, record): its range left gone up again
         # tells it (renewed), else that shot of his had no sound
-        renewed, left = set(), {}
+        renewed, left, his_new = set(), {}, []
         for i, v in cur.items():
             was = self.proj.get(i)
             if was is not None and was[:2] == v[:2]:
                 if gid and was[5] == gid and i in self.own_left and v[1] < 400:
-                    left[i] = struct.unpack('<i', q.g.read(PROJ + PROJ_N * v[1] + LEFT, 4))[0]
-                    if left[i] > self.own_left[i]:
+                    lf = struct.unpack('<i', q.g.read(PROJ + PROJ_N * v[1] + LEFT, 4))[0]
+                    left[i] = (lf, v[2:5])
+                    lf0, at0 = self.own_left[i]
+                    if lf > lf0 or (lf == lf0 and math.dist(v[2:5], at0) > MOVED):
                         renewed.add(i)
                 if i not in renewed:
                     cur[i] = v + (was[5],)
@@ -341,10 +408,13 @@ class WorldSounds:
             sh = struct.unpack_from('<h', rec, SHOOTER)[0] if rec else -1
             cur[i] = v + (sh,)
             if gid and sh == gid:
-                left[i] = struct.unpack_from('<i', rec, LEFT)[0]
+                left[i] = (struct.unpack_from('<i', rec, LEFT)[0], v[2:5])
+                his_new.append((v[0], v[2:5]))
             if 0 < sh < q.nent and sh != me and sh not in {s[0] for s in shots}:
                 shots.append((sh, v[0]))
         self.own_left = left
+        dt = now - self.tick_t if self.tick_t is not None else 0.0
+        self.tick_t = now
         gone = [(i,) + self.proj[i][:1] + self.proj[i][2:6] for i in self.proj
                 if i not in cur or cur[i][:2] != self.proj[i][:2] or i in renewed]
         self.recent = [r for r in self.recent if now - r[0] < HIT_WAIT] + [(now,) + e[1:6] for e in gone]
@@ -356,19 +426,13 @@ class WorldSounds:
             return out
         self.heard = [h for h in self.heard if now - h[0] < HEARD] + [(now,) + tuple(s) for s in started]
         made = []
+        own_types = set()                                      # (his projectile types made into his shot voice here)
+        if snd_piece and OWN_SHOTS:
+            own_types = self.own_shots(tab, gid, his_new, now, dt, own_ok)
         for sh, wtype in shots:
             src = self.place(tab, sh)
-            if sh == gid and snd_piece and OWN_SHOTS and wtype != LOOPED and 0 < wtype < OWN_TYPES:
-                sound = self.shot_sound(tab, sh, wtype)        # (each shot of his, as the game's player path: see
-                base = sound - MATE if sound >= OWN_FIRST + MATE else sound   # OWN_SHOTS; not his suit's weapons'
-                if OWN_FIRST <= base < 2300:                   # projectile types or sounds: the old way below)
-                    if own_ok and src is not None:
-                        self.own_made[base] = now
-                        if now - self.own_t >= OWN_GAP:        # (the same shot's second projectile: once)
-                            self.own_t = now
-                            q.own_snd.shot_now(base)
-                            self.made += 1
-                    continue
+            if sh == gid and wtype in own_types:
+                continue                                       # (each shot of his, as the game's player path: OWN_SHOTS)
             if src is None or self.busy.get(sh, 0.0) > now:
                 continue
             sound = self.shot_sound(tab, sh, wtype)

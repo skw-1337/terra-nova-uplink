@@ -126,8 +126,8 @@ REFUSE_SAY = 4.0
 # Also from the guard itself (start_input): the host's click on Outfit Complete or his Enter let through to the game on
 # the outfitting screen (launch_t). host_state.py reads a launch with no video name of its own as OUTFIT (the screen's
 # last video '' too: after Replay Mission, a save loaded), so that launch was open to his changes. Held once that screen
-# is gone, until the mission begins or LAUNCH_MAX s; the screen still waiting LAUNCH_SETTLE s after the press: forgotten
-# (the press did nothing).
+# is gone, until the mission begins or LAUNCH_MAX s; the screen still waiting: forgotten per the queue rule below
+# (LAUNCH_SETTLE / LAUNCH_PENDING).
 # The screen still waiting after the press: the game may not have taken it yet (a slow game, its mouse queue still
 # holding it): the press is forgotten only once the screen has waited LAUNCH_SETTLE s with that queue empty (the press
 # taken, nothing came of it), or LAUNCH_PENDING s after it at most (v5.6 review, 14/12/2026: a fixed 1.5 s forgot a
@@ -673,7 +673,7 @@ class Lobby:
     def launch_seen(self, now=None):
         """the host's Outfit Complete went to the game (start_input) and the mission is on its way: off the outfitting
         screen, until the mission begins (tick), or LAUNCH_MAX s. The screen still waiting: not (yet) launching, and
-        LAUNCH_SETTLE s after the press the press is forgotten (it did nothing)"""
+        forgotten per the queue rule (LAUNCH_SETTLE / LAUNCH_PENDING: the press did nothing)"""
         if self.launch_t is None:
             return False
         now = time.time() if now is None else now
@@ -686,15 +686,15 @@ class Lobby:
                 self.launch_t = self.launch_wait_t = None
             return False
         if self.host_screen in NOT_LAUNCH:
-            self.launch_t = None                       # (his main menu, his saves: the press did not launch)
+            self.launch_t = self.launch_wait_t = None  # (his main menu, his saves: the press did not launch)
             print('lobby: no launch after all (the host\'s game in its %s)' % (
                 'main menu' if self.host_screen == NOT_LAUNCH[0] else 'saves list'), flush=True)
             return False
         if self._box('the launch is forgotten'):
-            self.launch_t = None                       # (a box of the game's came up: the press did not launch)
+            self.launch_t = self.launch_wait_t = None  # (a box of the game's came up: the press did not launch)
             return False
         if now - self.launch_t > LAUNCH_MAX:
-            self.launch_t = None
+            self.launch_t = self.launch_wait_t = None
             return False
         return True
 

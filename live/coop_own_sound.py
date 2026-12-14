@@ -23,6 +23,7 @@
 # coop6 (coop_target.py), as the suit's voice (kind 4) at the game's 0x4C.
 import random
 import struct
+import time
 from game_addr import ga
 
 W_SOUNDS, W_REC, W_TYPES = ga(0x395128), 0x24, 18          # weapon types 1-17: +0 selection sound, +2 shot sound
@@ -48,6 +49,7 @@ class OwnSounds:
         self.hits = None                                # projectile type -> hit sound
         self.armour = None                              # (suit record, his parts) at the last update
         self.queue = []
+        self.later = []                                 # (when, sound) of his shots due later (shot_now delay)
         self.n = 0
 
     def _table(self):
@@ -77,10 +79,14 @@ class OwnSounds:
     def jets(self):
         self.queue.append(JET_SOUND)
 
-    def shot_now(self, sound):
+    def shot_now(self, sound, delay=0.0):
         """a shot of his (the player's sound): on his window's shot voice, which it starts again, as the game's player
-        path stops the suit's last shot sound and starts the new one (0x290524; coop_world_sound.py OWN_SHOTS)"""
-        self.queue.append(('shot', sound))
+        path stops the suit's last shot sound and starts the new one (0x290524; coop_world_sound.py OWN_SHOTS).
+        delay: s from now (several shots of his seen in one update: spread, coop_world_sound.py own_shots)"""
+        if delay > 0.0:
+            self.later.append((time.time() + delay, sound))
+        else:
+            self.queue.append(('shot', sound))
 
     def voice(self, sound, vol=0x4C):
         """his suit's voice message (coop_target.py: "... depleted"), as the game plays its player's: the speech kind
@@ -133,6 +139,11 @@ class OwnSounds:
         """'S' starts for the sounds made since the last update (not placed, own volume or a hit's, played once)"""
         out = []
         shot = None
+        if self.later:                                  # (his shots due by now, the earliest first: the last one kept)
+            now = time.time()
+            due = sorted(x for x in self.later if x[0] <= now)
+            self.later = [x for x in self.later if x[0] > now]
+            self.queue += [('shot', s) for _, s in due]
         for q in self.queue:                            # a sound, or (sound, kind, volume, pan: a hit's side in x)
             if isinstance(q, tuple) and q[0] == 'shot':
                 shot = q[1]                             # (several in one update: the last one, the game's player

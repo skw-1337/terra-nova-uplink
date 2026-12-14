@@ -1964,7 +1964,10 @@ class Guest:
                 print('coop: world / hit sounds:', repr(ex), flush=True)
         # the game's starts of his shot sound: dropped when a projectile of his made that shot's already (his window's
         # shot voice, coop_world_sound.py OWN_SHOTS), else sent as before (a weapon with no projectile: the SIR)
-        out += [s for snd, s in pend if not self.world_snd.own_recent(snd, t_now)]
+        for snd, s in pend:                                    # (one sent: the projectile of his that comes next is
+            if not self.world_snd.own_recent(snd, t_now):      # that shot, not started again: game_sent)
+                out.append(s)
+                self.world_snd.game_sent(snd, t_now)
         for s in self.tgt.voices():                            # his "... depleted", kept from the host (TN+ coop6)
             if coop_voice.ON:
                 self.voice.add(s - VOICE0, 'depleted')         # (one message at a time: coop_voice.py)

@@ -4,6 +4,9 @@
 # shot; the squadmates' path TN+ coop puts his shots on skipped them: his machine gun heard one shot in 3). Not for
 # his laser (the game loops it), not for the shots in flight of a suit he has just taken; the game's own start of that
 # sound is recognised as the same shot (own_recent); his other cockpit sounds take turns on the other three voices.
+# 14/12/2026 review: OWN_GAP merges one sound only; several shots of his in one update are as many sounds (spread);
+# the same slot moved with its range left the same is a new projectile; a game start sent before his projectile
+# (game_sent) is that shot's sound.
 # python live/test_coop_own_shots.py   (numpy for coop_guest: not with python -I)
 import os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -38,6 +41,7 @@ MASTER, NENT, HOST, GUEST, GUEST2, BRAIN = 0x200000, 24, 1, 2, 3, 5
 g = Mem()
 g.write(ws.W_SOUNDS + ws.W_REC * 7 + 2, struct.pack('<H', 2049))    # the machine gun's shot sound
 g.write(ws.W_SOUNDS + ws.W_REC * 4 + 2, struct.pack('<H', 2046))    # the laser's
+g.write(ws.W_SOUNDS + ws.W_REC * 5 + 2, struct.pack('<H', 2047))    # the pulsar's
 g.write(ws.BRAIN_SIDE + ws.BRAIN_N * BRAIN, b'\x01')                 # the player's side: the squadmates' variant (+13)
 
 
@@ -48,10 +52,10 @@ def unit(e, x, y):
     g.write(o + 0x21, bytes([BRAIN]))
 
 
-def bolt(e, rec, wtype, shooter, left=100):
+def bolt(e, rec, wtype, shooter, left=100, x=105.0):
     o = MASTER + 0x25 * e
     g.write(o, bytes([1, 5, wtype]) + struct.pack('<H', rec))
-    g.write(o + 0x0F, struct.pack('<3i', 105 * 65536, 100 * 65536, 10 * 65536))
+    g.write(o + 0x0F, struct.pack('<3i', int(x * 65536), 100 * 65536, 10 * 65536))
     g.write(ws.PROJ + ws.PROJ_N * rec + ws.SHOOTER, struct.pack('<h', shooter))
     g.write(ws.PROJ + ws.PROJ_N * rec + ws.LEFT, struct.pack('<i', left))   # (its range left: going down as it flies)
 
@@ -171,6 +175,124 @@ check(tick() == [], 'projectile type 20 of his: no shot_now (only types 1-17)')
 check(not w.own_recent(7), '... and not taken as his shot sound')
 q.own_snd.queue = []
 gone(18)
+
+# 14/12/2026 review
+real_otime, osd.time = osd.time, clock
+tick()
+q.own_snd.queue = []
+# (5) OWN_GAP merges one sound only: another weapon of his an update later is its own shot
+bolt(19, 11, 7, GUEST)
+check(tick() == [2049], 'his machine gun: a shot')
+q.own_snd.queue = []
+bolt(20, 12, 5, GUEST)
+check(tick(dt=0.02) == [2047], "his pulsar 20 ms later (another sound): its own shot, not merged by OWN_GAP")
+q.own_snd.queue = []
+for e in (19, 20):
+    gone(e)
+tick()
+q.own_snd.queue = []
+# (2) two shots of his in one update (a 300 ms hitch, bullets 3 units apart): two sounds, the second spread later
+bolt(21, 13, 7, GUEST, x=105.0)
+bolt(22, 14, 7, GUEST, x=108.0)
+check(tick(dt=0.3) == [2049], 'two bullets of his in one 300 ms update: one sound now')
+check(len(q.own_snd.later) == 1 and abs(q.own_snd.later[0][0] - (clock.t + 0.15)) < 1e-6,
+      '... and the second due 150 ms later: %s' % q.own_snd.later)
+q.own_snd.queue = []
+check(not any(p[1] == osd.SHOT_VOICE for p in q.own_snd.packets()), 'not sent before it is due')
+clock.t += 0.16
+pk = q.own_snd.packets()
+check([p[1] for p in pk] == [osd.SHOT_VOICE] and struct.unpack_from('<H', pk[0], 2)[0] == 2049,
+      'sent on his shot voice once due')
+for e in (21, 22):
+    gone(e)
+tick()
+q.own_snd.queue = []
+# a two-missile weapon's pair side by side in one update (0.3 apart): one shot
+bolt(13, 15, 7, GUEST, x=105.0)
+bolt(14, 16, 7, GUEST, x=105.3)
+check(tick(dt=0.3) == [2049] and not q.own_snd.later, 'a pair side by side in one update: one shot')
+q.own_snd.queue = []
+for e in (13, 14):
+    gone(e)
+tick()
+q.own_snd.queue = []
+# (4) renewed: the same slot and record, range left the same but nearer his suit (x 101): a new bullet (the last one
+# read unmoved, the new one from his gun)
+bolt(10, 17, 7, GUEST, left=100, x=107.0)
+check(tick() == [2049], 'a bullet of his read as it was fired')
+q.own_snd.queue = []
+bolt(10, 17, 7, GUEST, left=100, x=105.0)
+check(tick() == [2049], 'the same slot, record and range left, 2 units nearer him: a new bullet (renewed)')
+q.own_snd.queue = []
+check(tick() == [], 'unmoved, range left the same: nothing')
+# second review: its place read a game tick after its range left (master table first, the record later): moved away
+# from him with its range left of before is the same bullet flying on, no shot and no impact
+n_recent = len(w.recent)
+bolt(10, 17, 7, GUEST, left=100, x=107.0)
+check(tick(dt=0.016) == [], 'moved 2 units away from him, range left the same (read a tick apart): the same bullet')
+check(len(w.recent) == n_recent, '... and not counted as gone (no impact in mid-air)')
+gone(10)
+tick()
+q.own_snd.queue = []
+# (3) the game's start of his shot sent an update before his projectile: that shot, not started again
+w.game_sent(2049, clock.t)
+bolt(11, 18, 7, GUEST)
+check(tick(dt=0.03) == [], "his bullet 30 ms after the game's start of its sound went: not started again")
+check(w.own_recent(2049), '... and still his shot (own_recent)')
+gone(11)
+tick()
+q.own_snd.queue = []
+w.game_sent(2049, clock.t)
+bolt(12, 19, 7, GUEST)
+check(tick(dt=0.15) == [2049], "150 ms after (past OWN_SENT): a shot of its own")
+q.own_snd.queue = []
+gone(12)
+tick()
+q.own_snd.queue = []
+# second review: the game's start sent, then that shot's two projectiles over two updates: no sound from either
+w.game_sent(2049, clock.t)
+bolt(13, 20, 7, GUEST)
+check(tick(dt=0.016) == [], "game's start sent, his first projectile 16 ms later: not started again")
+bolt(14, 21, 7, GUEST)
+check(tick(dt=0.016) == [], "... the same shot's second projectile 16 ms later: merged too (OWN_GAP)")
+for e in (13, 14):
+    gone(e)
+tick()
+q.own_snd.queue = []
+# second review: a 300 ms hitch with two bullets (one sound now, one at +150 ms), then a real third bullet 100 ms on:
+# its own sound (OWN_GAP from when they were seen, not from the spread sound's due time)
+bolt(15, 22, 7, GUEST, x=105.0)
+bolt(16, 23, 7, GUEST, x=108.0)
+check(tick(dt=0.3) == [2049] and len(q.own_snd.later) == 1, 'hitch: two bullets, one sound now and one later')
+q.own_snd.queue = []
+bolt(17, 24, 7, GUEST, x=105.0)
+check(tick(dt=0.1) == [2049], 'a third bullet 100 ms later: a sound of its own (3 bullets, 3 sounds)')
+q.own_snd.queue = []
+q.own_snd.later = []
+for e in (15, 16, 17):
+    gone(e)
+tick()
+q.own_snd.queue = []
+# second review: his spread shots dropped when he leaves his suit (or the mission ends: no suit)
+bolt(15, 25, 7, GUEST, x=105.0)
+bolt(16, 26, 7, GUEST, x=108.0)
+tick(dt=0.3)
+check(len(q.own_snd.later) == 1, 'hitch: one shot due later')
+q.own_snd.queue = []
+tick(gid=GUEST2, dt=0.016)
+check(q.own_snd.later == [], 'his suit changed: the shot due later dropped')
+tick(dt=0.016)                       # (back in his suit: an update for own_ok)
+bolt(17, 27, 7, GUEST, x=105.0)
+bolt(18, 28, 7, GUEST, x=108.0)
+tick(dt=0.3)
+q.own_snd.queue = []
+had = len(q.own_snd.later)
+tick(gid=0, dt=0.016)
+check(had == 1 and q.own_snd.later == [], 'no suit (the mission over): the shot due later dropped (%d before)' % had)
+for e in (15, 16, 17, 18):
+    gone(e)
+q.own_snd.queue = []
+osd.time = real_otime
 ws.time = real_time
 
 # coop_guest.py sounds: the game's start of his shot (the squadmates' 2062 at his suit) is held back when a projectile

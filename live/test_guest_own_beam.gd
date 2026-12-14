@@ -14,6 +14,9 @@
 #  - the game's pieces of that first chain within the flash's length are not drawn while the flash is, the ones past it
 #    are, and a piece that outlives the flash is drawn again; the host's beam is drawn;
 #  - drawn OWN_MS, at least one frame; watching the host (state != 0) or TN_COOP_OWN_BEAM=0: the gun piece as before;
+#  - 14/12/2026 review: the pieces it stands for stay hidden while the same pieces, up to OWN_HOLD; at LOCK_KEEP's edge
+#    the game's first chain tells whether the bridge aimed at his lock; through his drone or in the photo mode: no
+#    flash and nothing picked; his gamepad's fire sends picks too; chain() joins ends within CHAIN_TOL;
 #  - a fight's 500 beams: a shot's cost (printed, a bound checked).
 # No port, no window, no file written.
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_guest_own_beam.gd
@@ -56,6 +59,13 @@ static func _script(src: String) -> GDScript:
 	s.source_code = src
 	s.reload()
 	return s
+
+
+# the game's first chain of a shot aimed at target (the world): 4 pieces of 0.25 from near (the game's), its points
+static func _toward(near: Vector3, target: Vector3) -> Array:
+	var d := (target - _w(near)).normalized()
+	var g := Vector3(d.x, d.z, d.y)
+	return [near, near + g * 0.25, near + g * 0.5, near + g * 0.75, near + g * 1.0]
 
 
 static func _deg(a: Vector3, b: Vector3) -> float:
@@ -116,7 +126,7 @@ func _all() -> void:
 	m = load("res://scripts/coop_motion.gd").new()
 	m.v = v
 	v.coop_motion = m
-	hud = _script("extends Node\nvar state := 0\nvar fire_pick = null\nvar lock := 0\nvar lock_pos := Vector3.ZERO\n" +
+	hud = _script("extends Node\nvar state := 0\nvar fire_pick = null\nvar equip = null\nvar lock := 0\nvar lock_pos := Vector3.ZERO\n" +
 			"var node: Node3D = null\nfunc _drawn(_idx: int) -> Node3D:\n\treturn node\n").new()
 	v.add_child(hud)                                     # (coop_fire_pick.gd: its hud's parent is the viewer)
 	fp = load("res://scripts/coop_fire_pick.gd").new()   # (the real one: its line(), not the tree's)
@@ -196,7 +206,9 @@ func _all() -> void:
 			"turned and jumped: still from his gun to his crosshair's point")
 	v.clock_stop += m.OWN_MS
 	_check(_flash().is_empty() and not m.owns.has(side), "gone after %d ms" % m.OWN_MS)
-	_check(not m.own_hidden(5), "a first-chain piece that outlives the flash: drawn again")
+	_check(m.own_hidden(5) and m.own_hidden_piece(v.beam_flash[1][1]), "a first-chain piece still the same after the flash: still not drawn (no pop back from where the cave fired)")
+	v.clock_stop += m.OWN_HOLD - m.OWN_MS
+	_check(not m.own_hidden(5) and not m.own_hidden_piece(v.beam_flash[1][1]), "the same piece %d ms after the flash came: drawn again" % m.OWN_HOLD)
 	v._live_beam(5, v.beams[5])
 	_check(v.live_fx.has(5) and v.live_fx[5].visible, "... and drawn by the next view")
 	v.yaw = yaw
@@ -232,7 +244,7 @@ func _all() -> void:
 			root.add_child(nd)
 			nd.global_position = case[1]
 		hud.node = nd
-		_shot(gun, pts, other)
+		_shot(gun, _toward(near, at5), other)              # (the bridge aimed at it: the game's chain goes there)
 		v._beam_flashes()
 		e = _flash()
 		if e.size() == 2:
@@ -251,7 +263,93 @@ func _all() -> void:
 	e = _flash()
 	_check(e.size() == 2 and _deg((e[1] as Vector3) - (e[0] as Vector3), aim_w - (e[0] as Vector3)) < 0.01,
 			"a lock 40 degrees aside (past LOCK_KEEP): along his crosshair, as the bridge")
+	# the edge of LOCK_KEEP: the bridge decided with his suit's heading of then, his window has turned on since; the
+	# game's first chain tells which (it lies along the line the bridge aimed)
+	var aim_dir: Vector3 = (aim_w - _w(near)).normalized()
+	for case in [[28.0, false, "his window within LOCK_KEEP, the bridge aimed along his crosshair"],
+			[33.0, true, "his window past LOCK_KEEP, the bridge aimed at his lock"]]:
+		_reset()
+		hud.lock = 321
+		hud.lock_pos = l[0] + (l[1] as Vector3).rotated(Vector3.UP, deg_to_rad(case[0])) * 30.0
+		_shot(gun, _toward(near, hud.lock_pos if case[1] else _w(near) + aim_dir * 20.0), other)
+		v._beam_flashes()
+		e = _flash()
+		var want: Vector3 = hud.lock_pos if case[1] else aim_w
+		_check(e.size() == 2 and _deg((e[1] as Vector3) - (e[0] as Vector3), want - (e[0] as Vector3)) < 0.01,
+				"lock %.0f degrees off, %s: the flash %s" % [case[0], case[2], "at it" if case[1] else "along his crosshair"])
+	# no chain of that shot (nothing end to end with his gun piece): his window's LOCK_KEEP, as before
+	_reset()
+	hud.lock = 321
+	hud.lock_pos = at5
+	_shot(gun, pts, other)
+	v.beams = {gid: v.beams[gid], 99: other}
+	v.beam_flash = [v.beam_flash[0]]
+	v._beam_flashes()
+	e = _flash()
+	_check(e.size() == 2 and int(m.owns[side][4]) == -1 and _deg((e[1] as Vector3) - (e[0] as Vector3), at5 - (e[0] as Vector3)) < 0.01,
+			"no chain to tell: a lock 5 degrees off, within LOCK_KEEP: at it")
+	# third review: a lock up close (2.5 units from his eye), the game's chain aimed at its node (LOCK_UP under the
+	# middle drawn, more than 10 degrees from there): still at his lock (LOCK_SLACK), not along his crosshair
+	_reset()
+	hud.lock = 321
+	hud.node = null
+	hud.lock_pos = l[0] + (l[1] as Vector3).rotated(Vector3.UP, deg_to_rad(5.0)) * 2.5
+	var under: Vector3 = hud.lock_pos - Vector3(0.0, m.LOCK_UP, 0.0)
+	_shot(gun, _toward(near, under), other)
+	var off_mid := _deg(under - _w(near), hud.lock_pos - _w(near))
+	v._beam_flashes()
+	e = _flash()
+	_check(off_mid > 10.0 and m.owns.has(side) and int(m.owns[side][4]) == 1 and e.size() == 2
+			and _deg((e[1] as Vector3) - (e[0] as Vector3), hud.lock_pos - (e[0] as Vector3)) < 0.01,
+			"a lock 2.5 units away, the chain %.1f degrees from its middle drawn: at it" % off_mid)
 	hud.lock = 0
+
+	# not his own eye's view (through his drone, the photo mode): no flash, the gun piece as before, nothing picked
+	for case in ["drone view", "photo mode"]:
+		_reset()
+		var eq: Node = null
+		if case == "drone view":
+			eq = _script("extends Node\nvar s := {\"view\": 1}\n").new()
+			hud.equip = eq
+		else:
+			v.photo_on = true
+		_shot(gun, pts, other)
+		v._beam_flashes()
+		_check(m.owns.is_empty() and v.live_fx.has(-1) and v.live_fx[-1].visible, "%s: no flash, the gun piece as before" % case)
+		v.current = {"map": {}}
+		var pk: PackedByteArray = fp.pick()
+		_check(pk.size() == 15 and pk == PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), "%s: nothing picked (zeros: the bridge aims along his view)" % case)
+		v.current = {}
+		hud.equip = null
+		if eq != null:
+			eq.free()
+		v.photo_on = false
+	_reset()
+	_shot(gun, pts, other)
+	v._beam_flashes()
+	_check(m.owns.has(side), "his own eye again: the flash")
+	# third review: his drone's VIEW or the photo mode right after a shot: the pieces the flash stood for drawn again at
+	# once (no flash there), not OWN_HOLD later
+	_check(m.own_hidden(5) and m.own_hidden_piece(v.beam_flash[1][1]), "his shot's first-chain pieces hidden")
+	v.photo_on = true
+	_check(not m.own_hidden(5) and not m.own_hidden_piece(v.beam_flash[1][1]) and m.own_hide.is_empty()
+			and m.own_hide_pieces.is_empty(), "the photo mode right after his shot: those pieces drawn again at once")
+	v.photo_on = false
+
+	# fired from his gamepad (no left button): a pick is sent as for his left button (coop_fire_pick.gd firing)
+	v.play_buttons.clear()
+	_check(not fp.firing(v), "no button, no pad (headless): not firing")
+	v.play_buttons[1] = true
+	_check(fp.firing(v), "his left button: firing")
+	v.play_buttons.clear()
+	var pm: Node = _script("extends Node\nvar bits := 1\n").new()
+	var pm_was = v.pad_map
+	v.pad_map = pm
+	print("     joypads connected: %s (the pad's fire bit is read only with one)" % [Input.get_connected_joypads()])
+	if 0 in Input.get_connected_joypads():
+		_check(fp.firing(v), "his pad's fire (pad_map bit 0): firing")
+	v.pad_map = pm_was
+	pm.free()
 
 	# free look and the look down past the game's limit: his gun and his aim in his suit's frame
 	_reset()
@@ -331,6 +429,10 @@ func _all() -> void:
 	var got: Array = m.chain(Vector3(0, 0, 0), pool)
 	got.sort()
 	_check(got == [0, 1, 3], "chain: the pieces end to end, in any order and way round, not the one apart (%s)" % [got])
+	var pool2 := [[Vector3(0, 0, 0), Vector3(1, 0, 0)], [Vector3(1.012, 0, 0), Vector3(2, 0, 0)], [Vector3(2.05, 0, 0), Vector3(3, 0, 0)]]
+	got = m.chain(Vector3(0.005, 0, 0), pool2)
+	got.sort()
+	_check(got == [0, 1], "chain: ends 0.012 apart joined (CHAIN_TOL %.2f), 0.05 apart not (%s)" % [m.CHAIN_TOL, got])
 	var z: Array = m.own_ends(Vector3(0.12, 0.01, -0.04), Vector3(0.12, 0.01, -0.04), 2.0)
 	_check(((z[1] as Vector3) - (z[0] as Vector3)).is_equal_approx(Vector3(0, 0, -2.0)), "own_ends: no direction, straight ahead")
 	var oa: Vector2 = m.off_aim(Vector3(0, 0, -1), Vector3(0, 0, -1).rotated(Vector3.UP, 0.3))

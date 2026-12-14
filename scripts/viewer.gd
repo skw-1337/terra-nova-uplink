@@ -2084,7 +2084,7 @@ func _add_object(m: Dictionary, cls: int, sub: int, x: float, y: float, heading:
 			if cls == 2 or (cls == 4 and sub == MINE_TYPE):
 				mi.set_meta("half", md["half_len"])      # (its pitch on the ground: _ground_pitch)
 			if cls == 3 and sub >= SHIP_FIRST and sub <= SHIP_LAST:
-				mi.set_meta("foot", _foot_of(md["mesh"]))   # (kept out of the slopes: _ship_lift)
+				mi.set_meta("foot", _foot_of(md["mesh"]))   # (kept out of the slopes: ship_lift)
 	elif TNObjects.is_sprite(ref):
 		var sp: Dictionary = objects.sprite(ref, pal, pal_key)
 		if not sp.is_empty():
@@ -12236,7 +12236,7 @@ func _live_place(node: Node3D, e, m: Dictionary) -> void:
 			f = objects.draw_offset(e[0], e[1])
 		var y: float = e[5] - f
 		if node.has_meta("foot"):
-			y += _ship_lift(node, m, e[3], e[4], e[6])
+			y += ship_lift(node.get_meta("foot"), m, e[3], e[4], e[6], y)
 		node.set_meta("ez", y)
 		node.set_meta("ez_f", e[5] - y)                  # (the entity's own z less this: the target camera aims at it)
 		node.set_meta("pkt", Vector2(e[3], e[4]))
@@ -12275,13 +12275,16 @@ func _ground_pitch(m: Dictionary, x: float, y: float, heading: float, half: floa
 	return atan2(TNData.height_at(m, x + c, y + s) - TNData.height_at(m, x - c, y - s), 2.0 * half)
 
 
-# Landed ships (class 3, types 8 to 14: the dropships, the shuttles, the recon aircraft) on a slope. The game draws
-# them level at z - 0.667 (0x29B3AC, no pitch for class 3) and, drawing its objects over its ground (no depth
-# test between the two), shows the whole ship even where its hull goes below the slope. Here the ground hides what is
-# under it: on a steep pickup point half the dropship sank into the hill. Raised so: level as the game has it, by
-# what the ground under its lowest part (the bottom quarter of its height, measured on the model; sampled at its
-# corners, edges and middle) rises above the ground under its origin; on flat ground nothing changes.
-const SHIP_FIRST := 8
+# Ships (class 3, types 7 to 14: the pickup dropship 3/7, the transports, the shuttles, the recon aircraft) on a slope.
+# The game draws them level (0x29B3AC, no pitch for class 3; 3/7 at z - 0.5, 8 to 14 at z - 0.667) and, drawing its
+# objects over its ground (no depth test between the two), shows the whole ship even where its hull goes below the
+# slope. Here the ground hid what is under it: on a steep pickup point the dropship sank into the hill (its lower hull
+# and pod cut along the slope on mission 25, against the game's own picture at the same instant). Raised so: level as
+# the game has it, until the ground under its lowest part (the bottom quarter of its height, measured on the model;
+# sampled at its corners, edges and middle) no longer rises above its drawn bottom. On flat ground and in the air
+# nothing changes: the game's height, flight and heading are kept (its dropship really flies low, 1.7 above the
+# ground under it, as its own picture shows). The pickup dropship (type 7) was left out until now.
+const SHIP_FIRST := 7
 const SHIP_LAST := 14
 
 
@@ -12303,20 +12306,70 @@ func _foot_of(mesh: Mesh) -> Array:
 	return [lo, r]
 
 
-func _ship_lift(node: Node3D, m: Dictionary, x: float, y: float, heading: float) -> float:
-	var ft: Array = node.get_meta("foot")
-	var r: Rect2 = ft[1]
+# How much a ship whose origin is drawn at height oy (the entity's z less its draw offset) is raised: by what the
+# highest ground under its foot rises above its drawn bottom (oy + the model's lowest point), that bottom taken no
+# lower than the ground under its origin (the game itself draws types 8 to 14 0.133 into flat ground, z - 0.667 with z
+# 0.533 above it, MISS31's shuttle and cruiser; that is kept). Landed: the rise of the ground under its foot over the
+# ground under its origin, as before. In the air: 0, unless the ground under it reaches its hull (the game holds the
+# dropship only 0.2 to 0.4 above a ridge's crest at its origin). The highest of the ground's planes under points
+# moving with it: continuous along its path and its turns, no jump from one draw to the next.
+const SHIP_FOOT_GRID := 64                  # (more cells than that a side in one zone: not that zone's lines; a foot is
+#                                            a few units)
+# The highest ground under the turned rectangle of a foot, exactly: the ground is planes over triangles (1-unit cells
+# inside the middle 512, 4-unit cells outside, each cut by one diagonal: TNData._planar), so its highest point over a
+# convex shape is one of the shape's corners, a cell vertex inside it, or where an edge of the shape crosses a cell's
+# side or diagonal. 055201d sampled 3 x 3 points half the foot apart and missed a crest between two rows (laptop
+# review, 14/12/2026).
+static func ship_lift(foot: Array, m: Dictionary, x: float, y: float, heading: float, oy: float) -> float:
+	var r: Rect2 = foot[1]
 	var c := cos(-heading)
 	var s := sin(-heading)
-	var top := -INF
-	for k in 9:
-		var lx := r.position.x + r.size.x * 0.5 * float(k % 3)
-		var lz := r.position.y + r.size.y * 0.5 * float(k / 3)
+	var pts: Array[Vector2] = []
+	for k in 4:
+		var lx := r.position.x + (r.size.x if k == 1 or k == 2 else 0.0)
+		var lz := r.position.y + (r.size.y if k >= 2 else 0.0)
 		# (local to world as Basis(UP, -heading) turns it: x' = x cos + z sin, z' = -x sin + z cos)
-		top = maxf(top, TNData.height_at(m, x + lx * c + lz * s, y - lx * s + lz * c))
-	# (measured from the ground under its origin, not from its hull: the game itself draws it 0.133 into flat ground,
-	# z - 0.667 with z 0.533 above it, MISS31's shuttle and cruiser; that is kept)
-	return maxf(0.0, top - TNData.height_at(m, x, y))
+		pts.append(Vector2(x + lx * c + lz * s, y - lx * s + lz * c))
+	var top := -INF
+	for p in pts:
+		top = maxf(top, TNData.height_at(m, p.x, p.y))
+	for zone: Array in [[1.0, 0.0], [4.0, -256.0]]:          # (grid = (world - off) / size: the middle 512, the outside)
+		var sz: float = zone[0]
+		var off: float = zone[1]
+		var g: Array[Vector2] = []
+		for p in pts:
+			g.append((p - Vector2(off, off)) / sz)
+		var lo := g[0]
+		var hi := g[0]
+		for q in g:
+			lo = lo.min(q)
+			hi = hi.max(q)
+		if hi.x - lo.x > SHIP_FOOT_GRID or hi.y - lo.y > SHIP_FOOT_GRID:
+			continue
+		for gi in range(ceili(lo.x), floori(hi.x) + 1):        # (cell vertices inside)
+			for gj in range(ceili(lo.y), floori(hi.y) + 1):
+				var v := Vector2(gi, gj)
+				if Geometry2D.is_point_in_polygon(v, PackedVector2Array(g)) or _on_edges(v, g):
+					top = maxf(top, TNData.height_at(m, gi * sz + off, gj * sz + off))
+		for e in 4:                                             # (edges across sides and diagonals)
+			var a := g[e]
+			var b := g[(e + 1) % 4]
+			for line: Vector3 in [Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(1, 1, 0), Vector3(1, -1, 0)]:
+				var da := line.x * a.x + line.y * a.y
+				var db := line.x * b.x + line.y * b.y
+				if absf(db - da) < 1e-9:
+					continue
+				for k in range(ceili(minf(da, db)), floori(maxf(da, db)) + 1):
+					var q := a.lerp(b, (float(k) - da) / (db - da))
+					top = maxf(top, TNData.height_at(m, q.x * sz + off, q.y * sz + off))
+	return maxf(0.0, top - maxf(oy + float(foot[0]), TNData.height_at(m, x, y)))
+
+
+static func _on_edges(v: Vector2, g: Array[Vector2]) -> bool:
+	for e in 4:
+		if Geometry2D.get_closest_point_to_segment(v, g[e], g[(e + 1) % 4]).distance_to(v) < 1e-6:
+			return true
+	return false
 
 
 # Half the model's length by class and type, when its node has none (no model in the data: a box).

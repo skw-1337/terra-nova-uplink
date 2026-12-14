@@ -24,13 +24,13 @@ Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test a
 1. Click **HOST A GAME**. The game starts, then Uplink opens.
 2. In the game, go to **Mission Outfitting** (the screen with the pilots). Or pick a mission in **START AT** (Play page) first, then in the game: Load Game, `COOP Mission NN`.
 3. Invite your friend from the list at the top right of Uplink.
-4. When he has pressed **READY**, click **Outfit Complete** in the game and play. Before that, Outfit Complete and Enter wait for him, and Uplink says who you are waiting for. If he is away, click Outfit Complete again (or press Enter) within 3 seconds to start without him. A one-man mission doesn't wait.
+4. When he has pressed **READY**, click **Outfit Complete** in the game and play. Before that, Outfit Complete and Enter wait for him, and Uplink says who you are waiting for. If he is away, click Outfit Complete again (or press Enter) within 3 seconds (not a quick double click) to start without him. A one-man mission doesn't wait.
 
 ## Guest
 
 1. Click **JOIN A FRIEND**.
 2. Click **JOIN** next to your friend (he must have clicked HOST A GAME). If he invited you, you can also accept his invite in Steam, with this window open.
-3. Click **TAKE THIS COLUMN** on a squadmate, pick your pilot, suit and weapons, then **READY**. The host can't start the mission before your READY. If the mission sets a column's pilot, that column keeps him.
+3. Click **TAKE THIS COLUMN** on a squadmate, pick your pilot, suit and weapons, then **READY**. The host waits for your READY (he can still start without you). If the mission sets a column's pilot, that column keeps him.
 4. When the mission starts, click in the window to take the mouse.
 
 The keys below are the game's defaults on a QWERTY keyboard. They go by the key's place, so on AZERTY or QWERTZ they sit at the same spots. Change any of them in **Controls** (launcher).
@@ -61,7 +61,7 @@ The keys below are the game's defaults on a QWERTY keyboard. They go by the key'
 | + / - | helmet zoom (numpad too) |
 | I / G / B | infrared / full view / 360 view (your own, whatever the host uses) |
 | F6 | next squadmate |
-| K | your specialist task, when the host gives you one (COMM > SPECIAL): go near the target and press K |
+| K | your specialist task, when the host gives you one (COMM > SPECIAL): go near the target and press K (not in Controls) |
 | Enter | call the dropship |
 | F or Pause | free the mouse (or your **Free look** key; Y on an older installation) |
 | Esc | Uplink's menu: settings, Leave the game |
@@ -96,7 +96,7 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 - **Your friend isn't in the list**: you must be Steam friends, neither of you set to Invisible, and he must have clicked HOST A GAME.
 - **"Your friend is on Uplink 2.8 beta, you on Uplink 2.7"** (or the other way round): you must both run the same version. Both close Uplink and open it again so it updates; for a beta, both switch **Beta updates** on (Settings), or both off.
 - **The guest keeps firing**: a gamepad trigger that doesn't go back to zero. Switch **Gamepad** off.
-- **"This mission isn't in your game files"** (guest): the host plays a mission your game doesn't have (one he made, for example). You see his units on another map. Play a mission you both have.
+- **"This mission isn't in your game files"** (guest): the host plays a mission your game doesn't have (one he made, for example). You see the host's view on another map. Play a mission you both have.
 - **"The game runs as administrator"** (launcher): the game was started as administrator, so the launcher can't follow it. Start the launcher as administrator too, or take the "Run as administrator" setting off the game.
 - **The guest's view stutters**: a far link, or one that loses packets (Wi-Fi), shows on his screen. The player with the nearer, faster link should host.
 - **Anything else**: both of you click **Report a bug** (Settings) and send the zips it puts on your desktops on [Discord](https://discord.gg/UqtEpuUZh3), with the mission and a few words on what happened. Each zip holds the logs and settings of Uplink and Terra Nova Plus; your Windows user name, your folders and Steam names are taken out of it (it says so inside).

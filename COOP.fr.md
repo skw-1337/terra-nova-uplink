@@ -24,13 +24,13 @@ Steam vous montre tous les deux en train de jouer à **Spacewar**. C'est normal 
 1. Cliquer sur **HOST A GAME**. Le jeu démarre, puis Uplink s'ouvre.
 2. Dans le jeu, aller à **Mission Outfitting** (l'écran des pilotes). Ou choisir d'abord une mission dans **START AT** (page Play), puis dans le jeu : Load Game, `COOP Mission NN`.
 3. Inviter ton ami depuis la liste en haut à droite d'Uplink.
-4. Quand il a cliqué sur **READY**, cliquer sur **Outfit Complete** dans le jeu, et jouer. Avant, Outfit Complete et Entrée l'attendent, et Uplink dit qui on attend. S'il est absent, recliquer sur Outfit Complete (ou rappuyer sur Entrée) dans les 3 secondes pour partir sans lui. Une mission à un seul homme n'attend pas.
+4. Quand il a cliqué sur **READY**, cliquer sur **Outfit Complete** dans le jeu, et jouer. Avant, Outfit Complete et Entrée l'attendent, et Uplink dit qui on attend. S'il est absent, recliquer sur Outfit Complete (ou rappuyer sur Entrée) dans les 3 secondes (pas un double-clic rapide) pour partir sans lui. Une mission à un seul homme n'attend pas.
 
 ## Invité
 
 1. Cliquer sur **JOIN A FRIEND**.
 2. Cliquer sur **JOIN** à côté de ton ami (il doit avoir cliqué sur HOST A GAME). S'il t'a invité, tu peux aussi accepter son invitation dans Steam, cette fenêtre ouverte.
-3. Cliquer sur **TAKE THIS COLUMN** sur un équipier, choisir ton pilote, ton armure et tes armes, puis **READY**. L'hôte ne peut pas lancer la mission avant ton READY. Si la mission impose le pilote d'une colonne, cette colonne le garde.
+3. Cliquer sur **TAKE THIS COLUMN** sur un équipier, choisir ton pilote, ton armure et tes armes, puis **READY**. L'hôte attend ton READY (il peut quand même partir sans toi). Si la mission impose le pilote d'une colonne, cette colonne le garde.
 4. Quand la mission commence, cliquer dans la fenêtre pour prendre la souris.
 
 Les touches ci-dessous sont celles du jeu sur un clavier QWERTY. Elles vont par place sur le clavier : en AZERTY ou en QWERTZ, elles sont au même endroit. Chacune se change dans **Controls** (lanceur).
@@ -61,7 +61,7 @@ Les touches ci-dessous sont celles du jeu sur un clavier QWERTY. Elles vont par 
 | + / - | zoom du casque (pavé numérique aussi) |
 | I / G / B | infrarouge / vue plein écran / vue à 360° (les tiennes, quoi qu'utilise l'hôte) |
 | F6 | équipier suivant |
-| K | ta tâche de spécialiste, quand l'hôte t'en donne une (COMM > SPECIAL) : aller près de la cible et appuyer sur K |
+| K | ta tâche de spécialiste, quand l'hôte t'en donne une (COMM > SPECIAL) : aller près de la cible et appuyer sur K (pas dans Controls) |
 | Entrée | appeler la navette |
 | F ou Pause | libérer la souris (ou ta touche **Free look** ; Y sur une installation plus ancienne) |
 | Échap | menu d'Uplink : réglages, Leave the game |
@@ -96,7 +96,7 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 - **Ton ami n'est pas dans la liste** : il faut être amis sur Steam, aucun des deux en Invisible, et il doit avoir cliqué sur HOST A GAME.
 - **« Your friend is on Uplink 2.8 beta, you on Uplink 2.7 »** (ou l'inverse) : il faut la même version des deux côtés. Fermer Uplink chez les deux et le rouvrir pour qu'il se mette à jour ; pour une bêta, activer **Beta updates** (Settings) chez les deux, ou le couper chez les deux.
 - **L'invité tire sans arrêt** : une gâchette de manette qui ne revient pas à zéro. Couper **Gamepad**.
-- **« This mission isn't in your game files »** (invité) : l'hôte joue une mission que ton jeu n'a pas (une qu'il a faite, par exemple). Tu vois ses unités sur une autre carte. Jouer une mission que vous avez tous les deux.
+- **« This mission isn't in your game files »** (invité) : l'hôte joue une mission que ton jeu n'a pas (une qu'il a faite, par exemple). Tu vois la vue de l'hôte sur une autre carte. Jouer une mission que vous avez tous les deux.
 - **« The game runs as administrator »** (lanceur) : le jeu a été lancé en administrateur, donc le lanceur ne peut pas le suivre. Lancer aussi le lanceur en administrateur, ou retirer le réglage « Exécuter en tant qu'administrateur » du jeu.
 - **La vue de l'invité saccade** : une liaison lointaine, ou qui perd des paquets (Wi-Fi), se voit sur son écran. C'est celui qui a la liaison la plus proche et la plus rapide qui doit héberger.
 - **Autre chose** : les deux joueurs cliquent sur **Report a bug** (Settings) et envoient sur [Discord](https://discord.gg/UqtEpuUZh3) le zip qu'il pose sur leur bureau, avec la mission et quelques mots sur ce qui s'est passé. Chaque zip contient les journaux et les réglages d'Uplink et de Terra Nova Plus ; le nom d'utilisateur Windows, les dossiers et les noms Steam en sont retirés (c'est écrit dedans).

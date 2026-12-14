@@ -3958,8 +3958,10 @@ static partial class Uplink
         try { n = p.ProcessName; } catch { }
         lock (elevatedSaid) if (!elevatedSaid.Add(key)) return;
         Log(n + " pid " + p.Id + ": its command line can't be read (run as administrator?). If it is the game or Uplink: start Steam, the game and Uplink the same way");
-        // the game's own programs (not a Godot: the player's own editor may run as administrator): said on the status line
-        if (busy && (n.Equals("dosbox-staging", StringComparison.OrdinalIgnoreCase) || n.Equals("TNPlus", StringComparison.OrdinalIgnoreCase)))
+        // the game's own programs (not a Godot: the player's own editor may run as administrator): said on the status line,
+        // only when no game of ours is open (another DOSBox game run as administrator is not the player's Terra Nova)
+        if (busy && (n.Equals("dosbox-staging", StringComparison.OrdinalIgnoreCase) || n.Equals("TNPlus", StringComparison.OrdinalIgnoreCase)) &&
+            !GameOpen())
             Status(ADMIN_HINT, CRed);
     }
 
@@ -5442,7 +5444,8 @@ static partial class Uplink
             int st = ProcState(id, out start);
             if (st == 0) return false;
             if (start != DateTime.MinValue) return SameStart(start, ticks);
-            return true;                    // (running or not readable, its start unknown: kept; Tracked still checks it)
+            if (st == -1) return false;     // (not even its wait given: a protected program, never one of ours)
+            return true;                    // (running, its start unknown: kept; Tracked still checks it)
         }
         catch { return false; }
     }

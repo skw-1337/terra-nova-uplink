@@ -21,9 +21,12 @@
 # 0) still gets its hit, unfrozen, as before the freeze; an explosive one none (another hit would be a second blast).
 # Its type: its entity's byte +2 (the weapon type, as coop_world_sound reads it; +0x18 of its record is the top half of
 # the range left, an i32 at +0x16).
-# The retire (range -1) of a handed shot waits one more bridge tick (same gate): the game's blast for that hit spawns at
-# the end of its frame and needs the shot still a live projectile, and the bridge may read G_HIT back at 0 in that same
-# frame, before the end; range -1 makes the game's next move put it away (a range-0 record lingers until freed).
+# The retire (range -1) of a handed shot waits (same gate): the game's blast for that hit spawns at the end of its frame
+# and needs the shot still a live projectile, and the bridge may read G_HIT back at 0 in that same frame, before the end;
+# range -1 makes the game's next move put it away (a range-0 record lingers until freed). A bridge tick later is not
+# enough (the bridge loops ~60 times a second, the DOS game makes 15-30 frames: often the same game frame), so the wait
+# is a time: RETIRE_WAIT (0.15 s, TN_COOP_HIT_RETIRE_MS) from the tick that first read G_HIT back at 0, its slot and
+# record checked again then. clock: the time it is measured on (a test sets its own).
 import os, struct, time
 from coop_aim import UNIT_BODY
 from game_addr import ga
@@ -36,6 +39,18 @@ LEFT = 0x16
 W_TABLE, W_N = ga(0x395110), 0x24  # weapon table: +7 the blast type (0: a direct weapon)
 FRESH = 0.4                        # a projectile of his that appears this long after his fire is that shot's (s)
 SLACK = 0.05                       # (the body a little wider than the cast's: the projectile's steps are long)
+
+
+def _retire_wait():
+    try:
+        w = float(os.environ.get('TN_COOP_HIT_RETIRE_MS', '150')) / 1000.0
+    except ValueError:
+        return 0.15
+    return w if 0.0 <= w <= 2.0 else 0.15             # (nan, inf or past 2 s: the default)
+
+
+RETIRE_WAIT = _retire_wait()       # a handed shot retired this long after the game took its hit, not before (s)
+clock = time.monotonic             # (the retire's clock: a test puts its own here)
 
 
 def crosses(a, b, c, r, lo, hi):
@@ -105,7 +120,7 @@ class UnitHits:
         self.fired = (0.0, 0)          # (when, the entity his shot was aimed at; 0: none)
         self.shots = {}                # his projectile -> [its target, its last place] ('done': hit or spent)
         self.queue, self.retire = [], []   # queue: (shot, unit, record, shooter, frozen); retire: (shot, record, shooter)
-        self.pending = []                  # retires for the next tick (taken in this one: the game's frame may not be over)
+        self.pending = []                  # (shot, record, shooter, when the game took it): retired RETIRE_WAIT later
         self.n = 0
         self.on = ON
         self.freeze = FREEZE
@@ -123,13 +138,19 @@ class UnitHits:
             return
         cg = self.cg
         g, M, gid = cg.g, cg.master, cg.gid
-        for i, rec, who in self.pending:                      # taken a tick ago: its blast is out by now
-            if his_shot(g, M, i, who, rec) is not None:      # (not another entity's slot or record by now)
+        now = clock()
+        wait = []
+        for i, rec, who, t in self.pending:                   # taken RETIRE_WAIT ago: its blast is out by now
+            if now - t < RETIRE_WAIT:
+                wait.append((i, rec, who, t))
+            elif his_shot(g, M, i, who, rec) is not None and left(g, rec) == 0:
+                # (not another entity's slot or record by now, and still the handed shot: range 0. His next shot,
+                # given the same slot and record by the game while this one waited, flies with range > 0)
                 g.write(PROJ + PROJ_N * rec + LEFT, struct.pack('<i', -1))
-        self.pending = []
+        self.pending = wait
         if g.read(G_HIT, 1)[0] == 0:                          # the game took the last hit: retire it, send the next
             if self.freeze:
-                self.pending = self.retire                    # (next tick)
+                self.pending += [(i, rec, who, now) for i, rec, who in self.retire]   # (RETIRE_WAIT from now)
             else:
                 for i, rec, who in self.retire:
                     if his_shot(g, M, i, who, rec) is not None:

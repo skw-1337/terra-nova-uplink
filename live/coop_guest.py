@@ -648,7 +648,9 @@ class Guest:
         self.lock_seen = []
         self.heights, self.heights_t = {}, 0.0                 # the models' heights (model_height)
         self.shots, self.hits, self.retire = {}, [], []      # versus: the guest's projectiles (last spot), hits to send
-        self.vs_rec = {}                                       # versus: shot -> (its record, its shooter, frozen)
+        self.vs_rec = {}                                       # versus: shot -> (its record, its shooter, frozen,
+        # its retire waits coop_unit_hits.RETIRE_WAIT)
+        self.vs_pending = {}                                   # versus: shot -> when the cave took its hit (its retire)
         self.squad, self.state, self.down_t, self.hud_t, self.amax, self.next = [], OK, 0.0, 0.0, 1, False
         self.down_gid = 0                                      # the suit he lost (EVAC: the game may fly it out after)
         self.x_t = -1e9                                        # his last 'X', monotonic (a packet late after it is not a join)
@@ -805,24 +807,32 @@ class Guest:
         # the host's x, y, z on it; TN_COOP_HIT_FREEZE=0: as before), else an explosive one flew on to the ground and
         # blew up a second time. A slot / record taken by another is neither handed nor retired. A crossing on a shot
         # the ground ended in the same tick (range 0): a direct weapon's hit handed unfrozen, an explosive's skipped
-        # (coop_unit_hits.after_the_ground). A handed shot is retired a tick after the cave took its hit (its blast).
+        # (coop_unit_hits.after_the_ground). A handed shot is retired coop_unit_hits.RETIRE_WAIT after the tick that
+        # read the cave's G_HIT back at 0 (its blast spawns at the end of the game's frame), not a bridge tick later.
         g, M, uh = self.g, self.master, coop_unit_hits
-        vs = self.__dict__.setdefault('vs_rec', {})          # shot -> (record, shooter, frozen, retire a tick later)
-        pend = self.__dict__.setdefault('vs_pending', [])
+        vs, pend = self.vs_rec, self.vs_pending              # shot -> (record, shooter, frozen, retire waits)
+        now = uh.clock()
+        todo = [i for i, t in pend.items() if now - t >= uh.RETIRE_WAIT]
+        waited = set(todo)                                   # (handed shots: still range 0, or his next shot by now)
+        for i in todo:
+            del pend[i]
         taken = g.read(G_HIT, 1)[0] == 0                     # (read once: the cave clears it on its own time)
         if taken:                                            # the cave took the last hit: retire, send the next
-            later = [i for i in self.retire if len(vs.get(i, ())) > 3 and vs[i][3]]
-            todo, self.vs_pending = pend + [i for i in self.retire if i not in later], later
-        else:
-            todo, self.vs_pending = pend, []
+            for i in self.retire:
+                if i in vs and vs[i][3]:
+                    pend[i] = now                             # (RETIRE_WAIT from now)
+                else:
+                    todo.append(i)
         if todo:
             for i in todo:
                 k = vs.pop(i, None)
-                if g.read(M + 0x25 * i, 2) != b'':      # gone already
+                if g.read(M + 0x25 * i, 2) != b'\x01\x05':      # gone already
                     continue
                 if k is not None and uh.his_shot(g, M, i, k[1], k[0]) is None:   # another's slot or record by now
                     continue
                 rec = struct.unpack('<h', g.read(M + 0x25 * i + 3, 2))[0]
+                if i in waited and uh.left(g, rec) != 0:      # his next shot in that slot and record: leave it
+                    continue
                 g.write(PROJ + PROJ_N * rec + 0x16, struct.pack('<i', -1))
         if taken:
             self.retire = []
@@ -871,7 +881,7 @@ class Guest:
                 vs[i] = (k, self.gid, False, True)
                 self.hits.append(i)
             elif struct.unpack_from('<i', rec, 0x16)[0] == 0 and i not in self.retire:
-                vs[i] = (k, self.gid, False)
+                vs[i] = (k, self.gid, False, False)
                 self.retire.append(i)                         # spent (hit the ground): free its slot
                 seen[i] = 'done'
         self.shots = seen

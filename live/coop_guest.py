@@ -649,8 +649,9 @@ class Guest:
         self.heights, self.heights_t = {}, 0.0                 # the models' heights (model_height)
         self.shots, self.hits, self.retire = {}, [], []      # versus: the guest's projectiles (last spot), hits to send
         self.vs_rec = {}                                       # versus: shot -> (its record, its shooter, frozen,
-        # its retire waits coop_unit_hits.RETIRE_WAIT)
-        self.vs_pending = {}                                   # versus: shot -> when the cave took its hit (its retire)
+        # its retire waits: coop_unit_hits.waited)
+        self.vs_pending = {}                                   # versus: shot -> (its record, its shooter, [the take's
+        # tick, the game clock, its changes]): its retire once two game frames and RETIRE_WAIT passed
         self.squad, self.state, self.down_t, self.hud_t, self.amax, self.next = [], OK, 0.0, 0.0, 1, False
         self.down_gid = 0                                      # the suit he lost (EVAC: the game may fly it out after)
         self.x_t = -1e9                                        # his last 'X', monotonic (a packet late after it is not a join)
@@ -807,23 +808,35 @@ class Guest:
         # the host's x, y, z on it; TN_COOP_HIT_FREEZE=0: as before), else an explosive one flew on to the ground and
         # blew up a second time. A slot / record taken by another is neither handed nor retired. A crossing on a shot
         # the ground ended in the same tick (range 0): a direct weapon's hit handed unfrozen, an explosive's skipped
-        # (coop_unit_hits.after_the_ground). A handed shot is retired coop_unit_hits.RETIRE_WAIT after the tick that
-        # read the cave's G_HIT back at 0 (its blast spawns at the end of the game's frame), not a bridge tick later.
+        # (coop_unit_hits.after_the_ground). A handed shot is retired once the game's clock changed twice (two frames)
+        # and coop_unit_hits.RETIRE_WAIT passed since the tick that read the cave's G_HIT back at 0 (its blast spawns at
+        # the end of the game's frame), not a bridge tick later (coop_unit_hits.waited); not if that slot and record are
+        # his next shot, hit again (in self.hits / self.retire). A crossing seen marks the slot ('done', record); with
+        # the freeze on, a new shot in it (another record, or range back above 0) is tracked, also while one waits.
         g, M, uh = self.g, self.master, coop_unit_hits
         vs, pend = self.vs_rec, self.vs_pending              # shot -> (record, shooter, frozen, retire waits)
         now = uh.clock()
-        todo = [i for i, t in pend.items() if now - t >= uh.RETIRE_WAIT]
-        waited = set(todo)                                   # (handed shots: still range 0, or his next shot by now)
-        for i in todo:
+        gc = uh.game_clock(g) if uh.FREEZE else None
+        busy = {(i, vs[i][0]) for i in self.hits + self.retire if i in vs}
+        for i, (rec, who, w) in list(pend.items()):          # (handed shots: still range 0, or his next shot by now)
+            if not uh.waited(w, now, gc):
+                continue
             del pend[i]
+            if (i, rec) in busy:                             # his next shot, frozen in that slot and record: leave it
+                continue
+            if uh.his_shot(g, M, i, who, rec) is not None and uh.left(g, rec) == 0:
+                g.write(PROJ + PROJ_N * rec + 0x16, struct.pack('<i', -1))
         taken = g.read(G_HIT, 1)[0] == 0                     # (read once: the cave clears it on its own time)
         if taken:                                            # the cave took the last hit: retire, send the next
+            gt = uh.game_clock(g) if uh.FREEZE else None    # (the take's clock read after G_HIT: no frame lost)
+            todo = []
             for i in self.retire:
-                if i in vs and vs[i][3]:
-                    pend[i] = now                             # (RETIRE_WAIT from now)
+                k = vs.get(i)
+                if k is not None and k[3]:
+                    del vs[i]
+                    pend[i] = (k[0], k[1], [now, gt, 0])      # (two game frames from now)
                 else:
                     todo.append(i)
-        if todo:
             for i in todo:
                 k = vs.pop(i, None)
                 if g.read(M + 0x25 * i, 2) != b'\x01\x05':      # gone already
@@ -831,10 +844,7 @@ class Guest:
                 if k is not None and uh.his_shot(g, M, i, k[1], k[0]) is None:   # another's slot or record by now
                     continue
                 rec = struct.unpack('<h', g.read(M + 0x25 * i + 3, 2))[0]
-                if i in waited and uh.left(g, rec) != 0:      # his next shot in that slot and record: leave it
-                    continue
                 g.write(PROJ + PROJ_N * rec + 0x16, struct.pack('<i', -1))
-        if taken:
             self.retire = []
             while self.hits:
                 i = self.hits.pop(0)
@@ -862,14 +872,19 @@ class Guest:
                 continue
             p = tuple(v / 65536 for v in struct.unpack_from('<3i', b, 0x0F))
             last = self.shots.get(i)
-            if last == 'done' or i in self.hits or i in self.retire or i in self.vs_pending:
-                seen[i] = 'done'
+            k = struct.unpack_from('<h', b, 3)[0]
+            rng = struct.unpack_from('<i', rec, 0x16)[0]
+            if uh.FREEZE and uh.done(last) and (last[1] != k or rng > 0):
+                last = None                                   # a new shot of his in that slot
+            wait = pend.get(i)
+            if uh.done(last) or i in self.hits or i in self.retire or (
+                    wait is not None and not (uh.FREEZE and (wait[0] != k or rng > 0))):
+                seen[i] = ('done', k)
                 continue
             seen[i] = p
-            k = struct.unpack_from('<h', b, 3)[0]
-            spent = struct.unpack_from('<i', rec, 0x16)[0] <= 0
+            spent = rng <= 0
             if not spent and self.crosses(last or p, p, (hx, hy, hz)):
-                seen[i] = 'done'
+                seen[i] = ('done', k)
                 if uh.his_shot(g, M, i, self.gid, k) is not None and uh.left(g, k) > 0:
                     if uh.FREEZE:
                         uh.freeze(g, M, i, k, me)
@@ -877,13 +892,13 @@ class Guest:
                     self.hits.append(i)
             elif (uh.FREEZE and struct.unpack_from('<i', rec, 0x16)[0] == 0 and last is not None
                   and self.crosses(last, p, (hx, hy, hz)) and uh.after_the_ground(g, M, i, 'versus')):
-                seen[i] = 'done'                              # the ground ended it this tick: a direct weapon's hit
+                seen[i] = ('done', k)                         # the ground ended it this tick: a direct weapon's hit
                 vs[i] = (k, self.gid, False, True)
                 self.hits.append(i)
             elif struct.unpack_from('<i', rec, 0x16)[0] == 0 and i not in self.retire:
                 vs[i] = (k, self.gid, False, False)
                 self.retire.append(i)                         # spent (hit the ground): free its slot
-                seen[i] = 'done'
+                seen[i] = ('done', k)
         self.shots = seen
 
     @staticmethod

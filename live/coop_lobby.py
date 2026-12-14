@@ -4,6 +4,9 @@
 #   squad columns   0x391E50 + c * 0x32: +6 pilot id, +8 suit, +9..+0xC weapons (left 1, left 2, right 1, right 2;
 #                   a two-slot weapon leaves 0 in the second), +0xD ASF
 #   pilot rows      0x390348 + r * 494: +0 pilot id (name: RESGAME 0x16C), +5 specialty; id -> row: 0x391F4D + id
+#   (code addresses below, 0x2B....: offsets in the exe image (en_img.bin), NOT run-time addresses for g.read: at run
+#   time add 0x352A4 (measured on the French exe), e.g. its builder 0x2B6A80 is 0x2EBD24 in the frame of fail_box.py; data addresses are
+#   run-time)
 #   list            rows shown 0x43D2FC.., status byte 0x43E61D + row (0 available, 1 injured, 2 away; in a column:
 #                   ready). Read in both exes (14/12/2026): a screen setup the game's scripts call (0x2B6BD8, the one that
 #                   takes the mission note 0x428BF0; the outfitting screen's, not checked live) builds it

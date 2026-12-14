@@ -86,7 +86,7 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 - Dans une mission où l'hôte n'a aucun équipier (les entraînements et la première mission de la campagne, par exemple), l'invité regarde par les yeux de l'hôte. Pour jouer à deux dès le début, l'hôte choisit une mission plus loin dans **START AT** (page Play).
 - Si l'hôte meurt, la mission est finie pour les deux, comme dans le jeu.
 - La pause et le mode photo de l'hôte figent le jeu pour les deux.
-- Pendant que l'hôte regarde le briefing, si sa vidéo ne passe pas sur l'écran de l'invité, l'invité lit le briefing en texte de la mission dans un petit cadre en haut à gauche. Un long texte défile tout seul, et le cadre s'atténue au bout de 30 secondes ; F1 le masque ou l'affiche. Pour retrouver l'ancien grand cadre au milieu, mettre `TN_COOP_BRIEF_SMALL=0` avant de lancer Uplink.
+- Pendant que l'hôte regarde le briefing, si sa vidéo ne passe pas sur l'écran de l'invité, l'invité lit le briefing en texte de la mission dans un petit cadre en haut à gauche. Un long texte défile tout seul, et le cadre s'atténue au bout de 30 secondes ; F1 le replie sur sa ligne de titre et le rouvre. Pour retrouver l'ancien grand cadre au milieu, mettre `TN_COOP_BRIEF_SMALL=0` avant de lancer Uplink.
 - Après la mission, l'invité a son propre débriefing : statut, durée, objectifs, et pour chaque équipier ses ennemis abattus, ses soutiens et sa précision.
 - **Run instead of Bound** (lanceur, **In game**) marche pour les deux, chacun avec son propre réglage. L'armure de l'invité avance à son propre rythme, comme dans le jeu.
 

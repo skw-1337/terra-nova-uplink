@@ -86,7 +86,7 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 - In a mission where the host has no squadmate (the trainings and the campaign's first mission, for example), the guest watches through the host's eyes. To play together from the start, the host picks a later mission in **START AT** (Play page).
 - If the host dies, the mission is over for both of you, as in the game.
 - The host's pause and photo mode freeze the game for both.
-- While the host watches the briefing and its video doesn't play on the guest's screen, the guest reads the mission's text briefing in a small box at the top left. A long one scrolls by itself, and the box dims after 30 seconds; F1 hides or shows it. For the old big box in the middle, set `TN_COOP_BRIEF_SMALL=0` before starting Uplink.
+- While the host watches the briefing and its video doesn't play on the guest's screen, the guest reads the mission's text briefing in a small box at the top left. A long one scrolls by itself, and the box dims after 30 seconds; F1 folds it to its title line and back. For the old big box in the middle, set `TN_COOP_BRIEF_SMALL=0` before starting Uplink.
 - After the mission the guest gets his own debriefing: status, time, objectives, and each squadmate's kills, assists and accuracy.
 - **Run instead of Bound** (launcher, **In game**) works for both of you, each with his own setting. The guest's suit moves at its own pace, as in the game.
 

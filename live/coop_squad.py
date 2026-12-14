@@ -16,6 +16,7 @@ import time
 
 import orders
 
+GROUP_MAX = 32                    # the game's group table: 32 records (a number past it: not read)
 EVERY = 2.0                       # seconds between two looks
 
 _o = None
@@ -23,6 +24,11 @@ _t = 0.0
 _said = None
 _apart = 0                        # the suit last kept apart
 _seen = 0                         # looks in a row that found it sharing a group
+
+
+def grp_ok(grp):
+    """a group number within the game's table (another: a wrong read, skipped)"""
+    return 0 <= grp < GROUP_MAX
 
 
 def _k(o, e):
@@ -54,6 +60,8 @@ def keep_apart(gid, make, log=print):
         if not b:
             return
         grp = o.u8(o.ai + 0x14E * b + 6)
+        if not grp_ok(grp):
+            return
         if o.u8(o.groups + 0x170 * grp + 0x10) <= 1:
             _apart, _seen = gid, 0
             return

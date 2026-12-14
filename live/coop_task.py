@@ -111,6 +111,7 @@ def _key(s, say=None):
 KEY = _key(os.environ.get('TN_COOP_TASK_KEY', '25'), print)
 GROUPS, BRAINS, CLOCK = ga(0x3804F0), ga(0x3832F0), ga(0x446AE8)
 GROUP_N, BRAIN_N, ENT_N = 0x170, 0x14E, 0x25
+GROUP_MAX = 32                    # the game's group table: 32 records (a number past it is another table's bytes: skipped)
 G_LEADER, G_TARGET, G_STATE, G_WORKER, G_PX, G_PY, G_START, G_SECS, G_CODE = (
     0x0F, 0xA9, 0x157, 0x158, 0x159, 0x15B, 0x15D, 0x161, 0x162)
 B_INUSE, B_GROUP, B_ENT, B_STUCK = 0, 6, 0x0B, 0x129
@@ -299,7 +300,7 @@ class GuestTask:
             return 0, 0, None, None, None, None
         grp = self.u8(BRAINS + BRAIN_N * b + B_GROUP)
         me = (struct.unpack_from('<i', rec, E_X)[0], struct.unpack_from('<i', rec, E_Y)[0])
-        if not grp:                                 # (group 0: none of his; its record is someone else's)
+        if not grp or grp >= GROUP_MAX:             # (group 0: none of his; its record is someone else's)
             return b, 0, None, me, None, None
         task = parse_group(g.read(GROUPS + GROUP_N * grp, GROUP_N))
         tg = kind = None

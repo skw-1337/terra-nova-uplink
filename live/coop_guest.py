@@ -366,6 +366,7 @@ PAL_MOVE, PAL_STILL, PAL_DARK, PAL_RESEND, PAL_LATE = 0.01, 0.3, 4000, 0.03, 3.0
 # over the guest's view until the next picture, up to 15 s (seen in a hidden co-op test on 01/12/2026)
 BIG_MAP = ga(0x38FB20)
 AI_REC, GROUPS, SPECIALTY, PILOT_REC, W_HEALTH = ga(0x3832F0), ga(0x380599), ga(0x39034D), ga(0x391F4D), ga(0x39511C)
+GROUP_MAX = 32                       # the game's group table's records
 # M_NOTEZ: a map note of any zoom (the game draws a note on a map of zoom z when bit (word 0x35B3DC + 2 z) of its byte
 # +0xD is set: zooms 0-7 -> bits 4 3 3 2 2 1 1 0, 0x2784ae); an older guest window ignores the kind
 # The guest's laser on the host's speakers. The cave fires for him as the game does for its player (the player's
@@ -1669,6 +1670,8 @@ class Guest:
         if not 0 < a < AI_MAX:
             return 0, 0
         ai = self.g.read(AI_REC + AI_N * a, 0xCC)
+        if ai[6] >= GROUP_MAX:                             # (past the game's group table: not read)
+            return 0, 0
         gr = self.g.read(GROUPS + 0x170 * ai[6], 0xC0)
         if gr[0xAE] not in (0, 2, 4):
             o = gr[0xB9]

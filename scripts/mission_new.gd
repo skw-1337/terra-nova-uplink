@@ -39,6 +39,11 @@ const RES_NAMES := 0x6AA
 const RES_BRIEFING := 0x5AF        # RESPTERM.RES: string mission = the text briefing, mission + 48 = the outfitting note
 const FIELDS := [["g", 7, 1], ["x", 8, 4], ["y", 12, 4], ["z", 16, 4], ["h", 20, 2], ["p", 22, 2], ["l", 26, 1], ["label", 26, 1]]
 const MAX_UNITS := 300              # the game's entity table
+# the editor's limits (mission_editor.gd _no_room): the squad's 4 suits take places in the entity table, and the game
+# drives 60 units at most (AI records: soldiers, vehicles, probes, craft, armed buildings, the squad, the units the
+# script brings in later; this module's file brings none, resource 181 empty)
+const SQUAD := 4
+const MAX_AI := 60
 const TEXT_FILES := ["RESGAME.RES", "RESMISS.RES", "RESPTERM.RES"]
 
 
@@ -196,6 +201,10 @@ static func mission_file(data_dir: String, new) -> Dictionary:
 		r.encode_u16(2, units.size() + 1)           # (numbers the game never reads: in order, as its own files)
 		r.encode_u16(4, per_class[r[0]])
 		units.append(r)
+	var room := room_error(units)
+	if room != "":
+		bad["error"] = room
+		return bad
 	var map := PackedByteArray()
 	map.resize(80)
 	var mn := ResFile.data(like, 170)
@@ -225,6 +234,26 @@ static func mission_file(data_dir: String, new) -> Dictionary:
 	ResFile.add(f, 181, 0, 0, reinf)
 	ResFile.add(f, 182, 0, 0, shapes)
 	return {"error": "", "bytes": ResFile.build(f)}
+
+
+# a unit record the game drives (an AI record), as mission_editor.gd _is_ai
+static func is_ai(r: PackedByteArray) -> bool:
+	return r[0] in [1, 2, 3] or (r[0] == 4 and (r[7] != 0 or r[30] != 0 or r[31] != 0))
+
+
+# why these units do not fit in the game's tables with the squad ("" when they do; later: units brought in later)
+static func room_error(units: Array, later := 0) -> String:
+	if units.size() + SQUAD > MAX_UNITS:
+		return "%d units: the game has %d places for everything on the map, your squad's %d included" % [
+			units.size(), MAX_UNITS, SQUAD]
+	var ai := SQUAD + later
+	for r in units:
+		if is_ai(r):
+			ai += 1
+	if ai > MAX_AI:
+		return "the game drives %d units at most (soldiers, vehicles, probes, armed buildings, your squad): this mission would have %d" % [
+			MAX_AI, ai]
+	return ""
 
 
 # one string table of a file with some strings replaced: "" or what went wrong

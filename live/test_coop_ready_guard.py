@@ -144,7 +144,9 @@ def key(sc, down=True):
 
 
 coop_lobby.READY_GUARD = True
-lob.joined = False
+OVERRIDE_S = coop_lobby.OVERRIDE_S
+coop_lobby.OVERRIDE_S = -1.0                             # (the host's override off here: checked on its own below, at
+lob.joined = False                                       # set times, never by how fast this test runs)
 screen(outfit=True)
 lob.request({'act': 'join', 'col': 2}, False)
 screen(outfit=True)
@@ -319,6 +321,72 @@ lob.versus = False
 screen(outfit=True)
 check('not versus: held again, the state says the guard is on', lob.hold == 'ready' and lob.state(False).get('guard') is True)
 
+# the host's override (review of 14/12/2026: a guest away from his keyboard, or frozen, never READY)
+coop_lobby.OVERRIDE_S = OVERRIDE_S
+
+
+def at(what, down, t):
+    out = io.StringIO()
+    with redirect_stdout(out):
+        r = lob.start_input(what, down, now=t)
+    at.log = out.getvalue()
+    return r
+
+
+CB, EN = ('C', 1, BTN), ('K', 0x1C)
+lob.refuse_t = None
+check('held for the override checks (%r)' % lob.hold, lob.hold == 'ready')
+n_chat, n_ref = len(lob.chat), lob.refused
+check('a click: refused', at(CB, True, 100.0) is True and at(CB, False, 100.1) is True)
+check('... a double click (0.3 s after): still refused', at(CB, True, 100.3) is True and at(CB, False, 100.35) is True)
+lob.refuse_t = 100.0
+check('... clicked again 1 s after the refusal: goes (the mission starts without him)',
+      at(CB, True, 101.0) is False and lob.launch_t == 101.0 and 'forced by the host' in at.log
+      and 'started without Callum' in at.log)
+check('... its release goes as it is, on the button', at(CB, False, 101.1) is False)
+check('... the chat line', any('The host started without Callum: not READY' in c[2] for c in lob.chat[n_chat:]))
+check('... counted in the state (forced)', lob.state(False).get('forced') == 1)
+lob.launch_t = None
+check('a refusal ...', at(CB, True, 200.0) is True and at(CB, False, 200.1) is True)
+check('... clicked again past OVERRIDE_S: refused again (a new refusal)', at(CB, True, 203.5) is True
+      and at(CB, False, 203.6) is True and lob.launch_t is None)
+check('... and then once more within OVERRIDE_S: goes', at(CB, True, 204.6) is False and at(CB, False, 204.7) is False)
+lob.launch_t = None
+check('Enter refused, then Enter again 1 s later: goes', at(EN, True, 300.0) is True and at(EN, False, 300.1) is True
+      and at(EN, True, 301.0) is False and at(EN, False, 301.1) is False)
+lob.launch_t, lob.refuse_t = None, None
+t = 400.0
+ok = at(EN, True, t) is True
+while t < 401.5:                                         # (Enter held 1.5 s: its repeats, ~30 a second)
+    t += 0.033
+    ok = ok and at(EN, True, t) is True
+check('Enter held (its repeats past OVERRIDE_MIN): kept, never the override', ok and lob.launch_t is None)
+at(EN, False, t)
+lob.refuse_t = None
+check('a click refused whose release is lost ...', at(CB, True, 500.0) is True)
+check('... the next click 1 s later is a new press: the override (never a "repeat")', at(CB, True, 501.0) is False)
+at(CB, False, 501.1)
+lob.launch_t, lob.refuse_t = None, None
+screen(outfit=True)
+lob.forced_on = True
+log = screen(played=True)
+check('a forced start: in the log as the host\'s override (%r)' % log.strip(), 'NOT READY' in log and 'override' in log)
+screen(outfit=True)
+lob.request({'act': 'ready', 'on': False}, False)
+screen(outfit=True)
+check('held again for the box checks (%r)' % lob.hold, lob.hold == 'ready')
+
+# one of the game's own Yes / No boxes over the outfitting screen: Enter and the clicks are its own
+lob.box_up = lambda: True
+lob.refuse_t = None
+check('a game box up: Enter goes, its release too, no launch taken', at(EN, True, 600.0) is False and at(EN, False, 600.1) is False
+      and lob.launch_t is None)
+check('a game box up: a click goes (the box\'s Yes / No)', at(CB, True, 600.2) is False and at(CB, False, 600.3) is False)
+lob.box_up = lambda: 1 / 0
+check('box_up failing: as no box (the guard as before)', at(EN, True, 601.0) is True and at(EN, False, 601.1) is True)
+lob.box_up = None
+lob.refuse_t = None
+
 # the guard turned off
 coop_lobby.READY_GUARD = False
 screen(outfit=True)
@@ -332,6 +400,18 @@ screen(outfit=True)
 log = screen(played=True)
 check('a start with no guard: in the log as before, with why (%r)' % log.strip(),
       'NOT READY' in log and 'column 2' in log and 'no online guest joined' in log)
+
+# the bridge (read, not run): in each of the host's 'K', 'B' and 'C' paths the skip vote first, then the guard; the 'B'
+# path (cursor captured) weighs its left click too, at centre() where mouse_evt puts it
+src = open(os.path.join(HERE, 'live_bridge.py'), encoding='utf-8').read()
+hi = src[src.index('def handle_input'):]
+for tag in ("pk[:1] == b'K'", "pk[:1] == b'B'", "pk[:1] == b'C'"):
+    part = hi[hi.index(tag):]
+    part = part[:part.index('\n        elif ', 10)]
+    check('bridge %s: skip vote, then the READY guard' % tag, 'skip_garde(' in part and 'depart_refuse(' in part
+          and part.index('skip_garde(') < part.index('depart_refuse('))
+check("bridge 'B': its left click weighed at centre()", "depart_refuse(('C', btn, centre()), down)" in hi)
+check('bridge: the game\'s boxes given to the guard', 'guest.lobby.box_up = boite_jeu' in src)
 
 if not FR:                                               # the French run, in a python of its own (use_french first)
     r = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), '--french'], capture_output=True, text=True)

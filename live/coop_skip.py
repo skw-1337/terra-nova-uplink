@@ -24,7 +24,8 @@
 # guest's window), the host's window shows nothing and his keys skip as they always did.
 #   host -> both windows  'SKP' + version (1) + the vote's number (u16; a new one for each video) + flags (u8: 1 a vote
 #                         is open with a guest who votes, 2 the host voted, 4 the guest voted, 8 the skip was sent to
-#                         the game, 16 the game did not take it; 0: no line) + the video (8 bytes, ASCII, zero-padded). Sent when it changes and 4 times a
+#                         the game, 16 the game did not take it, 32 the host skipped alone, 64 held HOLD_MAX: his own
+#                         press skips it; 0: no line) + the video (8 bytes, ASCII, zero-padded). Sent when it changes and 4 times a
 #                         second while a vote is open (and a second after it closed). Its numbers start at a random
 #                         one (a bridge started again never gives a vote the number of one a guest's window pressed for): through the host window's
 #                         coop_net.gd (its own line) to the guest's (host_state.gd: his line)
@@ -33,6 +34,15 @@
 #                         changes nothing, another vote's number is dropped. With no vote open, 'SKV' + 0 + 0 every 2 s:
 #                         this guest's window votes. None heard for HEARD_S (an older guest never sends it, or he is
 #                         gone): the host alone decides, as before
+# Never the host trapped by it (review of 14/12/2026):
+#   - his frame not known (0xFFFE: host_state's read failed) counts as standing still: the vote closes after STUCK_S
+#     without a known frame, and nothing is held back while the frame has not moved for STUCK_S (holding);
+#   - his override: his vote key pressed again within ALONE_S (a distinct press: SPACE, Enter or the left button), or
+#     Esc held ESC_HOLD_S, skips alone; flag 32, both windows say "The host skipped";
+#   - one video holds his presses HOLD_MAX s at most (a video that starts again counts on: its time carried over);
+#     past it his presses go to the game as before (flag 64: his window says one press skips);
+#   - Alt + X (the game's quit) always goes;
+#   - the vote no longer stepped (host_state's tick stalled, STALL_S): nothing held back.
 # TN_COOP_SKIP_VOTE=0: none of it (the host skips alone, as before).
 import os, random, struct, threading, time
 
@@ -49,7 +59,14 @@ AFTER_S = 1.0                           # a closed vote said that long after
 HEARD_S = 10.0                          # the guest's window counted as voting that long after its last 'SKV'
 STUCK_S = 5.0                           # its frame still that long: no vote (never the host's keys held for good if
                                         # the game's player were read as playing when it is not)
-OPEN, HOST, GUEST, SENT, CANT = 1, 2, 4, 8, 16
+OPEN, HOST, GUEST, SENT, CANT, ALONE, FREE = 1, 2, 4, 8, 16, 32, 64
+ALONE_S = 2.0                           # the host's vote key again within that long: he skips alone
+ESC_HOLD_S = 1.5                        # Esc held that long while held back: he skips alone
+HOLD_MAX = 20.0                         # one video holds the host's presses that long at most (restarts included)
+CARRY_S = 5.0                           # the same video's vote again within that long: its held time carried over
+STALL_S = 3.0                           # the vote not stepped that long: nothing held back
+ALTS = (0x38, 0xE038)
+QUIT_KEY = 0x2D                         # X: Alt + X quits the game, never held back
 NO_VOTE_STATES = (2, 3, 7, 9, 10)       # host_state.py's MENU, SAVES, OUTFIT, MISSION_ON, PAUSED (coop_movie.gd's own list)
 
 
@@ -92,6 +109,14 @@ class Vote:
         self.said, self.said_t, self.closed_t = None, 0.0, -1e9
         self.moved_t = 0.0              # when its frame last changed
         self.stuck = None               # (video, frame) given up as stuck: no new vote until it moves
+        self.open_t = 0.0               # when this video began holding the host's presses (HOLD_MAX)
+        self.last_name = ''             # the last vote's video (CARRY_S)
+        self.step_t, self.step_wall = 0.0, 0.0   # the last step's clock, and the wall clock then (STALL_S)
+        self.alone = False              # the host skipped alone (his override)
+        self.host_t = None              # his first vote press (ALONE_S)
+        self.downs = set()              # his keys down (a key's repeat is no second press)
+        self.alt = set()                # his Alt keys down (Alt + X)
+        self.esc_t = None               # Esc pressed while held back (ESC_HOLD_S)
 
     # ------------------------------------------------------------------ the game's video
     def step(self, now, name, frame, frames, guest_here, state=None):
@@ -99,6 +124,7 @@ class Vote:
         known), frames its length (0 not known), guest_here a guest is joined, state host_state.py's (None not known).
         Returns (the 'SKP' to send or None, True when the skip key must go to the game now)"""
         self.here = bool(guest_here and self.heard_t is not None and now - self.heard_t < HEARD_S)
+        self.step_t, self.step_wall = now, time.time()
         press = False
         if state in NO_VOTE_STATES:
             name = ''                                       # (his menus, outfitting, the mission: never a vote)
@@ -116,6 +142,9 @@ class Vote:
         elif frame + 30 < self.frame:                       # (the same video from its start again: a new vote)
             self._close(now, 'started again')
             self._begin(now, name, frame)
+        if self.open and frame == 0xFFFE and now - self.moved_t > STUCK_S:
+            self.stuck = (self.name, self.frame)            # (not known for that long: as standing still, never his
+            self._close(now, 'its frame not known')         # keys held for good on a read that keeps failing)
         if self.open and frame < 0xFFFE:
             if frame != self.frame:
                 self.frame, self.moved_t = frame, now
@@ -126,11 +155,14 @@ class Vote:
                 self._close(now, 'its frame stands still')
         if frame == 0xFFFF or (self.stuck is not None and self.stuck != (name, frame) and frame != 0xFFFE):
             self.stuck = None
+        if self.open and self.esc_t is not None and now - self.esc_t >= ESC_HOLD_S and not self.alone:
+            self._alone('Esc held')
         if self.open and not self.cant:
             if self.sent_t is None:
-                if self.host and (self.guest or not self.here):
+                if self.host and (self.guest or not self.here or self.alone):
                     press, self.sent_t, self.tries = True, now, 1
                     self.log('skip vote %d: %s skipped (%s)' % (self.num, self.name, 'both players' if self.guest else
+                                                                  'the host alone, his override' if self.alone else
                                                                   'the host alone, no guest voting'))
             elif now - self.sent_t > AGAIN_S:
                 if frames and self.frame >= frames - END_FRAMES:
@@ -144,9 +176,24 @@ class Vote:
 
     def _begin(self, now, name, frame):
         self.num = self.num % 0xFFFF + 1
+        if not (name == self.last_name and now - self.closed_t < CARRY_S):
+            self.open_t = now                               # (the same video again at once: its held time goes on)
         self.open, self.name, self.frame, self.moved_t = True, name, frame, now
-        self.host = self.guest = self.cant = False
-        self.sent_t, self.tries = None, 0
+        self.host = self.guest = self.cant = self.alone = False
+        self.sent_t, self.tries, self.host_t, self.esc_t = None, 0, None, None
+        self.last_name = name
+
+    def _alone(self, how):
+        self.host = self.alone = True
+        self.log('skip vote %d: the host skips %s alone (%s)' % (self.num, self.name, how))
+
+    def _clock(self):
+        """the step's clock now (the presses come between steps)"""
+        return self.step_t + (time.time() - self.step_wall)
+
+    def _free(self):
+        """held long enough (HOLD_MAX): the host's presses go to the game again"""
+        return self.open and self.step_t - self.open_t > HOLD_MAX
 
     def _close(self, now, why):
         if self.open:
@@ -160,7 +207,8 @@ class Vote:
         if not self.open or not self.here:
             return 0                                        # (no guest who votes: no line, on either window)
         return (OPEN | (HOST if self.host else 0) | (GUEST if self.guest else 0) | (SENT if self.sent_t is not None else 0)
-                | (CANT if self.cant else 0))
+                | (CANT if self.cant else 0) | (ALONE if self.alone else 0)
+                | (FREE if self._free() and self.sent_t is None else 0))
 
     def _say(self, now):
         key = (self.num, self.flags())
@@ -173,26 +221,47 @@ class Vote:
 
     # ------------------------------------------------------------------ the players
     def holding(self):
-        """the host's presses kept from the game: a vote open, a guest who votes here, the game not refusing it"""
-        return self.open and self.here and not self.cant
+        """the host's presses kept from the game: a vote open, a guest who votes here, the game not refusing it, its
+        frame moving (STUCK_S), not held HOLD_MAX yet, the vote still stepped (STALL_S)"""
+        return (self.open and self.here and not self.cant and self.step_t - self.moved_t <= STUCK_S
+                and not self._free() and time.time() - self.step_wall < STALL_S)
+
+    def _vote(self, again):
+        """a vote press of the host's (again: a new press, not a key's repeat)"""
+        now = self._clock()
+        if not self.host:
+            self.host, self.host_t = True, now
+            self.log('skip vote %d: the host wants to skip %s' % (self.num, self.name))
+        elif again and not self.alone and self.host_t is not None and now - self.host_t <= ALONE_S:
+            self._alone('pressed twice')
+        elif again and self.host_t is not None and now - self.host_t > ALONE_S:
+            self.host_t = now                               # (his window of ALONE_S starts again from this press)
 
     def host_key(self, sc, down):
         """a key of the host's (Uplink's 'K'): True when it is NOT sent to the game (a press while holding; SPACE or
-        Enter is his vote). Releases and Shift / Ctrl / Alt always go"""
+        Enter is his vote, twice his override). Releases, Shift / Ctrl / Alt and Alt + X always go"""
+        repeat = down and sc in self.downs
+        (self.downs.add if down else self.downs.discard)(sc)
+        if sc in ALTS:
+            (self.alt.add if down else self.alt.discard)(sc)
+        if sc == SKIP_KEY and not down:
+            self.esc_t = None
         if not down or sc in MODS or not self.holding():
             return False
-        if sc in VOTE_KEYS and not self.host:
-            self.host = True
-            self.log('skip vote %d: the host wants to skip %s' % (self.num, self.name))
+        if sc == QUIT_KEY and self.alt:
+            return False                                    # (Alt + X: the game's quit, never held back)
+        if sc in VOTE_KEYS:
+            self._vote(not repeat)
+        elif sc == SKIP_KEY and self.esc_t is None and not repeat:
+            self.esc_t = self._clock()
         return True
 
     def host_button(self, btn, down):
         """a mouse button of the host's (Uplink's 'B' / 'C'): as host_key, the left one his vote"""
         if not down or not self.holding():
             return False
-        if btn == 1 and not self.host:
-            self.host = True
-            self.log('skip vote %d: the host wants to skip %s' % (self.num, self.name))
+        if btn == 1:
+            self._vote(True)
         return True
 
     def guest_msg(self, pk, now=None):

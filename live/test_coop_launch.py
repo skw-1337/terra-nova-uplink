@@ -220,6 +220,35 @@ lob.start_input(BTN, False)
 check('a click elsewhere on the screen: no launch', lob.start_input(('C', 1, (100, 100)), True) is False and
       not lob.launch_seen())
 
+# a press let through that did not launch (review of 14/12/2026): never the guest's changes held for LAUNCH_MAX s
+lob.ready = True
+screen(outfit=True)
+lob.start_input(BTN, True)
+lob.start_input(BTN, False)
+screen(outfit=False)
+check('let through, off the screen: launching', lob.launch_seen())
+lob.launch_t -= coop_lobby.LAUNCH_QUIET + 1.0
+check('... LAUNCH_QUIET s off the screen, the host\'s game never read as launching: forgotten',
+      not lob.launch_seen() and lob.launch_t is None)
+screen(outfit=True)
+lob.start_input(BTN, True)
+lob.start_input(BTN, False)
+screen(outfit=False)
+lob.launching = True                                # (host_state's LAUNCH: the launch's video)
+lob.launch_t -= coop_lobby.LAUNCH_QUIET + 1.0
+check('... host_state LAUNCH meanwhile: still launching past LAUNCH_QUIET', lob.launch_seen())
+lob.launching = False                               # (the video over, the mission loading)
+check('... LAUNCH just over: still launching for LAUNCH_QUIET s', lob.launch_seen())
+lob.launch_live_t -= coop_lobby.LAUNCH_QUIET + 1.0
+check('... LAUNCH_QUIET s after the last LAUNCH: over', not lob.launch_seen())
+screen(outfit=True)
+lob.start_input(BTN, True)
+lob.start_input(BTN, False)
+screen(outfit=False)
+lob.box_up = lambda: True                           # (a Yes / No box of the game's over the screen)
+check('... one of the game\'s boxes up instead: forgotten at once', not lob.launch_seen() and lob.launch_t is None)
+lob.box_up = None
+
 # coop_guest.py Guest.lobby_step: 'launching' from host_state's LAUNCH, before the queued requests
 lob.ready, lob.launch_t = True, None
 screen(outfit=False)

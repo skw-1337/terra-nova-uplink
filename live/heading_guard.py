@@ -6,9 +6,12 @@
 # HeadingGuard does the read-then-write and keeps watching the word a few game frames: if it then holds one of the
 # values it held since the watch began (the game took a write back) and no new turn came, the loss is logged
 # ("heading write lost", at most a line every EVERY_S, the rest counted) and, TN_VIEW_HEADING_RETRY on (as it comes),
-# the wanted value is written again, once. A value the watch never saw (the game turned the suit itself: a turn key, a
-# new mission) ends the watch, nothing done. TN_VIEW_HEADING_RETRY=0 and TN_VIEW_LOST_LOG=0: the plain read-then-write
-# of before.
+# the wanted value is written again, once. Only a value the word held within KEEP_FRAMES game frames of now (KEEP_S
+# without a clock) is a write taken back: the game stores back what it loaded in the same step; an older one (the game
+# set the word itself, to a value it happened to hold before) is logged, not written again. A retry is watched in its
+# turn, once: lost again, logged, never written a third time. A value the watch never saw (the game turned the suit
+# itself: a turn key, a new mission) ends the watch, nothing done. TN_VIEW_HEADING_RETRY=0 and TN_VIEW_LOST_LOG=0: the
+# plain read-then-write of before.
 import os
 import time
 
@@ -32,7 +35,10 @@ class HeadingGuard:
         self.log_on = LOG_ON if log_on is None else log_on
         self.retry = RETRY_ON if retry is None else retry
         self.addr = None
-        self.vals = []                # the word's values since the watch began: as read, then each one written
+        # the word's values since the watch began: as read, then each one written, [value, game clock, time, again]:
+        # the clock and time of when it was last the word's (written, or replaced by the next write); again False: the
+        # word back to it is a retry lost (not written again)
+        self.vals = []
         self.clk0, self.t0 = None, 0.0
         self.writes = self.lost = self.retried = 0
         self.log_t, self.held = -1e9, 0
@@ -43,26 +49,43 @@ class HeadingGuard:
         except Exception:
             return None
 
-    def _lost(self, got):
-        """the word went back to got, one of the watch's earlier values: logged; the turn to write again (0: none)"""
-        want = self.vals[-1]
+    def _recent(self, ent, c, t):
+        """the value ent was the word's within KEEP_FRAMES game frames of now (KEEP_S without a clock)"""
+        if c is not None and ent[1] is not None:
+            return (c - ent[1]) & 0xffffffff <= KEEP_FRAMES
+        return t - ent[2] <= KEEP_S
+
+    def _find(self, got):
+        """the latest of the watch's earlier values that is got, or None"""
+        for ent in reversed(self.vals[:-1]):
+            if ent[0] == got:
+                return ent
+        return None
+
+    def _lost(self, ent):
+        """the word went back to ent, one of the watch's earlier values: logged; the turn to write again (0: none)"""
+        got, want = ent[0], self.vals[-1][0]
         diff = sdiff(want, got)
-        i = len(self.vals) - 1 - self.vals[::-1].index(got)
-        turned = sum(abs(sdiff(b, a)) for a, b in zip(self.vals[i:], self.vals[i + 1:]))
         self.lost += 1
-        again = self.retry and abs(diff) <= turned
+        t = self.now()
+        recent = self._recent(ent, self._clk(), t)
+        again = self.retry and ent[3] and recent and diff != 0
         if again:
             self.retried += 1
         if self.log_on:
-            t = self.now()
             if t - self.log_t >= EVERY_S:
-                self.log('heading write lost (%s: want %d, got %d, %+d; rate %d of %d writes%s%s)' % (
-                    self.name, want, got, diff, self.lost, self.writes, ', written again' if again else '',
+                why = '' if again or not self.retry else \
+                    ', not written again (%s)' % ('a retry' if not ent[3] else 'an older value')
+                self.log('heading write lost (%s: want %d, got %d, %+d; rate %d of %d writes%s%s%s)' % (
+                    self.name, want, got, diff, self.lost, self.writes, ', written again' if again else '', why,
                     ', %d more since the last line' % self.held if self.held else ''))
                 self.log_t, self.held = t, 0
             else:
                 self.held += 1
         return diff if again else 0
+
+    def _ent(self, v, again=True):
+        return [v, self._clk(), self.now(), again]
 
     def turn(self, addr, turn):
         """the word at addr turned by turn (read, then written): the value written"""
@@ -72,15 +95,18 @@ class HeadingGuard:
             self.write(addr, want)
             return want
         extra = 0
-        if self.addr == addr and self.vals and cur != self.vals[-1]:
-            extra = self._lost(cur) if cur in self.vals[:-1] else 0
+        if self.addr == addr and self.vals and cur != self.vals[-1][0]:
+            ent = self._find(cur)
+            extra = self._lost(ent) if ent is not None else 0
             self.vals = []                          # (taken back, or turned by the game itself: watched afresh)
         if self.addr != addr or not self.vals:
-            self.vals = [cur]
+            self.vals = [self._ent(cur)]
+        else:
+            self.vals[-1][1:3] = [self._clk(), self.now()]  # (the word's until now)
         want = (cur + extra + turn) & 0xffff
         self.write(addr, want)
         self.writes += 1
-        self.vals.append(want)
+        self.vals.append(self._ent(want))
         del self.vals[:-MAX_VALS]
         self.addr, self.clk0, self.t0 = addr, self._clk(), self.now()
         return want
@@ -94,15 +120,22 @@ class HeadingGuard:
             self.vals = []
             return
         got = self.read(self.addr)
-        want = self.vals[-1]
+        want = self.vals[-1][0]
         if got == want:
             c = self._clk()
             frames = None if c is None or self.clk0 is None else (c - self.clk0) & 0xffffffff
             if (frames is not None and frames >= KEEP_FRAMES) or self.now() - self.t0 > KEEP_S:
                 self.vals = []                      # (the game's steps since kept it: done)
             return
-        if got in self.vals[:-1]:
-            d = self._lost(got)
+        ent = self._find(got)
+        if ent is not None:
+            d = self._lost(ent)
             if d:
-                self.write(self.addr, (got + d) & 0xffff)
+                again = (got + d) & 0xffff
+                self.write(self.addr, again)
+                self.writes += 1
+                # (the retry watched in its turn, once: lost again, logged and left)
+                self.vals = [self._ent(got, False), self._ent(again)]
+                self.clk0, self.t0 = self._clk(), self.now()
+                return
         self.vals = []

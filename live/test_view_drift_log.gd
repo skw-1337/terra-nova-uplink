@@ -49,7 +49,7 @@ func _drift() -> RefCounted:
 	var d: RefCounted = ViewDrift.new()
 	d.on = true
 	d.first_on = false                               # (the "first 'M'" line: live/test_view_rest.gd)
-	d.pad_held = ViewDrift.PAD_HELD
+	d.look_held = -1.0                               # (the look stick's own threshold: live/test_view_rest.gd)
 	d.out = func(s: String) -> void: lines.append(s)
 	return d
 

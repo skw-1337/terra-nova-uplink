@@ -213,6 +213,22 @@ static func look_step(on: bool, x: float, y: float, dead: float) -> bool:
 	return m > minf(dead + LOOK_START - LOOK_STOP, 0.95)
 
 
+# view_drift.gd: the look stick's axes (JoyAxis)...
+func look_axes() -> Array:
+	if model != null and bool(model.sticks["swap"]):
+		return [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y]
+	return [JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y]
+
+
+# ... and how far it is pushed when it moves the view now: its dead zone while it moves, dead + LOOK_START - LOOK_STOP
+# at rest (look_step). -1.0: TN_VIEW_STICK_HYST off or no model (view_drift.gd's PAD_HELD, as before)
+func look_held() -> float:
+	if not hyst or model == null:
+		return -1.0
+	var dead := clampf(float(model.sticks["dead"]), 0.0, 0.9)
+	return dead if look_on else minf(dead + LOOK_START - LOOK_STOP, 0.95)
+
+
 static func _axis(dev: int, a: JoyAxis, sign_: float, dead: float, sens: float) -> int:
 	var x := Input.get_joy_axis(dev, a) * sign_
 	if absf(x) < dead:

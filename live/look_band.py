@@ -7,9 +7,11 @@
 # pitch a count), and stayed.
 # LookBand.live() says which to send: the live heading and pitch inside the window, and after it (TN_VIEW_DEADBAND_HOLD
 # on, as it comes) as long as the saved camera stays within BAND of them, inside the dead band; a bigger difference (a
-# hit's shake, the game turning the suit) goes back to the saved camera. Leaving the live values for the saved ones with
-# a difference is logged ("own look: window closed, drawn view steps by", at most a line every EVERY_S; TN_VIEW_BAND_LOG=0:
-# not). TN_VIEW_DEADBAND_HOLD=0: the saved camera right after the window, as before.
+# hit's shake, the game turning the suit) goes back to the saved camera; once the saved camera is back within BAND of
+# the live values, these unchanged since, they are held again (the shake over: the view where his turn left it). Leaving
+# the live values for the saved ones with a difference is logged, at most a line every EVERY_S (TN_VIEW_BAND_LOG=0: not):
+# "own look: window closed, drawn view steps by" as the window closes, "own look: left the dead band (a shake?), drawn
+# view steps by" when a hold ends. TN_VIEW_DEADBAND_HOLD=0: the saved camera right after the window, as before.
 import os
 import time
 
@@ -30,6 +32,8 @@ class LookBand:
         self.log_on = LOG_ON if log_on is None else log_on
         self.log, self.now = log, now
         self.on_live = False          # the last view sent was the live heading and pitch
+        self.was_window = False       # ... within the window
+        self.left = None              # the live values when a hold ended past the band (held again back within it)
         self.log_t, self.held = -1e9, 0
         self.holds = 0                # (tests: steps kept live past the window)
 
@@ -37,17 +41,30 @@ class LookBand:
         """True: send the live heading and pitch. window: within 80 ms of his last turn; live: (heading word with the
         head's, pitch word, positive = down); sav: the saved camera's (savh, savp) words, None when not usable"""
         d = None if sav is None else (sdiff(sav[0], live[0]), sdiff(sav[1], live[1]))
+        within = d is not None and abs(d[0]) < BAND and abs(d[1]) < BAND
+        if window or live != self.left:
+            self.left = None                        # (a turn of his since: nothing to take up again)
         keep = window
-        if not keep and self.hold and self.on_live and d is not None and abs(d[0]) < BAND and abs(d[1]) < BAND:
+        if not keep and self.hold and within and (self.on_live or self.left is not None):
             keep = True
             self.holds += 1
-        if not keep and self.on_live and d is not None and d != (0, 0) and self.log_on:
-            t = self.now()
-            if t - self.log_t >= EVERY_S:
-                self.log('own look: window closed, drawn view steps by (%+d, %+d)%s' % (
-                    d[0], d[1], ' [%d more since the last line]' % self.held if self.held else ''))
-                self.log_t, self.held = t, 0
-            else:
-                self.held += 1
-        self.on_live = keep
+            self.left = None
+        if not keep and self.on_live and d is not None and d != (0, 0):
+            if self.hold and not self.was_window:
+                self.left = live                    # (a shake: held again once it is over)
+            if self.log_on:
+                t = self.now()
+                if t - self.log_t >= EVERY_S:
+                    what = 'window closed' if self.was_window else 'left the dead band (a shake?)'
+                    self.log('own look: %s, drawn view steps by (%+d, %+d)%s' % (
+                        what, d[0], d[1], ' [%d more since the last line]' % self.held if self.held else ''))
+                    self.log_t, self.held = t, 0
+                else:
+                    self.held += 1
+        self.on_live, self.was_window = keep, window and keep
         return keep
+
+    def reset(self):
+        """not his own look now (another view, the death camera): nothing held over"""
+        self.on_live = self.was_window = False
+        self.left = None

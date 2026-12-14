@@ -8072,7 +8072,7 @@ func _drift_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		view_drift.mouse(event.relative, now)          # (the gamepad's look stick comes this way too, pad_map.gd)
 	elif event is InputEventJoypadMotion:
-		if absf(event.axis_value) > view_drift.pad_held:   # (a stick pushed, not a worn one's drift: view_drift.gd)
+		if view_drift.axis_held(event.axis, event.axis_value):   # (a stick pushed, not a worn one's drift: view_drift.gd)
 			view_drift.input(now)
 	elif (event is InputEventKey and not event.echo) or event is InputEventMouseButton or event is InputEventJoypadButton:
 		view_drift.input(now)
@@ -8088,7 +8088,15 @@ func _drift_held() -> void:
 		var axes := []
 		for a in [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y, JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y, JOY_AXIS_TRIGGER_LEFT, JOY_AXIS_TRIGGER_RIGHT]:
 			axes.append(Input.get_joy_axis(pads[0], a))
+		_drift_look()
 		view_drift.pad(axes, _ticks())
+
+
+# view_drift.gd's look stick as pad_map.gd has it now: which axes, how far pushed it moves the view (its dead zone)
+func _drift_look() -> void:
+	if pad_map != null:
+		view_drift.look_axes = pad_map.look_axes()
+		view_drift.look_held = pad_map.look_held()
 
 
 # the game's view moving by itself, as it does (view_drift.gd: not a drift): why, or ""

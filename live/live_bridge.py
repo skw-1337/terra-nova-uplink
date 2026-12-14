@@ -4304,7 +4304,7 @@ while True:
         regard_cam = b'HLK1' + struct.pack('<ii4f', regard['tot'][0], regard['tot'][1], SENS_X * u, SENS_Y * u,
                                            cam[4] - (PITCH_MAX - hp) * u, cam[4] + (hp - PITCH_MIN) * u)
     else:
-        bande_regard.on_live = False          # (not his own look now: nothing held over)
+        bande_regard.reset()                  # (not his own look now: nothing held over)
     cam_jeu = (x + eye[0], y + eye[1], z + eye[2], cam_h, cam_p)
     if mort:
         cam = cam_jeu = mort

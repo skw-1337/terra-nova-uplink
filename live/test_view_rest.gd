@@ -6,7 +6,9 @@
 #     mouse's one-count jitter long after then sends no 'M' (before: rest + jitter = a turn that stayed). Kept while it
 #     changes (a move, a key turn). TN_VIEW_REST_DROP off: kept, as before. _live_update calls it.
 #  3. pad_map.gd look_step: the look stick starts past 0.25, stops under 0.2 (its dead zone as it comes); sticks() at
-#     rest with it; TN_VIEW_STICK_HYST off: the dead zone alone. view_drift.gd: a stick held past 0.2 is input then.
+#     rest with it; TN_VIEW_STICK_HYST off: the dead zone alone. view_drift.gd: the look stick held where it moves the
+#     view is input (pad_map.gd look_held: its dead zone while it moves, its start at rest, the player's dead zone
+#     followed; the sticks swapped too), the other axes past 0.25; viewer.gd hands it over every frame.
 #  4. coop_net.gd _pad_due: the guest's all-zero 'P' sent three times once his pad rests; TN_VIEW_PAD_ZERO off: once.
 # No port, no window, no file written.
 #   godot --headless --path . --script res://live/test_view_rest.gd
@@ -143,20 +145,64 @@ func _stick() -> void:
 	st = pm.sticks()
 	_check(st == [0, 0, 0, 0], "... and off")
 	pm.free()
+	# view_drift.gd: the look stick's threshold from pad_map.gd, the player's dead zone (0.3 here) followed
+	pm = PadMap.new()
+	pm.model = load("res://scripts/controls.gd").new()
+	pm.model.sticks["dead"] = 0.3
+	pm.hyst = true
+	pm.look_on = false
+	_check(is_equal_approx(pm.look_held(), 0.35) and pm.look_axes() == [JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y],
+			"pad_map.gd look_held at rest: its start, dead zone 0.3 + 0.05 (%.2f), the right stick" % pm.look_held())
+	pm.look_on = true
+	_check(is_equal_approx(pm.look_held(), 0.3), "... moving: its stop, the dead zone (%.2f)" % pm.look_held())
+	pm.model.sticks["swap"] = true
+	_check(pm.look_axes() == [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y], "... the sticks swapped: the left stick looks")
+	pm.model.sticks["swap"] = false
+	pm.hyst = false
+	_check(pm.look_held() < 0.0, "... TN_VIEW_STICK_HYST off: none (PAD_HELD, as before)")
 	var d: RefCounted = ViewDrift.new()
-	_check(is_equal_approx(d.pad_held, 0.2) == (OS.get_environment("TN_VIEW_STICK_HYST") != "0"),
-			"view_drift.gd: a stick counts as held past %.2f (the look stick's stop)" % d.pad_held)
+	_check(d.look_held < 0.0, "view_drift.gd: PAD_HELD until viewer.gd hands the look stick's over")
 	lines = []
 	d.on = true
-	d.pad_held = ViewDrift.PAD_HELD_LOOK
 	d.out = func(s: String) -> void: lines.append(s)
-	d.pad([0.0, 0.0, 0.22, 0.0, 0.0, 0.0], 9000)
-	_check(d.last_input == 9000, "... a look stick at 0.22 (moving the view): input")
-	d.pad_held = ViewDrift.PAD_HELD
+	pm.hyst = true
+	pm.look_on = true
+	d.look_held = pm.look_held()
+	d.pad([0.0, 0.0, 0.32, 0.0, 0.0, 0.0], 9000)
+	_check(d.last_input == 9000, "a look stick moving at 0.32, dead zone 0.3 (turning the view): input")
+	d.pad([0.2, 0.0, 0.28, 0.0, 0.0, 0.0], 9100)
+	_check(d.last_input == 9000, "... at 0.28, under it (not turning): not")
+	d.pad([0.27, 0.0, 0.0, 0.0, 0.0, 0.0], 9150)
+	_check(d.last_input == 9150, "... the move stick past 0.25: input")
+	pm.look_on = false
+	d.look_held = pm.look_held()
+	d.pad([0.0, 0.0, 0.33, 0.0, 0.0, 0.0], 9200)
+	_check(d.last_input == 9150, "a look stick at rest, pushed to 0.33 (under its start 0.35): not")
+	_check(d.axis_held(JOY_AXIS_RIGHT_X, 0.36) and not d.axis_held(JOY_AXIS_RIGHT_Y, -0.34), "... past 0.35 on either axis: held")
+	d.look_axes = [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y]
+	_check(d.axis_held(JOY_AXIS_RIGHT_X, 0.26) and not d.axis_held(JOY_AXIS_LEFT_X, 0.34), "the sticks swapped: the left stick's threshold")
+	d.look_axes = [JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y]
+	d.look_held = -1.0
 	d.pad([0.0, 0.0, 0.22, 0.0, 0.0, 0.0], 9500)
-	_check(d.last_input == 9000, "... with TN_VIEW_STICK_HYST off (0.25): not, as before")
+	_check(d.last_input == 9150 and d.axis_held(JOY_AXIS_RIGHT_X, 0.26), "TN_VIEW_STICK_HYST off: 0.25 for all, as before")
+	pm.free()
 	var vsrc := FileAccess.get_file_as_string("res://scripts/viewer.gd")
-	_check(vsrc.contains("absf(event.axis_value) > view_drift.pad_held"), "viewer.gd _drift_input: the same threshold")
+	_check(vsrc.contains("view_drift.axis_held(event.axis, event.axis_value)"), "viewer.gd _drift_input: the same thresholds")
+	var w = load("res://scripts/viewer.gd").new()
+	w.pad_map = PadMap.new()
+	w.pad_map.model = load("res://scripts/controls.gd").new()
+	w.pad_map.model.sticks["dead"] = 0.15
+	w.pad_map.model.sticks["swap"] = true
+	w.pad_map.hyst = true
+	w.pad_map.look_on = true
+	w._drift_look()
+	_check(is_equal_approx(w.view_drift.look_held, 0.15) and w.view_drift.look_axes == [JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y],
+			"viewer.gd _drift_look: pad_map.gd's look stick handed to view_drift.gd (%.2f, %s)" % [w.view_drift.look_held, str(w.view_drift.look_axes)])
+	var dh := vsrc.find("func _drift_held()")
+	_check(dh >= 0 and vsrc.find("_drift_look()", dh) > dh and vsrc.find("_drift_look()", dh) < vsrc.find("view_drift.pad(axes", dh),
+			"viewer.gd _drift_held: every frame, before view_drift.pad")
+	w.pad_map.free()
+	w.free()
 
 
 # ---- 4. the guest's last all-zero 'P'

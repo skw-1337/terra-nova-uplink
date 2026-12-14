@@ -5,12 +5,16 @@
 #     lost together; a loss seen by the next turn; the game turning the suit itself (no log, nothing written); the
 #     watch's end. TN_VIEW_HEADING_RETRY off: logged, not written again; both gates off: the plain read-then-write.
 #     A game of 70 steps a second and a mouse of 1000 Hz, the store racing our writes: the heading ends where the turns
-#     add up to, with the fix; not without.
+#     add up to, with the fix; not without. The game setting the word back to a watched value older than KEEP_FRAMES
+#     frames: logged, not written again. A retry lost in its turn: logged, never written a third time.
 #  2. coop_guest.py (the real Guest.heading_guard on a fake memory): the same for the guest's suit.
 #  3. look_band.py: after his turn's 80 ms, the live heading and pitch kept while the game's saved camera stays within its
-#     dead band; a bigger difference (a shake) back to the saved one; the step logged ("own look: window closed");
-#     TN_VIEW_DEADBAND_HOLD off: the saved camera right after the window, as before.
-#  4. live_bridge.py: the 'M' turn and the view sent go through them.
+#     dead band; a bigger difference (a shake) back to the saved one, logged as such ("left the dead band"), then held
+#     again once the shake is over if his heading and pitch did not change; the window's end logged ("own look: window
+#     closed"); TN_VIEW_DEADBAND_HOLD off: the saved camera right after the window, as before.
+#  4. live_bridge.py, its own code run on a fake memory (handle_input, the cursor's and the view's lines of the main
+#     loop): the watch's step before a new 'M' turn; the view sent after the window through look_band, with the saved
+#     camera read before.
 #   python live/test_view_heading.py
 import os, random, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -143,6 +147,65 @@ w.v = old; w.clk += 1
 gd.step()
 check(len(lines) == 2 and '9 more since the last line' in lines[1], 'rate-limited: 2 lines for 11 losses (%r)' % lines[-1:])
 
+# 1k. the game sets the word back to a value the watch saw more than KEEP_FRAMES frames ago: logged, not written again
+T[0] = 100.0
+w = Word()
+gd, lines = guard(w, log_on=True, retry=True)
+gd.turn(ADDR, 12)                                            # (0x4000 the word's until now: written over at clock 100)
+for i in range(6):                                           # a turn every frame, each kept: the watch goes on
+    w.clk += 1
+    gd.turn(ADDR, 12)
+w.v = 0x4000; w.clk += 1                                     # (the game: 0x4000 again, 7 frames on)
+gd.step()
+check(w.v == 0x4000 and len(w.writes) == 7, 'back to a value watched %d frames ago: not written again (0x%04x)' % (7, w.v))
+check(len(lines) == 1 and 'heading write lost' in lines[0] and 'not written again (an older value)' in lines[0],
+      '... logged: %r' % lines)
+check(not gd.vals, '... and the watch ended')
+w = Word()                                                   # (the same, without a clock: KEEP_S)
+gd, lines = guard(w, log_on=True, retry=True)
+gd.clock = None
+gd.turn(ADDR, 12)
+T[0] += heading_guard.KEEP_S + 0.05
+gd.turn(ADDR, 12)
+w.v = 0x4000
+gd.step()
+check(w.v == 0x4000 and len(lines) == 1 and 'an older value' in lines[0], 'without a clock: older than KEEP_S, not written again')
+w = Word()                                                   # (... and within it: written again)
+gd, lines = guard(w, log_on=True, retry=True)
+gd.clock = None
+gd.turn(ADDR, 12)
+T[0] += 0.01
+gd.turn(ADDR, 12)
+w.v = 0x4000 + 12
+T[0] += 0.01
+gd.step()
+check(w.v == 0x4000 + 24 and 'written again' in lines[0], 'without a clock, within KEEP_S: written again')
+
+# 1l. a retry lost in its turn: watched once, logged, not written a third time
+w = Word()
+gd, lines = guard(w, log_on=True, retry=True)
+gd.turn(ADDR, 12)
+w.v = 0x4000; w.clk += 1
+gd.step()                                                    # (written again: 0x400C)
+check(w.v == 0x4000 + 12 and gd.vals and gd.vals[-1][0] == 0x4000 + 12, 'the retry written, and watched')
+T[0] += 3.0                                                  # (past the log's rate limit)
+w.v = 0x4000; w.clk += 1                                     # (lost again)
+gd.step()
+check(w.v == 0x4000 and len(w.writes) == 2 and gd.lost == 2 and gd.retried == 1 and gd.writes == 2,
+      'the retry lost too: not written again (%d writes, %d lost, %d retried)' % (len(w.writes), gd.lost, gd.retried))
+check(len(lines) == 2 and 'not written again (a retry)' in lines[1], '... logged: %r' % lines[1:])
+check(not gd.vals, '... and the watch ended')
+w = Word()                                                   # (a new turn of his after the retry: watched as ever)
+gd, lines = guard(w, log_on=True, retry=True)
+gd.turn(ADDR, 12)
+w.v = 0x4000; w.clk += 1
+gd.step()
+w.clk += 1
+gd.turn(ADDR, 12)                                            # (0x4018)
+w.v = 0x4000 + 12; w.clk += 1                                # (that one lost: back to the retry's value)
+gd.step()
+check(w.v == 0x4000 + 24 and gd.retried == 2, 'a new turn after the retry, lost: written again (0x%04x)' % w.v)
+
 
 # 1j. a race: game steps of 1/70 s with a load and a store 2 ms apart; 1000 Hz mouse counts, each a read-then-write at
 # its own time; the bridge's step every 5 ms. The heading should end at the sum of the turns
@@ -234,7 +297,23 @@ for _ in range(100):
 check(b.live(False, (HW, PW), (HW - 12, PW - 8)) and not lines, '... for good, as long as it stays there; nothing logged')
 check(not b.live(False, (HW, PW), (HW - 0x300, PW)), 'a shake (0x300): the saved camera')
 check(len(lines) == 1 and '(-768, +0)' in lines[0], 'the step logged: %r' % lines)
-check(not b.live(False, (HW, PW), (HW - 12, PW - 8)), 'back within the band with no turn: the saved camera (nothing held at rest)')
+check(b.live(False, (HW, PW), (HW - 12, PW - 8)), 'the shake over, back within the band, his view unchanged: held again')
+check(len(lines) == 1 and 'left the dead band' in lines[0] and 'window closed' not in lines[0],
+      'the shake\'s step logged as such, not as the window closing: %r' % lines)
+T[0] += 3.0
+check(not b.live(False, (HW, PW), (HW - 0x300, PW)) and len(lines) == 2 and 'left the dead band' in lines[1], 'a second shake: the same')
+check(not b.live(False, (HW + 40, PW), (HW + 40 - 12, PW - 8)), '... the suit turned by the game meanwhile: the saved camera, not held')
+b, lines = band(True)
+b.live(True, (HW, PW), (HW - 12, PW - 8))
+check(not b.live(False, (HW, PW), (HW - 0x300, PW)) and len(lines) == 1 and 'window closed' in lines[0],
+      'a shake as the window closes: logged as the window closing (%r)' % lines)
+check(not b.live(False, (HW, PW), (HW - 12, PW - 8)), '... and not held after (nothing was held)')
+b, lines = band(True)
+b.live(True, (HW, PW), (HW - 12, PW - 8))
+b.live(False, (HW, PW), (HW - 12, PW - 8))
+b.live(False, (HW, PW), (HW - 0x300, PW))
+b.reset()
+check(not b.live(False, (HW, PW), (HW - 12, PW - 8)), 'reset (not his own look a while): nothing held again')
 b, lines = band(True)
 check(not b.live(False, (HW, PW), (HW - 3, PW)), 'never turned: the saved camera, as before')
 b.live(True, (HW, PW), None)
@@ -251,12 +330,127 @@ b.live(True, (HW, PW), (HW - 12, PW - 8))
 b.live(False, (HW, PW), (HW - 12, PW - 8))
 check(not lines, 'TN_VIEW_BAND_LOG off: nothing logged')
 
-# 4. live_bridge.py
+# 4. live_bridge.py: its own code (it cannot be imported: it attaches to the game at once and loops), run on a fake memory
+import ast, math, textwrap, time  # noqa: E402
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'live_bridge.py'), encoding='utf-8').read()
-check('cap_garde.turn(e + 0x1B, dx * SENS_X)' in src and 'cap_garde.step(suit_en_jeu(cap_garde.addr - 0x1B))' in src,
-      'live_bridge.py: his mouse\'s turn goes through heading_guard')
-check('bande_regard.live(time.time() - regard[\'t\'] < 0.08' in src and 'sav = (savh, u16(A_SAVP))' in src,
-      'live_bridge.py: the view sent after the window through look_band')
+tree = ast.parse(src)
+
+
+def top(*names):
+    """the module's top-level statements defining (or importing) these names, in their order"""
+    out = []
+    for n in tree.body:
+        if isinstance(n, ast.FunctionDef) and n.name in names:
+            out.append(n)
+        elif isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets):
+            out.append(n)
+        elif isinstance(n, ast.Import) and any(a.name in names for a in n.names):
+            out.append(n)
+    return out
+
+
+bridge_nodes = top('heading_guard', 'cap_garde', 'look_band', 'bande_regard', 'regard', 'suit_en_jeu', 'handle_input')
+check(len(bridge_nodes) == 7, 'live_bridge.py: handle_input, its guard and band found (%d)' % len(bridge_nodes))
+
+
+class Rx:
+    def __init__(self):
+        self.q = []
+
+    def recvfrom(self, n):
+        if not self.q:
+            raise BlockingIOError
+        return self.q.pop(0), None
+
+
+A_MASTER, A_PID, MOI = 0x200000, 0x100000, 5
+E = A_MASTER + MOI * 0x25
+mem = Mem()
+writes = []
+
+
+class G:
+    def read(self, a, n):
+        return mem.read(a, n)
+
+    def write(self, a, data):
+        if a == E + 0x1B:
+            writes.append(struct.unpack('<H', data)[0])
+        mem.write(a, data)
+
+
+ns = {'struct': struct, 'time': time, 'math': math, 'g': G(), 'rx': Rx(), 'guest': None, 'DEMO': None, 'demo': {},
+      'A_MASTER': A_MASTER, 'A_PID': A_PID, 'SENS_X': 12, 'SENS_Y': 8, 'A_PITCH': 0x110000, 'PITCH_MIN': -0x2000,
+      'PITCH_MAX': 0x2000, 'A_CLOCK': 0x120000, 'm_cur': 0x130000, 'm_warp': 0x130010, 'demo_turn': lambda e: None,
+      'centre': lambda: (160, 100)}
+ns['u16'] = lambda a: struct.unpack('<H', mem.read(a, 2))[0]
+ns['s16'] = lambda a: struct.unpack('<h', mem.read(a, 2))[0]
+ns['d32'] = lambda a: struct.unpack('<I', mem.read(a, 4))[0]
+exec(compile(ast.Module(body=bridge_nodes, type_ignores=[]), 'live_bridge.py', 'exec'), ns)
+blines = []
+ns['cap_garde'].log, ns['cap_garde'].log_on, ns['cap_garde'].retry = blines.append, True, True
+ns['bande_regard'].log, ns['bande_regard'].log_on, ns['bande_regard'].hold = blines.append, True, True
+mem.write(A_PID + 2, struct.pack('<H', MOI))
+mem.write(E, b'\x01\x01')                                   # (a suit in use)
+mem.write(E + 0x1B, struct.pack('<H', 0x4000))
+mem.write(ns['A_CLOCK'], struct.pack('<I', 500))
+M = b'M' + struct.pack('<hh', 1, 0)
+ns['rx'].q.append(M)
+ns['handle_input']()
+check(writes == [0x400C], "bridge 'M' of a count: 12 units written through the guard (%s)" % [hex(v) for v in writes])
+mem.write(E + 0x1B, struct.pack('<H', 0x4000))               # (the game stores back what it loaded: the turn lost)
+mem.write(ns['A_CLOCK'], struct.pack('<I', 501))
+ns['rx'].q.append(M)
+ns['handle_input']()
+check(writes == [0x400C, 0x400C, 0x4018], "the next handle_input: the lost turn written again first, then the new 'M' (%s)"
+      % [hex(v) for v in writes])
+check(len(blines) == 1 and 'host' in blines[0] and 'written again' in blines[0], '... logged: %r' % blines)
+mem.write(ns['A_CLOCK'], struct.pack('<I', 505))
+writes.clear()
+ns['handle_input']()                                         # (kept by the game since: nothing more)
+check(not writes and not ns['cap_garde'].vals, 'kept by the game: nothing written, the watch over')
+mem.write(E, b'\x00\x00')                                   # (the mission ends: no suit there)
+ns['rx'].q.append(M)
+ns['handle_input']()
+check(not writes, "no suit in use: an 'M' writes no heading")
+
+# the main loop's lines from the saved camera to the view sent (the loop itself never ends: those lines alone)
+lines_src = src.splitlines()
+i0 = next(i for i, l in enumerate(lines_src) if l.startswith('    mort = camera_mort() if vue == pid'))
+i1 = next(i for i, l in enumerate(lines_src) if i > i0 and l.startswith('    cam_jeu = (x + eye[0]'))
+view_code = compile(textwrap.dedent('\n'.join(lines_src[i0:i1])), 'live_bridge.py (main loop)', 'exec')
+u = 2 * math.pi / 65536
+A_SAVH, A_SAVP, A_HEADYAW, A_PENTE, A_DRAPEAU = 0x140000, 0x140002, 0x140004, 0x140006, 0x140008
+ns.update({'camera_mort': lambda: None, 'vue': 7, 'pid': 7, 'CAM': None, 'A_SAVH': A_SAVH, 'A_SAVP': A_SAVP, 'e': E,
+           'A_HEADYAW': A_HEADYAW, 'A_PENTE': A_PENTE, 'A_DRAPEAU': A_DRAPEAU, 'OWN_LOOK': True, 'PLAY': True,
+           'sonde': None, 'x': 0.0, 'y': 0.0, 'z': 0.0, 'eye': (0.0, 0.0, 0.0)})
+mem.write(E, b'\x01\x01')
+mem.write(E + 0x1B, struct.pack('<H', 0x4000))
+mem.write(ns['A_PITCH'], struct.pack('<h', 0x100))
+mem.write(A_DRAPEAU, b'\x02')                                # (no ground slope added)
+ns['regard']['tot'] = (0, 0)
+
+
+def view(window, savh, savp):
+    """the main loop's view lines run once: the heading sent (units)"""
+    mem.write(A_SAVH, struct.pack('<H', savh))
+    mem.write(A_SAVP, struct.pack('<H', savp))
+    ns['regard']['t'] = time.time() - (0.0 if window else 1.0)
+    ns.update({'head': 0x4000 * u, 'pitch': -0x100 * u})
+    exec(view_code, ns)
+    return round(ns['cam'][3] / u) & 0xffff
+
+
+blines.clear()
+check(view(True, 0x4000 - 12, 0x100 - 8) == 0x4000, 'bridge view, within the 80 ms: the live heading')
+check(view(False, 0x4000 - 12, 0x100 - 8) == 0x4000,
+      'after them, the saved camera read 12 units off: still the live heading (look_band given the saved camera)')
+check(view(False, 0x4000 - 0x300, 0x100) == 0x4000 - 0x300, '... a shake: the saved camera')
+check(len(blines) == 1 and 'left the dead band' in blines[0], '... logged: %r' % blines)
+ns['vue'] = 9                                                # (another view: the drone's)
+view(False, 0x4000 - 12, 0x100 - 8)
+ns['vue'] = 7
+check(view(False, 0x4000 - 12, 0x100 - 8) == 0x4000 - 12, 'another view in between: nothing held over (the saved camera)')
 
 print('%s (%d failed)' % ('all passed' if not fails else 'FAILED', fails))
 sys.exit(1 if fails else 0)

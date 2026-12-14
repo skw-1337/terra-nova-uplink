@@ -12293,7 +12293,9 @@ func _ground_pitch(m: Dictionary, x: float, y: float, heading: float, half: floa
 const SHIP_FIRST := 7
 const SHIP_LAST := 14
 const DROPSHIP_TYPE := 7                     # (its drawn bottom may not stay in the ground at its origin: sink 0)
-const SHIP_HULL_MAX := 1024                  # (more faces in a model than that: the lowest kept; 477 the dropship)
+# (more faces in a model than that: the lowest kept. The game's, counted in RESTNOBJ (GOG, 14/12/2026): type 7 477,
+# 8 168, 9 442, 10 158, 11 168, 12 283, 13 169, 14 168: none cut)
+const SHIP_HULL_MAX := 1024
 
 
 # A ship's foot for ship_lift: [the model's lowest point, the rectangle (x, z) under its bottom quarter, sink (how far
@@ -12393,6 +12395,11 @@ static func _foot_of(mesh: Mesh, sink: float) -> Array:
 # fewer). An upright face: its edges only (its lowest point over any spot is on one). Without a hull (foot[3] missing):
 # the flat bottom of foot[1], the rectangle under the bottom quarter, at its lowest point (9ee6ba4; it held a hull
 # narrowing under that quarter 0.06 to 0.21 above a slope).
+# The two zones do not meet: along x or y = 0 and 512 (the middle 512's sides) the ground steps, up to several units on
+# the game's maps (the outside's grid takes every 4th point of the middle's along 0 and 512 and has its own column and
+# row 192 at 512). Every point on those lines is read on both sides, the higher kept (_ground_hi): the most over a hull
+# across them is then the higher side's: no jump while it slides across them, only the step itself as it reaches or
+# leaves them.
 const SHIP_SINK := 0.134
 const SHIP_FOOT_GRID := 64                  # (more cells than that a side in one zone: not that zone's lines; a foot is
 #                                            a few units)
@@ -12437,7 +12444,7 @@ static func ship_lift(foot: Array, m: Dictionary, x: float, y: float, heading: f
 	for k in hv.size():
 		if top - wh[k] <= maxf(most, give):
 			break
-		most = maxf(most, TNData.height_at(m, wx[k], wy[k]) - wh[k])
+		most = maxf(most, _ground_hi(m, wx[k], wy[k]) - wh[k])
 	# A bound on the ground over each edge and face, from the highest corner of each 1-unit cell under the hull (a
 	# cell's two planes never rise above its corners): those that cannot reach the most so far are skipped. Only in the
 	# middle 512 (outside it: top alone).
@@ -12475,7 +12482,7 @@ static func ship_lift(foot: Array, m: Dictionary, x: float, y: float, heading: f
 
 # The highest corner of each 1-unit cell under a box on the map (lox, loy to hix, hiy), row by row from cell
 # (floor(lox), floor(loy)): an upper bound on the ground over each cell. Empty when the box is not all inside the middle
-# 512's grid (or more than SHIP_FOOT_GRID cells a side).
+# 512's grid, its sides not touched (the ground steps there: _ground_hi), or more than SHIP_FOOT_GRID cells a side.
 static func _cell_tops(m: Dictionary, lox: float, loy: float, hix: float, hiy: float) -> PackedFloat32Array:
 	var out := PackedFloat32Array()
 	var g: Dictionary = m["detail"]
@@ -12484,7 +12491,8 @@ static func _cell_tops(m: Dictionary, lox: float, loy: float, hix: float, hiy: f
 	var y0 := floori(loy)
 	var x1 := floori(hix)
 	var y1 := floori(hiy)
-	if (lox < 0.0 or loy < 0.0 or hix >= 512.0 or hiy >= 512.0 or x1 + 1 > n - 2 or y1 + 1 > n - 2
+	if (lox <= SHIP_SEAM_EPS or loy <= SHIP_SEAM_EPS or hix >= 512.0 - SHIP_SEAM_EPS or hiy >= 512.0 - SHIP_SEAM_EPS
+			or x1 + 1 > n - 2 or y1 + 1 > n - 2
 			or x1 - x0 > SHIP_FOOT_GRID or y1 - y0 > SHIP_FOOT_GRID):
 		return out
 	var h: PackedFloat32Array = g["h"]
@@ -12519,7 +12527,7 @@ static func _ground_top(r: Rect2, m: Dictionary, x: float, y: float, c: float, s
 		pts.append(Vector2(x + lx * c + lz * s, y - lx * s + lz * c))
 	var top := -INF
 	for p in pts:
-		top = maxf(top, TNData.height_at(m, p.x, p.y))
+		top = maxf(top, _ground_hi(m, p.x, p.y))
 	for zone: Array in [[1.0, 0.0], [4.0, -256.0]]:          # (grid = (world - off) / size: the middle 512, the outside)
 		var sz: float = zone[0]
 		var off: float = zone[1]
@@ -12538,7 +12546,7 @@ static func _ground_top(r: Rect2, m: Dictionary, x: float, y: float, c: float, s
 			for gj in range(ceili(lo.y), floori(hi.y) + 1):
 				var v := Vector2(gi, gj)
 				if Geometry2D.is_point_in_polygon(v, poly) or _on_edges(v, g):
-					top = maxf(top, TNData.height_at(m, gi * sz + off, gj * sz + off))
+					top = maxf(top, _ground_hi(m, gi * sz + off, gj * sz + off))
 		for e in 4:                                             # (edges across sides and diagonals)
 			var a := g[e]
 			var b := g[(e + 1) % 4]
@@ -12549,7 +12557,7 @@ static func _ground_top(r: Rect2, m: Dictionary, x: float, y: float, c: float, s
 					continue
 				for k in range(ceili(minf(da, db)), floori(maxf(da, db)) + 1):
 					var q := a.lerp(b, (float(k) - da) / (db - da))
-					top = maxf(top, TNData.height_at(m, q.x * sz + off, q.y * sz + off))
+					top = maxf(top, _ground_hi(m, q.x * sz + off, q.y * sz + off))
 	return top
 
 
@@ -12564,7 +12572,7 @@ static func _on_edges(v: Vector2, g: Array[Vector2]) -> bool:
 # h0, h1): ground - edge at its ends and where it crosses the cells' sides and diagonals, in both zones' cells where it
 # reaches them (ship_lift). Plain floats, not Vector2: 64 bits.
 static func _edge_rise(m: Dictionary, f0: float, g0: float, h0: float, f1: float, g1: float, h1: float) -> float:
-	var most := maxf(TNData.height_at(m, f0, g0) - h0, TNData.height_at(m, f1, g1) - h1)
+	var most := maxf(_ground_hi(m, f0, g0) - h0, _ground_hi(m, f1, g1) - h1)
 	for zone in 2:
 		if not _in_zone(zone, minf(f0, f1), minf(g0, g1), maxf(f0, f1), maxf(g0, g1)):
 			continue
@@ -12583,7 +12591,7 @@ static func _edge_rise(m: Dictionary, f0: float, g0: float, h0: float, f1: float
 				continue
 			for k in range(ceili(minf(dp, dq)), floori(maxf(dp, dq)) + 1):
 				var t := (float(k) - dp) / (dq - dp)
-				most = maxf(most, TNData.height_at(m, lerpf(f0, f1, t), lerpf(g0, g1, t)) - lerpf(h0, h1, t))
+				most = maxf(most, _ground_hi(m, lerpf(f0, f1, t), lerpf(g0, g1, t)) - lerpf(h0, h1, t))
 	return most
 
 
@@ -12623,16 +12631,37 @@ static func _inside_rise(m: Dictionary, ax: float, ay: float, ha: float, bx: flo
 				var u := ((qx - ax) * e2y - (qy - ay) * e2x) / d
 				var w := (e1x * (qy - ay) - e1y * (qx - ax)) / d
 				if u >= -1e-9 and w >= -1e-9 and u + w <= 1.0 + 1e-9:
-					most = maxf(most, TNData.height_at(m, qx, qy) - (ha + u * (hb - ha) + w * (hc - ha)))
+					most = maxf(most, _ground_hi(m, qx, qy) - (ha + u * (hb - ha) + w * (hc - ha)))
 	return most
 
 
 # Whether a box on the map (lox, loy to hix, hiy) reaches the middle 512 (zone 0: its 1-unit cells) or outside it
-# (zone 1: its 4-unit cells)
+# (zone 1: its 4-unit cells), touching its sides included (both are read there: _ground_hi)
 static func _in_zone(zone: int, lox: float, loy: float, hix: float, hiy: float) -> bool:
 	if zone == 0:
-		return hix >= 0.0 and hiy >= 0.0 and lox < 512.0 and loy < 512.0
-	return lox < 0.0 or loy < 0.0 or hix >= 512.0 or hiy >= 512.0
+		return (hix >= -SHIP_SEAM_EPS and hiy >= -SHIP_SEAM_EPS and lox <= 512.0 + SHIP_SEAM_EPS
+				and loy <= 512.0 + SHIP_SEAM_EPS)
+	return (lox <= SHIP_SEAM_EPS or loy <= SHIP_SEAM_EPS or hix >= 512.0 - SHIP_SEAM_EPS
+			or hiy >= 512.0 - SHIP_SEAM_EPS)
+
+
+# The ground at (x, y) for ship_lift: TNData.height_at, but on the middle 512's sides (x or y = 0 or 512, the other
+# between 0 and 512, to SHIP_SEAM_EPS: the points ship_lift takes there come out of a division) the higher of the two
+# zones' grids, each read at its edge. The ground steps there (the zones' grids do not meet: up to several units on the
+# game's maps), and the most of ground - hull over a hull across that line is the higher side's.
+const SHIP_SEAM_EPS := 1e-6
+static func _ground_hi(m: Dictionary, x: float, y: float) -> float:
+	var h := TNData.height_at(m, x, y)
+	var outer: Dictionary = m["outer"]
+	if outer.is_empty():
+		return h
+	var e := SHIP_SEAM_EPS
+	var in_x := x >= -e and x <= 512.0 + e
+	var in_y := y >= -e and y <= 512.0 + e
+	if ((in_y and (absf(x) <= e or absf(x - 512.0) <= e)) or (in_x and (absf(y) <= e or absf(y - 512.0) <= e))):
+		h = maxf(h, maxf(TNData._planar(m["detail"], clampf(x, 0.0, 512.0), clampf(y, 0.0, 512.0)),
+				TNData._planar(outer, (x + 256.0) / 4.0, (y + 256.0) / 4.0)))
+	return h
 
 
 # Half the model's length by class and type, when its node has none (no model in the data: a box).

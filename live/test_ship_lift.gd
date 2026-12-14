@@ -16,6 +16,10 @@
 #     no longer held above it; 8. the time of one lift over a dropship-sized hull;
 #  9. an open model (v564 b): a wing of single faces looking up, its tip drooping to the ground (type 12's, MISS26
 #     hidden rig 14/12/2026: its tip stayed 0.34 in a dune when only faces looking down or sideways were taken).
+# 10. across the middle 512's sides (x or y = 0 and 512), where the ground steps between the two zones' grids: a hull
+#     sliding and turning over them, flown level, against the brute force sampling both sides, and no jump (the lift
+#     takes the higher side); on a step map made for it and on a map laid out as TNData's loader does (the outside
+#     copying every 4th point of the middle, its column and row 192 its own).
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_ship_lift.gd
 extends SceneTree
 
@@ -169,8 +173,12 @@ func hull_brute(foot: Array, mesh: Mesh, m: Dictionary, x: float, y: float, head
 # A run of a hull along a path: every point for the jumps, one in `every` against the brute force over the mesh's
 # faces (never under it; never over by more than (ground slope + the hull's own slant) x the step)
 func run_hull(name: String, mesh: Mesh, sink: float, m: Dictionary, path: Array, slope: float, above := 0.3,
-		slant := 0.0, every := 5) -> void:
+		slant := 0.0, every := 5, level := INF, seam_step := -1.0) -> void:
 	var foot: Array = Viewer._foot_of(mesh, sink)
+	var hv: PackedVector3Array = foot[3]["v"]
+	var touched := false                                      # (seam_step: the hull reached a side of the middle 512)
+	var entries := 0
+	var entry_worst := 0.0
 	var under := 0
 	var over := 0
 	var lifted := 0
@@ -180,13 +188,19 @@ func run_hull(name: String, mesh: Mesh, sink: float, m: Dictionary, path: Array,
 	var prev := -1.0
 	for k in path.size():
 		var p: Vector3 = path[k]
-		var oy := TND.height_at(m, p.x, p.y) + above
+		var oy := TND.height_at(m, p.x, p.y) + above if level == INF else level   # (level: flown at that height)
 		var l: float = Viewer.ship_lift(foot, m, p.x, p.y, p.z, oy)
 		if l > 0.0:
 			lifted += 1
+		var touches := seam_step >= 0.0 and touches_side(hv, p)
 		if prev >= 0.0:
-			worst = maxf(worst, absf(l - prev))
+			if touches != touched:
+				entries += 1
+				entry_worst = maxf(entry_worst, absf(l - prev))
+			else:
+				worst = maxf(worst, absf(l - prev))
 		prev = l
+		touched = touches
 		if k % every != 0:
 			continue
 		tested += 1
@@ -201,6 +215,29 @@ func run_hull(name: String, mesh: Mesh, sink: float, m: Dictionary, path: Array,
 			[name, tested, under, over, gap, lifted, path.size()])
 	check(worst <= 2.0 * slope * 0.05 + 1e-3, "%s: no jump (largest step %.4f, bound %.4f)" %
 			[name, worst, 2.0 * slope * 0.05])
+	if seam_step >= 0.0:
+		# reaching the step or leaving it: up or down by no more than the step itself
+		check(entries > 0 and entry_worst <= seam_step + 2.0 * slope * 0.05 + 1e-3,
+				"%s: onto and off the step %d times, by %.4f at most (the step %.4f)" % [name, entries, entry_worst, seam_step])
+
+
+# Whether a hull (its corners hv, its origin and heading p) reaches across a side of the middle 512 (x or y = 0 or
+# 512, the other between 0 and 512)
+func touches_side(hv: PackedVector3Array, p: Vector3) -> bool:
+	var c := cos(-p.z)
+	var s := sin(-p.z)
+	var lo := Vector2(INF, INF)
+	var hi := -lo
+	for q in hv:
+		var w := Vector2(p.x + q.x * c + q.z * s, p.y - q.x * s + q.z * c)
+		lo = lo.min(w)
+		hi = hi.max(w)
+	for side: float in [0.0, 512.0]:
+		if lo.x <= side and hi.x >= side and hi.y >= 0.0 and lo.y <= 512.0:
+			return true
+		if lo.y <= side and hi.y >= side and hi.x >= 0.0 and lo.x <= 512.0:
+			return true
+	return false
 
 
 func _process(_delta: float) -> bool:
@@ -401,6 +438,62 @@ func _process(_delta: float) -> bool:
 	var tip := hull_most(wingm, slope_x, 30.0, 30.0, 0.0, oyw + lw, 0.05)
 	check(lw > 0.3, "open wing landed on a slope: lifted for its tip, not only its box (0.2) (%.4f)" % lw)
 	check(absf(tip - 0.133) < 1e-4, "open wing landed on a slope: nowhere deeper than its 0.133 at its origin (%.4f)" % tip)
+	seams(boxm)
 	print("%d checks, %d failed" % [checks, fails])
 	quit(1 if fails > 0 else 0)
 	return false
+
+
+# A path from a to b (x, y, heading), every 0.05 on the map
+func line(a: Vector3, b: Vector3) -> Array:
+	var out := []
+	var n := ceili(Vector2(b.x - a.x, b.y - a.y).length() / 0.05)
+	for k in n + 1:
+		out.append(a.lerp(b, float(k) / n))
+	return out
+
+
+# 10. the seams between the middle 512 and the outside
+func seams(boxm: Mesh) -> void:
+	# a step map: the middle rising to 2.4 at x = 512 where the outside is about 0; the outside rising to 2.5 at y = 0
+	# (its row 64) where the middle is about 0. Read on one side only, the higher side's edge was missed.
+	var step := {"detail": grid(513, func(gx, gy): return 0.4 * maxf(0.0, gx - 506.0) + 0.3 * sin(0.7 * gy)),
+			"outer": grid(257, func(gx, gy): return 2.5 if gy == 64 else (0.5 if gy == 63 else 0.2 * sin(float(gx))))}
+	var d512 := TND.height_at(step, 511.999, 256.0)
+	var o512 := TND.height_at(step, 512.0, 256.0)
+	# (the step: 2.4 + 0.3 at most at x = 512, 2.5 + 0.3 at y = 0; 2.8 a bound)
+	check(d512 - o512 > 2.0, "step map: the ground steps at x = 512 (%.3f inside, %.3f outside)" % [d512, o512])
+	var top: float = Viewer._ground_hi(step, 512.0, 256.0)
+	check(absf(top - maxf(d512, o512)) < 0.01, "on x = 512: both sides read, the higher kept (%.3f)" % top)
+	check(Viewer._ground_hi(step, 600.0, 256.0) == TND.height_at(step, 600.0, 256.0)
+			and Viewer._ground_hi(step, 300.0, 256.0) == TND.height_at(step, 300.0, 256.0)
+			and Viewer._ground_hi(step, 512.0, 600.0) == TND.height_at(step, 512.0, 600.0), "off the sides: the ground as it is")
+	run_hull("box hull sliding over x = 512, turning", boxm, 0.0, step,
+			line(Vector3(508.5, 256.0, 0.0), Vector3(515.5, 256.3, 0.6)), 0.7, 0.0, 0.0, 5, 1.0, 2.8)
+	run_hull("box hull sliding over y = 0, turning", boxm, 0.0, step,
+			line(Vector3(256.0, -3.5, 0.3), Vector3(256.4, 3.5, 1.2)), 0.7, 0.0, 0.0, 5, 0.5, 2.8)
+	run_hull("box hull over the corner (512, 0), turning", boxm, 0.0, step,
+			line(Vector3(509.5, 2.5, 0.0), Vector3(514.5, -2.5, 2.0)), 0.7, 0.0, 0.0, 5, 0.5, 2.8)
+	var wedge := hull_mesh([[Vector3(-1.0, 0.0, -0.8), Vector3(1.0, 0.5, -0.8), Vector3(1.0, 0.5, 0.8),
+			Vector3(-1.0, 0.0, 0.8), Vector3(-1.0, 0.9, -0.8), Vector3(1.0, 0.9, -0.8), Vector3(1.0, 0.9, 0.8),
+			Vector3(-1.0, 0.9, 0.8)]])
+	run_hull("wedge hull sliding over x = 512, turning", wedge, 0.0, step,
+			line(Vector3(515.5, 255.7, 2.5), Vector3(508.5, 256.0, 3.3)), 0.7, 0.0, 0.25, 5, 1.0, 2.8)
+	# the loader's layout (TNData: resource 85 with its middle 128 x 128 overwritten by every 4th point of 86)
+	var fd := func(gx, gy): return 0.6 * sin(0.9 * gx) * cos(0.7 * gy) + (1.2 if (3 * gx + gy) % 11 == 0 else 0.0)
+	var fo := func(gx, gy):
+		if gx >= 64 and gx < 192 and gy >= 64 and gy < 192:
+			return fd.call(4 * (gx - 64), 4 * (gy - 64))
+		return 0.8 * sin(0.5 * gx) + 0.5 * cos(0.3 * gy) + 0.6
+	var lay := {"detail": grid(513, fd), "outer": grid(257, fo)}
+	var worst := 0.0
+	for j in 512:
+		worst = maxf(worst, absf(TND.height_at(lay, 0.0, j) - TND.height_at(lay, -1e-4, j)))
+		worst = maxf(worst, absf(TND.height_at(lay, 511.9999, j) - TND.height_at(lay, 512.0, j)))
+	check(worst > 0.5, "loader's layout: the ground steps on the sides (%.3f at most)" % worst)
+	run_hull("loader's layout: box hull sliding over x = 0, turning", boxm, 0.0, lay,
+			line(Vector3(-3.5, 100.3, 0.2), Vector3(3.5, 100.9, 1.4)), 2.5, 0.0, 0.0, 5, 0.0, worst)
+	run_hull("loader's layout: box hull sliding over y = 512, turning", boxm, 0.0, lay,
+			line(Vector3(300.7, 508.5, 0.5), Vector3(301.2, 515.5, -0.7)), 2.5, 0.0, 0.0, 5, 0.0, worst)
+	run_hull("loader's layout: box hull over the corner (512, 512), turning", boxm, 0.0, lay,
+			line(Vector3(509.0, 509.5, 0.0), Vector3(515.0, 514.5, 3.0)), 2.5, 0.0, 0.0, 5, 0.0, worst)

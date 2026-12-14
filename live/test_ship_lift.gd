@@ -6,7 +6,9 @@
 #  2. flat ground lifts nothing, in the air or landed 0.133 in it (as the game draws it);
 #  3. a ship flown as the game does (0.3 over the ground at its origin) across a crest, along and across it, turned 0 to
 #     180 degrees, over rough ground and over the outside's 4-unit cells: never under the brute force, never over the
-#     true highest point, and no jump (a 0.05 move changes it by at most twice the steepest slope x 0.05).
+#     true highest point, and no jump (a 0.05 move changes it by at most twice the steepest slope x 0.05);
+#  4. the dropship (foot[2] = 0) with its drawn bottom under the ground at its origin clears the crest (the residual
+#     clip of the hidden rig, mission 12, 14/12/2026); types 8 to 14 keep their 0.133 in flat ground (SHIP_SINK).
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_ship_lift.gd
 extends SceneTree
 
@@ -65,19 +67,21 @@ func brute(foot: Array, m: Dictionary, x: float, y: float, heading: float, oy: f
 			top = maxf(top, TND.height_at(m, x + lx * c + lz * s, y - lx * s + lz * c))
 			lz += step
 		lx += step
-	return maxf(0.0, top - maxf(oy + float(foot[0]), TND.height_at(m, x, y)))
+	var bottom := oy + float(foot[0])
+	var sink: float = float(foot[2]) if foot.size() > 2 else INF
+	return maxf(0.0, top - maxf(bottom, minf(TND.height_at(m, x, y), bottom + sink)))
 
 
 # A run of the ship along a path: each point checked against the brute force (within slope x step: the brute force
 # can only under-read) and the step from the last point (no jump).
-func run(name: String, foot: Array, m: Dictionary, path: Array, slope: float) -> void:
+func run(name: String, foot: Array, m: Dictionary, path: Array, slope: float, above := 0.3) -> void:
 	var under := 0
 	var over := 0
 	var worst := 0.0
 	var prev := -1.0
 	var lifted := 0
 	for p in path:
-		var oy := TND.height_at(m, p.x, p.y) + 0.3            # (the game: 0.2 to 0.4 over the ground at its origin)
+		var oy := TND.height_at(m, p.x, p.y) + above          # (the game: 0.2 to 0.4 over the ground at its origin)
 		var l: float = Viewer.ship_lift(foot, m, p.x, p.y, p.z, oy)
 		var b := brute(foot, m, p.x, p.y, p.z, oy)
 		if l < b - 1e-4:
@@ -147,6 +151,21 @@ func _process(_delta: float) -> bool:
 	# 4. a foot past SHIP_FOOT_GRID cells skips the lines (still corners): runs, never negative
 	var big := [0.0, Rect2(-40.0, -40.0, 80.0, 80.0)]
 	check(Viewer.ship_lift(big, crest, 20.0, 30.0, 0.0, 0.3) >= 0.0, "an 80-unit foot: runs")
+	# 5. the dropship (foot[2] = 0): its drawn bottom under the ground at its origin (mission 12: z 0.075 over a crest,
+	#    the bottom 0.425 under it). Floored at the origin's ground, its nose stayed in the crest; now it clears it.
+	var ds := [0.0, foot[1], 0.0]
+	var floored: float = Viewer.ship_lift(foot, crest, 19.0, 30.0, 0.0, -0.425)
+	var cleared: float = Viewer.ship_lift(ds, crest, 19.0, 30.0, 0.0, -0.425)
+	check(absf(floored - 2.0) < 1e-4, "no foot[2]: bottom floored at the origin's ground, 0.425 left in the crest (%.4f)" % floored)
+	check(absf(cleared - 2.425) < 1e-4, "dropship: its bottom up to the crest (%.4f)" % cleared)
+	check(absf(Viewer.ship_lift(ds, flat, 19.0, 30.0, 0.0, -0.3) - 0.3) < 1e-4, "dropship 0.3 into flat ground: up onto it")
+	check(Viewer.ship_lift(ds, flat, 19.0, 30.0, 0.0, 0.3) == 0.0, "dropship over flat ground: no lift")
+	var ships := [-0.133, foot[1], Viewer.SHIP_SINK]
+	check(Viewer.ship_lift(ships, flat, 19.0, 30.0, 0.0, 0.0) == 0.0, "types 8 to 14 0.133 in flat ground: kept (SHIP_SINK)")
+	check(absf(Viewer.ship_lift(ships, flat, 19.0, 30.0, 0.0, -0.3) - (0.3 - Viewer.SHIP_SINK + 0.133)) < 1e-4,
+			"types 8 to 14 deeper than SHIP_SINK: up to it")
+	run("dropship across a crest, bottom 0.2 under its origin's ground", ds, crest, across, 2.0, -0.3)
+	run("dropship over rough ground, bottom 0.4 under", ds, rough, wander, 3.0, -0.4)
 	print("%d checks, %d failed" % [checks, fails])
 	quit(1 if fails > 0 else 0)
 	return false

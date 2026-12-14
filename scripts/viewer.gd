@@ -2084,7 +2084,8 @@ func _add_object(m: Dictionary, cls: int, sub: int, x: float, y: float, heading:
 			if cls == 2 or (cls == 4 and sub == MINE_TYPE):
 				mi.set_meta("half", md["half_len"])      # (its pitch on the ground: _ground_pitch)
 			if cls == 3 and sub >= SHIP_FIRST and sub <= SHIP_LAST:
-				mi.set_meta("foot", _foot_of(md["mesh"]))   # (kept out of the slopes: ship_lift)
+				mi.set_meta("foot", _foot_of(md["mesh"]) +  # (kept out of the slopes: ship_lift)
+						[0.0 if sub == SHIP_FIRST else SHIP_SINK])
 	elif TNObjects.is_sprite(ref):
 		var sp: Dictionary = objects.sprite(ref, pal, pal_key)
 		if not sp.is_empty():
@@ -12313,6 +12314,12 @@ func _foot_of(mesh: Mesh) -> Array:
 # ground under its origin, as before. In the air: 0, unless the ground under it reaches its hull (the game holds the
 # dropship only 0.2 to 0.4 above a ridge's crest at its origin). The highest of the ground's planes under points
 # moving with it: continuous along its path and its turns, no jump from one draw to the next.
+# foot[2], how far the drawn bottom may stay under the ground at its origin (_add_object: SHIP_SINK for types 8 to 14, 0
+# for the dropship). The dropship flies with z only 0.1 to 0.45 over a crest at its origin, its drawn bottom (z - 0.5)
+# under that ground; floored there, its nose stayed up to 0.28 in the crest (mission 12, hidden rig 14/12/2026). With
+# 0 its whole bottom clears the highest ground under its foot. (No foot[2]: no limit, the bottom floored at the
+# origin's ground as before.)
+const SHIP_SINK := 0.134
 const SHIP_FOOT_GRID := 64                  # (more cells than that a side in one zone: not that zone's lines; a foot is
 #                                            a few units)
 # The highest ground under the turned rectangle of a foot, exactly: the ground is planes over triangles (1-unit cells
@@ -12362,7 +12369,9 @@ static func ship_lift(foot: Array, m: Dictionary, x: float, y: float, heading: f
 				for k in range(ceili(minf(da, db)), floori(maxf(da, db)) + 1):
 					var q := a.lerp(b, (float(k) - da) / (db - da))
 					top = maxf(top, TNData.height_at(m, q.x * sz + off, q.y * sz + off))
-	return maxf(0.0, top - maxf(oy + float(foot[0]), TNData.height_at(m, x, y)))
+	var bottom := oy + float(foot[0])
+	var sink: float = float(foot[2]) if foot.size() > 2 else INF
+	return maxf(0.0, top - maxf(bottom, minf(TNData.height_at(m, x, y), bottom + sink)))
 
 
 static func _on_edges(v: Vector2, g: Array[Vector2]) -> bool:

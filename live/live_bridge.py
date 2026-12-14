@@ -3670,6 +3670,7 @@ def barre_loop():
 
     class MI(ctypes.Structure):
         _fields_ = [('cbSize', wt.DWORD), ('rcMonitor', wt.RECT), ('rcWork', wt.RECT), ('dwFlags', wt.DWORD)]
+    sous = keep_front.UnderLog(lambda m: print(m, flush=True))   # (Uplink put under another window: keep_front.py)
     hw = None
     while True:
         time.sleep(0.25)
@@ -3692,8 +3693,12 @@ def barre_loop():
             autre = fg if fg and q.value not in (g.pid, viewer.pid) else None
             # (no move, no size, never activated; its flag read and set under devant's lock: keep_front.py)
             # (and every turn while that window is under Uplink: a turn on the Alt+Tab switcher had left it over)
-            keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre, prev=lambda h: u.GetWindow(h, 3),
-                                   desk=bureau)
+            if keep_front.set_topmost(u, hw, veut, ctypes.c_void_p, fg=autre, prev=lambda h: u.GetWindow(h, 3),
+                                      desk=bureau):
+                # (said: the window brought in front, its title cut and class only, at most once every 5 s)
+                t = ctypes.create_unicode_buffer(256); u.GetWindowTextW(autre, t, 256)
+                c = ctypes.create_unicode_buffer(256); u.GetClassNameW(autre, c, 256)
+                sous.say(time.monotonic(), t.value, c.value)
         except Exception:
             pass
 

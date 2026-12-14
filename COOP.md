@@ -26,6 +26,8 @@ Steam shows you both as playing **Spacewar**. That's normal: it's Valve's test a
 3. Invite your friend from the list at the top right of Uplink.
 4. When he has pressed **READY**, click **Outfit Complete** in the game and play. Before that, Outfit Complete and Enter wait for him, and Uplink says who you are waiting for. If he is away, click Outfit Complete again (or press Enter) within 3 seconds (not a quick double click) to start without him. A one-man mission doesn't wait.
 
+On the host, Esc on **Mission Outfitting** and the game's other screens (briefing, debriefing, its menus, the pause) is the game's own: Uplink's menu opens there with **F5** (unless you changed its key on the **Controls** page). In a mission's 3D view, Esc opens Uplink's menu too (its **Options** can give Esc back to the game).
+
 ## Guest
 
 1. Click **JOIN A FRIEND**.

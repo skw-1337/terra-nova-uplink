@@ -74,7 +74,8 @@ def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK, fg=None, prev=Non
     """Uplink's window "always on top" or not (barre_loop), its flag read and set under the lock. fg: the window in
     front, another application's (None: none, or the game's or Uplink's own): Uplink taken off the top goes right
     under it, not over it; and every turn while Uplink is not wanted on top and that window is an ordinary one below
-    Uplink (prev: GetWindow(h, GW_HWNDPREV), see over). desk(h): h is the desktop (never put under it)"""
+    Uplink (prev: GetWindow(h, GW_HWNDPREV), see over). desk(h): h is the desktop (never put under it). True when
+    Uplink was put under fg this turn"""
     if fg and desk is not None and desk(fg):
         fg = None
     with lock:
@@ -84,6 +85,38 @@ def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK, fg=None, prev=Non
         if not want and fg and fg != hw and not u.GetWindowLongW(fg, -20) & 8 and \
                 (top or (prev is not None and over(fg, hw, prev))):
             u.SetWindowPos(hw, ptr(fg), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+            return True                                    # (put under fg: UnderLog)
+    return False
+
+
+# Uplink put under another application's window brought in front (set_topmost True): said in the host's log, at most
+# once every UNDER_EVERY s (the turns between counted: '+N since'), with that window's title (cut to TITLE_MAX characters) and class
+# only: nothing else of the player's (14/12/2026: to tell, from the log, which window took Uplink's place).
+UNDER_EVERY, TITLE_MAX, CLASS_MAX = 5.0, 40, 64
+
+
+def clip(s, n):
+    """s on one line, printable characters only, at most n characters ('...' at the end when cut)"""
+    s = ''.join(ch if ch.isprintable() else ' ' for ch in (s or '')).strip()
+    return s if len(s) <= n else s[:n - 3].rstrip() + '...'
+
+
+class UnderLog:
+    def __init__(self, log, every=UNDER_EVERY):
+        self.log, self.every = log, every
+        self.said_t, self.quiet = None, 0
+
+    def say(self, now, title, cls):
+        """Uplink went under the window (title, cls) this turn: said unless said less than every s ago (whatever the
+        window: never a line a turn); True when said"""
+        w = (clip(title, TITLE_MAX), clip(cls, CLASS_MAX))
+        if self.said_t is not None and now - self.said_t < self.every:
+            self.quiet += 1
+            return False
+        more = ' (+%d since)' % self.quiet if self.quiet else ''
+        self.log('keep_front: under "%s" [%s]%s' % (w[0], w[1], more))
+        self.said_t, self.quiet = now, 0
+        return True
 
 
 def over(up, dos, prev, limit=4000):

@@ -4,8 +4,14 @@
 #   squad columns   0x391E50 + c * 0x32: +6 pilot id, +8 suit, +9..+0xC weapons (left 1, left 2, right 1, right 2;
 #                   a two-slot weapon leaves 0 in the second), +0xD ASF
 #   pilot rows      0x390348 + r * 494: +0 pilot id (name: RESGAME 0x16C), +5 specialty; id -> row: 0x391F4D + id
-#   list            rows shown 0x43D2FC.. (count: word 0x43D468), status byte 0x43E61D + row
-#                   (0 available, 1 injured, 2 away; in a column: ready)
+#   list            rows shown 0x43D2FC.., status byte 0x43E61D + row (0 available, 1 injured, 2 away; in a column:
+#                   ready). Read in both exes (14/12/2026): a screen setup the game's scripts call (0x2B6BD8, the one that
+#                   takes the mission note 0x428BF0; the outfitting screen's, not checked live) builds it
+#                   (0x2B6A90): specialty 0 to 5, rows 1 to 12 of that specialty, in that order (row 0, the host's, never
+#                   in it; row -> place 0x43D476 + row); the count is not kept anywhere: the game's pick list always
+#                   shows 12 places (0x2B9A7D). Word 0x43D468 is NOT its count: the squad's size (0x2B6C74: 1 in
+#                   mission 29, else byte 0x391F6E), the columns the game's status (0x2B6B24) and setup look at. Before
+#                   that setup the list is zeros: row 0 twelve times on the guest's window (13/12/2026)
 #   mission items   suits 0x4412BC (count 0x35D0F2), weapons 0x4412BF (0x35D0F0), ASF 0x4412B0 (0x35D0F1; the
 #                   first two, Demolition / Repair pack, come with the specialty), two-slot flag 0x395111 + w * 0x24
 #   suit rules      RESMISS 0x6B4 (weapons) / 0x6B5 (ASF): high byte of word [id] = the suits allowed (bit = suit)
@@ -47,7 +53,8 @@ from game_addr import ga
 
 SQUAD, SQUAD_N = ga(0x391E50), 0x32
 ROWS, ROW_N, ID2ROW = ga(0x390348), 494, ga(0x391F4D)
-LIST, LIST_COUNT, STATUS = ga(0x43D2FC), ga(0x43D468), ga(0x43E61D)
+LIST, LIST_COUNT, STATUS = ga(0x43D2FC), ga(0x43D468), ga(0x43E61D)   # (LIST_COUNT: the squad's size, see above)
+LIST_MAX, LIST_SPECS = 12, 6           # the game's list: rows 1 to 12, specialties 0 to 5 (0x2B6A90)
 SUITS, WEAPONS, ASFS = ga(0x4412BC), ga(0x4412BF), ga(0x4412B0)
 N_SUITS, N_WEAPONS, N_ASF = ga(0x35D0F2), ga(0x35D0F0), ga(0x35D0F1)
 TWO_SLOT, ASF_DEFAULT, ASF_OVERRIDE = ga(0x395111), ga(0x390328), ga(0x43D2F8)
@@ -201,6 +208,7 @@ class Lobby:
         self.dirty = False               # a redraw to post as soon as the screen waits for it
         self.pal, self.pal_t = b'', 0.0   # the palette last sent (again every 5 s, his window may have restarted)
         self.was_outfit, self.note = False, ''
+        self.pilots_said, self.list_rebuilt = False, False   # (the pilot list said in the log on this screen)
         self.names, self.wnames, self.snames, self.anames, self.opnames = {}, {}, {}, {}, []
         self.rsb_files = []              # RESCUSTM 0x974: the Random Scenario Builder's mission files
         self.wmask, self.amask, self.outfit_str = {}, {}, []
@@ -335,11 +343,24 @@ class Lobby:
         mission before (locks_live): nothing fixed"""
         return c > 0 and self.locks_live() and self.u8(LOCKS + c) != 0
 
+    def list_rows(self):
+        """the rows of the game's pilot list, in its order, each once (see LIST above): the game's list where it holds
+        them, else (not built yet: zeros, row 0 the host's twelve times, 13/12/2026) the order the game builds"""
+        built = [r for spec in range(LIST_SPECS) for r in range(1, LIST_MAX + 1)
+                 if self.u8(ROWS + ROW_N * r + 5) == spec]
+        want, out = set(built), []
+        for row in self.g.read(LIST, LIST_MAX)[:len(built)]:
+            if row in want and row not in out:
+                out.append(row)
+        rebuilt = len(out) < len(built)
+        out += [r for r in built if r not in out]
+        return out, rebuilt
+
     def pilots(self):
-        rows = self.g.read(LIST, 16)
+        rows, self.list_rebuilt = self.list_rows()
         used = {self.u8(ID2ROW + self.column(c)['pilot']) for c in range(4)}
         out = []
-        for row in rows[:12]:
+        for row in rows:
             pid = self.u8(ROWS + ROW_N * row)
             spec = self.u8(ROWS + ROW_N * row + 5)
             st = 3 if row in used else self.u8(STATUS + row)
@@ -403,6 +424,12 @@ class Lobby:
                 self.note = (self.g.read(NOTE, 600) or b'').split(b'\0')[0].replace(b'\x01', b'\n').decode('cp850', 'replace')
                 self.note_of = key                     # settled a tick after the screen: its note read again then
         self.was_outfit = outfit
+        pilots = self.pilots()
+        if outfit and not self.pilots_said:            # once per outfitting screen
+            print('coop: lobby: pilots count %d list %s%s' % (
+                len(pilots), [p['row'] for p in pilots],
+                ' (the game\'s list not built: in the game\'s order)' if self.list_rebuilt else ''), flush=True)
+        self.pilots_said = outfit
         no = struct.unpack('<I', self.g.read(MISSION_NO, 4))[0]
         op = self.opnames[no - 1] if 0 < no <= len(self.opnames) else ''
         msnfile = 'MISS%d.RES' % no if 0 < no < 100 else ''
@@ -427,7 +454,7 @@ class Lobby:
                 'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
                 'op': op, 'note': self.note if self.note_of == self._mission_key() else '', 'squad': self.squad_size(),
                 'msnfile': msnfile, 'msnsum': self.msn_sum(msnfile), 'chat': self.chat[-12:],
-                'cols': cols, 'pilots': self.pilots(),
+                'cols': cols, 'pilots': pilots,
                 'suits': [[s, self.snames.get(s, 'Suit %d' % s), self.suit_spec(s)] for s in suits],
                 'weapons': [[w, self.wnames.get(w, '#%d' % w), self.wmask.get(w, 0xFF), 1 if self.two_slot(w) else 0,
                              self.weapon_spec(w)] for w in weapons],

@@ -103,6 +103,8 @@ class HeadingGuard:
             self.vals = [self._ent(cur)]
         else:
             self.vals[-1][1:3] = [self._clk(), self.now()]  # (the word's until now)
+            for v in self.vals:                     # (a new turn of his: a loss now also drops this turn,
+                v[3] = True                         #  so every value watched may be written again)
         want = (cur + extra + turn) & 0xffff
         self.write(addr, want)
         self.writes += 1

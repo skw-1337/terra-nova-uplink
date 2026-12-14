@@ -205,6 +205,16 @@ gd.turn(ADDR, 12)                                            # (0x4018)
 w.v = 0x4000 + 12; w.clk += 1                                # (that one lost: back to the retry's value)
 gd.step()
 check(w.v == 0x4000 + 24 and gd.retried == 2, 'a new turn after the retry, lost: written again (0x%04x)' % w.v)
+w = Word()                                                   # (a new turn after the retry, lost back to the RETRY's base)
+gd, lines = guard(w, log_on=True, retry=True)
+gd.turn(ADDR, 12)
+w.v = 0x4000; w.clk += 1
+gd.step()                                                    # (retry: 0x400C)
+w.clk += 1
+gd.turn(ADDR, 12)                                            # (0x4018)
+w.v = 0x4000; w.clk += 1                                     # (lost back to 0x4000: his new turn must not be dropped)
+gd.step()
+check(w.v == 0x4000 + 24, 'a new turn after the retry, lost back to the old value: both turns written again (0x%04x)' % w.v)
 
 
 # 1j. a race: game steps of 1/70 s with a load and a store 2 ms apart; 1000 Hz mouse counts, each a read-then-write at

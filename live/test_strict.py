@@ -491,4 +491,53 @@ look(1.1, 14)
 check('left standing, the player far from the point: "go to nav point" typed, never "follow me"',
       any(a[0] == MOVE for a in o.sent) and any('the player far from it' in l for l in logs)
       and not any('(366, 300): "follow me" for a moment' in l for l in logs))
+
+# ---------------------------------------------------------------- without the order wheel (14/12/2026)
+# The launcher's switches as the bridge reads them: strict orders on unless turned off, the wheel on or off
+check('switches: strict orders on with the wheel off', strict.wanted({}) == (False, True))
+check('switches: the wheel and strict orders', strict.wanted({'TN_ORDER_WHEEL': '1'}) == (True, True))
+check('switches: strict orders off (the old way: no reader at all with the wheel off)',
+      strict.wanted({'TN_STRICT_ORDERS': '0'}) == (False, False)
+      and strict.wanted({'TN_ORDER_WHEEL': '1', 'TN_STRICT_ORDERS': '0'}) == (True, False))
+# a game where no order of the wheel ever comes: only the game's own COMM panel and Alt keys (solo, or the co-op host)
+for e_ in (63, 64, 65):
+    g.write(o.ai + 0x14E * (28 + (e_ - 63)) + 6, bytes([14]))         # (the squad in one group again)
+    g.write(o.pilots + 0x32 * (e_ - 62), struct.pack('<2H', 1, e_))
+g.write(G + 7, b'\x01'); g.write(G + 0x24, b'\x01')
+g.write(o.master + 0x25 * 9, b'\x01'); g.write(o.master + 0x25 * 9 + 0x21, b'\x05')
+g.write(o.ai + 0x14E * 5 + 6, bytes([16])); GE = o.groups + 0x170 * 16
+g.write(GE + 7, b'\x02'); game(GE, st=1, fol=9, hold=(10, 10))          # the enemy's group: entity 9, group 16
+enemy = lambda: g.read(GE, 0x170)
+was_enemy = enemy()
+del o.sent[:], logs[:]
+o.sent_n, o.sent_block = 0, None
+s = strict.Strict(o, log=logs.append, quiet=0.0)                       # (a bridge with the wheel off: given() never)
+place(1, 340); squad_at(350); game(st=1, fol=0, out=0)
+look(1.1, 5)
+check('no wheel, no order given yet: nothing written, nothing typed', state() == 1 and not s.want and not o.sent)
+keys(0x0A, 7); game(st=4, hold=(310, 305)); look(); game(st=1); look()
+check('no wheel: "stay at location" from the game\'s COMM panel kept in force', (state(), held()) == (4, (350, 300))
+      and [kept(e) for e in (63, 64, 65)] == [(HOLD, (350, 300), True)] * 3 and not o.sent)
+for _ in range(5):
+    game(st=1, fol=1); look(1.1, 2)
+check('... the game changing its mind again and again: held each time', (state(), held(), follows()) == (4, (350, 300), 0))
+keys(0x07); game(st=4); look()
+check('no wheel: a later order ("follow me", COMM panel) replaces it', (state(), follows()) == (8, 1)
+      and [kept(e)[0] for e in (63, 64, 65)] == [FOLLOW] * 3)
+game(st=1, fol=0); look()
+check('... and is kept in force in its turn', (state(), follows()) == (8, 1))
+alt(0x0A, 7); game(st=4); look(); game(st=1); look()
+check('no wheel: an Alt key of the game ("stay at location") replaces it too', state() == 4
+      and [kept(e)[0] for e in (63, 64, 65)] == [HOLD] * 3)
+# "go to nav point" from the COMM panel, a far point: the straight way, then held there
+s.want.clear(); s.leaps.clear(); squad_at(300); place(1, 300); far_group()
+keys(0x0D, x=450, y=300); look(0.5)
+look(1.1)
+check('no wheel: "go to nav point" from the COMM panel, a far point: the straight way',
+      gplace() == (340, 300) and dest() == (450, 300) and any('straight way to (450, 300)' in l for l in logs))
+squad_at(449); look()
+check('... arrived: held there', (state(), held()) == (4, (450, 300)) and not o.sent)
+game(st=1); look()
+check('... and kept there', (state(), held()) == (4, (450, 300)))
+check('no wheel: the enemy\'s group never touched', enemy() == was_enemy)
 print('strict orders: %d checks passed' % n[0])

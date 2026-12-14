@@ -1692,8 +1692,15 @@ def ordre_mods(rendre=None):
             if k in joueur and not (k in MODS and k in mods_jeu): post_key(k, True)
 
 
+# The game's squad orders read and typed (orders.Orders): for the order wheel (the launcher's "Order wheel",
+# TN_ORDER_WHEEL=1: its packets 'O', its status and the map's orders, nothing of them otherwise) and for strict
+# orders (on unless TN_STRICT_ORDERS=0, with or without the wheel: they read the player's own orders in the game's
+# order block, its COMM panel and its Alt keys, see strict.py). One object for both: the keys of either are told
+# from the player's by it (sent_n). Neither: nothing of it.
+import strict as strict_orders
+ROUE, STRICT_ON = strict_orders.wanted(os.environ) if PLAY else (False, False)
 ordres = None
-if PLAY and os.environ.get('TN_ORDER_WHEEL') == '1':   # (the launcher's "Order wheel": nothing of it otherwise)
+if ROUE or STRICT_ON:
     import orders
     try:
         ordres = orders.Orders(g, code, A_MASTER, A_PID, post_key, tnp_touches, mods=ordre_mods, log=lambda *a: print(*a, flush=True))
@@ -1713,11 +1720,11 @@ def derniers_mots():
 
 tnre.last_words[0] = derniers_mots
 # Strict orders (strict.py): the squad's last order kept in force against the game's own changes of mind, on unless
-# TN_STRICT_ORDERS=0 (with the order wheel only: it needs the wheel's reading of the game)
+# TN_STRICT_ORDERS=0: the wheel's orders and the player's own (the game's COMM panel, its Alt keys), the co-op host's
+# too; the wheel is not needed
 strict = None
-if ordres is not None and os.environ.get('TN_STRICT_ORDERS', '1') != '0':
+if ordres is not None and STRICT_ON:
     try:
-        import strict as strict_orders
         strict = strict_orders.Strict(ordres, log=lambda *a: print(*a, flush=True),
                                       human=lambda: guest.gid if guest and guest.state == 0 else 0,   # (co-op's guest)
                                       straight=os.environ.get('TN_ROUTES', '1') != '0')   # (far points: strict.py's top)
@@ -2156,7 +2163,7 @@ def handle_input():
         elif pk[:1] == b'R' and len(pk) >= 5:
             dx, dy = struct.unpack('<hh', pk[1:5])
             glisse['du'][0] += dx; glisse['du'][1] += dy
-        elif pk[:1] == b'O' and len(pk) == 15 and ordres is not None:
+        elif pk[:1] == b'O' and len(pk) == 15 and ROUE and ordres is not None:
             num, order, who, kind, ent, ox, oy = struct.unpack('<4BH2f', pk[1:])
             # strict orders: "move there" for a squad on the move reaches the game as "hold position", and the
             # point is then written (strict.py, move_keys: the game's own order would end after one stretch)
@@ -4313,7 +4320,7 @@ while True:
         photo_step(time.time(), x + y > 0 and not curseur['menu'])
         if cle_invite is not None and cle_invite.going():
             cle_invite.step()                     # (a co-op guest's key on its way: coop_keys.py)
-        if ordres is not None and time.time() - ordres_t > 0.2:   # the order wheel: the squad, the lock, who can be attacked
+        if ROUE and ordres is not None and time.time() - ordres_t > 0.2:   # the order wheel: the squad, the lock, who can be attacked
             ordres_t = time.time()
             try:
                 s.sendto(ordres.status(tab, NENT, x + y > 0 and not curseur['menu']), ('127.0.0.1', 47821))
@@ -4328,7 +4335,7 @@ while True:
                 if not strict_t[2] or os.environ.get('TN_DEBUG'): print('strict orders: %r' % (ex,), flush=True)
                 strict_t[2] = True
             strict_t[0], strict_t[1] = time.time(), ck
-        if ordres is not None and ordres.ok and time.time() - carte_t > 0.05:   # ... and the map in the HUD, for its orders
+        if ROUE and ordres is not None and ordres.ok and time.time() - carte_t > 0.05:   # ... and the map in the HUD, for its orders
             carte_t = time.time()
             try:
                 carte_ordres()

@@ -4732,6 +4732,8 @@ func _hud_update() -> void:
 					if raw.size() == zw * zh * 3 and (whole or (menu_img != null and menu_img.get_size() == Vector2i(sw, sh))):
 						var zone := Image.create_from_data(zw, zh, false, Image.FORMAT_RGB8, raw)
 						if whole:
+							if menu_img == null or menu_img.get_size() != Vector2i(sw, sh):
+								menu_size_t = Time.get_ticks_msec()
 							menu_img = zone
 						else:
 							menu_img.blit_rect(zone, Rect2i(0, 0, zw, zh), Vector2i(zx, zy))
@@ -7704,7 +7706,14 @@ var menu_mode_t := 0
 # 21:01, 21:05, 21:07). A screen not at the game's own screen size (the bridge's half-window grab) is not shown
 # while the game sends its cockpit pictures, or when it came with them (it draws its 3D: no menu); the black stays.
 # (Its own pause, cockpit pictures stopped: shown as before.)
+# Bounded (sweep of 14/12/2026, solo and co-op alike): the 640 x 480 rule (the bridge's 'MOD' not yet caught up with
+# the game's new mode, at most 0.2 s) holds only MENU_STALE_MS after the picture took that size; a picture that came
+# with the cockpit pictures stays black only MENU_GAME3D_HOLD_MS after the last of them (the bridge sends the whole
+# screen again each second: the same as before when it does, and a still screen is shown even if it does not).
 const MENU_GAME3D_MS := 400
+const MENU_GAME3D_HOLD_MS := 1000
+const MENU_STALE_MS := 1000
+var menu_size_t := -100000                       # (real clock) when the game's screen picture took its size
 var menu_img_t := -100000                        # (real clock: the game's own stops in its pauses)
 var hud_t := -100000
 # The game's own fade to black (a mission that ends, the death screen: its palette, bridge 'FAD', 1 = as in play): the
@@ -7826,9 +7835,10 @@ func _menu_fade() -> void:
 func _menu_is_game3d() -> bool:
 	if menu_img == null or menu_img.get_size() == menu_frame or menu_img.get_size() == Vector2i(320, 400):
 		return false                                  # (320 x 400: the game's own Abort Mission box, fail_box.py)
-	if menu_frame == Vector2i(640, 480):              # (its menus' mouse frame still, the picture already its 3D's)
-		return true
-	return Time.get_ticks_msec() - hud_t < MENU_GAME3D_MS or absi(menu_img_t - hud_t) < MENU_GAME3D_MS
+	var now := Time.get_ticks_msec()
+	if menu_frame == Vector2i(640, 480) and now - menu_size_t < MENU_STALE_MS:
+		return true                                   # (its menus' mouse frame still, the picture already its 3D's)
+	return now - hud_t < MENU_GAME3D_MS or (absi(menu_img_t - hud_t) < MENU_GAME3D_MS and now - hud_t < MENU_GAME3D_HOLD_MS)
 
 
 # a mission back in the game's 3D is ready to be seen: its map loaded (the one the bridge names) and its objects placed

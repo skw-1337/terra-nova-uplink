@@ -206,6 +206,10 @@ JET_BLIPS = os.environ.get('TN_COOP_JET_BLIPS') != '0'
 # and every Space up)
 JET_SND_LAND = os.environ.get('TN_COOP_JET_SND_LAND') != '0'
 JET_LAND, JET_UP = 300, 2000
+# Space up and a tick on the ground re-arm it only once Space has been up JET_UP_MIN ms: a one-tick Space up from the
+# link (the host's watchdog, a stale pad) while he skims low is not a hop of his; a real quick hop (let go, fell,
+# touched) is longer than that
+JET_UP_MIN = 250
 # The ground under him: the game's height map (English exe: pointer at 0x36F50A, 513 x 513 points of 3 bytes, the
 # height s16 at +1, >> 4, / 24 units), each cell cut in two triangles as the game's 0x2949C4 does. His suit's contact
 # bytes (CONTACT) are no help: the game keeps them for the player's suit only (in flight the host's +0xE2 reads 2,
@@ -1243,13 +1247,15 @@ class Guest:
                 elif self.jet_snd:                             # his 1940 again after JET_UP ms up or a landing
                     if self.jet_up is None:
                         self.jet_up = c
-                    if (c - self.jet_up) & 0xFFFFFFFF > JET_UP:     # (or the clock went back)
+                    up = (c - self.jet_up) & 0xFFFFFFFF
+                    if up > JET_UP:                            # (or the clock went back)
                         self.jet_rearm('press')
-                    elif self.near_ground(self.gid):           # Space up and on the ground: a landing of his,
-                        self.jet_rearm('take-off')             # however short (the 300 ms rule is for Space held)
-            if self.jet_log_n and time.time() - self.jet_log >= 1.0:
-                print('guest: jets sound (+%d held back)' % self.jet_log_n, flush=True)   # (a burst's end)
-                self.jet_log, self.jet_log_n = time.time(), 0
+                    elif up >= JET_UP_MIN and self.near_ground(self.gid):   # Space up a while and on the ground: a
+                        self.jet_rearm('take-off')             # landing of his, however short (the 300 ms rule is for
+                        # Space held); a Space up shorter than JET_UP_MIN is the link's (watchdog, stale pad), not his
+        if self.jet_log_n and time.time() - self.jet_log >= 1.0:
+            print('guest: jets sound (+%d held back)' % self.jet_log_n, flush=True)   # (a burst's end, from any path)
+            self.jet_log, self.jet_log_n = time.time(), 0
         self.flush()
 
     def jet_rearm(self, why):

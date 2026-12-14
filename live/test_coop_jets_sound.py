@@ -1,7 +1,8 @@
 # Offline check of coop_guest.py jets (no game, no port): his jets' sound (the game's 1940) once while Space is held
 # in the air, not again at each Space-up blip (JET_BLIPS); not again at ground brushes / kick bounces in one hold nor at
 # a Space up of the link under 2 s in the air (JET_SND_LAND); again after a real landing (Space held: over 300 ms on the
-# ground) and a new take-off, after a Space up over 2 s, or any ground touch while it was up; TN_COOP_JET_SND_LAND=0: as before.
+# ground) and a new take-off, after a Space up over 2 s, or a ground touch once
+# it was up 250 ms (shorter: the link's); TN_COOP_JET_SND_LAND=0: as before.
 # python live/test_coop_jets_sound.py
 import contextlib, io, os, struct, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -79,6 +80,8 @@ def fresh(start=1000):
     gu.jet_lit = gu.jet_ignited = gu.jet_snd = False
     gu.jet_why, gu.jet_log, gu.jet_log_n = 'press', 0.0, 0
     gu.own_snd.n = 0
+    g.write(SUIT + cg.J_FUEL, struct.pack('<H', 60000))   # (full tank and energy: the checks above burn them)
+    g.write(SUIT + cg.EN_CUR, struct.pack('<i', 0x7FFFFFFF))
     ground[0] = True
     hold(100, False)
 
@@ -165,12 +168,39 @@ hold(40)                                               # (pressed on the ground:
 ground[0] = False
 hold(600)
 check(gu.own_snd.n == 2, 'Space up 1.2 s in the air, 100 ms down, pressed, took off: a new one (%d)' % gu.own_snd.n)
+hold(260, False)                                       # (let go, fell: up 260 ms at the touch)
 ground[0] = True
 hold(20, False)
 hold(40)
 ground[0] = False
 hold(600)
-check(gu.own_snd.n == 3, 'one tick down with Space up, pressed, took off: a new one (%d)' % gu.own_snd.n)
+check(gu.own_snd.n == 3, 'Space up 260 ms in the air, one tick down, pressed, took off: a new one (%d)' % gu.own_snd.n)
+
+# a one-tick Space up of the link (watchdog, stale pad) while he skims low in a hold: no replay (JET_UP_MIN)
+fresh()
+bounces(1, 100, 600)
+for up in (16, 20, 40, 60):
+    ground[0] = True
+    hold(40)
+    hold(up, False, step=up if up < 20 else 20)
+    hold(40)
+    ground[0] = False
+    hold(600)
+check(gu.own_snd.n == 1, 'one hold, Space up 16 / 20 / 40 / 60 ms of the link near the ground: no replay (%d)'
+      % gu.own_snd.n)
+ground[0] = True
+hold(60, False)                                        # (a link Space up on landing, then held: the ground tick)
+hold(40)
+ground[0] = False
+hold(600)
+check(gu.own_snd.n == 1, 'Space up 60 ms on the ground, held again, took off: no replay (%d)' % gu.own_snd.n)
+hold(280, False)
+ground[0] = True
+hold(20, False)
+hold(40)
+ground[0] = False
+hold(600)
+check(gu.own_snd.n == 2, 'Space up 300 ms with a ground touch at its end: replay (%d)' % gu.own_snd.n)
 
 # a landing across the game clock's wrap (u32)
 fresh(0xFFFFFFFF - 700)
@@ -206,6 +236,13 @@ with contextlib.redirect_stdout(out):
     hold(20)
 lines = out.getvalue().splitlines()
 check(lines == ['guest: jets sound (+1 held back)'] and gu.jet_log_n == 0, 'log: a burst\'s end told once %r' % lines)
+gu.jet_log_n, gu.jet_log, gu.gid = 2, 0.0, 0
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    hold(20)                                           # (no entity: the held-back ones still told)
+lines = out.getvalue().splitlines()
+gu.gid = 1
+check(lines == ['guest: jets sound (+2 held back)'] and gu.jet_log_n == 0, 'log: told without an entity too %r' % lines)
 
 # the log's why: a landing with Space up, then a press over 2 s later: still a take-off
 fresh()

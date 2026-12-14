@@ -327,7 +327,12 @@ static partial class Uplink
         if (k == P_SOUND) MusicUi();
         if (k == P_WHEEL) WheelUi();
         if (k == P_CONTROLS) { ControlsLoad(); keyList.Top0 = 0; keyList.Invalidate(); }
-        if (toast != null) toast.Place();
+        if (toast != null)
+        {
+            if (failOn && failCard.Parent == pages[k] && toast.Now == failTitle + ". " + failCause) toast.Drop();   // (the card on this page says it)
+            else toast.Place();
+        }
+        BarUi();                                              // (the thin line at the foot: not under the install panel)
     }
 
     // One family for the whole window, in three weights. Bahnschrift (Windows 10 and 11's own DIN): the face Uplink
@@ -460,6 +465,9 @@ static partial class Uplink
         try { SetWindowTheme(logBox.Handle, "DarkMode_Explorer", null); } catch { }
         toast = new Toast();
         form.Move += delegate { toast.Place(); };
+        uxTimer = new System.Windows.Forms.Timer { Interval = 250 };
+        uxTimer.Tick += delegate { UxTick(); };
+        uxTimer.Start();
         form.Activated += delegate {                          // (the pixel size, options or keys may have been changed in the game meanwhile)
             ReadSharp();
             AdoptNow();
@@ -477,7 +485,7 @@ static partial class Uplink
         Fit();
         // a new Uplink since the last look at What's new: said once
         if (Cfg("uplink_sha") != "" && Cfg("news_seen") != Cfg("uplink_sha") && File.Exists(NewsFile))
-            form.Shown += delegate { toast.Say("Updated: see What's new, bottom left.", CGreen); };
+            form.Shown += delegate { const string upd = "Updated: see What's new, bottom left."; Remember(upd, CGreen); toast.Say(upd, CGreen); };
     }
 
     // ---- Play: the game (every Terra Nova found on the PC, one picked), the one big button, where to start
@@ -490,13 +498,19 @@ static partial class Uplink
         gameBtn.Click += delegate { GamesMenu(gameLine); };
         pg.Controls.Add(gameBtn);
         playBtn = new Big { Text = "PLAY", Fill = COrange, Ink = Color.FromArgb(30, 14, 0), Arrow = true, F = F22b, Location = new Point(18, MH - 16 - 62), Size = new Size(187, 62) };
-        playBtn.Click += delegate { if (busy) StopNow(); else Start(Mode.Play); };
+        playBtn.Click += delegate { if (busy) BusyClick(); else Start(Mode.Play); };
         pg.Controls.Add(playBtn);
         missionBox = new Drop { Caption = "START AT", Location = new Point(18 + 187 + 14, MH - 16 - 51), Size = new Size(230, 51), Rows = 14 };
         missionBox.Changed += delegate { SaveOptions(); };
         pg.Controls.Add(missionBox);
         FillMissions();
-        pg.Look = delegate(Graphics g) { Hero(g, heroes[0]); if (!playBtn.Stop) Glow(g, Rectangle.Round(Logical(playBtn)), COrange); };
+        playLine = new LedLine { F = F12, Location = new Point(18, MH - 16 - 62 - 24), Size = new Size(MW - 36, 18) };   // (what PLAY would do now, or what it is doing: UxTick)
+        pg.Controls.Add(playLine);
+        BuildFail();                                          // (the failure card: moved to Co-op or Maps when one of theirs fails)
+        pg.Controls.Add(failCard);
+        installPanel = new InstallPanel { Location = new Point(18, FAIL_Y[0]), Size = new Size(574, 104), Visible = false };   // (same place: never both, see PanelTick)
+        pg.Controls.Add(installPanel);
+        pg.Look = delegate(Graphics g) { Hero(g, heroes[0]); if (!playBtn.Stop && !playBtn.Busy) Glow(g, Rectangle.Round(Logical(playBtn)), COrange); };
     }
 
     // ---- Co-op: host or join, the guest's gamepad; the session's line while one runs. (The 1v1 mode of Terra Nova
@@ -517,10 +531,10 @@ static partial class Uplink
         pg.Controls.Add(mode);
         Rectangle slot = new Rectangle(18 + 122 + 12, ry, 128, 30);
         hostBtn = new CoopTile { Text = "HOST A GAME", Desc = "Your campaign, your saves. Invite a friend.", Accent = COrange, Location = new Point(18, ty), Size = new Size(tw, 77) };
-        hostBtn.Click += delegate { if (busy) StopNow(); else if (CoopWarned()) Start(Mode.Host); };
+        hostBtn.Click += delegate { if (busy) BusyClick(); else if (CoopWarned()) Start(Mode.Host); };
         pg.Controls.Add(hostBtn);
         joinBtn = new CoopTile { Text = "JOIN A FRIEND", Desc = "Take a seat in their squad.", Accent = CBlue, Location = new Point(18 + tw + 12, ty), Size = new Size(tw, 77) };
-        joinBtn.Click += delegate { if (busy) StopNow(); else if (CoopWarned()) Start(Mode.Join); };
+        joinBtn.Click += delegate { if (busy) BusyClick(); else if (CoopWarned()) Start(Mode.Join); };
         pg.Controls.Add(joinBtn);
         pg.Look = delegate(Graphics g) { Hero(g, heroes[1]); Tape(g, slot); };
     }
@@ -534,7 +548,7 @@ static partial class Uplink
     {
         pg.Controls.Add(new Txt { Text = "Every map of the game in 3D, without starting the game.", F = F12, Location = new Point(18, 14), Size = new Size(MW - 36, 20) });
         mapBtn = new Big { Text = "MAP VIEWER", Fill = CBlue, Ink = Color.FromArgb(2, 20, 46), F = F19b, Location = new Point(18, MH - 16 - 58), Size = new Size(239, 58) };
-        mapBtn.Click += delegate { if (busy) StopNow(); else Start(Mode.Maps); };
+        mapBtn.Click += delegate { if (busy) BusyClick(); else Start(Mode.Maps); };
         pg.Controls.Add(mapBtn);
         legacyBox = GhostBox(18, MH - 16 - 86 - 10 - 46, MW - 36, 46, Color.FromArgb(160, CAmber), delegate(Graphics g) {
             using (Brush y = new SolidBrush(CAmber)) g.FillPolygon(y, new[] { new PointF(22, 13), new PointF(31, 30), new PointF(13, 30) });
@@ -566,7 +580,7 @@ static partial class Uplink
         Link resetCopy = new Link { Text = "Reset the copy…", Ink = CDim, Location = new Point(42 + 84 + 12, 62), Size = new Size(96, 18) };
         resetCopy.Click += delegate { ResetSandbox(); };
         ed.Controls.Add(resetCopy);
-        pg.Look = delegate(Graphics g) { Hero(g, heroes[2]); if (!mapBtn.Stop) Glow(g, Rectangle.Round(Logical(mapBtn)), CBlue); };
+        pg.Look = delegate(Graphics g) { Hero(g, heroes[2]); if (!mapBtn.Stop && !mapBtn.Busy) Glow(g, Rectangle.Round(Logical(mapBtn)), CBlue); };
     }
 
     // ---- Display: the window and what shows over the view; the old school look's key and pixel size; the preset in
@@ -1197,7 +1211,7 @@ static partial class Uplink
         c.Controls.Add(new Txt { Text = "Questions, co-op partners, bug reports.", F = F115, Ink = CDim, Location = new Point(X, 32), Size = new Size(260, RH) });
         Key(c, MW - 36 - 13 - 3 * 88 + 9, 33, 79, 28, "Discord").Click += delegate { Open(DISCORD); };
         Key(c, MW - 36 - 13 - 2 * 88 + 9, 33, 79, 28, "GitHub").Click += delegate { Open("https://github.com/" + UPLINK_REPO); };
-        Key(c, MW - 36 - 13 - 88 + 9, 33, 79, 28, "Report a bug").Click += delegate { Report(); };
+        Key(c, MW - 36 - 13 - 88 + 9, 33, 79, 28, "Report a bug").Click += delegate { ReportAsk(); };
         ScrollPage(pg);
     }
 
@@ -1279,13 +1293,15 @@ static partial class Uplink
     }
 
     // a page taller than the window: its cards in a panel that scrolls (the mouse wheel, the bar on the right); the
-    // cards keep their places, the bar takes no width from them
+    // cards keep their places, the bar takes no width from them. The view ends 16 px above the page's foot: the toast's
+    // strip is there (Toast.Place), never over a card
     static void ScrollPage(Surface pg)
     {
+        const int VH = MH - 16;
         int bottom = 0;
         foreach (Control k in pg.Controls) bottom = Math.Max(bottom, k.Bottom);
-        if (bottom + 16 <= MH) return;
-        Panel host = new Panel { Location = new Point(0, 0), Size = new Size(MW + 60, MH), BackColor = CBack };   // (wider than the page: Windows' own bar is out of sight)
+        if (bottom + 16 <= VH) return;
+        Panel host = new Panel { Location = new Point(0, 0), Size = new Size(MW + 60, VH), BackColor = CBack };   // (wider than the page: Windows' own bar is out of sight)
         Surface inner = new Surface { Location = new Point(0, 0), Size = new Size(MW - 18, bottom + 16) };
         inner.Look = delegate(Graphics g) { g.Clear(CBack); };
         Control[] all = new Control[pg.Controls.Count];
@@ -1301,7 +1317,7 @@ static partial class Uplink
         host.MouseWheel += delegate { host.Invalidate(true); };
         pg.Controls.Add(host);
         try { SetWindowTheme(host.Handle, "DarkMode_Explorer", null); } catch { }
-        ThinScroll bar = new ThinScroll { Host = host, Inner = inner, Location = new Point(MW - 12, 4), Size = new Size(8, MH - 8) };
+        ThinScroll bar = new ThinScroll { Host = host, Inner = inner, Location = new Point(MW - 12, 4), Size = new Size(8, VH - 8) };
         pg.Controls.Add(bar);
         bar.BringToFront();
         host.Paint += delegate { bar.Invalidate(); };
@@ -2163,29 +2179,49 @@ static partial class Uplink
         }
     }
 
-    // PLAY, MAP VIEWER; STOP while something of theirs runs
+    // PLAY, MAP VIEWER; PREPARING while their run gets ready (Busy), STOP once its window is up
     class Big : Drawn
     {
         public Color Fill, Ink;
-        public bool Arrow, Stop;
+        public bool Arrow, Stop, Busy;
         public Big() : base(true) { }
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = Begin(e);
-            Color f = Stop ? Color.FromArgb(236, 14, 26, 24) : Fill, ink = Stop ? Color.White : Ink;
-            if (over) f = Mix(f, Color.White, Stop ? 0.06f : 0.12f);
+            bool prep = Busy && !Stop;
+            Color f = Stop ? Color.FromArgb(236, 14, 26, 24) : prep ? Mix(Fill, CBack, 0.45f) : Fill, ink = Stop ? Color.White : prep ? CText : Ink;
+            if (over) f = Mix(f, Color.White, Stop || prep ? 0.06f : 0.12f);
             using (GraphicsPath p = Round(new RectangleF(0.5f, 0.5f, W - 1, H - 1), 6))
             {
                 using (Brush b = new SolidBrush(f)) g.FillPath(b, p);
-                if (Stop) using (Pen l = new Pen(Fill, 1.5f)) g.DrawPath(l, p);
+                if (Stop || prep) using (Pen l = new Pen(Fill, 1.5f)) g.DrawPath(l, p);
                 else if (Cue) using (Pen l = new Pen(Color.White, 1.5f)) g.DrawPath(l, p);
             }
-            string t = Stop ? "STOP" : Text;
-            float tw = Spaced(g, t, F, Color.Empty, 0, 0, 1.6f), icon = Stop || Arrow ? 34 : 0, x = (W - tw - icon) / 2f - (Arrow && !Stop ? 4 : 0), cy = H / 2f;
+            if (Cue && (Stop || prep))                            // (the keyboard's focus, inside the edge of STOP / PREPARING)
+                using (GraphicsPath p = Round(new RectangleF(3f, 3f, W - 6, H - 6), 4))
+                using (Pen l = new Pen(Color.White, 1.5f)) g.DrawPath(l, p);
+            string t = Stop ? "STOP" : prep ? "PREPARING" : Text;
+            bool arrow = Arrow && !Stop && !prep;
+            // the label's font: its own, else a smaller one when it does not fit ("UPDATE + PLAY"); then the same
+            // without the arrow. Measured here, so at every scale
+            Font fn = F;
+            float icon = Stop || arrow ? 34 : 0, tw = 0;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                foreach (Font o in new[] { F, F19b, F16b })
+                {
+                    if (o != F && o.Height > F.Height) continue;
+                    fn = o; tw = Spaced(g, t, fn, Color.Empty, 0, 0, 1.6f);
+                    if (tw + icon <= W - 20) break;
+                }
+                if (tw + icon <= W - 20 || !arrow) break;
+                arrow = false; icon = 0;
+            }
+            float x = (W - tw - icon) / 2f - (arrow ? 4 : 0), cy = H / 2f;
             using (Brush b = new SolidBrush(Stop ? Fill : ink))
                 if (Stop) g.FillRectangle(b, x + 2, cy - 7, 14, 14);
-                else if (Arrow) g.FillPolygon(b, new[] { new PointF(x + 4, cy - 8), new PointF(x + 17, cy), new PointF(x + 4, cy + 8) });
-            Spaced(g, t, F, ink, x + icon, cy - F.Height / K / 2f, 1.6f);
+                else if (arrow) g.FillPolygon(b, new[] { new PointF(x + 4, cy - 8), new PointF(x + 17, cy), new PointF(x + 4, cy + 8) });
+            Spaced(g, t, fn, ink, x + icon, cy - fn.Height / K / 2f, 1.6f);
         }
     }
 
@@ -2194,7 +2230,7 @@ static partial class Uplink
     {
         public Color Accent;
         public string Desc;
-        public bool Stop;
+        public bool Stop, Busy;
         public CoopTile() : base(true) { }
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -2209,9 +2245,10 @@ static partial class Uplink
                 g.Restore(st);
                 using (Pen l = new Pen(Cue ? Color.White : a)) g.DrawPath(l, p);
             }
-            Spaced(g, Stop ? "STOP" : Text, F16b, Enabled ? Color.White : CDim, 19, 17, 1.2f);
-            Str(g, Stop ? "Close this session." : Desc, F115, Enabled ? CSoft : Mix(CSoft, CBack, 0.5f), 19, 44);
-            if (!Stop)
+            bool prep = Busy && !Stop;
+            Spaced(g, Stop ? "STOP" : prep ? "PREPARING" : Text, F16b, Enabled ? Color.White : CDim, 19, 17, 1.2f);
+            Str(g, Stop ? "Close this session." : prep ? "Getting things ready." : Desc, F115, Enabled ? CSoft : Mix(CSoft, CBack, 0.5f), 19, 44);
+            if (!Stop && !prep)
             {   // the co-op is experimental: said on both tiles, always (and once in words: CoopWarned)
                 float tw = Spaced(g, "EXPERIMENTAL", F95b, Color.Empty, 0, 0, 1.2f);
                 Spaced(g, "EXPERIMENTAL", F95b, Enabled ? COrange : Mix(COrange, CBack, 0.6f), W - tw - 14, 12, 1.2f);
@@ -2525,6 +2562,85 @@ static partial class Uplink
         }
     }
 
+    // what an install is doing (PanelTick fills it): the step, its MB and time left, a bar, the steps of the mode ticked.
+    // The bar slides when the size is not known or while building (never a percentage that loops)
+    class InstallPanel : Drawn
+    {
+        string l1 = "", l2 = "";
+        float frac = -1;
+        string[] names = new string[0];
+        int now = -1;
+        bool[] have = new bool[4];
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 40 };
+        public InstallPanel() : base(false) { anim.Tick += delegate { Invalidate(BarRect()); }; }
+
+        Rectangle BarRect() { return new Rectangle(S(16) - 1, S(58) - 1, Width - S(32) + 2, S(6) + 2); }
+        public void Anim() { bool on = Visible && frac < 0; if (anim.Enabled != on) anim.Enabled = on; }
+
+        // repainted only when something shown moved
+        public void Set(string a, string b, float f, string[] n, int step, bool[] h)
+        {
+            bool same = a == l1 && b == l2 && (int)(f * 1000) == (int)(frac * 1000) && step == now && n.Length == names.Length;
+            for (int i = 0; same && i < n.Length; i++) same = n[i] == names[i] && (i >= h.Length || h[i] == have[i]);
+            l1 = a; l2 = b; frac = f; names = n; now = step; have = (bool[])h.Clone();
+            Anim();
+            if (!same) Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = Begin(e);
+            float w = W, h = H;
+            using (GraphicsPath p = Round(new RectangleF(0.5f, 0.5f, w - 1, h - 1), 6))
+            {
+                using (Brush b = new SolidBrush(Color.FromArgb(232, 8, 17, 15))) g.FillPath(b, p);
+                GraphicsState st = g.Save();
+                g.SetClip(p);
+                using (Brush b = new SolidBrush(COrange)) g.FillRectangle(b, 0, 0, 3, h);
+                g.Restore(st);
+                using (Pen l = new Pen(Color.FromArgb(160, COrange))) g.DrawPath(l, p);
+            }
+            StrIn(g, l1, F14s, Color.White, new RectangleF(16, 9, w - 32, 22), TFLeft);
+            StrIn(g, l2, F12, CSoft, new RectangleF(16, 34, w - 32, 18), TFLeft);
+
+            RectangleF tr = new RectangleF(16, 58, w - 32, 6);
+            using (GraphicsPath p = Round(tr, 3))
+            {
+                using (Brush b = new SolidBrush(COff)) g.FillPath(b, p);
+                RectangleF fr;
+                if (frac >= 0) fr = new RectangleF(tr.X, tr.Y, tr.Width * Math.Min(1f, frac), tr.Height);
+                else
+                {   // a segment 22 % wide going across, once every 1.6 s
+                    float seg = tr.Width * 0.22f, t = (Environment.TickCount & 0x7fffffff) % 1600 / 1600f;
+                    fr = new RectangleF(tr.X - seg + (tr.Width + seg) * t, tr.Y, seg, tr.Height);
+                }
+                if (fr.Width > 0.5f)
+                {
+                    GraphicsState st = g.Save();
+                    g.SetClip(p);
+                    using (Brush b = new SolidBrush(COrange)) g.FillRectangle(b, fr);
+                    g.Restore(st);
+                }
+            }
+
+            // the steps: ticked when done, amber the one being done, dim the ones to come
+            float x = 16;
+            for (int i = 0; i < names.Length && x + 14 < w - 16; i++)
+            {
+                bool done = i < now || (i < have.Length && have[i] && i != now), cur = i == now;
+                if (done)
+                    using (Pen k = new Pen(CGreen, 1.8f)) g.DrawLines(k, new[] { new PointF(x, 84), new PointF(x + 3, 87), new PointF(x + 8.5f, 80.5f) });
+                else
+                {
+                    if (cur) using (Brush b = new SolidBrush(Color.FromArgb(46, CAmber))) g.FillEllipse(b, x - 3, 77, 14, 14);
+                    using (Brush b = new SolidBrush(cur ? CAmber : CLedOff)) g.FillEllipse(b, x, 80, 8, 8);
+                }
+                StrIn(g, names[i], F11, done ? CText : cur ? Color.White : CDim, new RectangleF(x + 14, 74, w - 16 - x - 14, 20), TFLeft);
+                x += StrW(g, names[i], F11) + 26;
+            }
+        }
+    }
+
     // the game's folder: GOG / STEAM on green, then where it is
     class GameLine : Drawn
     {
@@ -2778,12 +2894,15 @@ static partial class Uplink
     }
 
     // what the launcher has to say: a small box at the top right of the page, gone by itself after a few seconds.
-    // What went wrong (red) or is still going on (amber) stays until the next one, or a click on it.
+    // What went wrong (red) stays until the next one, or a click on it. On the pages of cards (Display to Settings,
+    // the wheel) it is a strip of one line at the foot of the page, cut with "..." when longer: a click there opens
+    // Help > Recent messages, where the whole text is.
     class Toast : Form
     {
+        const int BAND_Y = 485, BAND_H = 15;                  // (the strip, in the window: x from the side bar, as at 100 %)
         string msg = "";
         Color edge = CBlue;
-        bool stays;
+        bool stays, band, cut;
         DateTime until;
         readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 40 };
         public Toast()
@@ -2796,7 +2915,11 @@ static partial class Uplink
                 if (left <= 0) { timer.Stop(); Hide(); }
                 else if (left < 0.6) Opacity = 0.96 * left / 0.6;
             };
-            Click += delegate { timer.Stop(); Hide(); };
+            Click += delegate {
+                bool more = band && cut;
+                timer.Stop(); Hide();
+                if (more && form != null && !form.IsDisposed) form.BeginInvoke(new Action(RecentMessages));
+            };
         }
         protected override bool ShowWithoutActivation { get { return true; } }
         protected override CreateParams CreateParams
@@ -2804,12 +2927,13 @@ static partial class Uplink
             get { CreateParams p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x80; return p; }      // never the active window, no button of its own
         }
         public string Now { get { return Visible ? msg : ""; } }
+        public void Drop() { timer.Stop(); Hide(); }
         public void Say(string s, Color c)
         {
             if (form == null || form.IsDisposed || !form.Visible) return;
             msg = s; Text = s;
             edge = c == CRed ? CRed : c == CAmber ? CAmber : CBlue;
-            stays = c == CRed || c == CAmber;
+            stays = c == CRed;
             Place();
             Opacity = 0.96;
             until = DateTime.Now.AddSeconds(Math.Min(12, 4 + s.Length * 0.05));
@@ -2821,14 +2945,23 @@ static partial class Uplink
         {
             if (form == null || !form.Visible || form.WindowState == FormWindowState.Minimized) return;
             // Where it covers nothing: on a page with a picture, at its top right under the page's first line (Co-op:
-            // under the session's line); the pages of cards and lists are full, so there it sits in the side bar,
-            // between the pages' names and What's new, as narrow as the bar
-            bool side = pageNow > 2;
-            Size sz = TextRenderer.MeasureText(GM, msg, F12, new Size(side ? S(SB - 16 - 28) : S(330), 2000), TFWrap);
-            ClientSize = new Size(side ? S(SB - 16) : sz.Width + S(28), sz.Height + S(17));
+            // under the session's line); the pages of cards and lists are full, so there it is the strip at the foot
+            // of the page (everything on them ends above it: Controls' buttons, Settings' scrolling view)
+            band = pageNow > 2;
+            if (band)
+            {
+                cut = TextRenderer.MeasureText(GM, msg, F11, new Size(8000, 200), TF).Width > S(MW - 36 - 18);
+                ClientSize = new Size(S(MW - 36), S(BAND_H));
+                using (GraphicsPath p = Round(new Rectangle(0, 0, Width, Height), 3)) Region = new Region(p);
+                Location = form.PointToScreen(new Point(S(SB + 18), S(BAND_Y)));
+                Invalidate();
+                return;
+            }
+            cut = false;
+            Size sz = TextRenderer.MeasureText(GM, msg, F12, new Size(S(330), 2000), TFWrap);
+            ClientSize = new Size(sz.Width + S(28), sz.Height + S(17));
             using (GraphicsPath p = Round(new Rectangle(0, 0, Width, Height), 5)) Region = new Region(p);
-            Location = form.PointToScreen(side ? new Point(S(8), S(436) - Height)
-                                               : new Point(S(SB + MW - 18) - Width, S(pageNow == 1 ? 82 : 56)));
+            Location = form.PointToScreen(new Point(S(SB + MW - 18) - Width, S(pageNow == 1 ? 82 : 56)));
             Invalidate();
         }
         protected override void OnPaint(PaintEventArgs e)
@@ -2837,10 +2970,12 @@ static partial class Uplink
             g.Clear(CPanel);
             using (Pen l = new Pen(CLine)) g.DrawRectangle(l, 0, 0, Width - 1, Height - 1);
             using (Brush b = new SolidBrush(edge)) g.FillRectangle(b, 0, 0, S(3), Height);
-            RectangleF r = new RectangleF(15, 8, Width / K - 26, Height / K - 8);
-            StrIn(g, msg, F12, CText, r, TFWrap);
-            int cut = msg.IndexOf(": ");                      // "Photo mode: O ..." : its first words in the edge's colour
-            if (cut > 0 && cut < 28) StrIn(g, msg.Substring(0, cut), F12, edge == CBlue ? Color.FromArgb(120, 176, 250) : edge, r, TFWrap);
+            Font f = band ? F11 : F12;
+            TextFormatFlags tf = band ? TFLeft : TFWrap;
+            RectangleF r = band ? new RectangleF(12, 0, Width / K - 18, Height / K) : new RectangleF(15, 8, Width / K - 26, Height / K - 8);
+            StrIn(g, msg, f, CText, r, tf);
+            int head = msg.IndexOf(": ");                     // "Photo mode: O ..." : its first words in the edge's colour
+            if (head > 0 && head < 28) StrIn(g, msg.Substring(0, head), f, edge == CBlue ? Color.FromArgb(120, 176, 250) : edge, r, tf);
         }
     }
 
@@ -2858,10 +2993,68 @@ static partial class Uplink
         m.Items.Add("What's new", null, delegate { WhatsNew(); });
         m.Items.Add("Co-op guide", null, delegate { Open(CoopGuideUrl()); });
         m.Items.Add(logBox.Visible ? "Hide the log" : "Show the log", null, delegate { ToggleLog(); });
-        m.Items.Add("Report a bug (a zip of the logs, without your name or folders)", null, delegate { Report(); });
+        m.Items.Add("Recent messages", null, delegate { RecentMessages(); });
+        m.Items.Add("Report a bug...", null, delegate { ReportAsk(); });
+        m.Items.Add("Copy system info", null, delegate { CopySystemInfo(); });
         m.Items.Add("Discord", null, delegate { Open(DISCORD); });
         m.Items.Add("Credits", null, delegate { Credits(); });
         return m;
+    }
+
+    // what the toast said, the last 20 (Help > Recent messages; in memory only). The same line again within 10 s (the
+    // same colour and first 16 letters: "Waiting for Steam... (175 s left)") takes the place of the one before.
+    class Said { public DateTime At; public string Text; public Color C; }
+    static readonly List<Said> recent = new List<Said>();
+    static void Remember(string s, Color c)
+    {
+        if (string.IsNullOrEmpty(s)) return;
+        DateTime now = DateTime.Now;
+        lock (recent)
+        {
+            Said last = recent.Count > 0 ? recent[recent.Count - 1] : null;
+            if (last != null && last.C.ToArgb() == c.ToArgb() && (now - last.At).TotalSeconds < 10
+                && string.Compare(last.Text, 0, s, 0, 16, StringComparison.Ordinal) == 0) recent.RemoveAt(recent.Count - 1);
+            recent.Add(new Said { At = now, Text = s, C = c });
+            while (recent.Count > 20) recent.RemoveAt(0);
+        }
+    }
+
+    static void RecentMessages()
+    {
+        Said[] all;
+        lock (recent) all = recent.ToArray();
+        Form f = new Form { Text = "Recent messages", StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(560, 420), BackColor = CBack,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, KeyPreview = true };
+        try { f.Icon = form.Icon; } catch { }
+        f.Controls.Add(new Label { Text = "RECENT MESSAGES", Font = Px(24f, 600), ForeColor = CAmber, AutoSize = true, Location = new Point(22, 16) });
+        f.Controls.Add(new Panel { BackColor = CAmber, Location = new Point(24, 54), Size = new Size(90, 2) });
+        Box box = new Box { Location = new Point(20, 70), Size = new Size(520, 290) };
+        f.Controls.Add(box);
+        RichTextBox rt = new RichTextBox { ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = CPanel, ForeColor = CText, DetectUrls = false,
+            Location = new Point(16, 12), Size = new Size(488, 266), ScrollBars = RichTextBoxScrollBars.Vertical, TabStop = false, Cursor = Cursors.Default };
+        box.Controls.Add(rt);
+        try { SetWindowTheme(rt.Handle, "DarkMode_Explorer", null); } catch { }   // (its scrollbar: dark, not Windows' white one)
+        Font fTime = Px(12f, 400), fText = Px(13f, 400);
+        int tab = TextRenderer.MeasureText("00:00:00", fTime).Width + S(12);   // (the texts in a column after the times)
+        for (int i = all.Length - 1; i >= 0; i--)                 // (the newest first)
+        {
+            Said x = all[i];
+            int argb = x.C.ToArgb();
+            rt.SelectionTabs = new[] { tab }; rt.SelectionIndent = 0; rt.SelectionHangingIndent = tab;
+            rt.SelectionFont = fTime; rt.SelectionColor = argb == CRed.ToArgb() ? CRed : argb == CAmber.ToArgb() ? CAmber : CDim;
+            rt.AppendText(x.At.ToString("HH:mm:ss") + "\t");
+            rt.SelectionFont = fText; rt.SelectionColor = CText;
+            rt.AppendText(x.Text + (i > 0 ? "\n" : ""));
+        }
+        if (all.Length == 0) { rt.SelectionFont = fText; rt.SelectionColor = CDim; rt.AppendText("Nothing yet."); }
+        Tile ok = new Tile("Close", null, CButton, CButtonLine, CText) { Location = new Point(560 - 20 - 110, 374), Size = new Size(110, 32), Small = true, Keyed = true };
+        ok.Click += delegate { f.Close(); };
+        f.Controls.Add(ok);
+        f.KeyDown += delegate (object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) f.Close(); };
+        f.Shown += delegate { rt.SelectionStart = 0; rt.SelectionLength = 0; rt.ScrollToCaret(); ok.Focus(); };
+        Dpi(f);
+        f.ShowDialog(form);
+        f.Dispose();
     }
 
     // Help > Co-op guide: the guide of the Uplink installed here. A beta's (the beta channel, or a pre-release
@@ -2985,6 +3178,7 @@ static partial class Uplink
     class Tile : Control
     {
         public string Icon; public Color Fill, Line, Ink; public bool Small; bool over;
+        public bool Keyed;                                        // Enter or Space presses it, a ring shows the keyboard's focus (not on Delete tiles)
         public Tile(string text, string icon, Color fill, Color line, Color ink)
         {
             Text = text; Icon = icon; Fill = fill; Line = line; Ink = ink; Cursor = Cursors.Hand;
@@ -2993,6 +3187,14 @@ static partial class Uplink
         protected override void OnMouseEnter(EventArgs e) { over = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { over = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override bool IsInputKey(Keys k) { return Keyed && (k == Keys.Enter || k == Keys.Space) || base.IsInputKey(k); }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (Keyed && Enabled && (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) && e.Modifiers == Keys.None) { e.Handled = true; OnClick(EventArgs.Empty); return; }
+            base.OnKeyDown(e);
+        }
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -3004,6 +3206,9 @@ static partial class Uplink
             using (Brush b = new SolidBrush(f))
             using (Pen l = new Pen(over && Enabled ? ControlPaint.Light(Line, 0.4f) : Line, Small ? 1f : 1.5f))
             { g.FillPath(b, p); g.DrawPath(l, p); }
+            if (Keyed && Focused && ShowFocusCues)
+                using (GraphicsPath p = Round(new Rectangle(2, 2, Width - 5, Height - 5), Small ? 6 : 8))
+                using (Pen l = new Pen(Color.White, 1.5f)) g.DrawPath(l, p);
             Color ink = Enabled ? Ink : Mix(Ink, CBack, 0.5f);
             Font tf = Small ? FBody : FHead;
             Size ts = TextRenderer.MeasureText(Text, tf);
@@ -3038,17 +3243,26 @@ static partial class Uplink
         try { if (form.InvokeRequired) form.BeginInvoke(a); else a(); } catch { }
     }
 
-    // what is going on: said in the toast (top right of the page), and kept in the log
+    // what is going on: said in the toast (top right of the page, or the strip at the foot of a page of cards), kept
+    // in Help > Recent messages and in the log
     static void Status(string s, Color c)
     {
+        Remember(s, c);
         statusRed = c.ToArgb() == CRed.ToArgb();
+        if (s.StartsWith("Downloading ")) stepSaid = StepOf(s);   // (what a failed download names: see FailOf)
+        UxStatus(s);                                          // (what PLAY and the line under it show)
         Ui(delegate { if (toast != null) toast.Say(s, c); });
         Log("== " + s);
         int m = playing;
         if (m > 0) PlayStatus(m, s, c);                       // (a mission played on the copy: the map viewer is told too)
     }
     static bool statusRed;                                     // (the last line said why something did not happen)
-    static void Progress(int pct) { Ui(delegate { barFill.Size = new Size(bar.Width * Math.Max(0, Math.Min(100, pct)) / 100, bar.Height); bar.Visible = pct > 0; }); }
+    static void Progress(int pct)
+    {
+        if (pct > 0 && busy && phase == Phase.Preparing) SetPhase(Phase.Downloading);   // (a download said nothing first: PLAY waiting for Update now's)
+        if (!dlActive) { if (pct > 0) fetchState = 1; else if (fetchState == 1) fetchState = 2; }   // (UFetch's: receiving, then received)
+        Ui(delegate { barFill.Size = new Size(bar.Width * Math.Max(0, Math.Min(100, pct)) / 100, bar.Height); lastPct = pct; BarUi(); });
+    }
 
     // the session line (co-op only), at the top of the Co-op page while a session runs
     static void Session(string s, Color c)
@@ -3077,20 +3291,35 @@ static partial class Uplink
             leds[i].Text = (string)leds[i].Tag + (i == 0 && have[0] && Cfg("uplink_sha").Length >= 7 ? " " + Cfg("uplink_sha").Substring(0, 7) : "");
             leds[i].Invalidate();
         }
-        // while something runs, the button that started it stops it (PLAY and MAP VIEWER: whatever runs)
-        bool b = busy, glow = playBtn.Stop != b;
-        playBtn.Stop = mapBtn.Stop = b;
-        hostBtn.Stop = b && running == Mode.Host;
-        joinBtn.Stop = b && running == Mode.Join;
-        hostBtn.Enabled = !b || hostBtn.Stop;
-        joinBtn.Enabled = !b || joinBtn.Stop;
+        noUpd = NoUpdate;
+        needInstall = !noUpd && (!have[0] || !have[1] || !have[2] || !have[4]);   // (what PLAY installs: INSTALL)
+        uplinkMissing = !have[0];
+        ButtonsUi();
+        bool b = busy;
         gameBtn.Enabled = gameBtn2.Enabled = gameLine.Enabled = gameLine2.Enabled = toolsBtn.Enabled = checkBtn.Enabled = !b;
         BenchUi(b);
-        if (glow) { pages[0].Dirty(); pages[2].Dirty(); }
-        foreach (Control c in new Control[] { playBtn, mapBtn, hostBtn, joinBtn }) c.Invalidate();
         UpdNowUi();                                           // (Update now: greyed while something runs)
         LoadHeroes();                                         // (a first installation: the pictures have just come)
         LegacyUi();                                           // (the map viewer may have put the game's files back)
+    }
+
+    // while something runs, the button that started it shows PREPARING, then STOP once the window of the run is up
+    // (PLAY and MAP VIEWER: whatever runs); a click on either stops it (BusyClick)
+    static void ButtonsUi()
+    {
+        if (playBtn == null) return;
+        bool b = busy, up = b && phase == Phase.GameUp, glow = (playBtn.Stop || playBtn.Busy) != b;
+        playBtn.Stop = mapBtn.Stop = up;
+        playBtn.Busy = mapBtn.Busy = b && !up;
+        hostBtn.Stop = up && running == Mode.Host;
+        hostBtn.Busy = b && !up && running == Mode.Host;
+        joinBtn.Stop = up && running == Mode.Join;
+        joinBtn.Busy = b && !up && running == Mode.Join;
+        hostBtn.Enabled = !b || running == Mode.Host;
+        joinBtn.Enabled = !b || running == Mode.Join;
+        playBtn.Text = PlayLabel();
+        if (glow) { pages[0].Dirty(); pages[2].Dirty(); }
+        foreach (Control c in new Control[] { playBtn, mapBtn, hostBtn, joinBtn }) c.Invalidate();
     }
 
     // ------------------------------------------------------------------ settings
@@ -3623,19 +3852,283 @@ static partial class Uplink
         return yes;
     }
 
+    // ---- what a run is doing, for PLAY (PREPARING, then STOP once a window of its own is up), the co-op tiles, MAP
+    // VIEWER and the line under PLAY. Changed by SetPhase only (Background sets Preparing and Idle itself). Display
+    // only: nothing decides on it but BusyClick's question
+    enum Phase { Idle, Preparing, Downloading, Building, Starting, GameUp }
+    static volatile Phase phase;
+    static volatile int stepNow = -1;                         // the part being installed: 0 Uplink, 1 Godot, 2 TN+, 3 Python (-1: none)
+    static volatile string upLine;                            // the line under PLAY once up, when no game runs (a demo's video, the film benchmark)
+    static DateTime startClick;                               // (when the run began: a double click's second click is not a STOP)
+    static bool needInstall, uplinkMissing, noUpd;            // (read by RefreshUi: the timer does not touch the disk)
+    static LedLine playLine;
+    static System.Windows.Forms.Timer uxTimer;
+    // the install panel (above PLAY, or the tiles of the mode): shown once a run downloads or builds something
+    static volatile bool installSeen;                         // (this run has downloaded or built something)
+    static bool[] stepHave = new bool[4];                     // the parts there when the run began (ticked in the panel)
+    static volatile string panelNote;                         // "Connection dropped: trying again (1 of 3)...", until bytes come again
+    static long dlGot, dlTotal;                               // Download's bytes so far and in all (-1: not said), read with Interlocked
+    static volatile bool dlActive;                            // (Download is receiving: its bytes are known)
+    static volatile int fetchState;                           // since the last "Downloading" line: 0 nothing yet, 1 receiving, 2 received (unpacking)
+    static volatile int lastPct;                              // the last Progress: the thin line at the foot shows while it is above 0
+    static InstallPanel installPanel;
+    // shown or not, by their own flags: Visible reads false while their page is hidden (see LayFail)
+    static bool panelOn, failOn, playLineOn = true;
+
+    static void SetPhase(Phase p)
+    {
+        if (p == Phase.Downloading || p == Phase.Building) installSeen = true;
+        if (phase == p) return;
+        phase = p;
+        Ui(ButtonsUi);
+    }
+
+    // the lines said while a run gets ready tell what it does: "Downloading Godot..." (Install, the release path's
+    // StageTree, UpdPrepWait), "Building Terra Nova Plus..." (UpdBuildTnp), "Building the new launcher..."
+    static void UxStatus(string s)
+    {
+        Phase p = phase;
+        if (!busy || (p != Phase.Preparing && p != Phase.Downloading && p != Phase.Building)) return;
+        if (s.StartsWith("Downloading ")) { stepNow = StepNo(s, stepNow); fetchState = 0; panelNote = null; SetPhase(Phase.Downloading); }
+        else if (s.StartsWith("Building ")) { stepNow = StepNo(s, stepNow); fetchState = 0; panelNote = null; SetPhase(Phase.Building); }
+        else if (s.StartsWith("Connection dropped")) panelNote = s;
+    }
+
+    static int StepNo(string s, int keep)
+    {
+        if (s.Contains("Godot")) return 1;
+        if (s.Contains("Terra Nova Plus")) return 2;
+        if (s.Contains("Python")) return 3;
+        if (s.Contains("Uplink") || s.Contains("launcher")) return 0;
+        return keep;
+    }
+
+    // PLAY, HOST, JOIN or MAP VIEWER clicked while something runs: STOP, as before. Not the second click of a double
+    // click, and asked first while a download or a build would be thrown away
+    static void BusyClick()
+    {
+        if ((DateTime.Now - startClick).TotalMilliseconds < 800) return;
+        Phase p = phase;
+        if (p == Phase.Downloading && !Ask("Stop the download? It will start again next time.")) return;
+        if (p == Phase.Building && !Ask(stepNow == 2 ? "Stop building Terra Nova Plus? It will start again next time." : "Stop the install? It will start again next time.")) return;
+        if (!busy) return;                                    // (it ended while the question was open)
+        StopNow();
+    }
+
+    static string PlayLabel()
+    {
+        return needInstall ? "INSTALL" : updOffered != null && !noUpd ? "UPDATE + PLAY" : "PLAY";
+    }
+
+    // the line under PLAY: what it is doing, else what a click would do
+    static string PlayLineText(out Color led)
+    {
+        Mode? r = running;
+        led = CAmber;
+        if (busy)
+            switch (phase)
+            {
+                case Phase.Downloading:
+                case Phase.Building:
+                    int now = stepNow, of = StepsOf(r, now);
+                    return now >= 0 && now < of ? "Installing: step " + (now + 1) + " of " + of + "." : "Installing...";
+                case Phase.Starting:
+                    return r == Mode.Maps ? "Opening the map viewer..." : r == Mode.Join ? "Opening Uplink..." : "Starting the game...";
+                case Phase.GameUp:
+                    led = CGreen;
+                    string up = upLine;
+                    if (up != null) return up;
+                    return r == Mode.Join ? "Uplink is open." : r == Mode.Maps ? "Map viewer open." : "In game. STOP closes the game and Uplink.";
+                default:
+                    return "Getting things ready...";
+            }
+        if (gameLine.Dir == null)
+        {
+            led = CRed;
+            return "PLAY needs the game first.";               // (the line at the top says what to do)
+        }
+        if (noUpd) { led = CLedOff; return "Updates are off in this folder."; }
+        if (uplinkMissing) return "First start: downloads about 300 MB once.";
+        if (needInstall) return "A few parts are missing: INSTALL downloads them.";
+        RelChan t = updOffered;
+        if (t != null) return "Update ready: Uplink " + t.V.Full + ", installed before the game starts.";
+        led = CGreen;
+        return "Ready.";
+    }
+
+    // every 250 ms: the line under PLAY, and PLAY's label (an update found by a background check shows no other way)
+    static void UxTick()
+    {
+        if (loading || playBtn == null || playLine == null || form == null || !form.Visible) return;
+        string lab = PlayLabel();
+        if (playBtn.Text != lab) { playBtn.Text = lab; playBtn.Invalidate(); }
+        Color led;
+        string t = PlayLineText(out led);
+        if (playLine.Text != t || playLine.On != led) { playLine.Text = t; playLine.On = led; playLine.Invalidate(); }
+        PanelTick();
+        bool show = !(failOn && failCard.Parent == pages[0]) &&            // (the card says it then)
+            !(panelOn && installPanel.Parent == pages[0]);                  // (and the install panel, right above it)
+        if (playLineOn != show) { playLineOn = show; playLine.Visible = show; }
+    }
+
+    // ---- the install panel: which step, its size and time left, the steps of the mode ticked as they are done.
+    // Download (Godot, Python, the wheels, the heads path's zips) gives its bytes; the release path's downloads
+    // (UFetch, RELEASE CHANNELS) only their .part file, so they show the MB received
+    static readonly List<long[]> dlSamples = new List<long[]>();   // (ms, bytes) of the last seconds: the speed
+    static int dlTicks;                                        // (a tick count: the time left is said once a second)
+    static string dlLeft = "";
+
+    // the steps of the mode: a guest and the map viewer 2 (Uplink, Godot), else 4. An update of the release path may
+    // bring TN+ to a guest: 4 then. The panel and the line under PLAY count the same
+    static int StepsOf(Mode? r, int now)
+    {
+        int of = r == Mode.Join || r == Mode.Maps ? 2 : 4;
+        return now >= of ? 4 : of;
+    }
+
+    static string StepName(int i, Mode? m)
+    {
+        switch (i)
+        {
+            case 0: return "Uplink";
+            case 1: return "Godot " + GODOT_VER;
+            case 2: return m == Mode.Host ? "Terra Nova Plus's co-op build" : "Terra Nova Plus";
+            case 3: return "Python";
+        }
+        return "";
+    }
+
+    // 4.2 MB, 41 MB
+    static string Mb(long b)
+    {
+        double v = b / 1048576.0;
+        return v < 10 ? v.ToString("0.0", CultureInfo.InvariantCulture) : Math.Floor(v).ToString("0", CultureInfo.InvariantCulture);
+    }
+
+    static string LeftText(double s)
+    {
+        if (s < 60)
+        {
+            int n = (int)Math.Ceiling(Math.Max(1, s));
+            if (n > 10) n = (n + 4) / 5 * 5;
+            return n >= 60 ? "about 1 min left" : "about " + n + " s left";
+        }
+        return "about " + (int)Math.Ceiling(s / 60) + " min left";
+    }
+
+    // the newest .part of the release path's downloads (UpdDir\s-<ref>.zip.part), written in the last seconds; else -1
+    static long PartBytes()
+    {
+        try
+        {
+            if (!Directory.Exists(UpdDir)) return -1;
+            FileInfo best = null;
+            foreach (string f in Directory.GetFiles(UpdDir, "*.part"))
+            {
+                FileInfo i = new FileInfo(f);
+                if (best == null || i.LastWriteTimeUtc > best.LastWriteTimeUtc) best = i;
+            }
+            if (best == null || (DateTime.UtcNow - best.LastWriteTimeUtc).TotalSeconds > 15) return -1;
+            return best.Length;
+        }
+        catch { return -1; }
+    }
+
+    static void PanelTick()
+    {
+        if (installPanel == null) return;
+        Mode? r = running;
+        Phase p = phase;
+        int pg = PageOf(r);
+        bool show = busy && installSeen && (p == Phase.Preparing || p == Phase.Downloading || p == Phase.Building) &&
+            !(failOn && failCard.Parent == pages[pg]);
+        if (show && installPanel.Parent != pages[pg])
+        {
+            if (installPanel.Parent != null) installPanel.Parent.Controls.Remove(installPanel);
+            pages[pg].Controls.Add(installPanel);
+            installPanel.Bounds = new Rectangle(S(18), S(FAIL_Y[pg]), S(574), S(104));
+        }
+        if (panelOn != show)
+        {
+            panelOn = show;
+            installPanel.Visible = show;
+            if (show) installPanel.BringToFront();
+            else { dlSamples.Clear(); dlLeft = ""; }
+            BarUi();
+        }
+        if (!show) { installPanel.Anim(); return; }
+
+        int now = stepNow, of = StepsOf(r, now);
+        string l1 = now >= 0 && now < of ? "Step " + (now + 1) + " of " + of + " · " + StepName(now, r) : "Installing...";
+
+        long bytes = -1, total = -1;
+        int fs = fetchState;
+        if (dlActive) { bytes = Interlocked.Read(ref dlGot); total = Interlocked.Read(ref dlTotal); }
+        else if (fs == 1) bytes = PartBytes();
+        float frac = -1;
+        string l2;
+        if (p == Phase.Building) l2 = "Building on your PC...";
+        else if (p == Phase.Preparing) l2 = "Getting things ready...";
+        else if (dlActive || fs == 1)
+        {
+            if (bytes < 0) l2 = "Connecting...";
+            else if (total > 0)
+            {
+                long ms = Environment.TickCount & 0x7fffffff;
+                if (dlSamples.Count > 0 && (bytes < dlSamples[dlSamples.Count - 1][1] || ms < dlSamples[dlSamples.Count - 1][0])) { dlSamples.Clear(); dlLeft = ""; }
+                dlSamples.Add(new[] { ms, bytes });
+                while (dlSamples.Count > 2 && ms - dlSamples[0][0] > 8000) dlSamples.RemoveAt(0);
+                double span = (ms - dlSamples[0][0]) / 1000.0, speed = span > 0 ? (bytes - dlSamples[0][1]) / span : 0;
+                if (++dlTicks % 4 == 0 || dlLeft == "")       // (said again once a second: no flicker)
+                    dlLeft = span >= 3 && speed > 0 ? " · " + LeftText((total - bytes) / speed) : "";
+                l2 = Mb(bytes) + " / " + Mb(total) + " MB" + dlLeft;
+                frac = Math.Min(1f, bytes / (float)total);
+            }
+            else l2 = Mb(bytes) + " MB received";
+        }
+        else if (fs == 2) l2 = "Unpacking and checking...";
+        else l2 = "Connecting...";
+        string note = panelNote;
+        if (note != null) l2 = note;
+        if (total <= 0) { dlSamples.Clear(); dlLeft = ""; }
+
+        string[] names = new string[of];
+        for (int i = 0; i < of; i++) names[i] = i == 2 ? "Terra Nova Plus" : StepName(i, r);
+        installPanel.Set(l1, l2, frac, names, now, stepHave);
+    }
+
+    // the thin line at the foot of the window: not under the install panel, which says the same
+    static void BarUi()
+    {
+        if (bar == null) return;
+        bool v = lastPct > 0 && !(panelOn && installPanel.Parent == pages[pageNow]);
+        if (bar.Visible != v) bar.Visible = v;
+    }
+
     static void Background(Action a)
     {
         if (busy) return;
         busy = true; stopping = false;
+        phase = Phase.Preparing; stepNow = -1; upLine = null;
+        installSeen = false; panelNote = null; fetchState = 0;
+        gameCrashed = uplinkCrashed = viewerCrashed = false;
+        startClick = DateTime.Now;
+        Mode? m = running;                                    // (what was started: the card's page; Retry only after a Start)
+        stepHave = new[] { File.Exists(Path.Combine(UplinkDir, "project.godot")), File.Exists(GodotExe),
+                           File.Exists(m == Mode.Host ? TnpCoopExe : TnpExe), File.Exists(PythonExe) };   // (what the panel ticks from the start)
+        bool again = fromStart;
+        fromStart = false;
+        stepSaid = null;
+        FailHide();
         RefreshUi();
         new Thread(delegate () {
             try { a(); }
             catch (Exception e)
             {
-                string why = FailText(e, stopping);
-                if (why == "Stopped.") { Status(why, CText); Log("start cut by STOP (" + e.Message + ")"); }
-                else { Status(why, CRed); Log(e.ToString()); }
+                if (stopping) { Status("Stopped.", CText); Log("start cut by STOP (" + e.Message + ")"); }
+                else { Log(e.ToString()); FailShow(FailOf(e, m), m, again); }
             }
+            phase = Phase.Idle;
             busy = false;
             running = null;
             Progress(0);
@@ -3644,12 +4137,274 @@ static partial class Uplink
         }) { IsBackground = true }.Start();
     }
 
-    // what a failed start says. Windows refuses to start a program that STOP closed while it was being started
-    // ("access denied"): that is STOP's doing, not a failure
+    // what a failed start says, in one line (the map viewer's mission line). After STOP any failure is STOP's doing
+    // (Windows refuses to start a program that STOP closed while it was being started: "access denied")
     static string FailText(Exception e, bool byStop)
     {
-        return byStop && e is System.ComponentModel.Win32Exception ? "Stopped." : "Stopped: " + e.Message;
+        if (byStop) return "Stopped.";
+        FailInfo f = FailOf(e, running);
+        return f.Title + ". " + f.Cause;
     }
+
+    // ---- a failed start (or install, repair, update) said in plain words on a card: what failed, the likely cause,
+    // and what to do (Retry, Show the log, Report a bug, Repair...). The exception itself goes to the log only.
+    // The card lies on the page of what was started (Play, Co-op, Maps), above its buttons
+    class FailInfo { public string Kind, Title, Cause; }
+    static Surface failCard;
+    static Link failX;
+    static Btn failRetry, failLog, failReport, failRepair;
+    static string failTitle = "", failCause = "";
+    static Mode? failMode;                                    // what Retry starts again (null: no Retry)
+    static bool fromStart;                                    // (set by Start just before its Background)
+    static volatile string stepSaid;                          // what the last "Downloading ..." line named
+
+    // "Downloading Godot 4.7 (about 90 MB, once)..." -> "Godot 4.7"
+    static string StepOf(string s)
+    {
+        s = s.Substring(12);
+        if (s.StartsWith("and building ")) s = s.Substring(13);
+        int i = s.IndexOf(" ("); if (i > 0) s = s.Substring(0, i);
+        i = s.IndexOf("..."); if (i > 0) s = s.Substring(0, i);
+        return s.Trim();
+    }
+
+    // a message written for the player, as a sentence: its first letter up, a full stop at its end
+    static string Sentence(string s)
+    {
+        s = (s ?? "").Trim();
+        if (s == "") return s;
+        s = char.ToUpperInvariant(s[0]) + s.Substring(1);
+        return s.EndsWith(".") || s.EndsWith("!") || s.EndsWith("?") ? s : s + ".";
+    }
+
+    static FailInfo Fail(string kind, string title, string cause) { return new FailInfo { Kind = kind, Title = title, Cause = cause }; }
+
+    static FailInfo FailOf(Exception e, Mode? mode)
+    {
+        string m = e.Message ?? "", l = m.ToLowerInvariant();
+        System.ComponentModel.Win32Exception w = e as System.ComponentModel.Win32Exception;
+        int wc = w != null ? w.NativeErrorCode : 0, h = e.HResult & 0xFFFF;
+        WebException we = e as WebException;
+        HttpWebResponse wr = we != null ? we.Response as HttpWebResponse : null;
+        int code = wr != null ? (int)wr.StatusCode : 0;
+        bool first = !File.Exists(Path.Combine(UplinkDir, "project.godot"));
+        string go = mode == Mode.Host ? "HOST A GAME" : mode == Mode.Join ? "JOIN A FRIEND" : mode == Mode.Maps ? "MAP VIEWER" : "PLAY";
+        if (m == ReadOnlyText() || l.Contains("read-only for you") || (e is UnauthorizedAccessException && !FolderWritable()))
+            return Fail("readonly", "Uplink can't write to its folder", "Move the Terra Nova Uplink folder to one of yours (Documents, for example) and start it from there.");
+        if (DiskFull(e) || m == DiskText())
+            return Fail("disk", "Not enough disk space", "Free some space on the drive of the Terra Nova Uplink folder, then try again.");
+        if ((e is IOException && (h == 0x20 || h == 0x21)) || e is UnauthorizedAccessException)   // (sharing / lock violation; denied in a folder we can write to: a file held)
+            return Fail("inuse", "A file of Uplink is in use", "Close the game and Uplink, wait a moment (an antivirus scan can hold files), then try again.");
+        if (e is PathTooLongException || l.Contains("path is too long"))
+            return Fail("path", "The folder's path is too long", "Move the Terra Nova Uplink folder higher up (C:\\Games, for example), then try again.");
+        if (l.Contains("github's limit") || code == 403 || code == 429)
+            return Fail("limit", "GitHub is limiting downloads for now", "Wait a few minutes, then try again.");
+        if (l.Contains("antivirus") || wc == 5 || wc == 225 || wc == 226)
+            return Fail("antivirus", l.Contains("antivirus") ? "An antivirus took a part of Uplink away" : "Windows refused to start a part of Uplink",
+                "Often the antivirus: allow the Terra Nova Uplink folder in it, then try again. Repair downloads that part again.");
+        if (e is FileNotFoundException || e is DirectoryNotFoundException || wc == 2 || wc == 3)
+            return Fail("missing", "A part of Uplink is missing", "Maybe the antivirus removed it. Repair downloads it again.");
+        if (l.Contains("updates are off here"))
+        {
+            int i = m.IndexOf(" ("), j = m.IndexOf(" is not in this folder");
+            string what = j > 0 ? m.Substring(0, i > 0 && i < j ? i : j) : "A part of Uplink";
+            return Fail("updoff", what + " is missing", "Updates are off in this folder (no_update.txt), so it can't be downloaded.");
+        }
+        if (l.Contains("didn't build") || l.Contains("build.bat"))
+            return Fail("build", l.Contains("launcher") ? "The new launcher could not be built" : "Terra Nova Plus could not be built",
+                "Windows' C# compiler stopped on an error. Repair tries again; the log has the details.");
+        if (l.Contains("embedded python") || l.Contains("no wheel"))
+            return Fail("python", "Python could not be set up", "Repair downloads it again. If that fails too, report a bug.");
+        if (l.Contains("sha-256") || l.Contains("is damaged") || e is InvalidDataException)
+            return Fail("damaged", "A download was damaged", "Nothing was installed. Try again: it will be downloaded again.");
+        if (l.Contains("another uplink launcher is installing"))
+            return Fail("locked", "Another Uplink launcher is installing", "Wait until it is done, or close it, then try again.");
+        if (we != null || e is UpdNetError || e is System.Net.Sockets.SocketException || (e is IOException && e.InnerException is System.Net.Sockets.SocketException) ||
+            l.Contains("can't be checked") || l.Contains("the download failed") || l.Contains("not reachable") || l.Contains("timeout") ||
+            l.Contains("timed out") || l.Contains("the download was cut") || l.Contains("remote name"))
+        {
+            if (first) return Fail("offline", "No internet, and Uplink is not installed yet", "Uplink needs the internet once, to download about 300 MB. Connect, then press " + go + ".");
+            string step = stepSaid;
+            if (string.IsNullOrEmpty(step)) step = l.Contains("terra nova plus") ? "Terra Nova Plus" : "A part of Uplink";
+            return Fail("net", step + " could not be downloaded", "The connection dropped or the server did not answer. Check your connection, then try again.");
+        }
+        if (playError != "" && m == playError)                 // (live\mission_play.py's own words: why the mission did not start)
+            return Fail("mission", "The mission could not be started", Sentence(m));
+        if (mode == null)                                      // (an update, a roll back: their messages are written for the player)
+            return Fail("other", "That didn't work", Sentence(m));
+        return Fail("other", "Uplink could not start", "The log says what went wrong (Show the log). Report a bug makes a zip to send on Discord.");
+    }
+
+    // Uplink's folders take a new file (a test file, made and deleted). False only when Windows says no: "access
+    // denied" in a folder that takes files is a file held (an antivirus scan, the game), not a read-only folder
+    static bool FolderWritable()
+    {
+        foreach (string d in new[] { Root, Comp })
+            try
+            {
+                if (!Directory.Exists(d)) continue;
+                string t = Path.Combine(d, ".write-test-" + Process.GetCurrentProcess().Id);
+                File.WriteAllText(t, "x");
+                File.Delete(t);
+            }
+            catch (UnauthorizedAccessException) { return false; }
+            catch { }
+        return true;
+    }
+
+    static int PageOf(Mode? m) { return m == Mode.Host || m == Mode.Join ? 1 : m == Mode.Maps ? 2 : 0; }
+    static readonly int[] FAIL_Y = { 286, 250, 222 };          // the card's top on Play, Co-op, Maps (above their buttons)
+
+    static void BuildFail()
+    {
+        const int W = 574, H = 104;
+        failCard = new Surface { Location = new Point(18, FAIL_Y[0]), Size = new Size(W, H), Visible = false };
+        failCard.Look = delegate(Graphics g) {
+            using (GraphicsPath p = Round(new RectangleF(0.5f, 0.5f, W - 1, H - 1), 6))
+            {
+                using (Brush b = new SolidBrush(Color.FromArgb(232, 8, 17, 15))) g.FillPath(b, p);
+                GraphicsState st = g.Save();
+                g.SetClip(p);
+                using (Brush b = new SolidBrush(CRed)) g.FillRectangle(b, 0, 0, 3, H);
+                g.Restore(st);
+                using (Pen l = new Pen(Color.FromArgb(200, CRed))) g.DrawPath(l, p);
+            }
+            StrIn(g, failTitle, F14s, Color.White, new RectangleF(16, 9, W - 16 - 34, 22), TFLeft);
+            StrIn(g, failCause, F12, CSoft, new RectangleF(16, 33, W - 32, 34), TFWrap | TextFormatFlags.TextBoxControl | TextFormatFlags.EndEllipsis);
+        };
+        failX = new Link { Text = "×", F = F12, Ink = CDim, Location = new Point(W - 28, 8), Size = new Size(18, 18) };
+        failX.Click += delegate { FailHide(); };
+        failCard.Controls.Add(failX);
+        failRetry = Key(failCard, 16, 68, 96, 26, "Retry");
+        failRetry.Fill = COrange; failRetry.Line = COrange; failRetry.Ink = Color.FromArgb(30, 14, 0);
+        failRetry.Click += delegate { if (busy || failMode == null) return; Mode r = failMode.Value; FailHide(); Start(r); };
+        failLog = Key(failCard, 16, 68, 108, 26, "Show the log");
+        failLog.Click += delegate { if (!logBox.Visible) ToggleLog(); else { logBox.SelectionStart = logBox.TextLength; logBox.ScrollToCaret(); } };
+        failReport = Key(failCard, 16, 68, 108, 26, "Report a bug");
+        failReport.Click += delegate { ReportAsk(); };
+        failRepair = Key(failCard, 16, 68, 88, 26, "Repair...");
+        failRepair.Click += delegate { Repair(); };
+    }
+
+    // the buttons this failure needs, side by side from the left
+    static void LayFail(FailInfo f)
+    {
+        bool repair = f.Kind == "antivirus" || f.Kind == "missing" || f.Kind == "build" || f.Kind == "python";
+        Btn[] all = { failRetry, failLog, failReport, failRepair };
+        bool[] on = { failMode != null, true, true, repair };  // (not read back from Visible: false while the card is hidden)
+        bool crash = f.Kind == "crash" || f.Kind == "crashstart" || f.Kind == "uplinkcrash" || f.Kind == "viewercrash";
+        failRetry.Text = !crash ? "Retry" : failMode == Mode.Play ? "Play again" : failMode == Mode.Host ? "Host again" : "Start again";
+        int x = 16;
+        for (int i = 0; i < all.Length; i++)
+        {
+            all[i].Visible = on[i];
+            if (!on[i]) continue;
+            all[i].Left = S(x);
+            x += (int)Math.Round(all[i].Width / K) + 8;
+        }
+    }
+
+    // said: in the log, as the last red line (statusRed), to the map viewer's mission line; then the card, on the page
+    // of what failed. A toast only when another page is shown (on that page the card says it)
+    static void FailShow(FailInfo f, Mode? m, bool again)
+    {
+        string line = f.Title + ". " + f.Cause;
+        statusRed = true;
+        Log("== " + line);
+        Remember(line, CRed);
+        int pm = playing;
+        if (pm > 0) PlayStatus(pm, line, CRed);
+        Ui(delegate {
+            if (failCard == null) return;
+            failTitle = f.Title; failCause = f.Cause;
+            failMode = again ? m : null;
+            Surface pg = pages[PageOf(m)];
+            if (failCard.Parent != pg)
+            {
+                if (failCard.Parent != null) failCard.Parent.Controls.Remove(failCard);
+                pg.Controls.Add(failCard);
+            }
+            failCard.Bounds = new Rectangle(S(18), S(FAIL_Y[PageOf(m)]), S(574), S(104));
+            LayFail(f);
+            failCard.Dirty();
+            failOn = true;
+            failCard.Visible = true;
+            failCard.BringToFront();
+            if (toast != null) { if (pageNow != PageOf(m)) toast.Say(line, CRed); else toast.Drop(); }
+        });
+    }
+
+    static void FailHide() { Ui(delegate { if (failCard != null) { failOn = false; failCard.Visible = false; } }); }
+
+    // ---- the game or Uplink closed by itself: said only on evidence, never guessed. The bridge's lines when the game
+    // went (live\tnre.py: DOSBox's own "ABORT" line, or its exit code 0x3 / 0xc0000409 / 0xc0000005: an error of the
+    // game, a crash; 0 is its own exit, 1 killed), Godot's crash handler ("Program crashed", on stderr), or DOSBox's
+    // stderr.txt in the game's _DOSBOX folder written during this start with an ABORT in it. No evidence: the old
+    // words ("The game was closed.", "Uplink was closed..."). An "Illegal read" alone is not taken: DOSBox can say it
+    // and go on
+    static volatile bool gameCrashed, uplinkCrashed, viewerCrashed;   // (viewer: the map viewer's own Godot)
+    static volatile int lastLineAt;                           // (Environment.TickCount of the last line read from a program)
+    static readonly Regex GAME_END = new Regex(@"the game was closed \(DOSBox pid \d+ ended, exit code (0x[0-9a-fA-F]+)\)");
+
+    static void CrashScan(string tag, string l)
+    {
+        if (l == null) return;
+        if (l.Contains("DOSBox said: ") && l.Contains("ABORT")) gameCrashed = true;
+        Match m = GAME_END.Match(l);
+        if (m.Success)
+        {
+            string c = m.Groups[1].Value.ToLowerInvariant();
+            if (c == "0x3" || c == "0xc0000409" || c == "0xc0000005") gameCrashed = true;
+        }
+        if (l.Contains("Program crashed"))
+        {   // (the map viewer's Godot is started from here: tag Godot; Uplink in a game is the bridge's: tag python)
+            if (tag == "Godot") viewerCrashed = true; else uplinkCrashed = true;
+        }
+    }
+
+    // the last lines of a program that just ended may still be on their way (read on another thread): a moment for them
+    static void LinesSettle()
+    {
+        int t0 = Environment.TickCount;
+        while (Environment.TickCount - lastLineAt < 300 && Environment.TickCount - t0 < 1500) Thread.Sleep(50);
+    }
+
+    // DOSBox's stderr.txt (Terra Nova Plus starts it with -noconsole from the game's _DOSBOX folder, a file written anew at
+    // each start): written since this start and in the last 120 s, with an ABORT line in its last 4 KB
+    static bool DosboxAborted(DateTime since)
+    {
+        try
+        {
+            string g = Game();
+            if (g == null) return false;
+            string f = Path.Combine(g, "_DOSBOX", "stderr.txt");
+            if (!File.Exists(f)) return false;
+            DateTime w = File.GetLastWriteTime(f);
+            if (w < since.AddSeconds(-2) || (DateTime.Now - w).TotalSeconds > 120) return false;
+            using (FileStream s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                int n = (int)Math.Min(4096, s.Length), got = 0;
+                s.Seek(-n, SeekOrigin.End);
+                byte[] b = new byte[n];
+                while (got < n) { int r = s.Read(b, got, n - got); if (r <= 0) break; got += r; }
+                return Encoding.UTF8.GetString(b, 0, got).Contains("ABORT");
+            }
+        }
+        catch { return false; }
+    }
+
+    static FailInfo CrashInfo(string kind)
+    {
+        const string GAME = "DOSBox stopped on an error. Report a bug makes a zip with its last lines.",
+                     OWN = "It stopped on an error. Report a bug makes a zip with its log.";
+        if (kind == "crashstart") return Fail(kind, "The game closed during start-up", GAME);
+        if (kind == "uplinkcrash") return Fail(kind, "Uplink closed by itself", OWN);
+        if (kind == "viewercrash") return Fail(kind, "The map viewer closed by itself", OWN);
+        return Fail("crash", "The game closed by itself", GAME);
+    }
+
+    // a crash card's "Play again": only for what PLAY or HOST started themselves (not a demo, not the editor's play)
+    static bool CrashAgain(string sandbox) { return sandbox == null && demoRun == null && (running == Mode.Play || running == Mode.Host); }
 
     // ------------------------------------------------------------------ play / host / join / map viewer
     static void Start(Mode m)
@@ -3677,6 +4432,7 @@ static partial class Uplink
         sessionName = sessionPing = "";
         coopRun = m == Mode.Host || m == Mode.Join;
         running = m;
+        fromStart = true;
         Background(delegate {
             if (m == Mode.Play || m == Mode.Host) Live(m == Mode.Host, 0);
             else if (m == Mode.Join) Join();
@@ -3689,6 +4445,7 @@ static partial class Uplink
     // on the editor's sandbox copy laid over the game (sandbox: its folder, see SandboxPlay)
     static void Live(bool host, int playMission, string sandbox = null)
     {
+        gameCrashed = uplinkCrashed = false;                  // (the map viewer's plays: each its own)
         Status("Getting things ready...", CAmber);
         Install(host ? Mode.Host : Mode.Play);
         if (host && !CanHost(Game()))
@@ -3698,6 +4455,7 @@ static partial class Uplink
             Status("Not started: " + (fr ?? "hosting needs the English version of the game."), CRed);
             return;
         }
+        if (phase != Phase.GameUp) SetPhase(Phase.Starting);  // (the map viewer's Play this mission: its window stays up)
         bool running;
         if (!Preflight(host, out running) || (host && !SteamUp())) return;
         if (sandbox == null && !host && Procs("Name = 'dosbox-staging.exe'").Exists(p => Mine(p) && p.Cmd.IndexOf("uplink_sandbox.conf", StringComparison.OrdinalIgnoreCase) >= 0))
@@ -3740,6 +4498,7 @@ static partial class Uplink
             if (load == null) return;
         }
         Process tnp = null;
+        DateTime gameFrom = DateTime.Now;                     // (DOSBox's stderr.txt: only one written since then counts)
         if (!running)
         {
             WriteTnpIni(dir, Game());
@@ -3763,6 +4522,7 @@ static partial class Uplink
             // SDL reads this from the environment, which TN+ hands down to DOSBox)
             Dictionary<string, string> genv = new Dictionary<string, string>();
             genv["SDL_WINDOWS_NO_CLOSE_ON_ALT_F4"] = "1";
+            gameFrom = DateTime.Now;
             tnp = Run(exe, "--launch --conf \"" + conf + "\"", dir, genv, false);
         }
         else Log("the game is already running: Uplink attaches to it (it needs TN+ Display HD 848x480)");
@@ -3774,8 +4534,14 @@ static partial class Uplink
         {
             if ((tnp == null || tnp.HasExited) && !GameOpen())
             {   // (a game run as administrator: not readable from here, not "closed")
-                bool admin = ElevatedGame();
-                Status(admin ? ADMIN_HINT : "The game was closed.", admin ? CRed : CText); Session("No session.", CDim); return;
+                LinesSettle();
+                if (gameCrashed || DosboxAborted(gameFrom)) FailShow(CrashInfo("crashstart"), Uplink.running, CrashAgain(sandbox));
+                else
+                {
+                    bool admin = ElevatedGame();
+                    Status(admin ? ADMIN_HINT : "The game was closed.", admin ? CRed : CText);
+                }
+                Session("No session.", CDim); return;
             }
             if ((DateTime.Now - t0).TotalMinutes > 5)
             {   // (a game on the sandbox copy is not left behind: a later PLAY would attach to it)
@@ -3795,6 +4561,7 @@ static partial class Uplink
             try { Log("closing the bridge started during STOP (" + bridge.Id + ")"); bridge.Kill(); bridge.WaitForExit(3000); } catch { }
         }
         if (stopping || bridge == null) return;
+        SetPhase(Phase.GameUp);
         Process starter = null;
         if (playMission > 0)
         {   // a save of ours set on the mission, then the game's menus driven into it (live\mission_play.py)
@@ -3848,8 +4615,14 @@ static partial class Uplink
         if (!stopping)
         {
             bool closed = tnp != null && CloseOurGame();
-            bool admin = !closed && !bench && !GameOpen() && ElevatedGame();
-            Status(bench ? "Closed: starting the benchmark..." : closed ? "Closed." : admin ? ADMIN_HINT :
+            LinesSettle();
+            // (the bridge's evidence came before this launcher closed anything: it ends when the game goes. The file's,
+            // only when the game is gone without being closed from here)
+            bool crash = !bench && (gameCrashed || (!closed && !GameOpen() && DosboxAborted(gameFrom)));
+            bool upCrash = !bench && !crash && uplinkCrashed;
+            bool admin = !crash && !upCrash && !closed && !bench && !GameOpen() && ElevatedGame();
+            if (crash || upCrash) FailShow(CrashInfo(crash ? "crash" : "uplinkcrash"), Uplink.running, CrashAgain(sandbox));
+            else Status(bench ? "Closed: starting the benchmark..." : closed ? "Closed." : admin ? ADMIN_HINT :
                 !GameOpen() ? "The game was closed." :
                 "Uplink was closed. Click " + (host ? "HOST A GAME" : "PLAY") + " to open it again.", bench ? CAmber : admin ? CRed : CText);
             Session("No session.", CDim);
@@ -4041,6 +4814,7 @@ static partial class Uplink
     {
         Status("Getting things ready...", CAmber);
         Install(Mode.Join);
+        SetPhase(Phase.Starting);
         bool running;
         if (!Preflight(false, out running, true) || !SteamUp()) return;
         Status("Opening Uplink...", CAmber);
@@ -4053,6 +4827,7 @@ static partial class Uplink
         env["TN_KEYS"] = string.Join(",", km.ToArray());
         Process g = Run(GodotExe, "--path \"" + UplinkDir + "\" " + win + "-- --live --coop-guest --live-port 47831 --play --play-port 47834" +
             (size == "native" ? " --native" : ""), UplinkDir, env, true);
+        SetPhase(Phase.GameUp);
         Status("Uplink is open: click JOIN next to your friend (they must have clicked HOST A GAME first).", CGreen);
         while (!stopping && !g.HasExited) Thread.Sleep(500);
         if (!stopping) { Status("Uplink was closed.", CText); Session("No session.", CDim); }
@@ -4062,6 +4837,7 @@ static partial class Uplink
     {
         Status("Getting things ready...", CAmber);
         Install(Mode.Maps);
+        SetPhase(Phase.Starting);
         bool editor = Cfg("mission_editor") == "1";
         Status("Opening the map viewer...", CAmber);
         string size = Cfg("window");
@@ -4076,6 +4852,7 @@ static partial class Uplink
         env["TN_OLDSCHOOL"] = "0";                             // ("Old school look" is the live game's: here its key turns it on)
         Process g = Run(GodotExe, "--path \"" + UplinkDir + "\" " + win + (size == "native" ? "-- --native" : ""), UplinkDir, env, true);
         viewerNow = g;                                         // (STOP asks it first: ViewerAnswer)
+        SetPhase(Phase.GameUp);
         string open = "Map viewer open: right mouse button to look, WASD to move, Tab for the mission list." + (editor ? " F6: the mission editor." : "");
         Status(open, CGreen);
         while (!stopping && !g.HasExited)
@@ -4090,12 +4867,17 @@ static partial class Uplink
             {
                 playing = play;
                 try { Live(false, play, sandbox); }
-                catch (Exception e) { PlayStatus(play, "Stopped: " + e.Message, CRed); throw; }
+                catch (Exception e) { PlayStatus(play, FailText(e, stopping), CRed); throw; }
                 finally { playing = 0; }
             }
             if (!stopping && !g.HasExited && !statusRed) Status(open, CGreen);    // (a refusal stays said)
         }
-        if (!stopping) Status("Uplink was closed.", CText);
+        if (!stopping)
+        {
+            LinesSettle();
+            if (viewerCrashed) FailShow(CrashInfo("viewercrash"), Mode.Maps, true);
+            else Status("Uplink was closed.", CText);
+        }
     }
 
     // the mission the map viewer asked to play (first line of the request file, which is taken away unless only looked
@@ -4760,6 +5542,8 @@ static partial class Uplink
             Status("Opening the demo's video...", CAmber);
             Process p = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "demo_tape.py") + "\" play --tape \"" + gz + "\" --res " + Cfg("window") +
                 " --mission MISS" + d.Mission + ".RES", UplinkDir, env, true);
+            upLine = "The demo's video is open in Uplink.";
+            SetPhase(Phase.GameUp);
             Status("The demo's video is open in Uplink: Space pauses, the bar at the bottom moves in time. No sound: the game is not running.", CGreen);
             while (!stopping && !p.HasExited) Thread.Sleep(300);
             if (!stopping) Status("Closed.", CText);
@@ -4830,6 +5614,8 @@ static partial class Uplink
             Status("Starting the benchmark (Uplink alone, the recorded fight)...", CAmber);
             Process p = Run(PythonExe, "-u \"" + Path.Combine(UplinkDir, "live", "demo_tape.py") + "\" play --bench --tape \"" + BenchTape + "\" --res " + Cfg("window") +
                 " --mission MISS" + mission + ".RES", UplinkDir, env, true);
+            upLine = "Benchmark running (Uplink alone).";
+            SetPhase(Phase.GameUp);
             Status("Benchmark running: hands off until it ends (about 2 minutes). Esc stops it.", CGreen);
             bool said = false;
             while (!stopping && !p.HasExited)
@@ -5759,7 +6545,7 @@ static partial class Uplink
         {
             string tag = Path.GetFileNameWithoutExtension(exe).Split('_')[0];
             p.OutputDataReceived += (s, e) => { if (e.Data != null) Line(tag, e.Data); };
-            p.ErrorDataReceived += (s, e) => { if (e.Data != null && e.Data.Trim() != "") Log(tag + "! " + e.Data); };
+            p.ErrorDataReceived += (s, e) => { if (e.Data != null && e.Data.Trim() != "") { lastLineAt = Environment.TickCount; Log(tag + "! " + e.Data); CrashScan(tag, e.Data); } };
             p.BeginOutputReadLine();
             p.BeginErrorReadLine();
         }
@@ -5774,8 +6560,10 @@ static partial class Uplink
 
     static void Line(string tag, string l)
     {
+        lastLineAt = Environment.TickCount;
         if (l.StartsWith("x ") || l.Trim() == "" || l.StartsWith("Godot Engine") || l.StartsWith("Vulkan")) return;
         Log(tag + ": " + l);
+        CrashScan(tag, l);                                                 // (the game or Uplink closed by itself: see CrashScan)
         if (l.StartsWith("ERROR: ")) playError = l.Substring(7);          // (live\mission_play.py: why the mission did not start)
         if (!coopRun) return;                                              // PLAY, MAP VIEWER: no session to show
         Match m = COOP.Match(l);
@@ -6194,14 +6982,18 @@ static partial class Uplink
         "WHAT IS IN THIS REPORT\r\n\r\n" +
         "- the launcher's log, Uplink's own logs (co-op, Godot) and the bridge's\r\n" +
         "- the settings of Uplink and of Terra Nova Plus (options, keys)\r\n" +
-        "- the versions installed, Windows' version, and in Godot's log the name of the graphics card\r\n\r\n" +
+        "- the versions installed, Windows' version\r\n" +
+        "- the graphics card and its driver, the screens and their scale (system.txt)\r\n" +
+        "- what you wrote under What happened? (if anything)\r\n\r\n" +
         "Taken out before the zip was made: the Windows user name and the folders of the PC (written as\r\n" +
         "%USERPROFILE%, <game STEAM>, <folder>...), the PC's name, Steam names (written as me, friend1...),\r\n" +
         "Steam and lobby numbers, e-mail addresses. No save and no file of the game is in it.\r\n";
 
     static void Report() { Report(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)); }
 
-    static void Report(string folder)
+    static void Report(string folder) { Report(folder, null); }
+
+    static void Report(string folder, string note)
     {
         string zip = Path.Combine(folder, "TerraNovaUplink_report_" + DateTime.Now.ToString("yyyy-MM-dd_HH-mm") + ".zip");
         try
@@ -6209,6 +7001,8 @@ static partial class Uplink
             List<string[]> files = new List<string[]>();              // [its name in the zip, its text]
             files.Add(new[] { "info.txt", ReportInfo() });
             files.Add(new[] { "WHAT IS IN THIS REPORT.txt", REPORT_NOTE });
+            files.Add(new[] { "system.txt", SystemInfo() });
+            if (!string.IsNullOrEmpty(note)) files.Add(new[] { "what_happened.txt", note + "\r\n" });
             Add(files, LogPath, "launcher.log");
             Add(files, Path.Combine(TnpDir, "TNPlus.ini"), "TNPlus.ini");
             Add(files, Path.Combine(TnpCoopDir, "TNPlus.ini"), "TNPlus_coop.ini");
@@ -6224,6 +7018,140 @@ static partial class Uplink
             else Console.WriteLine(zip);
         }
         catch (Exception e) { Status("Report failed: " + e.Message, CRed); }
+    }
+
+    // Help > Report a bug..., the failure card's Report a bug, Settings > COMMUNITY: first a box for what happened
+    // (optional, into the zip as what_happened.txt, cleaned as the rest). The command line's --report asks nothing
+    static void ReportAsk()
+    {
+        using (ReportForm f = new ReportForm())
+            if (f.ShowDialog(form) == DialogResult.OK) Report(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), f.Note);
+    }
+
+    class ReportForm : Form
+    {
+        TextBox box;
+        public string Note { get { return box.Text.Trim(); } }
+        public ReportForm()
+        {
+            Text = "Report a bug"; ClientSize = new Size(460, 300); FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterParent; BackColor = CBack; ForeColor = CText; Font = form.Font; ShowInTaskbar = false;
+            try { Icon = form.Icon; } catch { }
+            Controls.Add(new Label { Text = "REPORT A BUG", Font = Px(24f, 600), ForeColor = CAmber, AutoSize = true, Location = new Point(22, 16) });
+            Controls.Add(new Panel { BackColor = CAmber, Location = new Point(24, 54), Size = new Size(90, 2) });
+            Controls.Add(new Label { Text = "A zip of the logs and settings goes on your desktop. Your name and folders are taken out.",
+                Font = Px(13f, 400), ForeColor = CText, Location = new Point(22, 68), Size = new Size(416, 40) });
+            Controls.Add(new Label { Text = "What happened? (optional)", Font = Px(13f, 400), ForeColor = CDim, Location = new Point(22, 114), Size = new Size(416, 20) });
+            box = new TextBox { Multiline = true, AcceptsReturn = true, ScrollBars = ScrollBars.Vertical, MaxLength = 2000, BackColor = CButton, ForeColor = CText,
+                BorderStyle = BorderStyle.FixedSingle, Font = FBody, Location = new Point(22, 138), Size = new Size(416, 88) };
+            Controls.Add(box);
+            Tile ok = new Tile("Make the zip", null, COrange, COrange, Color.FromArgb(30, 14, 0)) { Location = new Point(460 - 22 - 100 - 8 - 140, 246), Size = new Size(140, 32), Small = true, Keyed = true };
+            ok.Click += delegate { DialogResult = DialogResult.OK; };
+            Controls.Add(ok);
+            Tile no = new Tile("Cancel", null, CButton, CButtonLine, CText) { Location = new Point(460 - 22 - 100, 246), Size = new Size(100, 32), Small = true, Keyed = true };
+            no.Click += delegate { DialogResult = DialogResult.Cancel; };
+            Controls.Add(no);
+            Shown += delegate { box.Focus(); };
+        }
+        protected override void OnLoad(EventArgs e)
+        {
+            Dpi(this);
+            try { SetWindowTheme(box.Handle, "DarkMode_Explorer", null); } catch { }   // (its scrollbar: dark)
+            base.OnLoad(e);
+        }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {   // (Enter is a new line in the box; Ctrl+Enter makes the zip)
+            if (keyData == Keys.Escape) { DialogResult = DialogResult.Cancel; return true; }
+            if (keyData == (Keys.Control | Keys.Enter)) { DialogResult = DialogResult.OK; return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+    }
+
+    // Help > Copy system info: what a bug report needs about this PC, to paste on Discord or GitHub, and system.txt in
+    // the report's zip. No name, no folder (where a folder is matters, its kind only: Program Files, OneDrive...), no
+    // frame rate; the whole text goes through Scrub as the zip's files do. The settings: Uplink's TN_ values (what it is
+    // started with), those that are a folder left out. There is no table of defaults: all of them
+    static string SystemInfo()
+    {
+        StringBuilder s = new StringBuilder();
+        Version v = Environment.OSVersion.Version;
+        s.AppendLine("Launcher: " + TITLE + " " + VERSION);
+        s.AppendLine("Windows " + (v.Major == 10 ? (v.Build >= 22000 ? "11" : "10") : v.Major + "." + v.Minor) + " (build " + v.Build + ")" +
+            (Environment.Is64BitOperatingSystem ? ", 64-bit" : ""));
+        try
+        {
+            using (ManagementObjectSearcher q = new ManagementObjectSearcher("SELECT Name, DriverVersion FROM Win32_VideoController"))
+                foreach (ManagementObject o in q.Get())
+                    s.AppendLine("GPU: " + (o["Name"] ?? "?") + ", driver " + (o["DriverVersion"] ?? "?"));
+        }
+        catch (Exception e) { s.AppendLine("GPU: unreadable (" + e.GetType().Name + ")"); }
+        try
+        {
+            List<string> sc = new List<string>();
+            foreach (Screen m in Screen.AllScreens) sc.Add(m.Bounds.Width + " x " + m.Bounds.Height + (m.Primary ? " (main)" : ""));
+            s.AppendLine("Screens: " + string.Join(", ", sc.ToArray()));
+        }
+        catch (Exception e) { s.AppendLine("Screens: unreadable (" + e.GetType().Name + ")"); }
+        int dpi = 0;
+        try { IntPtr dc = GetDC(IntPtr.Zero); if (dc != IntPtr.Zero) { dpi = GetDeviceCaps(dc, 88); ReleaseDC(IntPtr.Zero, dc); } } catch { }
+        s.AppendLine("Windows scale: " + (dpi > 0 ? Math.Round(dpi * 100 / 96f) + " % (" + dpi + " dpi)" : "unreadable") +
+            (form != null ? ", launcher drawn at " + K.ToString("0.##", CultureInfo.InvariantCulture) : ""));
+        string g = null;
+        try { g = Game(); } catch { }
+        s.AppendLine("Game: " + (g == null ? "none found" : Edition(g) + ", " + (IsEnglish(g) ? "English" : "not English") + ", " + FolderKind(g)));
+        s.AppendLine("Launcher folder: " + FolderKind(Root) + (NoUpdate ? ", updates off (no_update.txt)" : ""));
+        s.AppendLine("Uplink " + VerFull(Installed) + ", files " + UplinkFilesVersion());
+        s.AppendLine("Terra Nova Plus: " + TnpExeInfo(TnpExe));
+        s.AppendLine("Terra Nova Plus co-op build: " + TnpExeInfo(TnpCoopExe));
+        Match py = Regex.Match(PY_URL, @"python-([0-9.]+)-embed");
+        s.AppendLine("Godot " + GODOT_VER + ", Python " + (py.Success ? py.Groups[1].Value : "-"));
+        s.AppendLine("Beta updates: " + (Cfg("beta_updates") == "1" ? "on" : "off") + (Cfg("upd_channel") != "" ? " (channel " + Cfg("upd_channel") + ")" : ""));
+        s.AppendLine("Graphics preset: " + PresetNow());
+        try
+        {
+            List<string> o = new List<string>();
+            foreach (KeyValuePair<string, string> kv in new SortedDictionary<string, string>(Env(), StringComparer.Ordinal))
+            {
+                if (!kv.Key.StartsWith("TN_") || kv.Value == null) continue;
+                if (kv.Value.IndexOf('\\') >= 0 || kv.Value.IndexOf('/') >= 0 || Regex.IsMatch(kv.Value, "^[A-Za-z]:")) continue;   // (a folder)
+                o.Add(kv.Key.Substring(3).ToLowerInvariant() + "=" + kv.Value);
+            }
+            s.AppendLine("Settings: " + string.Join(", ", o.ToArray()));
+        }
+        catch (Exception e) { s.AppendLine("Settings: unreadable (" + e.GetType().Name + ")"); }
+        return Scrub(s.ToString(), new List<string[]>());
+    }
+
+    // where a folder is, in a few words (never its path)
+    static string FolderKind(string d)
+    {
+        try
+        {
+            d = Path.GetFullPath(d).TrimEnd('\\') + "\\";
+            Func<string, bool> under = e => { string r = Environment.GetEnvironmentVariable(e); return !string.IsNullOrEmpty(r) && d.StartsWith(r.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase); };
+            if (d.IndexOf("\\steamapps\\common\\", StringComparison.OrdinalIgnoreCase) >= 0) return "in a Steam library" + (under("ProgramFiles(x86)") || under("ProgramFiles") ? " (Program Files)" : "");
+            if (under("ProgramFiles(x86)") || under("ProgramFiles")) return "in Program Files";
+            if (under("OneDrive")) return "in OneDrive";
+            if (under("USERPROFILE")) return "in %USERPROFILE%";
+            string root = Path.GetPathRoot(d) ?? "";
+            if (root.StartsWith("\\\\")) return "on a network share";      // (never \\server\share: names of the PC and its people)
+            return root.Length >= 2 && root[1] == ':' ? "on drive " + root.Substring(0, 2) : "unknown";
+        }
+        catch { return "unknown"; }
+    }
+
+    static void CopySystemInfo()
+    {
+        new Thread(delegate () {
+            string t = null;
+            try { t = SystemInfo(); } catch (Exception e) { Log("system info: " + e.Message); }
+            Ui(delegate {
+                bool ok = false;
+                if (t != null) try { Clipboard.SetDataObject(t, true, 5, 100); ok = true; } catch (Exception e) { Log("clipboard: " + e.Message); }
+                if (ok) Status("System info copied: paste it with your bug report.", CGreen);
+                else Status("Couldn't copy to the clipboard: try again.", CAmber);
+            });
+        }) { IsBackground = true }.Start();
     }
 
     // The report's info.txt. The versions are read from the files themselves too (Uplink's project, each TNPlus.exe):
@@ -6947,7 +7875,7 @@ static partial class Uplink
             if (l > 0) { names.Add(CS_PRESETS[l - 1] + ", co-op guest"); presetIds.Add(PRESET_CS + l - 1); }
         }
         names.Add("Custom"); presetIds.Add(PRESET_CUSTOM);
-        keyPreset = new Drop { Text = "Key layout", Items = names, Location = new Point(MW - 18 - 276, 460), Size = new Size(276, 28) };
+        keyPreset = new Drop { Text = "Key layout", Items = names, Location = new Point(MW - 18 - 276, 460), Size = new Size(276, 24) };
         keyPreset.Changed += delegate {
             int p = presetIds[keyPreset.Selected];
             if (presetQuiet || cmds.Count == 0) return;
@@ -6957,7 +7885,7 @@ static partial class Uplink
             Status("Keys: " + names[keyPreset.Selected].Replace("  (your keyboard)", "") + ".", CGreen);
         };
         pg.Controls.Add(keyPreset);
-        Btn reset = Key(pg, 18, 460, 140, 28, "Reset to defaults");
+        Btn reset = Key(pg, 18, 460, 140, 24, "Reset to defaults");     // (the row: 24 high, it ends above the toast's strip)
         reset.Click += delegate {
             if (!Ask("Reset every key to its default (freelook on F, the old school look on \\, Centre view without a key)?")) return;
             modBinds = new Dictionary<string, int>();
@@ -6969,7 +7897,7 @@ static partial class Uplink
             padSticks = new Dictionary<string, string>();
             ControlsSave(); PadSave(); ControlsLoad(); keyList.Invalidate(); Status("All keys reset to defaults.", CGreen);   // (read again: the old school look's three companions follow its key)
         };
-        Btn sticks = Key(pg, 18 + 148, 460, 140, 28, "Gamepad sticks…");
+        Btn sticks = Key(pg, 18 + 148, 460, 140, 24, "Gamepad sticks…");
         sticks.Click += delegate { using (PadSticks d = new PadSticks()) d.ShowDialog(form); };
     }
 
@@ -7914,6 +8842,8 @@ static partial class Uplink
                 try { if (Directory.Exists(Path.Combine(Comp, d))) Directory.Delete(Path.Combine(Comp, d), true); } catch (Exception e) { Log(e.Message); }
             try { File.Delete(TnpExe); } catch { }
             try { File.Delete(TnpCoopExe); } catch { }
+            try { foreach (string f in Directory.GetFiles(Comp, "*.part*")) File.Delete(f); } catch (Exception e) { Log(e.Message); }   // (no download goes on from a kept part: all again)
+            stepHave = new bool[4];                           // (the panel ticks nothing that is about to come again)
             Set("uplink_sha", ""); Set("tnplus_sha", ""); Set("tnplus_coop_sha", ""); SaveCfg();
             Install(Mode.Play);
             Status("Repaired: everything is installed again.", CGreen);
@@ -7960,6 +8890,7 @@ static partial class Uplink
         string cmd = File.ReadAllText(Path.Combine(src, "src", "build.bat"));
         Match m = Regex.Match(cmd, "(?m)^\"%CSC%\"([^\\r\\n]+)");   // build.bat's compiler line, without its pause
         if (!m.Success) throw new Exception("TN+ build.bat not understood");
+        if (busy && phase != Phase.GameUp) { stepNow = 2; SetPhase(Phase.Building); }
         Process p = Run(Csc(), m.Groups[1].Value.Trim(), Path.Combine(src, "src"), null, true);
         p.WaitForExit();
         string built = Path.Combine(src, "src", "TNPlus.exe");
@@ -8020,30 +8951,129 @@ static partial class Uplink
         }
     }
 
+    // a download into components\, written as name.part and renamed once whole. Cut (connection dropped, server
+    // error): tried again up to 3 times, from where it stopped when the server allows it (its ETag, HTTP 206); a STOP
+    // keeps the .part, so the next start goes on from there. The checks after it (sha-256, unzip) are the callers'
     static string Download(string url, string name)
     {
-        string dest = Path.Combine(Comp, name);
+        string dest = Path.Combine(Comp, name), part = dest + ".part", tagFile = part + ".etag";
         Log("download " + url);
+        fetchState = 1;
+        Interlocked.Exchange(ref dlGot, 0); Interlocked.Exchange(ref dlTotal, -1);
+        dlActive = true;
+        if (busy && (phase == Phase.Preparing || phase == Phase.Building)) SetPhase(Phase.Downloading);
+        try
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try { DownloadOnce(url, part, tagFile); break; }
+                catch (Exception e)
+                {
+                    if (stopping || attempt >= 4 || !Transient(e)) throw;
+                    int wait = attempt == 1 ? 2 : attempt == 2 ? 5 : 10;
+                    Log("download cut (" + e.Message + "): trying again in " + wait + " s (" + attempt + " of 3)");
+                    Status("Connection dropped: trying again (" + attempt + " of 3)...", CAmber);
+                    for (int t = 0; t < wait * 10; t++) { if (stopping) throw new Exception("stopped"); Thread.Sleep(100); }
+                }
+            }
+            if (File.Exists(dest)) File.Delete(dest);
+            File.Move(part, dest);
+            try { File.Delete(tagFile); } catch { }
+            fetchState = 2;
+            return dest;
+        }
+        finally { dlActive = false; }
+    }
+
+    static void DownloadOnce(string url, string part, string tagFile)
+    {
+        long have = File.Exists(part) ? new FileInfo(part).Length : 0;
+        string etag = have > 0 && File.Exists(tagFile) ? File.ReadAllText(tagFile).Trim() : "";
+        if (have > 0 && etag == "") { File.Delete(part); have = 0; }   // (nothing to tell the server which file it was: from the start)
         HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(Net(url));
         rq.UserAgent = TITLE + "/" + VERSION;
         rq.Timeout = 30000; rq.ReadWriteTimeout = 60000;
-        using (WebResponse rs = rq.GetResponse())
-        using (Stream s = rs.GetResponseStream())
-        using (FileStream f = File.Create(dest))
+        if (have > 0) { rq.AddRange(have); rq.Headers["If-Range"] = etag; }
+        try
         {
-            long total = rs.ContentLength, got = 0;
-            byte[] buf = new byte[1 << 16];
-            int n, last = -1;
-            while ((n = s.Read(buf, 0, buf.Length)) > 0)
+            using (HttpWebResponse rs = (HttpWebResponse)rq.GetResponse())
+            using (Stream s = rs.GetResponseStream())
             {
-                if (stopping) throw new Exception("stopped");
-                f.Write(buf, 0, n);
-                got += n;
-                int pct = total > 0 ? (int)(got * 100 / total) : (int)(got / 1000000 % 100);
-                if (pct != last) { last = pct; Progress(pct); }
+                bool resumed = have > 0 && rs.StatusCode == HttpStatusCode.PartialContent && ContentRangeStart(rs) == have;
+                if (!resumed && rs.StatusCode == HttpStatusCode.PartialContent)
+                {   // (a part of the file, but not the one asked: never taken for the whole file; from the start next try)
+                    try { File.Delete(part); } catch { }
+                    try { File.Delete(tagFile); } catch { }
+                    throw new IOException("the download was cut (the server sent another part of the file)");
+                }
+                if (!resumed) have = 0;                   // (the server sent the whole file: start over)
+                else Log("download goes on from " + have + " bytes");
+                string tag = rs.Headers["ETag"];
+                if (string.IsNullOrEmpty(tag) || tag.StartsWith("W/")) { try { File.Delete(tagFile); } catch { } }
+                else File.WriteAllText(tagFile, tag);
+                long total = rs.ContentLength >= 0 ? have + rs.ContentLength : -1, got = have;
+                Interlocked.Exchange(ref dlTotal, total);
+                Interlocked.Exchange(ref dlGot, got);
+                panelNote = null;                             // (bytes come again: no more "Connection dropped")
+                using (FileStream f = new FileStream(part, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read))
+                {
+                    byte[] buf = new byte[1 << 16];
+                    int n, last = -1;
+                    while ((n = s.Read(buf, 0, buf.Length)) > 0)
+                    {
+                        if (stopping) throw new Exception("stopped");
+                        f.Write(buf, 0, n);
+                        got += n;
+                        Interlocked.Exchange(ref dlGot, got);
+                        int pct = total > 0 ? (int)(got * 100 / total) : Math.Max(1, (int)(got / 1000000 % 100));
+                        if (pct != last) { last = pct; Progress(pct); }
+                    }
+                }
+                if (total > 0 && got != total) throw new IOException("the download was cut (" + got + " of " + total + " bytes)");
             }
         }
-        return dest;
+        catch (WebException e)
+        {
+            HttpWebResponse r = e.Response as HttpWebResponse;
+            if (r != null && (int)r.StatusCode == 416)
+            {   // (what is kept is not a start of this file: from the start next time)
+                try { File.Delete(part); } catch { }
+                try { File.Delete(tagFile); } catch { }
+            }
+            throw;
+        }
+    }
+
+    // "bytes 1000-1999/5000" -> 1000 (-1: not said)
+    static long ContentRangeStart(HttpWebResponse rs)
+    {
+        Match m = Regex.Match(rs.Headers["Content-Range"] ?? "", @"^\s*bytes\s+(\d+)-");
+        long v;
+        return m.Success && long.TryParse(m.Groups[1].Value, out v) ? v : -1;
+    }
+
+    // worth trying again: the connection dropped or timed out, a server error. Not: no internet at all (no name
+    // found: the card at once), refused (403, 404, 429), TLS, a full disk or a file in use
+    static bool Transient(Exception e)
+    {
+        WebException w = e as WebException;
+        if (w != null)
+        {
+            switch (w.Status)
+            {
+                case WebExceptionStatus.ConnectFailure: case WebExceptionStatus.ReceiveFailure: case WebExceptionStatus.SendFailure:
+                case WebExceptionStatus.Timeout: case WebExceptionStatus.ConnectionClosed: case WebExceptionStatus.KeepAliveFailure:
+                case WebExceptionStatus.PipelineFailure:
+                    return true;
+                case WebExceptionStatus.ProtocolError:
+                    HttpWebResponse r = w.Response as HttpWebResponse;
+                    int code = r != null ? (int)r.StatusCode : 0;
+                    return code >= 500 || code == 416;
+            }
+            return false;
+        }
+        int h = e.HResult & 0xFFFF;
+        return e.GetType() == typeof(IOException) && !DiskFull(e) && h != 0x20 && h != 0x21;
     }
 
     static void Unzip(string zip, string dest)

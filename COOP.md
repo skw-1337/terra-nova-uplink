@@ -111,5 +111,5 @@ Both: Godot 4.7 (standard Windows version) next to the `.bat` files of this repo
 - Host: in Mission Outfitting, run `Coop online - host (prototype).bat`, wait for ONLINE · CONNECTABLE, then invite from the list at the top right.
 - Guest: run `Coop online - join (prototype).bat`.
 
-Logs: `%APPDATA%\Godot\app_userdata\Terra Nova Uplink\coop_logs`, and on the host `live\logs\coop_host_*.log`.
+Logs: `%APPDATA%\Godot\app_userdata\Terra Nova Uplink\coop_logs`, and on the host `live\logs\coop_host_*.log`. The host's log also gives the start (40 characters) of the title of a window that came over Uplink.
 </details>

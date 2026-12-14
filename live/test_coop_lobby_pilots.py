@@ -112,15 +112,62 @@ r = rows()
 check('16 bytes of rows: twelve at most, none past 12 (%r)' % r, r == ORDER)
 g.write(coop_lobby.LIST, bytes([13, 14] + ORDER[:10]) + bytes(ORDER[10:]) + bytes([0, 0]))
 r = rows()
-check('rows past 12 in the list: dropped, the twelve all there (%r)' % r, sorted(r) == list(range(1, 13)) and len(r) == 12)
+check('rows past 12 in the list: dropped, the twelve in the game\'s order (%r)' % r, r == ORDER)
+check('... said rebuilt', lob.list_rebuilt)
 
-# 6. duplicates: each row once, the game's order kept, the missing ones after in the game's order
+# 6. duplicates: each row once, in the game's order
 dup = [ORDER[3], ORDER[3], ORDER[0], ORDER[3]] + ORDER[4:] + [ORDER[0], ORDER[0]]
 g.write(coop_lobby.LIST, bytes(dup[:16]))
 r = rows()
-want = [ORDER[3], ORDER[0]] + ORDER[4:]
-want += [x for x in ORDER if x not in want]
-check('duplicates: once each, order kept (%r)' % r, r == want and len(set(r)) == 12)
+check('duplicates: once each, the game\'s order (%r)' % r, r == ORDER and lob.list_rebuilt)
+
+# 6b. a list left from an older build (a row's specialty changed since): the order the game builds now
+g.write(coop_lobby.LIST, bytes(ORDER) + bytes(4))
+SP6 = list(SP)
+SP6[ORDER[0]] = 5
+specs(SP6)
+r = rows()
+check('older build: the order the game builds now (%r)' % r, r == game_list(SP6) and r != ORDER and lob.list_rebuilt)
+specs(SP)
+
+
+# 6c. the specialty bytes: one block read, the list one read (was 72 one-byte reads a tick)
+class Count:
+    def __init__(self, m):
+        self.m, self.n = m, 0
+
+    def read(self, a, n):
+        self.n += 1
+        return self.m.read(a, n)
+
+
+cnt = Count(g)
+lob.g = cnt
+lob.list_rows()
+lob.g = g
+check('list_rows: two reads (%d)' % cnt.n, cnt.n == 2)
+
+# 6d. 'In squad' as the game's status (0x2B6B24): columns 1 to the squad's size (word 0x43D468) - 1 only
+g.write(coop_lobby.LIST, bytes(ORDER) + bytes(4))
+
+
+def squad_word(n):
+    g.write(coop_lobby.LIST_COUNT, struct.pack('<h', n))
+    return {p['row']: p['status'] for p in lob.pilots()}
+
+
+st = squad_word(2)
+check('a 2-man mission: column 1 in squad, a stale pilot in columns 2 and 3 not (%r)' % st,
+      st[5] == 3 and st[6] == 0 and st[7] == 0)
+st = squad_word(3)
+check('a 3-man mission: columns 1 and 2', st[5] == 3 and st[6] == 3 and st[7] == 0)
+st = squad_word(1)
+check('a one-man mission: nobody in squad', st[5] == st[6] == st[7] == 0)
+st = squad_word(4)
+check('four: the three columns', st[5] == st[6] == st[7] == 3)
+st = squad_word(-1)
+check('the word out of 1..4: the four columns', st[5] == st[6] == st[7] == 3)
+squad_word(0)
 check('a pilot from the list taken by the guest', lob.request({'act': 'join', 'col': 2}, False) == 'joined column 3'
       and lob.request({'act': 'pilot', 'row': 3}, False) == 'pilot 3')
 g.write(SQ + N * 2 + 6, bytes([6]))
@@ -153,6 +200,11 @@ screen(False)
 g.write(coop_lobby.LIST, bytes(16))
 s = [x for x in screen(True).splitlines() if 'coop: lobby: pilots' in x]
 check('log: the list not built said (%r)' % s, len(s) == 1 and 'not built' in s[0])
+g.write(coop_lobby.LIST, bytes(ORDER) + bytes(4))       # the game's setup a tick later, same screen
+s = [x for x in screen(True).splitlines() if 'coop: lobby: pilots' in x]
+check('log: said again when it changes on the same screen (%r)' % s, len(s) == 1 and 'not built' not in s[0])
+s = [x for x in screen(True).splitlines() if 'coop: lobby: pilots' in x]
+check('log: then not again', s == [])
 
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

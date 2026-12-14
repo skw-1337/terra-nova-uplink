@@ -91,7 +91,9 @@ def set_topmost(u, hw, want, ptr=lambda v: v, lock=ORDER_LOCK, fg=None, prev=Non
 
 # Uplink put under another application's window brought in front (set_topmost True): said in the host's log, at most
 # once every UNDER_EVERY s (the turns between counted: '+N since'), with that window's title (cut to TITLE_MAX characters) and class
-# only: nothing else of the player's (14/12/2026: to tell, from the log, which window took Uplink's place).
+# only: nothing else of the player's (14/12/2026: to tell, from the log, which window took Uplink's place). The same
+# window as the last line said: its title not said again ("the same window"; a title can hold a mail's subject or a
+# name, and host logs go into bug reports: COOP.md says the log has it).
 UNDER_EVERY, TITLE_MAX, CLASS_MAX = 5.0, 40, 64
 
 
@@ -104,7 +106,7 @@ def clip(s, n):
 class UnderLog:
     def __init__(self, log, every=UNDER_EVERY):
         self.log, self.every = log, every
-        self.said_t, self.quiet = None, 0
+        self.said_t, self.quiet, self.last = None, 0, None
 
     def say(self, now, title, cls):
         """Uplink went under the window (title, cls) this turn: said unless said less than every s ago (whatever the
@@ -114,8 +116,9 @@ class UnderLog:
             self.quiet += 1
             return False
         more = ' (+%d since)' % self.quiet if self.quiet else ''
-        self.log('keep_front: under "%s" [%s]%s' % (w[0], w[1], more))
-        self.said_t, self.quiet = now, 0
+        what = 'the same window' if w == self.last else '"%s"' % w[0]   # (a title said once, not every 5 s)
+        self.log('keep_front: under %s [%s]%s' % (what, w[1], more))
+        self.said_t, self.quiet, self.last = now, 0, w
         return True
 
 
@@ -141,7 +144,7 @@ class KeepFront:
     def __init__(self, log, every=LOG_EVERY, ctx=None):
         self.log, self.every = log, every
         self.ctx = ctx                        # (what the game was doing, for the log line: '' or ', video mode ...')
-        self.said_t, self.quiet = None, 0
+        self.said_t, self.quiet, self.last = None, 0, None
         self.n = 0                            # (times put back, for the tests and the log)
         self.tries, self.wait_until, self.wait_s = 0, 0.0, BACKOFF   # (moves that did not hold: see TRIES)
         self.moved = False                    # a move asked last turn

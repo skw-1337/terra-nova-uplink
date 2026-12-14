@@ -282,6 +282,11 @@ check('under: one line, printable only (%r)' % said[-1], '\n' not in said[-1] an
       and said[-1] == 'keep_front: under "two lines" []')
 ul.say(50.0, None, None)
 check('under: no title, no class', said[-1] == 'keep_front: under "" []')
+ul.say(60.0, None, None)
+check('under: the same window again: its title not said again (%s)' % said[-1],
+      said[-1] == 'keep_front: under the same window []')
+ul.say(70.0, 'Notepad', 'Notepad')
+check('under: another window: its title said', said[-1] == 'keep_front: under "Notepad" [Notepad]')
 
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

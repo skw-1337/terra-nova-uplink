@@ -844,6 +844,8 @@ func _load(index: int) -> void:
 	live_alarm = false                        # (cleared by the game at each mission start)
 	live_sizes.clear()
 	live_gaits.clear()
+	live_gaits_t.clear()
+	far_eye_host = Vector3.INF                # (the last mission's host suit, _far_eye)
 	live_drawn = PackedByteArray()            # (the last mission's DRAW bits)
 	mission_tag = String(entry["file"]).get_file().to_upper()
 	live_extra.clear()
@@ -2862,6 +2864,23 @@ const FAR_WALK_TOL := 0.03                     # a share of the bone: the simpli
 const FAR_OWN_HZ := 30.0                       # their steps this often a second beyond GAIT_NEAR (_gait_update)
 var far_eye_frame := -1
 var far_eye := Vector3.ZERO
+# The co-op guest's window (TN_COOP_GAIT_DRAWN=0: off; the host's and solo untouched): its allies glided, their legs
+# still while their bodies moved on, and far ones walked stiff (seen by him, 14/12/2026). Their steps took their speed
+# from the packets' moves only, back to nothing after a view gap while the suit drawn (eased, led) went on: now from the
+# suit as drawn then (_gait_game, gait_drawn_vel). A suit new in the list waited for the next GAIT (0.5 to 1 s) for its
+# walk, on the game's simplified one meanwhile: given the last one at once (_gaits_apply). And the game's player lost
+# (the host's suit not in the list a moment) was the guest's own camera: where the host's suit was last (_far_eye).
+var gait_drawn := OS.get_environment("TN_COOP_GAIT_DRAWN") != "0"
+var far_eye_host := Vector3.INF                    # the host's suit where it was last found (_far_eye; INF: none yet)
+var gait_n := [0, 0, 0, 0]                         # (the log, every 5 s: steps kept going, suits without their walk,
+var gait_n_t := -1                                 # own-steps frames, walks given late; _gait_update)
+const GAIT_DRAWN_MIN := 0.3                        # units a second: slower as drawn is the easing settling, not a walk
+const GAIT_DRAWN_MAX := 8.0                        # units a second between two packets: faster is no run (a soldier: 3
+const GAIT_DRAWN_JUMP := 1.0                       # to 5) but put elsewhere (respawn, teleport) if over this (units)...
+const GAIT_JUMP_MS := 250                          # ... and its steps not as drawn this long (the jump eased: _note_move)
+var live_gaits_t := {}                             # (guest: when each walk came in its GAIT, _gaits_apply)
+const GAIT_GIVE_MS := 1500                         # a walk this old is not given to a suit new in the list (the index
+                                                   # may be someone else's now; GAIT relayed every 0.5 s)
 
 
 func _far_simple(node: Node3D) -> bool:
@@ -2914,6 +2933,10 @@ func _far_eye() -> Vector3:
 		pn = _live_node(hs) if hs > 0 else null
 	if pn != null and is_instance_valid(pn):
 		far_eye = pn.global_position
+		if guest_win:
+			far_eye_host = far_eye
+	elif guest_win and gait_drawn and far_eye_host != Vector3.INF:
+		far_eye = far_eye_host                       # (the host's suit not found: where it was, not the guest's camera)
 	return far_eye
 
 
@@ -3020,6 +3043,12 @@ func _gait_stale(node: Node3D, now: int) -> int:
 # pose sooner (_gait_stale). No move for 120 ms: stopped (a late picture of the game: not yet).
 func _note_move(node: Node3D, p2: Vector2) -> void:
 	var now := _ticks()
+	if guest_win and gait_drawn:                     # (put elsewhere: over GAIT_DRAWN_JUMP since its last packet, faster
+		var pk_was: Array = node.get_meta("pk_was", [])   # than a run; a gap's catch-up is a walk over the gap: _gait_game)
+		if not pk_was.is_empty() and (pk_was[1] as Vector2).distance_to(p2) > GAIT_DRAWN_JUMP \
+				and (pk_was[1] as Vector2).distance_to(p2) * 1000.0 > GAIT_DRAWN_MAX * maxf(float(now - int(pk_was[0])), 1.0):
+			node.set_meta("gait_jump_t", now)
+		node.set_meta("pk_was", [now, p2])
 	if not node.has_meta("mv"):
 		node.set_meta("mv", [[now, p2]])
 		return
@@ -3067,6 +3096,10 @@ func _gait_update(dt: float) -> void:
 			if node.has_meta("gait"):
 				node.remove_meta("gait")             # the game draws it again: its own pose (steps start afresh later)
 			continue
+		if guest_win and gait_drawn:
+			gait_n[2] += 1
+			if not node.has_meta("gk"):
+				gait_n[1] += 1
 		_gait_place(node, now)
 		var acc: float = float(node.get_meta("gait_dt", 0.0)) + dt
 		var far: float = node.global_position.distance_to(camera.global_position)
@@ -3093,6 +3126,12 @@ func _gait_update(dt: float) -> void:
 			_gait_game(node, m, minf(acc, 0.25))
 		else:
 			_gait(node, m, minf(acc, 0.1))
+	if guest_win and gait_drawn and (gait_n_t < 0 or now - gait_n_t >= 5000):
+		if gait_n_t >= 0 and gait_n[2] > 0:
+			print("coop: gait: %d steps kept going (would glide), %d without walk data, %d given it, of %d own-steps frames" % [
+					gait_n[0], gait_n[1], gait_n[3], gait_n[2]])
+		gait_n_t = now
+		gait_n = [0, 0, 0, 0]
 
 
 # a suit on its own steps: its moves from the game (~30 a second, each one a jump: its planted legs jerked) kept for
@@ -3402,6 +3441,21 @@ func _lod_hyst(prev: int, raw: int) -> int:
 	return r
 
 
+# A suit's speed for its steps in the co-op guest's window (gait_drawn; static: test_coop_gait_drawn.gd): from the
+# packets' moves (v2) while they come; none (after a view gap the suit drawn catches up, eased: its legs stood still
+# while it went 0.2 unit, then took 0.1 s to get going) its move as drawn since its last steps (p_was to p_now in dt),
+# a walk's speed only and no further back than across the way the packets last took it (v_pk: an easing back after a
+# real stop is no step backwards; not the steps' own speed, which has died away after a long gap). (The catch-up
+# drawn after a gap goes at 8 to 10 units a second for a walk of 3: a jump is told by its packets, _note_move.)
+static func gait_drawn_vel(v2: Vector2, v_pk: Vector2, p_now: Vector2, p_was: Vector2, dt: float) -> Vector2:
+	if v2 != Vector2.ZERO or dt <= 0.0:
+		return v2
+	var vd := (p_now - p_was) / dt
+	if vd.length() <= GAIT_DRAWN_MIN or vd.length() >= 20.0 or vd.dot(v_pk) < 0.0:
+		return v2
+	return vd
+
+
 func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 	var gk: Array = node.get_meta("gk")
 	var now := _ticks()
@@ -3427,6 +3481,19 @@ func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 		var far := maxf(node.global_position.distance_to(camera.global_position), 0.5)
 		sg.detail = _lod_hyst(sg.detail, roundi(live_lod * (float(sg.torso) + float(sg.legtot)) / far))
 	var v2 := _own_body_vel(node) if node.has_meta("own_vh") else _unit_velocity(node, now)   # (the guest's own: as drawn)
+	if guest_win and gait_drawn and not node.has_meta("own_vh"):   # (no move in the packets: as drawn, gait_drawn)
+		var p_now := Vector2(node.position.x, node.position.z)
+		var p_was: Vector2 = st.get("p_last", p_now)
+		var t_was: int = st.get("p_last_t", now)
+		st["p_last"] = p_now
+		st["p_last_t"] = now
+		if v2 != Vector2.ZERO:
+			st["v_pk"] = v2                          # (where the packets last took it)
+		var vd := v2 if now - int(node.get_meta("gait_jump_t", -1000000000)) < GAIT_JUMP_MS \
+				else gait_drawn_vel(v2, st.get("v_pk", Vector2.ZERO), p_now, p_was, (now - t_was) / 1000.0)
+		if vd != v2:
+			v2 = vd
+			gait_n[0] += 1
 	var vel: Vector2 = (st["vel"] as Vector2).lerp(v2, 1.0 - exp(-dt * 30.0))
 	if v2 == Vector2.ZERO and vel.length() < 0.02:
 		vel = Vector2.ZERO
@@ -8325,6 +8392,8 @@ func _live_update() -> void:
 						q[o + 5] != 0, q.decode_float(o + 88), q.decode_float(o + 92), int(q[o + 6]),   # sets: height, lean, stance,
 						q.slice(o + 96, o + 120).to_float32_array(),                             # each arm's aim, the height
 						Vector2(q.decode_float(o + 120), q.decode_float(o + 124))]                # and lean it stood with
+				if guest_win and gait_drawn:
+					live_gaits_t[q.decode_s32(o)] = _ticks()
 			live_gaits_new = true
 		elif q.size() >= 6 and q.slice(0, 4).get_string_from_ascii() == "ARMS" and q.size() == 6 + 5 * q.decode_u16(4):
 			for k in q.decode_u16(4):
@@ -8966,13 +9035,7 @@ func _live_units(pk: PackedByteArray) -> void:
 		var sn := _live_node(idx)
 		if sn != null and sn.has_meta("soldier") and sn.get_meta("size", []) != live_sizes[idx]:
 			_live_size(sn, live_sizes[idx])
-	if live_gaits_new:
-		live_gaits_new = false
-		for idx in live_gaits:
-			var ge = ents.get(idx)
-			var gn := _live_node(idx) if ge != null and ge[0] == 1 else null
-			if gn != null and gn.has_meta("soldier"):
-				gn.set_meta("gk", live_gaits[idx])
+	_gaits_apply(ents)
 	for idx in joints:                                 # soldiers the game draws: its own animation
 		var node: Node3D = live_extra.get(idx)
 		if node == null and live_off >= 0 and idx - live_off >= 0 and idx - live_off < live_nodes.size():
@@ -10120,6 +10183,25 @@ func _tcam_aim() -> void:
 	cam.rotation = Vector3(atan2(d.y, dist), atan2(-cos(h), -sin(h)), 0.0)
 	cam.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(SUB_FOV) / 2.0) / clampf(dist, 1.0, 16.0)))
 	sv["rot"] = cam.rotation
+
+
+# each soldier's walk in the game (the bridge's GAIT) onto its suit when a GAIT comes; in the co-op guest's window
+# (gait_drawn) a suit new in the list takes the last one at once, not at the next GAIT
+func _gaits_apply(ents: Dictionary) -> void:
+	var fresh := live_gaits_new
+	if not fresh and not (guest_win and gait_drawn):
+		return
+	live_gaits_new = false
+	var now := _ticks()
+	for idx in live_gaits:
+		var ge = ents.get(idx)
+		var gn := _live_node(idx) if ge != null and ge[0] == 1 else null
+		if gn != null and gn.has_meta("soldier") and (fresh or not gn.has_meta("gk")):
+			if not fresh:
+				if now - int(live_gaits_t.get(idx, -1000000000)) > GAIT_GIVE_MS:
+					continue                         # (from a GAIT long gone: maybe another soldier's, the next one)
+				gait_n[3] += 1
+			gn.set_meta("gk", live_gaits[idx])
 
 
 func _live_node(idx: int) -> Node3D:

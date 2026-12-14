@@ -379,9 +379,57 @@ def main():
     gu, clk, t, said = fresh(1.0)
     t.key(ct.KEY, True, True)
     step(t, clk)
-    gu.g.read = lambda a, n: None                                 # (a game gone: tnre.quiet makes reads None)
+    real_read = gu.g.read
+    gu.g.read = lambda a, n: None                                 # (tnre: a failed read returns None, no raise)
     t.drop()
-    check(t.held is None, '... and a game gone at that moment does not raise')
+    check(t.held is not None and stuck(gu.g) == 50000, '... reads returning None: no raise, the mark kept to try again '
+          '(not taken for the game\'s own value)')
+    gu.g.read = real_read
+    t.drop()
+    check(t.held is None and stuck(gu.g) == 0, '... put back once the mark can be read')
+    # (second review) a read returning None in tick: the mark kept, then put back
+    gu, clk, t, said = fresh(1.0)
+    t.key(ct.KEY, True, True)
+    step(t, clk)
+    real_read = gu.g.read
+    gu.g.read = lambda a, n: None
+    step(t, clk)
+    check(t.held is not None and stuck(gu.g) == 50000, 'review 2b: tick with reads None: the mark not dropped unseen')
+    gu.g.read = real_read
+    set_clock(gu.g, 50000 + ct.HOLD + 1)
+    step(t, clk)
+    check(t.held is None and stuck(gu.g) == 0, '... put back once reads come back')
+    # (second review) a key pressed while reads fail: not kept for a later good look
+    gu, clk, t, said = fresh(1.0)
+    gu.g.fail = (MASTER, MASTER + ct.ENT_N * 400)
+    t.key(ct.KEY, True, True)
+    step(t, clk)
+    gu.g.fail = None
+    step(t, clk)
+    check(stuck(gu.g) == 0 and t.held is None and not t.want, 'review 2b: a key pressed during failing reads: dropped, '
+          'no mark at the next good look')
+    # (second review) the hold moves to another brain while the old mark cannot be put back: no new mark
+    gu, clk, t, said = fresh(1.0)
+    t.key(ct.KEY, True, True)
+    step(t, clk)
+    B2 = BRAIN + 1
+    put_ent(gu.g, GID, 100.0, 100.0, B2)                          # (his suit now on brain B2, same group)
+    gu.g.m[ct.BRAINS + ct.BRAIN_N * B2 + ct.B_GROUP] = GROUP
+    gu.g.m[ct.BRAINS + ct.BRAIN_N * B2 + ct.B_INUSE] = 1
+    put_task(gu.g, worker=B2, leader=B2)
+    a1 = ct.BRAINS + ct.BRAIN_N * BRAIN + ct.B_STUCK
+    a2 = ct.BRAINS + ct.BRAIN_N * B2 + ct.B_STUCK
+    real_read = gu.g.read
+    gu.g.read = lambda a, n: (_ for _ in ()).throw(OSError('x')) if a == a1 else real_read(a, n)
+    # (the tick's own put-back fails too: A's mark cannot be read)
+    t.key(ct.KEY, True, True)
+    step(t, clk)
+    check(t.held is not None and t.held[0] == BRAIN and stuck(gu.g) == 50000 and
+          struct.unpack_from('<I', gu.g.m, a2)[0] == 0, 'review 2b: old brain\'s mark not put back: kept, no mark on '
+          'the new brain')
+    gu.g.read = real_read
+    step(t, clk)
+    check(stuck(gu.g) == 0, '... the old brain\'s mark put back once readable')
     # 4. the target's slot holds another kind of unit than when his task was first seen: no mark
     gu, clk, t, said = fresh(2.0)
     step(t, clk)
@@ -395,6 +443,16 @@ def main():
     t.key(ct.KEY, True, True)
     step(t, clk)
     check(stuck(gu.g) == 50000, '... a new order on that unit: its kind seen anew, the mark written')
+    # (second review) target destroyed while at work, slot reused, same task ordered on the new unit: seen anew
+    gu, clk, t, said = fresh(2.0)
+    put_task(gu.g, state=ct.AT_WORK, start=50000, secs=30)
+    step(t, clk)
+    put_ent(gu.g, TARGET, 102.0, 100.0, cls=0, typ=3)             # (destroyed while at work, slot reused)
+    put_task(gu.g, state=ct.TO_UNIT)                              # (same code ordered on the new unit, one look)
+    set_clock(gu.g, 50500)
+    t.key(ct.KEY, True, True)
+    step(t, clk)
+    check(stuck(gu.g) == 50500, 'review 4b: back from at work to "reach it" (a new order): the new unit taken')
     # 5. the order changes after the press, before the game's look: put back at once
     gu, clk, t, said = fresh(2.0)
     t.key(ct.KEY, True, True)

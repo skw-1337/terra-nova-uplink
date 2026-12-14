@@ -64,9 +64,14 @@
 # is taken as a restart, as one gone backwards: no end shown.
 # The target unit is known by its slot; its class and type (entity +1, +2) are kept when his task is first seen, and a
 # slot that then holds another kind of unit (the target destroyed and its slot reused before the game dropped the
-# task) is taken as the target gone: no mark. The mark is put back at once when the group's order changes (code,
-# target or point) after the press, when a read fails (the game's state unknown: never left behind), and when the
-# bridge ends (live_bridge.py's atexit: drop()).
+# task) is taken as the target gone: no mark. A new order brings the kind seen anew when a look sees the task leave
+# his group or come back from at work; one case stays: the slot reused and the same task ordered again on the new unit
+# all within one tenth of a second while it waits (state 2 both times): his key then does nothing until the host
+# orders it once more (rare: the game drops a task whose target went at its next look, once a second).
+# The mark is put back at once when the group's order changes (code, target or point) after the press, when a read
+# fails (the game's state unknown: never left behind; a mark that cannot itself be read is kept and tried again at the
+# next look, HOLD_WALL at most), and when the bridge ends (live_bridge.py's atexit: drop()). A key pressed during
+# failing reads is dropped, not kept for a later look.
 # All the times here are the game's own ms clock (0x446AE8), not the PC's: a host who pauses or a long hitch does not
 # make the mark go before the game's look (gated by that clock, +0xAB = clock + 1000, 0x256640) could see it; a clock
 # gone backwards (the mission restarted or loaded) drops the mark and the task seen at work without showing an end.
@@ -243,7 +248,7 @@ class GuestTask:
         self.sent_t, self.last = 0.0, None   # the last packet's (state, code)
         self.end = None               # (state, code, until): done / not started / cut short, shown a moment
         self.was = None               # (brain, code, target, secs, start, clock, lost, group): the task last seen at work
-        self.seen = None              # (code, target, (class, type)): his task's target unit as first seen
+        self.seen = None              # (code, target, (class, type), state): his task's target unit as first seen
         self.said_err = False
 
     def u8(self, a):
@@ -270,7 +275,10 @@ class GuestTask:
             return
         try:
             g = self.guest.g
-            if g.read(h[1], 4) == h[3]:            # (still ours: the game did not write its own since)
+            cur = g.read(h[1], 4)
+            if cur is None:                         # (tnre: a failed read of a game still running; kept, tried again)
+                return
+            if cur == h[3]:                         # (still ours: the game did not write its own since)
                 g.write(h[1], h[2])
         except Exception:                           # (OSError, struct.error; a game gone as the bridge ends)
             return
@@ -311,9 +319,12 @@ class GuestTask:
             return tg
         if tg is None:
             return None
-        if self.seen is None or self.seen[:2] != (task['code'], task['target']):
-            self.seen = (task['code'], task['target'], kind)
+        if self.seen is None or self.seen[:2] != (task['code'], task['target']) or \
+                (self.seen[3] == AT_WORK and task['state'] != AT_WORK):    # (back to "reach it": a new order)
+            self.seen = (task['code'], task['target'], kind, task['state'])
             return tg
+        if task['state'] == AT_WORK:
+            self.seen = self.seen[:3] + (AT_WORK,)
         if self.seen[2] != kind:
             if task['state'] != AT_WORK:
                 return None
@@ -400,6 +411,7 @@ class GuestTask:
             else:
                 self._show(now, NONE, 0, 0, 0)
         except (OSError, struct.error, IndexError, TypeError, ValueError) as ex:
+            self.want = False                               # (a press not looked at now is not kept for later)
             if not self.said_err:
                 self.said_err = True
                 self.say('guest: task: %r' % (ex,), flush=True)
@@ -413,10 +425,16 @@ class GuestTask:
         if v == NEAR:
             a = BRAINS + BRAIN_N * b + B_STUCK
             old = gu.g.read(a, 4)
+            if old is None:                         # (tnre: a failed read; nothing written without the old value)
+                return
             mark = struct.pack('<I', clock or 1)
             order = (task['code'], task['target'], task['px'], task['py'])
             if self.held is None or self.held[0] != b:
                 self._put_back('another brain')
+                if self.held is not None:           # (the other brain's mark could not be put back: it first)
+                    self.say('guest: task: key pressed, but the last mark is not put back yet: try again',
+                             flush=True)
+                    return
                 self.held = (b, a, old, mark, now, clock, order)
             else:
                 self.held = (b, a, self.held[2], mark, now, clock, order)

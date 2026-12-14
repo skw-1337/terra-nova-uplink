@@ -127,11 +127,19 @@ REFUSE_SAY = 4.0
 # the outfitting screen (launch_t). host_state.py reads a launch with no video name of its own as OUTFIT (the screen's
 # last video '' too: after Replay Mission, a save loaded), so that launch was open to his changes. Held once that screen
 # is gone, until the mission begins or LAUNCH_MAX s; the screen still waiting LAUNCH_SETTLE s after the press: forgotten
-# (the press did nothing). Forgotten too on a sure sign that the press did not launch: one of the game's boxes up, or
-# the host's game read in his main menu or his saves list (host_state's MENU, SAVES: host_screen, coop_guest.py
-# lobby_step). Never on a timer alone shorter than LAUNCH_MAX: a launch with no video of its own stays OUTFIT in
+# (the press did nothing).
+# The screen still waiting after the press: the game may not have taken it yet (a slow game, its mouse queue still
+# holding it): the press is forgotten only once the screen has waited LAUNCH_SETTLE s with that queue empty (the press
+# taken, nothing came of it), or LAUNCH_PENDING s after it at most (v5.6 review, 14/12/2026: a fixed 1.5 s forgot a
+# launch the game took late, the guest's changes then let through as the mission loaded). Only a queue the game has not
+# read from since the press counts (its read index as it was then): a queue kept busy by later events (more clicks of
+# his, our redraws) is one the game is reading, the press taken (fix review, 14/12/2026)
+# Forgotten too on a sure sign that the press did not launch: one of the game's boxes up, or the host's game read in
+# his main menu or his saves list (host_state's MENU, SAVES: host_screen, coop_guest.py lobby_step). Once the screen
+# is gone, never on a timer alone shorter than LAUNCH_MAX: a launch with no video of its own stays OUTFIT in
 # host_state's eyes for all of its loading, however long that is.
 LAUNCH_SETTLE = 1.5
+LAUNCH_PENDING = 8.0
 LAUNCH_MAX = 120.0
 NOT_LAUNCH = (2, 3)                    # host_state.py's MENU, SAVES (test_coop_launch.py checks them)
 
@@ -224,6 +232,9 @@ class Lobby:
         self.forced = 0                  # how many starts he forced (the lobby state's 'forced')
         self.forced_on = False           # the last start was forced (follow's log line)
         self.box_up = None               # the bridge's: one of the game's Yes / No boxes is up (start_input)
+        self.launch_wait_t = None        # the game's mouse queue last seen holding events since (launch_seen)
+        self.launch_rd = None            # the queue's read index at the press (launch_seen)
+        self.begun = 0                   # missions begun (follow): a generated mission's note is its own run's (_mission_key)
         self.note_of = None              # the mission (_mission_key) the screen's note was read in
         self.data_dir = data_dir         # the host's game files: his mission file's stamp (msn_sum)
         self.sums = {}                   # (file, size, mtime) -> its MD5
@@ -292,6 +303,8 @@ class Lobby:
         his loadout again; his column kept)"""
         self.size_live = bool(in_mission) or self.outfit_up(in_mission)
         now = (bool(in_mission), self.g.read(MISSION_NO, 4), self.g.read(RSB_FLAG, 4), self.u8(RSB_INDEX))
+        if now[0] and (self.seen is None or not self.seen[0]):
+            self.begun += 1                            # (a mission begun: _mission_key)
         if self.seen is not None and now != self.seen and (now[0] or now[1:] != self.seen[1:]):
             if now[0] and not self.seen[0] and self.col and self.in_squad(self.col, True) and not self.ready:
                 # (the guard keeps Outfit Complete from the game while he is not READY: start_hold. Said if a start got
@@ -410,6 +423,7 @@ class Lobby:
         return {**extra, 'outfit': outfit, 'mission': in_mission, 'col': self.col if here else 0,
                 'hold': self.hold if outfit else '', 'refused': self.refused, 'forced': self.forced,
                 'guard': READY_GUARD and not self.versus,   # (off: the host's window warns as before, coop_net.gd)
+                'versus': bool(self.versus),           # (his window: no column to ask of him, no one-man line)
                 'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
                 'op': op, 'note': self.note if self.note_of == self._mission_key() else '', 'squad': self.squad_size(),
                 'msnfile': msnfile, 'msnsum': self.msn_sum(msnfile), 'chat': self.chat[-12:],
@@ -445,8 +459,11 @@ class Lobby:
     def _mission_key(self):
         """the mission the screens are on (its number, the generator's flag and index): the outfitting screen's note is
         that mission's only. It was sent on until the next outfitting screen: the guest's briefing panel showed the
-        next mission's name over the last one's note (13/12/2026, six times in the evening)"""
-        return (self.g.read(MISSION_NO, 4), self.g.read(RSB_FLAG, 4), self.u8(RSB_INDEX))
+        next mission's name over the last one's note (13/12/2026, six times in the evening). A generated mission: also
+        the missions begun (follow), as two generated missions of the same index have the same key (the last one's
+        note was sent over the next one's briefing; v5.6 review, 14/12/2026): its note lasts until its mission begins"""
+        rsb = self.g.read(RSB_FLAG, 4)
+        return (self.g.read(MISSION_NO, 4), rsb, self.u8(RSB_INDEX), self.begun if rsb != bytes(4) else 0)
 
     def packet(self, in_mission):
         return b'GLB' + json.dumps(self.state(in_mission), separators=(',', ':')).encode('utf-8')
@@ -529,7 +546,7 @@ class Lobby:
         """the guest on the host's screen (his name and face on his column), kept up to date; and the redraw"""
         want = None
         if in_mission:
-            self.launch_t = None                       # (the launch is over: launch_seen)
+            self.launch_t = self.launch_wait_t = None  # (the launch is over: launch_seen)
         self.follow(in_mission)
         mine = self.col and self.in_squad(self.col)    # (a column this mission has: else none of his on the screen)
         if mine and self.outfit_up(in_mission):
@@ -611,12 +628,17 @@ class Lobby:
         if self.forced_key == key:
             self.forced_key = None
         if not self.hold:
-            self.launch_t = now                        # (let through: the mission launches, launch_seen)
+            self.launch_t, self.launch_wait_t = now, None   # (let through: the mission launches, launch_seen)
+            q = self._mouse_ptrs()
+            self.launch_rd = q[0] if q else None
             return False
         who = self.guest_name or 'Player 2'
         if (not repeat and self.refuse_t is not None and OVERRIDE_MIN <= now - self.refuse_t <= OVERRIDE_S):
             # (his override: refused, told, and pressed again: the mission starts without him)
             self.refuse_t, self.forced_key, self.launch_t, self.forced_on = None, key, now, True
+            self.launch_wait_t = None                  # (a launch like any let through: launch_seen)
+            q = self._mouse_ptrs()
+            self.launch_rd = q[0] if q else None
             self.forced += 1
             print('lobby: Outfit Complete forced by the host (%s): started without %s, not READY' % (
                 'click' if what[0] == 'C' else 'Enter', who), flush=True)
@@ -656,8 +678,12 @@ class Lobby:
             return False
         now = time.time() if now is None else now
         if self.on_screen():
-            if now - self.launch_t >= LAUNCH_SETTLE:
-                self.launch_t = None
+            q = self._mouse_ptrs()
+            if q and q[0] != q[1] and q[0] == self.launch_rd:
+                self.launch_wait_t = now                # (the game not reading since the press: the settling counts from here)
+            if (now - max(self.launch_t, self.launch_wait_t or 0.0) >= LAUNCH_SETTLE
+                    or now - self.launch_t >= LAUNCH_PENDING):
+                self.launch_t = self.launch_wait_t = None
             return False
         if self.host_screen in NOT_LAUNCH:
             self.launch_t = None                       # (his main menu, his saves: the press did not launch)
@@ -671,6 +697,16 @@ class Lobby:
             self.launch_t = None
             return False
         return True
+
+    def _mouse_ptrs(self):
+        """the game's mouse queue: (read index, write index); None not found"""
+        m = self._mouse_at()
+        if not m:
+            return None
+        try:
+            return tuple(self.u16(a) for a in m)
+        except (OSError, struct.error, TypeError):
+            return None
 
     def _mine_now(self):
         return self.g.read(SQUAD + SQUAD_N * self.col + 6, 8)

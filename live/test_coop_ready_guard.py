@@ -340,9 +340,13 @@ n_chat, n_ref = len(lob.chat), lob.refused
 check('a click: refused', at(CB, True, 100.0) is True and at(CB, False, 100.1) is True)
 check('... a double click (0.3 s after): still refused', at(CB, True, 100.3) is True and at(CB, False, 100.35) is True)
 lob.refuse_t = 100.0
+lob._mouse_ptrs, lob.launch_wait_t = (lambda: (7, 9)), 99.0
 check('... clicked again 1 s after the refusal: goes (the mission starts without him)',
       at(CB, True, 101.0) is False and lob.launch_t == 101.0 and 'forced by the host' in at.log
       and 'started without Callum' in at.log)
+check('... its launch read like any let through (the queue\'s read index at the press, launch_seen)',
+      lob.launch_rd == 7 and lob.launch_wait_t is None)
+del lob._mouse_ptrs
 check('... its release goes as it is, on the button', at(CB, False, 101.1) is False)
 check('... the chat line', any('The host started without Callum: not READY' in c[2] for c in lob.chat[n_chat:]))
 check('... counted in the state (forced)', lob.state(False).get('forced') == 1)

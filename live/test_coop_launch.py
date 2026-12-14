@@ -288,5 +288,129 @@ src = __import__('inspect').getsource(coop_guest.Guest.step)
 check('Guest.step: host_state.tick before lobby_step (launching read from this turn\'s state)',
       0 <= src.find('host_state.tick(self)') < src.find('self.lobby_step('))
 
+# ---- v5.6 review (14/12/2026)
+# back from Mission Outfitting to the briefing: its video playing again is BRIEFING, never LAUNCH (3/6)
+h5 = host_state.HostState(m, MASTER, 0x441350, lambda pk: None)
+hs = h5
+FR = {}                                             # movie -> the frame MovieFrame would give (else none: 0xFFFF)
+h5._video_frame = lambda mv: FR.get(mv, 0xFFFF)
+check('v5.6: Mission Outfitting: OUTFIT', turn(OUT, 'BRIEF06A') == host_state.OUTFIT)
+check('v5.6: ... redrawn, the briefing\'s video not playing: OUTFIT', turn(0x0200, 'BRIEF06A') == host_state.OUTFIT)
+FR['BRIEF06A'] = 3
+check('v5.6: back to the briefing, its video playing again (same name): BRIEFING, not LAUNCH',
+      turn(0x0100, 'BRIEF06A') == host_state.BRIEFING and turn(0x0100, 'BRIEF06A', dt=5.0) == host_state.BRIEFING)
+FR.clear()
+check('v5.6: ... the briefing over, the outfitting screen again: OUTFIT', turn(OUT, 'BRIEF06A') == host_state.OUTFIT)
+h6 = host_state.HostState(m, MASTER, 0x441350, lambda pk: None)
+hs = h6
+h6._video_frame = lambda mv: FR.get(mv, 0xFFFF)
+turn(OUT, '')
+FR['BRIEF06A'] = 0xFFFE
+check('v5.6: after Replay Mission (no video name), the briefing\'s video opened but its frame not known: LAUNCH '
+      'as before (no proof it plays)', turn(0x0100, 'BRIEF06A') == host_state.LAUNCH)
+FR['BRIEF06A'] = 2
+check('v5.6: ... its frame read: BRIEFING', turn(0x0100, 'BRIEF06A') == host_state.BRIEFING)
+# LAUNCH through the whole mission load (fix review: a short bound read LOADING mid-load); LAUNCH_MAX s at most
+h7 = host_state.HostState(m, MASTER, 0x441350, lambda pk: None)
+hs = h7
+h7._video_frame = lambda mv: FR.get(mv, 0xFFFF)
+FR.clear()
+turn(OUT, 'BRIEF06A')
+FR['LOPTA'] = 10
+check('v5.6: Outfit Complete, its video playing: LAUNCH', turn(0x0200, 'LOPTA') == host_state.LAUNCH)
+check('v5.6: ... still playing 20 s on: LAUNCH', turn(0x0200, 'LOPTA', dt=10.0) == host_state.LAUNCH and
+      turn(0x0200, 'LOPTA', dt=10.0) == host_state.LAUNCH)
+del FR['LOPTA']
+check('fix: ... the video over (its player cleared), a 20 s load: still LAUNCH',
+      all(turn(0x0200, 'LOPTA', dt=1.0) == host_state.LAUNCH for _ in range(20)))
+check('fix: ... the mission begins: MISSION_ON', turn(0x0200, '', playing=True) == host_state.MISSION_ON)
+h7b = host_state.HostState(m, MASTER, 0x441350, lambda pk: None)
+hs = h7b
+h7b._video_frame = lambda mv: FR.get(mv, 0xFFFF)
+turn(OUT, 'BRIEF06A')
+check('fix: a launch stuck off the mission: LAUNCH until LAUNCH_MAX s',
+      turn(0x0200, 'LOPTA') == host_state.LAUNCH and turn(0x0200, 'LOPTA', dt=host_state.LAUNCH_MAX - 1.0) == host_state.LAUNCH)
+check('fix: ... past LAUNCH_MAX s: LOADING', turn(0x0200, 'LOPTA', dt=2.0) == host_state.LOADING)
+h8 = host_state.HostState(m, MASTER, 0x441350, lambda pk: None)
+hs = h8
+h8._video_frame = lambda mv: FR.get(mv, 0xFFFF)
+turn(OUT, 'BRIEF06A')
+check('v5.6: another video name, nothing playing: LAUNCH (no short bound)',
+      turn(0x0200, 'SOPHTA') == host_state.LAUNCH and turn(0x0200, 'SOPHTA', dt=15.0) == host_state.LAUNCH)
+check('v5.6: ... back on the outfitting screen: OUTFIT', turn(OUT, 'SOPHTA') == host_state.OUTFIT)
+check('fix: ... then back to the base (Return To Base): BASE', turn(0x0720, 'SOPHTA') == host_state.BASE)
+
+# coop_lobby.py launch_seen: the press still in the game's mouse queue (a slow game): not forgotten (7)
+lob.ready, lob.launch_t, lob.launching = True, None, False
+lob.request({'act': 'join', 'col': 2}, False)
+lob.request({'act': 'ready', 'on': True}, False)
+screen(outfit=True)
+Q = [(3, 4)]                                        # the game's mouse queue (read, write); None not found
+lob._mouse_ptrs = lambda: Q[0]
+t0 = 5000.0
+check('v5.6: Outfit Complete let through', lob.start_input(BTN, True, now=t0) is False and lob.launch_t == t0)
+check('v5.6: ... the screen still waiting, the press still queued 3 s on: kept (not launching yet)',
+      not lob.launch_seen(now=t0 + 3.0) and lob.launch_t == t0)
+Q[0] = (4, 4)
+check('v5.6: ... taken: kept LAUNCH_SETTLE s more', not lob.launch_seen(now=t0 + 3.5) and lob.launch_t == t0)
+screen(outfit=False)
+check('v5.6: ... the screen gone (the game took it late): the launch is seen', lob.launch_seen(now=t0 + 4.0))
+screen(outfit=True)
+lob.launch_t, lob.launch_wait_t = None, None
+lob.start_input(BTN, True, now=t0)
+check('v5.6: ... the queue empty, the screen waiting LAUNCH_SETTLE s on (the press did nothing): forgotten',
+      not lob.launch_seen(now=t0 + coop_lobby.LAUNCH_SETTLE + 0.1) and lob.launch_t is None)
+Q[0] = (4, 5)
+lob.start_input(BTN, True, now=t0)
+check('v5.6: ... a queue never read from: forgotten LAUNCH_PENDING s on at most',
+      not lob.launch_seen(now=t0 + coop_lobby.LAUNCH_PENDING + 0.1) and lob.launch_t is None)
+lob.start_input(BTN, True, now=t0)
+Q[0] = (6, 8)
+check('fix: a queue kept busy by later events, the game reading it: no longer kept past LAUNCH_SETTLE s',
+      not lob.launch_seen(now=t0 + 1.0) and lob.launch_t == t0)
+Q[0] = (9, 11)
+check('fix: ... (forgotten at LAUNCH_SETTLE s)',
+      not lob.launch_seen(now=t0 + coop_lobby.LAUNCH_SETTLE + 0.1) and lob.launch_t is None)
+screen(outfit=False)
+check('fix: ... the host back to the briefing then: not launching', not lob.launch_seen(now=t0 + 3.0))
+screen(outfit=True)
+Q[0] = None
+lob.start_input(BTN, True, now=t0)
+check('fix: the queue not found: forgotten at LAUNCH_SETTLE s as before',
+      not lob.launch_seen(now=t0 + coop_lobby.LAUNCH_SETTLE + 0.1) and lob.launch_t is None)
+del lob._mouse_ptrs
+
+# the note of a generated mission: its own run's (13)
+g.u32(coop_lobby.RSB_FLAG, 1)
+g.write(coop_lobby.RSB_INDEX, b'\x02')
+g.write(coop_lobby.NOTE, b'generated note one\0')
+lob.was_outfit = False
+screen(outfit=True)
+check('v5.6: a generated mission\'s outfitting screen: its note', lob.state(False)['note'] == 'generated note one')
+screen(outfit=False, played=True)
+screen(outfit=False)
+check('v5.6: the next generated mission of the same index, before its outfitting screen: the last one\'s note not '
+      'sent (%r)' % lob.state(False)['note'], lob.state(False)['note'] == '')
+g.write(coop_lobby.NOTE, b'generated note two\0')
+screen(outfit=True)
+check('v5.6: ... its outfitting screen: its own note', lob.state(False)['note'] == 'generated note two')
+g.u32(coop_lobby.RSB_FLAG, 0)
+g.u32(coop_lobby.MISSION_NO, 7)
+g.write(coop_lobby.NOTE, b'Mariner note\0')
+lob.was_outfit = False
+screen(outfit=True)
+lob.state(False)                                    # (the state sent on that screen: its note read)
+screen(outfit=False, played=True)
+screen(outfit=False)
+check('v5.6: a campaign mission retried (same number): its note kept as before',
+      lob.state(False)['note'] == 'Mariner note')
+
+# versus said to the guest's window (9)
+lob.versus = False
+check('v5.6: the state says versus (off)', lob.state(False)['versus'] is False)
+lob.versus = True
+check('v5.6: ... (on), no hold asked of him', lob.state(False)['versus'] is True and lob.state(False)['hold'] == '')
+lob.versus = False
+
 print('%d failed' % len(fails) if fails else 'all passed')
 sys.exit(1 if fails else 0)

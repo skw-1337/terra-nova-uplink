@@ -2010,7 +2010,7 @@ class Guest:
             once = 0 if self.looped == (k, drv) else r[0x17]   # (his laser held looping: laser_off)
             now[k] = (sound, kind, ent, pos, once)
             was = self.voices.get(k)
-            if was is None or was[:3] != (sound, kind, ent) or (once and pos + 4096 < was[3]):   # (a loop going round: the same)
+            if was is None or was[:3] != (sound, kind, ent) or (once and was[4] and pos + 4096 < was[3]):   # (a loop going round: the same; not when his window loops it)
                 if was is not None:
                     out.append(b'E' + bytes([k]))
                 if mine and mine not in LASER_SOUNDS:          # (his shot: unless a projectile of his made it,

@@ -235,6 +235,18 @@ free(g, 3)
 r = update(gu, True)
 check(r['E'] == [3], "  its voice ended: 'E' (%s)" % r['E'])
 
+# 5c. held, two looks in a row missed while the sample wrapped back to its start: his window loops on, no cut
+g, gu = setup()
+hold(g, gu)
+sample(g, 2, status=2, pos=30000)
+r = update(gu, True)
+sample(g, 2, status=2, pos=100)
+r2 = update(gu, True)
+sample(g, 2)
+r3 = update(gu, True)
+check(r['E'] == [] and r2['E'] == [] and r3['E'] == [] and not r['S'] and not r2['S'] and not r3['S'],
+      'held, two looks missed over a wrap: no end, no restart (%s %s, %s %s)' % (r['E'], r['S'], r2['E'], r2['S']))
+
 # 5b. a game loop on another voice whose 'once' flips 0 -> 1, his laser held: not ended on his window
 g, gu = setup()
 voice(g, 8, 10, sound=1700, ent=300, once=0, kind=1)

@@ -371,6 +371,8 @@ func _guns() -> void:
 const OWN_MS := 30                                # ms his shot's flash is drawn (the game: one picture; at least a frame)
 const OWN_HOLD := 150                             # ms the game's pieces it stands for stay hidden, the same pieces
 const LOCK_MATCH := deg_to_rad(10.0)              # his first chain this near the line to his lock: aimed at it
+const LOCK_SLACK := 0.5                           # units: ... plus atan(this / its distance) (third review: up close,
+												  # LOCK_UP and the drawn node's lag alone are about 10 degrees)
 const CHAIN_TOL := 0.02                           # units: two pieces' ends this near: end to end
 const CoopFirePick := preload("res://scripts/coop_fire_pick.gd")
 const OWN_LEN := Vector2(0.6, 6.0)                # units: its length (the game's first chain from his gun), least, most
@@ -477,7 +479,9 @@ func own_shot(b: Array, side: int) -> bool:
 	var at_lock := -1
 	var lk = _lock_at()
 	if lk != null and tip.distance_to(b[1]) > 0.2:
-		at_lock = 1 if (tip - (b[1] as Vector3)).angle_to((lk as Vector3) - (b[1] as Vector3)) < LOCK_MATCH else 0
+		var to_lk: Vector3 = (lk as Vector3) - (b[1] as Vector3)
+		var tol := LOCK_MATCH + atan(LOCK_SLACK / maxf(to_lk.length(), 0.01))
+		at_lock = 1 if (tip - (b[1] as Vector3)).angle_to(to_lk) < tol else 0
 	var length := clampf(far, OWN_LEN.x, OWN_LEN.y)
 	for i in got:
 		var p: Array = pool[i]
@@ -501,10 +505,20 @@ func _own_hiding(h: Array, now: int) -> bool:
 	return o != null and int(o[2]) == int(h[4])
 
 
+# not his own eye's view any more (his drone's VIEW, the photo mode: own_ready false, his flash not drawn there): the
+# game's pieces it stood for drawn again at once, not OWN_HOLD later (third review)
+func _own_unhide() -> bool:
+	if own_ready():
+		return false
+	own_hide.clear()
+	own_hide_pieces.clear()
+	return true
+
+
 # a 6/28 of the game his flash stands for (viewer.gd _live_beam): not drawn
 func own_hidden(idx: int) -> bool:
 	var h = own_hide.get(idx)
-	if h == null:
+	if h == null or _own_unhide():
 		return false
 	var cur = v.beams.get(idx)
 	if not _own_hiding(h, v._ticks()) or cur == null or not (cur[0] as Vector3).is_equal_approx(h[0]) \
@@ -516,6 +530,8 @@ func own_hidden(idx: int) -> bool:
 
 # a missed one ('BEAX', viewer.gd _beam_flashes) his flash stands for: not drawn
 func own_hidden_piece(b: Array) -> bool:
+	if own_hide_pieces.is_empty() or _own_unhide():
+		return false
 	var now: int = v._ticks()
 	for h in own_hide_pieces:
 		if _own_hiding(h, now) and (b[0] as Vector3).is_equal_approx(h[0]) and (b[1] as Vector3).is_equal_approx(h[1]):

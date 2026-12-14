@@ -81,14 +81,18 @@ OWN_TYPES = 18                                         # his suit's weapons: typ
 #     is one); the first now, the others spread over the time since the last update (when they were fired), at most
 #     OWN_MAX.
 #   - renewed: the game's projectile move (0x2D9540) takes range left down at each move it makes, so the same slot and
-#     record with its range left the same but moved (more than MOVED) is another projectile too (the last one read
-#     before it had moved).
+#     record with its range left the same but nearer his suit (by more than MOVED) is another projectile too (the last
+#     one read before it had moved; a new one starts at his gun). Not "moved" alone: its place comes from the master
+#     table read at the start of tick, its range left from a read later on, and a game tick can fall between the two
+#     (a bullet in flight read moved with its range left of before: an extra shot and an impact in mid-air). Moved
+#     away from him: the same bullet.
 #   - the game's start of his shot sound sent (no projectile of his yet: the game's sound came an update before it, as
 #     the bridge reads the voices then the entities) is that shot's: the projectile that comes within OWN_SENT of it
 #     starts no second sound (game_sent, coop_guest.py sounds).
 SAME_SHOT = 1.0                                        # units: two new projectiles of his of one sound nearer: one shot
 OWN_MAX = 4                                            # shots of his counted in one update, at most
-MOVED = 0.05                                           # units: renewed, a projectile moved with its range left the same
+MOVED = 0.05                                           # units: renewed, a projectile this much nearer his suit with its
+                                                       # range left the same
 OWN_SENT = 0.1                                         # s: a game start of his shot sent this soon before his projectile
 
 
@@ -356,10 +360,10 @@ class WorldSounds:
                 n -= 1                                         # (that shot's sound went with the game's start)
             elif now - self.own_t.get(base, -1e9) < OWN_GAP:
                 n -= 1                                         # (the same shot's second projectile: once)
-            step = min(dt, 0.5) / n if n > 1 else 0.0          # (the others: spread over when they were fired)
-            for k in range(n):
+            self.own_t[base] = now                             # (seen now, started or not: OWN_GAP is the game's time,
+            step = min(dt, 0.5) / n if n > 1 else 0.0          # not when a spread sound plays; the others: spread over
+            for k in range(n):                                 # when they were fired)
                 self.q.own_snd.shot_now(base, k * step)
-                self.own_t[base] = now + k * step
                 self.made += 1
         return types
 
@@ -399,7 +403,8 @@ class WorldSounds:
                     lf = struct.unpack('<i', q.g.read(PROJ + PROJ_N * v[1] + LEFT, 4))[0]
                     left[i] = (lf, v[2:5])
                     lf0, at0 = self.own_left[i]
-                    if lf > lf0 or (lf == lf0 and math.dist(v[2:5], at0) > MOVED):
+                    if lf > lf0 or (lf == lf0 and guest is not None
+                                    and math.dist(v[2:5], guest[:3]) < math.dist(at0, guest[:3]) - MOVED):
                         renewed.add(i)
                 if i not in renewed:
                     cur[i] = v + (was[5],)
@@ -421,6 +426,9 @@ class WorldSounds:
         self.near_now = [(v[0],) + v[2:6] for v in cur.values()]
         own_ok = self.own_gid == gid                   # (his suit at the last update too: see own_gid)
         self.own_gid = gid
+        if not (own_ok and gid and ON and guest is not None and host is not None and snd_piece and OWN_SHOTS):
+            q.own_snd.later = []                       # (his shot sounds spread later: not after his suit, the mission
+                                                       # or the sound piece has gone, review 14/12/2026)
         if not ON or not gid or guest is None or host is None:
             self.proj, self.fx, self.units, self.ends = cur, fx_now, units, []
             return out

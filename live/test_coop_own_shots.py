@@ -216,14 +216,21 @@ for e in (13, 14):
     gone(e)
 tick()
 q.own_snd.queue = []
-# (4) renewed: the same slot and record, range left the same but moved: a new bullet (the last one read unmoved)
-bolt(10, 17, 7, GUEST, left=100, x=105.0)
+# (4) renewed: the same slot and record, range left the same but nearer his suit (x 101): a new bullet (the last one
+# read unmoved, the new one from his gun)
+bolt(10, 17, 7, GUEST, left=100, x=107.0)
 check(tick() == [2049], 'a bullet of his read as it was fired')
 q.own_snd.queue = []
-bolt(10, 17, 7, GUEST, left=100, x=107.0)
-check(tick() == [2049], 'the same slot, record and range left, 2 units elsewhere: a new bullet (renewed)')
+bolt(10, 17, 7, GUEST, left=100, x=105.0)
+check(tick() == [2049], 'the same slot, record and range left, 2 units nearer him: a new bullet (renewed)')
 q.own_snd.queue = []
 check(tick() == [], 'unmoved, range left the same: nothing')
+# second review: its place read a game tick after its range left (master table first, the record later): moved away
+# from him with its range left of before is the same bullet flying on, no shot and no impact
+n_recent = len(w.recent)
+bolt(10, 17, 7, GUEST, left=100, x=107.0)
+check(tick(dt=0.016) == [], 'moved 2 units away from him, range left the same (read a tick apart): the same bullet')
+check(len(w.recent) == n_recent, '... and not counted as gone (no impact in mid-air)')
 gone(10)
 tick()
 q.own_snd.queue = []
@@ -240,6 +247,51 @@ bolt(12, 19, 7, GUEST)
 check(tick(dt=0.15) == [2049], "150 ms after (past OWN_SENT): a shot of its own")
 q.own_snd.queue = []
 gone(12)
+tick()
+q.own_snd.queue = []
+# second review: the game's start sent, then that shot's two projectiles over two updates: no sound from either
+w.game_sent(2049, clock.t)
+bolt(13, 20, 7, GUEST)
+check(tick(dt=0.016) == [], "game's start sent, his first projectile 16 ms later: not started again")
+bolt(14, 21, 7, GUEST)
+check(tick(dt=0.016) == [], "... the same shot's second projectile 16 ms later: merged too (OWN_GAP)")
+for e in (13, 14):
+    gone(e)
+tick()
+q.own_snd.queue = []
+# second review: a 300 ms hitch with two bullets (one sound now, one at +150 ms), then a real third bullet 100 ms on:
+# its own sound (OWN_GAP from when they were seen, not from the spread sound's due time)
+bolt(15, 22, 7, GUEST, x=105.0)
+bolt(16, 23, 7, GUEST, x=108.0)
+check(tick(dt=0.3) == [2049] and len(q.own_snd.later) == 1, 'hitch: two bullets, one sound now and one later')
+q.own_snd.queue = []
+bolt(17, 24, 7, GUEST, x=105.0)
+check(tick(dt=0.1) == [2049], 'a third bullet 100 ms later: a sound of its own (3 bullets, 3 sounds)')
+q.own_snd.queue = []
+q.own_snd.later = []
+for e in (15, 16, 17):
+    gone(e)
+tick()
+q.own_snd.queue = []
+# second review: his spread shots dropped when he leaves his suit (or the mission ends: no suit)
+bolt(15, 25, 7, GUEST, x=105.0)
+bolt(16, 26, 7, GUEST, x=108.0)
+tick(dt=0.3)
+check(len(q.own_snd.later) == 1, 'hitch: one shot due later')
+q.own_snd.queue = []
+tick(gid=GUEST2, dt=0.016)
+check(q.own_snd.later == [], 'his suit changed: the shot due later dropped')
+tick(dt=0.016)                       # (back in his suit: an update for own_ok)
+bolt(17, 27, 7, GUEST, x=105.0)
+bolt(18, 28, 7, GUEST, x=108.0)
+tick(dt=0.3)
+q.own_snd.queue = []
+had = len(q.own_snd.later)
+tick(gid=0, dt=0.016)
+check(had == 1 and q.own_snd.later == [], 'no suit (the mission over): the shot due later dropped (%d before)' % had)
+for e in (15, 16, 17, 18):
+    gone(e)
+q.own_snd.queue = []
 osd.time = real_otime
 ws.time = real_time
 

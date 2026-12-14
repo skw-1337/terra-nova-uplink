@@ -288,6 +288,20 @@ func _all() -> void:
 	e = _flash()
 	_check(e.size() == 2 and int(m.owns[side][4]) == -1 and _deg((e[1] as Vector3) - (e[0] as Vector3), at5 - (e[0] as Vector3)) < 0.01,
 			"no chain to tell: a lock 5 degrees off, within LOCK_KEEP: at it")
+	# third review: a lock up close (2.5 units from his eye), the game's chain aimed at its node (LOCK_UP under the
+	# middle drawn, more than 10 degrees from there): still at his lock (LOCK_SLACK), not along his crosshair
+	_reset()
+	hud.lock = 321
+	hud.node = null
+	hud.lock_pos = l[0] + (l[1] as Vector3).rotated(Vector3.UP, deg_to_rad(5.0)) * 2.5
+	var under: Vector3 = hud.lock_pos - Vector3(0.0, m.LOCK_UP, 0.0)
+	_shot(gun, _toward(near, under), other)
+	var off_mid := _deg(under - _w(near), hud.lock_pos - _w(near))
+	v._beam_flashes()
+	e = _flash()
+	_check(off_mid > 10.0 and m.owns.has(side) and int(m.owns[side][4]) == 1 and e.size() == 2
+			and _deg((e[1] as Vector3) - (e[0] as Vector3), hud.lock_pos - (e[0] as Vector3)) < 0.01,
+			"a lock 2.5 units away, the chain %.1f degrees from its middle drawn: at it" % off_mid)
 	hud.lock = 0
 
 	# not his own eye's view (through his drone, the photo mode): no flash, the gun piece as before, nothing picked
@@ -314,6 +328,13 @@ func _all() -> void:
 	_shot(gun, pts, other)
 	v._beam_flashes()
 	_check(m.owns.has(side), "his own eye again: the flash")
+	# third review: his drone's VIEW or the photo mode right after a shot: the pieces the flash stood for drawn again at
+	# once (no flash there), not OWN_HOLD later
+	_check(m.own_hidden(5) and m.own_hidden_piece(v.beam_flash[1][1]), "his shot's first-chain pieces hidden")
+	v.photo_on = true
+	_check(not m.own_hidden(5) and not m.own_hidden_piece(v.beam_flash[1][1]) and m.own_hide.is_empty()
+			and m.own_hide_pieces.is_empty(), "the photo mode right after his shot: those pieces drawn again at once")
+	v.photo_on = false
 
 	# fired from his gamepad (no left button): a pick is sent as for his left button (coop_fire_pick.gd firing)
 	v.play_buttons.clear()

@@ -12286,19 +12286,19 @@ func _ground_pitch(m: Dictionary, x: float, y: float, heading: float, half: floa
 # objects over its ground (no depth test between the two), shows the whole ship even where its hull goes below the
 # slope. Here the ground hid what is under it: on a steep pickup point the dropship sank into the hill (its lower hull
 # and pod cut along the slope on mission 25, against the game's own picture at the same instant). Raised so: level as
-# the game has it, until the ground no longer rises above any point of its hull's underside (the faces of its model
-# that look down or sideways, taken exactly: ship_lift). On flat ground and in the air nothing changes: the game's
+# the game has it, until the ground no longer rises above any point of its model (every face, taken exactly:
+# ship_lift). On flat ground and in the air nothing changes: the game's
 # height, flight and heading are kept (its dropship really flies low, 1.7 above the ground under it, as its own picture
 # shows). The pickup dropship (type 7) was left out until now.
 const SHIP_FIRST := 7
 const SHIP_LAST := 14
 const DROPSHIP_TYPE := 7                     # (its drawn bottom may not stay in the ground at its origin: sink 0)
-const SHIP_HULL_MAX := 1024                  # (more faces under a hull than that: the lowest kept; 249 the dropship)
+const SHIP_HULL_MAX := 1024                  # (more faces in a model than that: the lowest kept; 477 the dropship)
 
 
 # A ship's foot for ship_lift: [the model's lowest point, the rectangle (x, z) under its bottom quarter, sink (how far
 # its drawn bottom may stay under the ground at its origin), its hull's underside, the rectangle (x, z) under that
-# underside]. The underside: the faces that look down or sideways (a closed hull's lowest points), as {"v": their
+# underside]. The underside: every face of the model (they are not all closed: wings are single faces), as {"v": their
 # corners in model space, "e": their edges (2 corner indices each), "f": the faces not standing upright (3 corner
 # indices each)}, each without repeats and the lowest first.
 static func _foot_of(mesh: Mesh, sink: float) -> Array:
@@ -12326,14 +12326,17 @@ static func _foot_of(mesh: Mesh, sink: float) -> Array:
 			var p0 := v[t if idx == null else idx[t]]
 			var p1 := v[t + 1 if idx == null else idx[t + 1]]
 			var p2 := v[t + 2 if idx == null else idx[t + 2]]
-			# its outward normal: Godot's front faces turn clockwise (the game's own normals agree, on every ship)
+			# every face, those looking up too: the models are not closed. Type 12's wings are single faces looking up,
+			# their tips down at 0.03; types 8, 9, 11 and 14 have points at 0 only on faces looking up, the dropship at
+			# 0.1. Left out, a wing tip stayed 0.34 in a dune (MISS26, hidden rig 14/12/2026). On a closed hull a face
+			# looking up has one under it, lower: it changes nothing there (and the lowest first, it is soon skipped)
 			var nrm := (p2 - p0).cross(p1 - p0)
 			var l := nrm.length()
-			if l > 1e-12 and nrm.y <= 1e-3 * l:      # looking down, or upright
+			if l > 1e-12:
 				faces.append([minf(p0.y, minf(p1.y, p2.y)), p0, p1, p2, absf(nrm.y) <= 1e-7 * l])
 	faces.sort_custom(func(fa: Array, fb: Array) -> bool: return fa[0] < fb[0])
 	if faces.size() > SHIP_HULL_MAX:
-		push_warning("ship hull: %d faces under it, the lowest %d kept" % [faces.size(), SHIP_HULL_MAX])
+		push_warning("ship hull: %d faces, the lowest %d kept" % [faces.size(), SHIP_HULL_MAX])
 		faces.resize(SHIP_HULL_MAX)
 	var corners: Array = []                  # [y, point]
 	var at := {}                             # point -> its index in corners (before sorting)

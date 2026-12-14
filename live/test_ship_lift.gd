@@ -13,7 +13,9 @@
 #     brute force over every face of the mesh every 0.02: a box, a slanted wedge, a thin keel as type 13's, over a
 #     crest, rough ground, turning, the outside's 4-unit cells; flat ground unchanged;
 #  7. landed on a uniform slope: a box's lowest corner exactly on the ground; a hull narrowing under its bottom quarter
-#     no longer held above it; 8. the time of one lift over a dropship-sized hull.
+#     no longer held above it; 8. the time of one lift over a dropship-sized hull;
+#  9. an open model (v564 b): a wing of single faces looking up, its tip drooping to the ground (type 12's, MISS26
+#     hidden rig 14/12/2026: its tip stayed 0.34 in a dune when only faces looking down or sideways were taken).
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_ship_lift.gd
 extends SceneTree
 
@@ -272,8 +274,8 @@ func _process(_delta: float) -> bool:
 	var boxm := hull_mesh([box(Vector3(-1.0, 0.0, -0.8), Vector3(1.0, 0.8, 0.8))])
 	var bf: Array = Viewer._foot_of(boxm, 0.0)
 	var bh: Dictionary = bf[3]
-	check(bh["v"].size() == 8 and bh["e"].size() == 2 * 17 and bh["f"].size() == 3 * 2,
-			"a box's underside: 8 corners, 17 edges (all but the top's diagonal), its 2 bottom faces inside (%d, %d, %d)" %
+	check(bh["v"].size() == 8 and bh["e"].size() == 2 * 18 and bh["f"].size() == 3 * 4,
+			"a box's faces: 8 corners, 18 edges, its 2 bottom and 2 top faces inside (%d, %d, %d)" %
 			[bh["v"].size(), bh["e"].size() / 2, bh["f"].size() / 3])
 	check(Viewer.ship_lift(bf, flat, 19.0, 30.0, 0.0, 0.3) == 0.0, "hull over flat ground, in the air: no lift")
 	check(Viewer.ship_lift(bf, flat, 19.0, 30.0, 0.0, 0.0) == 0.0, "dropship hull landed on flat ground: no lift")
@@ -363,8 +365,42 @@ func _process(_delta: float) -> bool:
 	var t0 := Time.get_ticks_usec()
 	for k in 50:
 		Viewer.ship_lift(bgf, rough, 30.0 + 0.1 * k, 30.0, 0.02 * k, TND.height_at(rough, 30.0 + 0.1 * k, 30.0) - 0.3)
-	print("     (a 4.7 x 3.8 hull of %d corners under it, landed on rough ground: %.0f us a lift)" %
+	print("     (a 4.7 x 3.8 hull of %d corners, landed on rough ground: %.0f us a lift)" %
 			[(bgf[3]["v"] as PackedVector3Array).size(), (Time.get_ticks_usec() - t0) / 50.0])
+	# 9. an open model: a box with a wing of two single faces looking up, its tip at 0.03 out at x -2.2
+	var wing_v: PackedVector3Array = boxm.surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+	for tri: Array in [[Vector3(-1.0, 0.5, -0.3), Vector3(-1.0, 0.6, 0.0), Vector3(-2.2, 0.03, 0.0)],
+			[Vector3(-1.0, 0.6, 0.0), Vector3(-1.0, 0.5, 0.3), Vector3(-2.2, 0.03, 0.0)]]:
+		var a: Vector3 = tri[0]
+		var b: Vector3 = tri[1]
+		var c: Vector3 = tri[2]
+		if (c - a).cross(b - a).y < 0.0:                   # (looking up, as Godot turns its front faces)
+			var sw := b
+			b = c
+			c = sw
+		wing_v.append_array([a, b, c])
+	var warr := []
+	warr.resize(Mesh.ARRAY_MAX)
+	warr[Mesh.ARRAY_VERTEX] = wing_v
+	var wingm := ArrayMesh.new()
+	wingm.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, warr)
+	var wf: Array = Viewer._foot_of(wingm, Viewer.SHIP_SINK)
+	check((wf[4] as Rect2).position.x < -2.19, "open wing: its tip in the model's rectangle (%.3f)" % (wf[4] as Rect2).position.x)
+	var across_w := []
+	x = 17.0
+	while x <= 27.0:
+		across_w.append(Vector3(x, 30.0, 0.0))
+		x += 0.05
+	run_hull("open wing across a crest", wingm, Viewer.SHIP_SINK, crest, across_w, 2.0, 0.3, 0.4)
+	run_hull("open wing over rough ground, wandering and turning", wingm, 0.0, rough, wander_h, 3.0, -0.2, 0.4)
+	# landed (0.133 in the ground at its origin) on a slope rising under the wing (x falling): the box clears it, the
+	# wing's tip did not
+	var slope_x := world(func(gx, _gy): return -0.2 * gx)
+	var oyw := TND.height_at(slope_x, 30.0, 30.0) - 0.133
+	var lw: float = Viewer.ship_lift(wf, slope_x, 30.0, 30.0, 0.0, oyw)
+	var tip := hull_most(wingm, slope_x, 30.0, 30.0, 0.0, oyw + lw, 0.05)
+	check(lw > 0.3, "open wing landed on a slope: lifted for its tip, not only its box (0.2) (%.4f)" % lw)
+	check(absf(tip - 0.133) < 1e-4, "open wing landed on a slope: nowhere deeper than its 0.133 at its origin (%.4f)" % tip)
 	print("%d checks, %d failed" % [checks, fails])
 	quit(1 if fails > 0 else 0)
 	return false

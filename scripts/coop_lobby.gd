@@ -875,6 +875,9 @@ func _mission_map() -> void:
 	map_ok = loaded                                    # (else the view shows the map before, or none yet)
 	if not loaded and msn_asked != f:
 		msn_asked = f                                  # once: loading takes a while
+		for n in vp.get_children():                    # (the host told first: this window frozen by the load a
+			if n.has_method("load_told"):              # while is not a guest gone, coop_net.gd LOAD_GRACE_S)
+				n.load_told()
 		vp._load_by_label(f)
 
 

@@ -123,6 +123,27 @@ var hold_said := ""                  # (the mission said missing from his files,
 var hold_on := false                 # (the views held, said once each way)
 var msn_stale := ""                  # ('MSN' as the host's game left its last mission: late in the next one's start)
 var mission_in_t := -100.0           # (clock) the host's game back in a mission
+# (review of 14/12/2026) a failed load asked again a few times (msn_tries, RETRY_S apart: msn_retry_t); the host's
+# 'HST' waited for after a join or a link back (heard_t: the first packet then, -1 none yet; hst_t: the last 'HST');
+# 'MSN' trusted over the 'HST' number once they disagree in a mission (msn_trust, msn_checked); an older host's map
+# never followed back to the one left (old_prev); the lobby's content stamp of the host's file (coop_lobby.py
+# "msnsum"): the guest's own file's (own_sum_of, own_sum), the one the map loaded here had (loaded_file, loaded_sum)
+var msn_retry_t := -100.0
+var msn_tries := 0
+var heard_t := -100.0
+var hst_t := -100.0
+var msn_trust := ""
+var msn_checked := false
+var old_prev := ""
+var old_prev_lobby := false
+var sum_said := ""
+var msn_diff_t := -100.0
+const MSN_DIFF_S := 2.5
+var loaded_file := ""
+var loaded_sum := ""
+const HST_GATE_S := 1.0               # s: an 'HST' waited for after a join before an older host is assumed
+const LOAD_GRACE_S := 12.0            # host: s more before a guest that said he loads a map (LDS) is let go
+var guest_load_t := -100.0            # host: (clock) his last LDS
 var lock_btn: Button                 # host: locks the guest's column on the Mission Outfitting screen (coop_lobby.py)
 var lobby_mission := false           # host: the bridge's lobby state says the mission is on (the lock button hidden)
 var lobby_heard := false             # host: a lobby state came (the chat shows from then on)
@@ -197,6 +218,7 @@ var join_msg := ""                    # guest: Steam refused his JOIN (in words)
 var link_box: HBoxContainer           # Retry (and the guest's Leave) when the link failed or was lost
 var toast: Label                      # host: a few seconds' notice (the guest left, stopped answering, is back)
 var toast_t := -100.0
+var toast_said := ""                    # (its last text: the tests)
 var tnp_note := ""                    # host: the game's TN+ coop build is older than this Uplink expects (the bridge's
 var tnp_label: Label                  # 'TNB', live/coop_build.py): what is off and how to fix it, under the status
 var friends_opened := false           # host: the list opened by him in this mission (else it folds to its button)
@@ -539,6 +561,8 @@ func _read(ch: int) -> void:
 							if back:                          # (the keys he still holds: again, his window says them)
 								steam.sendP2PPacket(peer, "HLD".to_ascii_buffer(), SEND_RELIABLE, CH_VIEW)
 						_refresh()
+				elif tag == "LDS":                         # the guest's window loads a map (_follow_mission): a few
+					guest_load_t = clock                   # seconds frozen, not taken for a guest gone (_watch_guest)
 				elif peer_ok and tag != "VHZ":
 					udp_out.put_packet(data)               # guest input: the bridge validates and uses it
 					if data.size() >= 4 and data[0] == 0x4B and data.decode_u16(1) == 0x39:
@@ -556,10 +580,11 @@ func _read(ch: int) -> void:
 				hud_out.put_packet(data)                   # HUD packet: to coop_hud.gd as it is (not zlib)
 			elif tag == "HST" or tag == "TNB" or tag == "DBF" or tag == "SKP":   # where the host's game is, his TN+ coop build (coop_build.py), his debriefing (coop_debrief.py), the vote to skip his video (coop_skip.py):
 				if tag == "HST" and data.size() >= 5:     # to host_state.gd (host_state.py)
-					_hst_said(data[4])
+					hst_t = clock
 					if data.size() >= 16:                 # (and the mission his map follows: _follow_mission)
 						host_mission = data.decode_u16(5)
 						host_custom = data[15] & 2 != 0
+					_hst_said(data[4])
 				if hst_out == null:
 					hst_out = PacketPeerUDP.new()
 					hst_out.set_dest_address("127.0.0.1", hst_out_port)
@@ -1542,6 +1567,8 @@ func _ms() -> int:
 
 
 func _heard() -> void:
+	if heard_t == -1.0:                                  # (guest: the first packet since the join, _follow_mission)
+		heard_t = clock
 	rx_t = clock
 	pnh_unanswered = 0
 	if link_err != "" and lobby_id != 0:
@@ -1571,7 +1598,16 @@ func _link_reset() -> void:
 		hold_said = ""
 		msn_stale = ""
 		mission_in_t = -100.0
-	friends_t = -100.0                                   # (the invite / join list as it now is, at the next frame)
+		msn_retry_t = -100.0
+		msn_tries = 0
+		heard_t = -1.0                                   # (his 'HST' waited for before anything is followed)
+		hst_t = -100.0
+		msn_trust = ""
+		msn_checked = false
+		old_prev = ""
+		old_prev_lobby = false
+		sum_said = ""
+	friends_t = -100.0                                  # (the invite / join list as it now is, at the next frame)
 	_link_buttons(false)
 
 
@@ -1590,17 +1626,51 @@ func _host_in_mission() -> bool:
 func map_target() -> String:
 	if host_mode:
 		return ""
+	if msn_trust != "" and _host_in_mission():
+		return msn_trust                                     # ('HST' and 'MSN' disagreed in this mission: _msn_check)
 	var lf := _lobby_file()
 	return MissionPick.target(host_game, host_mission, host_custom, lf, msn_host, msn_stale)
 
 
+# the key of the mission the host's game is on, for coop_hud.gd (a change: the last mission's HUD dropped, even with no
+# time out of a mission seen: the link lost across a mission change, a rejoin); "" not known
+func mission_key() -> String:
+	if host_mode or not (host_game in MissionPick.NUMBER_STATES):
+		return ""
+	if host_custom:
+		var lf := _lobby_file().strip_edges().to_upper()
+		return "c:" + lf if lf != "" else ""
+	return "%d" % host_mission if host_mission > 0 else ""
+
+
 # the lobby's mission file ("msnfile", coop_lobby.py; "" none)
 func _lobby_file() -> String:
+	return str(_lobby_st().get("msnfile", ""))
+
+
+# the lobby's content stamp of the host's mission file ("msnsum", coop_lobby.py: its MD5; "" none, an older host)
+func _lobby_sum() -> String:
+	return str(_lobby_st().get("msnsum", "")).to_lower()
+
+
+func _lobby_st() -> Dictionary:
 	var vp := get_parent()
 	for n in (vp.get_children() if vp else []):
 		var l = n.get("lobby")
 		if l is Object and "st" in l:
-			return str(l.st.get("msnfile", "")) if l.st is Dictionary else ""
+			return l.st if l.st is Dictionary else {}
+	return {}
+
+
+# the guest's own file of a mission of the viewer's list: its MD5 ("" not there)
+func _own_sum(f: String) -> String:
+	var vp := get_parent()
+	if vp == null or not ("missions" in vp):
+		return ""
+	for m in vp.missions:
+		var p := str(m.get("file", ""))
+		if p.get_file().to_upper() == f.to_upper() and f != "":
+			return FileAccess.get_md5(p) if FileAccess.file_exists(p) else ""
 	return ""
 
 
@@ -1616,38 +1686,143 @@ func _map_loaded() -> String:
 # host is still in his base, briefing or Mission Outfitting; never the one before ('MSN' late, see coop_mission_pick.gd)
 func _follow_mission() -> void:
 	var vp := get_parent()
+	# (after a join or a link back: his 'HST' first, HST_GATE_S at most; an older host sends none. His lobby's state
+	# and 'MSN' alone, before it, made a first load of the wrong map, then the right one)
+	if heard_t == -1.0 or (clock - heard_t < HST_GATE_S and hst_t < heard_t):
+		return
+	_msn_check()
+	if msn_stale != "" and _host_in_mission() and clock - mission_in_t >= MissionPick.STALE_MAX:
+		msn_stale = ""                                   # (a generated mission on the same file as the last: its
+		                                                 # 'MSN' named, not taken as late for the whole mission)
 	var want := map_target()
 	if vp == null or want == "" or not vp.has_method("_load_by_label"):
 		return
 	var cur := _map_loaded()
+	if cur != loaded_file:                                   # (another map loaded here, ours or the lobby's: its stamp)
+		loaded_file = cur
+		loaded_sum = _own_sum(cur) if cur != "" and _lobby_sum() != "" else ""   # (only with a host that stamps)
+	var sum := _lobby_sum() if want == _lobby_file().strip_edges().to_upper() else ""
 	if cur == want:
 		if msn_want == want:
 			msn_want = ""                                    # (there: asked again only if another map comes in its place)
+			msn_tries = 0
+		_sum_check(vp, want, sum)
 		return
-	if msn_want == want or str(vp.get("load_pending")) == want:
-		return                                               # (on its way, the lobby's or ours; or it failed: once)
+	if host_game < 0 and want == old_prev and old_prev_lobby and want != _lobby_file().strip_edges().to_upper():
+		return                                               # (an older host: never back to the map left, late 'MSN')
+	if str(vp.get("load_pending")) == want:
+		if msn_want != want:                                 # (the lobby's load on its way: the hold's clock from now,
+			msn_want = want                                  # else a load of the lobby's that failed held his views
+			msn_want_t = clock                               # for ever, coop_mission_pick.gd hold)
+			msn_retry_t = clock
+			msn_tries = 0
+		return
+	if msn_want == want:                                     # (asked: on its way, or it failed. Again RETRY_S apart,
+		if msn_tries >= MissionPick.RETRY_MAX or clock - msn_retry_t < MissionPick.RETRY_S:   # RETRY_MAX times)
+			return
+		msn_tries += 1
+		msn_retry_t = clock
+		_log("map of the host's mission %s still not loaded here (%s): asked again (%d of %d)" % [
+			want, cur if cur != "" else "none", msn_tries, MissionPick.RETRY_MAX])
+		_load_ask(vp, want)
+		return
 	if "missions" in vp and not MissionPick.listed(vp.missions, want):
 		if hold_said != want:
 			hold_said = want
 			_log("the host's mission %s is not in this game's files: his views on the map loaded here (%s)" % [want, cur])
+			_toast(NOT_HERE_TEXT, true)
 		return
+	if host_game < 0:
+		old_prev = cur                                       # (an older host: the map left, not followed back to)
+		old_prev_lobby = want == _lobby_file().strip_edges().to_upper()
 	msn_want = want
 	msn_want_t = clock
+	msn_retry_t = clock
+	msn_tries = 0
 	_log("map of the host's mission %s asked (his game: state %d, mission %d%s; loaded here: %s)" % [
 		want, host_game, host_mission, ", custom" if host_custom else "", cur if cur != "" else "none"])
-	_hello()                                                 # (the load holds this window a second or more: the host
-	vp._load_by_label(want)                                  # hears from it just before, not taken for a guest gone)
+	_load_ask(vp, want)
+
+
+const NOT_HERE_TEXT := "This mission isn't in your game files: you see the host's view on another map."
+const NOT_SAME_TEXT := "Your copy of this mission differs from the host's: the map may not match his view."
+
+
+# a map loaded at his window's ask: the host told first (the load holds this window a second or more: HELLO and LDS
+# just before, not taken for a guest gone, _watch_guest LOAD_GRACE_S)
+func _load_ask(vp: Node, want: String) -> void:
+	load_told()
+	vp._load_by_label(want)
+
+
+# the host told this window loads a map now (also the lobby's own load, coop_lobby.gd _mission_map)
+func load_told() -> void:
+	if not host_mode and steam != null and peer != 0:
+		_hello()
+		steam.sendP2PPacket(peer, "LDS".to_ascii_buffer(), SEND_RELIABLE, CH_INPUT)
+
+
+# the map loaded here is the host's mission's by its name: by its content too, when the lobby says the host's file's
+# stamp ("msnsum", coop_lobby.py). Another: said once; the file changed here since it was loaded and now the host's: again
+func _sum_check(vp: Node, want: String, sum: String) -> void:
+	if sum == "":
+		return
+	var key := want + "#" + sum
+	if sum_said == key:
+		return
+	sum_said = key
+	var own := _own_sum(want)
+	if own != "" and own != sum:
+		_log("the host's mission %s is another version than this game's (its stamp %s, here %s): his views on this one's map" % [
+			want, sum, own])
+		_toast(NOT_SAME_TEXT, true)
+	elif own == sum and loaded_sum != "" and loaded_sum != own:
+		_log("the host's mission %s: this game's file changed since it was loaded, now the host's: loaded again" % want)
+		loaded_file = ""
+		_load_ask(vp, want)
+
+
+# once in a mission, STALE_MAX s in (his window's 'MSN' had time to name it): the 'HST' number and 'MSN' should name the
+# same mission. Not: said, and 'MSN' trusted for the rest of it (his viewer has it loaded; not a late 'MSN', msn_stale)
+func _msn_check() -> void:
+	if msn_checked or not _host_in_mission() or clock - mission_in_t < MissionPick.STALE_MAX or host_custom:
+		return
+	var by_no := MissionPick.target(host_game, host_mission, false, "", "", "")
+	var m := msn_host.strip_edges().to_upper()
+	if m == "" or by_no == "":
+		return
+	if m == by_no or m == msn_stale.to_upper():
+		msn_checked = true                                   # (the same: done for this mission)
+		msn_diff_t = -100.0
+		return
+	if msn_diff_t < 0.0 or msn_diff_t < mission_in_t:                          # (another: still so MSN_DIFF_S later, two of his 'MSN')
+		msn_diff_t = clock
+		return
+	if clock - msn_diff_t < MSN_DIFF_S:
+		return
+	msn_checked = true
+	msn_trust = m
+	_log("the host's game says mission %d (%s) but his window has %s loaded: his window's taken" % [host_mission, by_no, m])
 
 
 # guest: the host's game's state from his 'HST'; out of a mission, the 'MSN' his window says then kept (late, it still
 # names that mission in the next one's first seconds: coop_mission_pick.gd stale), and when he is back in one
 func _hst_said(st: int) -> void:
 	var was_in := _host_in_mission()
+	var was := host_game
 	host_game = st
 	if was_in and not _host_in_mission():
 		msn_stale = msn_host
+		msn_trust = ""                                   # (the next mission's 'HST' and 'MSN' checked again: _msn_check)
+		msn_checked = false
 	elif _host_in_mission() and not was_in:
 		mission_in_t = clock
+		if hold_said != "" and hold_said == map_target():   # (said as his base named it: again as it starts)
+			_toast(NOT_HERE_TEXT, true)
+	if st != was and (st == MissionPick.BASE or st == MissionPick.LAUNCH) and msn_want != "" and msn_want != _map_loaded():
+		_log("map %s asked and still not loaded here: asked again from his %s" % [msn_want, "base" if st == MissionPick.BASE else "launch"])
+		msn_want = ""                                    # (a load that failed: asked again, _follow_mission)
+		msn_tries = 0
 
 
 # the host's views kept behind the waiting screen: the map here is not his mission's yet, or a newer one came after
@@ -1844,7 +2019,8 @@ func _watch_guest() -> void:
 		jets_cut = true
 		udp_out.put_packet(PackedByteArray([0x4B, 0x39, 0, 0]))   # (Space up for the bridge)
 		_log("guest %s not answering with his jets on (nothing for %.1f s): his jets let go" % [peer_name, clock - rx_t])
-	if peer_ok and clock - rx_t > guest_drop_s:
+	if peer_ok and clock - rx_t > guest_drop_s + (LOAD_GRACE_S if rx_t - guest_load_t < 1.0 else 0.0):
+		# (his last word was "I load a map", LDS: his window frozen by the load a while, LOAD_GRACE_S more)
 		# his window frozen, his network cut or his PC gone while he is still in the lobby: let go as one who left;
 		# his HELLO (every 2 s while his window runs) takes him back
 		guest_gone = true
@@ -1875,6 +2051,9 @@ func _watch_host() -> void:
 	var lost := _link_lost()
 	if lost != link_was_lost:
 		link_was_lost = lost
+		if not lost:
+			heard_t = clock                              # (back: his game may be on another mission, a fresh 'HST'
+			                                             # waited for before his map is followed, _follow_mission)
 		_log("the link with the host %s: %s" % [peer_name, "lost (nothing for %.0f s)" % (clock - rx_t) if lost else "back"])
 		_link_buttons(lost or link_err != "")
 		_refresh()
@@ -1954,9 +2133,14 @@ func _link_leave() -> void:
 
 
 # host: a few seconds' notice at the top of the window (the guest left, stopped answering, came back)
-func _toast(text: String) -> void:
-	if not host_mode:
+func _toast(text: String, guest_too := false) -> void:
+	if not host_mode and not guest_too:                  # (the guest: only what his map follows says, guest_too)
 		return
+	if not is_inside_tree():                             # (the tests' node: no window)
+		toast_t = clock
+		toast_said = text
+		return
+	toast_said = text
 	if toast == null:
 		toast = Label.new()
 		var f := SystemFont.new()

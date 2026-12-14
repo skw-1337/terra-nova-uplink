@@ -55,10 +55,14 @@ var held := false                                   # the host's game said its f
 # HELD_MAX s at most. And a frame number that no longer moves (the host's video over, its player not cleared): its tail
 # played, stopped, the next packet opened the same name again, in a loop (the window flickering, the lobby's shield
 # and the arrow going on and off). Stopped after STILL_MAX s, and a video ended (or stopped so) is not opened again
-# until another video, or none, is said
+# until another video, or none, is said, or (stopped still or held) its frame moves past where it stopped: the host's
+# game stalled a moment mid-video, then went on (fix review, 14/12/2026). Played to its end here, or still on its last
+# frames: for good
 const HELD_MAX := 6.0
+const FOR_GOOD := 1 << 30
 const STILL_MAX := 2.0
 var ended := ""                                     # the video last ended: not opened again while it is still said
+var ended_fr := FOR_GOOD                            # ... unless a frame past this one is said (FOR_GOOD: never)
 var still_fr := -1                                  # the host's last frame (>= 1), and since when (engine usec)
 var still_us := 0
 var cur := ""                                       # the video loaded
@@ -141,8 +145,8 @@ func host(state: int, movie: String, frame: int, mission: int, custom: bool) -> 
 		want = ""
 		ended = ""                                  # (none said: the same video may play again later)
 		return
-	if movie != ended:
-		ended = ""                                  # (another video)
+	if movie != ended or (frame >= 1 and frame > ended_fr):
+		ended = ""                                  # (another video, or its frames going on again: opened again)
 	else:
 		want = ""                                   # (ended: not again)
 		return
@@ -150,7 +154,7 @@ func host(state: int, movie: String, frame: int, mission: int, custom: bool) -> 
 		still_fr = frame
 		still_us = now
 	elif frame >= 1 and movie == want and now - still_us > STILL_MAX * 1e6:
-		_end()                                      # (its frame no longer moves: over)
+		_end(FOR_GOOD if frames > 0 and cur == want and still_fr >= frames - 2 else still_fr)   # (its frame no longer moves)
 		return
 	if movie != want:
 		still_fr = frame if frame >= 1 else -1
@@ -325,9 +329,10 @@ func _mouse_step() -> void:
 
 
 # the video wanted ended (played to its end, its frame still, held too long): stopped, not opened again while said
-func _end() -> void:
+func _end(until_fr := FOR_GOOD) -> void:
 	if want != "":
 		ended = want
+		ended_fr = until_fr
 	want = ""
 	if playing or cur != "":
 		_stop()
@@ -338,7 +343,7 @@ func _process(_delta: float) -> void:
 	_mouse_step()
 	if want != "" and held and start_us < 0 and Time.get_ticks_usec() - first_seen_us > HELD_MAX * 1e6:
 		print("coop video: %s held %.0f s on its first frame: stopped" % [want, HELD_MAX])
-		_end()
+		_end(0)
 	if not on or want == "" or (cur != "" and cur != want):
 		if playing or cur != "":
 			_stop()

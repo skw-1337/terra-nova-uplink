@@ -122,7 +122,9 @@ REFUSE_SAY = 4.0
 # The screen still waiting after the press: the game may not have taken it yet (a slow game, its mouse queue still
 # holding it): the press is forgotten only once the screen has waited LAUNCH_SETTLE s with that queue empty (the press
 # taken, nothing came of it), or LAUNCH_PENDING s after it at most (v5.6 review, 14/12/2026: a fixed 1.5 s forgot a
-# launch the game took late, the guest's changes then let through as the mission loaded)
+# launch the game took late, the guest's changes then let through as the mission loaded). Only a queue the game has not
+# read from since the press counts (its read index as it was then): a queue kept busy by later events (more clicks of
+# his, our redraws) is one the game is reading, the press taken (fix review, 14/12/2026)
 LAUNCH_SETTLE = 1.5
 LAUNCH_PENDING = 8.0
 LAUNCH_MAX = 120.0
@@ -200,6 +202,7 @@ class Lobby:
         self.launching = False           # the host's mission is launching (coop_guest.py lobby_step): no change of his
         self.launch_t = None             # the host's Outfit Complete went to the game (start_input): when (launch_seen)
         self.launch_wait_t = None        # the game's mouse queue last seen holding events since (launch_seen)
+        self.launch_rd = None            # the queue's read index at the press (launch_seen)
         self.begun = 0                   # missions begun (follow): a generated mission's note is its own run's (_mission_key)
         self.note_of = None              # the mission (_mission_key) the screen's note was read in
         self._load(data_dir)
@@ -558,6 +561,8 @@ class Lobby:
             return False
         if not self.hold:
             self.launch_t, self.launch_wait_t = now, None   # (let through: the mission launches, launch_seen)
+            q = self._mouse_ptrs()
+            self.launch_rd = q[0] if q else None
             return False
         self.kept_down.add(key)
         if repeat:
@@ -580,8 +585,9 @@ class Lobby:
             return False
         now = time.time() if now is None else now
         if self.on_screen():
-            if self._mouse_queued():
-                self.launch_wait_t = now                # (the press not taken yet: the settling counts from here)
+            q = self._mouse_ptrs()
+            if q and q[0] != q[1] and q[0] == self.launch_rd:
+                self.launch_wait_t = now                # (the game not reading since the press: the settling counts from here)
             if (now - max(self.launch_t, self.launch_wait_t or 0.0) >= LAUNCH_SETTLE
                     or now - self.launch_t >= LAUNCH_PENDING):
                 self.launch_t = self.launch_wait_t = None
@@ -591,16 +597,15 @@ class Lobby:
             return False
         return True
 
-    def _mouse_queued(self):
-        """the game's mouse queue holds events it has not taken yet (not found: False)"""
+    def _mouse_ptrs(self):
+        """the game's mouse queue: (read index, write index); None not found"""
         m = self._mouse_at()
         if not m:
-            return False
+            return None
         try:
-            rd, wr = (self.u16(a) for a in m)
+            return tuple(self.u16(a) for a in m)
         except (OSError, struct.error, TypeError):
-            return False
-        return rd != wr
+            return None
 
     def _mine_now(self):
         return self.g.read(SQUAD + SQUAD_N * self.col + 6, 8)

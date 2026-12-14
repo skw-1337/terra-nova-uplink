@@ -1690,7 +1690,8 @@ static func hst_video(pk: PackedByteArray) -> bool:
 # hst_video with what the packets before said (mem: this window's, hst_seen): a frame number that no longer moves is no
 # video playing (v5.6 review, 14/12/2026: the host's video over, its player not cleared, the frame said stayed the last
 # one, and the host's lobby controls stayed hidden): a frame >= 1 the same for HST_STILL s, frame 0 (held on its first
-# frame) for HST_HELD s. LAUNCH (8) as before otherwise: host_state.py bounds it (LAUNCH_HOLD)
+# frame) for HST_HELD s. LAUNCH (8) hidden as before, frozen frame or not (the launch's video over, the mission loading:
+# host_state.py ends LAUNCH as the mission begins, or the briefing again, LAUNCH_MAX s at most)
 const HST_STILL := 2.0
 const HST_HELD := 6.0
 var hst_seen := {}
@@ -1702,7 +1703,7 @@ static func hst_video_at(pk: PackedByteArray, mem: Dictionary, now: float) -> bo
 	if key != str(mem.get("key", "")):
 		mem["key"] = key
 		mem["t"] = now
-	if fr >= 0 and fr < 0xFFFE and now - float(mem["t"]) >= (HST_STILL if fr >= 1 else HST_HELD):
+	if pk.size() >= 5 and pk[4] != 8 and fr >= 0 and fr < 0xFFFE and now - float(mem["t"]) >= (HST_STILL if fr >= 1 else HST_HELD):
 		return false
 	return hst_video(pk)
 

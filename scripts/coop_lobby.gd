@@ -890,12 +890,27 @@ func _mission_map() -> void:
 	var cur: Dictionary = vp.current
 	var loaded := not cur.is_empty() and str(cur["entry"]["file"]).get_file().to_upper() == f.to_upper()
 	map_ok = loaded                                    # (else the view shows the map before, or none yet)
+	if not loaded and not map_wanted(f, _net_target(vp)):
+		return                                         # (the host's game on another map: coop_net.gd loads that one)
 	if not loaded and msn_asked != f:
 		msn_asked = f                                  # once: loading takes a while
 		for n in vp.get_children():                    # (the host told first: this window frozen by the load a
 			if n.has_method("load_told"):              # while is not a guest gone, coop_net.gd LOAD_GRACE_S)
 				n.load_told()
 		vp._load_by_label(f)
+
+
+# the lobby's mission file is loaded here unless the host's game is known to be on another map (coop_net.gd map_target:
+# 'HST' / 'MSN'), e.g. a guest who joined mid-mission while the lobby still names the next one: no load back and forth
+static func map_wanted(f: String, target: String) -> bool:
+	return target.strip_edges() == "" or target.strip_edges().get_file().to_upper() == f.strip_edges().get_file().to_upper()
+
+
+func _net_target(vp: Node) -> String:
+	for n in vp.get_children():
+		if n.has_method("map_target"):
+			return str(n.map_target())
+	return ""
 
 
 func _map_aim() -> void:

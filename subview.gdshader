@@ -43,11 +43,30 @@ bool tip_line(vec2 q, vec2 along, vec2 inward) {
 	return idx(q) == tip_edge && idx(q + inward) == 0.0 && idx(q + along) == tip_edge && idx(q - along) == tip_edge;
 }
 
+// a black pixel within 2 of the game's text in this view (the drone's red messages, the compass letters in the top
+// label_rows rows): the letters' own outline, let through as before 13/12 (14/12/2026: "DRONE RECALLED" and the
+// compass cut). Not a crate's dark face: those are not next to these indices
+bool near_text(vec2 p) {
+	for (int dy = -2; dy <= 2; dy++) {
+		for (int dx = -2; dx <= 2; dx++) {
+			vec2 q = p + vec2(float(dx), float(dy));
+			float k = idx(q);
+			if (alert >= 0.0 && k == alert) {
+				return true;
+			}
+			if (q.y < frame.y + label_rows && (k == label_a || k == label_b)) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 bool over(vec2 p) {
 	if (idx(p) != 0.0) {
 		return false;
 	}
-	if (tip_edge < 0.0) {
+	if (tip_edge < 0.0 || near_text(p)) {
 		return true;
 	}
 	bool l = false;

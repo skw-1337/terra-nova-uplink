@@ -71,7 +71,7 @@ Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY key
 
 A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its buttons are on the **Controls** page.
 
-**Sound**: the guest hears the mission from where he stands: the game's sounds, his own weapons and jets, the radio voices with their subtitles, his suit's own warnings (fuel, systems and weapons hit), and the music. Briefing videos and launch cinematics play on both screens; to skip one, both players press SPACE (the guest can also use the pad's A button). The host can skip alone by pressing SPACE twice (or holding Esc), and after 20 seconds his own key skips it as before. His sound, music, subtitles, zoom, crosshair and HUD colours are his own settings.
+**Sound**: the guest hears the mission from where he stands: the game's sounds, his own weapons and jets, the radio voices with their subtitles, his suit's own warnings (fuel, systems and weapons hit), and the music. Briefing videos and launch cinematics play on both screens; to skip one, both players press SPACE (the guest can also use the pad's A button). The host can skip alone by pressing SPACE again a moment later, within 2 seconds (a quick double tap does not count), or by holding Esc, and after 20 seconds his own key skips it as before. His sound, music, subtitles, zoom, crosshair and HUD colours are his own settings.
 
 ## Good to know
 

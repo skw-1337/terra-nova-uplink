@@ -2037,10 +2037,13 @@ def suit_en_jeu(e):
 # instead, off the button
 def boite_jeu():
     """one of the game's Yes / No boxes waits for its answer, on any screen (fail_box.dialog_waiting; not known: no):
-    over the outfitting screen, Enter and the clicks are its own, never the READY guard's (coop_lobby.py box_up)"""
+    over the outfitting screen, Enter and the clicks are its own, never the READY guard's (coop_lobby.py box_up).
+    Its read measured on missions' screens only: True on two reads in a row (a list changing between reads is no box),
+    and the lobby logs each press it lets go"""
     if not (PLAY and globals().get('fail_box') and globals().get('BOX_DIALOG')): return False
     try:
-        return fail_box.dialog_waiting(g.read, BOX_DIALOG) is True
+        return (fail_box.dialog_waiting(g.read, BOX_DIALOG) is True
+                and fail_box.dialog_waiting(g.read, BOX_DIALOG) is True)
     except Exception:                         # (not BaseException: a SystemExit / Ctrl+C goes through)
         return False
 

@@ -220,34 +220,44 @@ lob.start_input(BTN, False)
 check('a click elsewhere on the screen: no launch', lob.start_input(('C', 1, (100, 100)), True) is False and
       not lob.launch_seen())
 
-# a press let through that did not launch (review of 14/12/2026): never the guest's changes held for LAUNCH_MAX s
+# a press let through that did not launch (review of 14/12/2026): forgotten only on a sure sign, never on a short timer
+check('NOT_LAUNCH is host_state\'s MENU, SAVES', coop_lobby.NOT_LAUNCH == (host_state.MENU, host_state.SAVES))
 lob.ready = True
 screen(outfit=True)
 lob.start_input(BTN, True)
 lob.start_input(BTN, False)
 screen(outfit=False)
+lob.host_screen = host_state.OUTFIT                 # (a launch with no video of its own: host_state reads OUTFIT)
 check('let through, off the screen: launching', lob.launch_seen())
-lob.launch_t -= coop_lobby.LAUNCH_QUIET + 1.0
-check('... LAUNCH_QUIET s off the screen, the host\'s game never read as launching: forgotten',
-      not lob.launch_seen() and lob.launch_t is None)
-screen(outfit=True)
-lob.start_input(BTN, True)
-lob.start_input(BTN, False)
-screen(outfit=False)
-lob.launching = True                                # (host_state's LAUNCH: the launch's video)
-lob.launch_t -= coop_lobby.LAUNCH_QUIET + 1.0
-check('... host_state LAUNCH meanwhile: still launching past LAUNCH_QUIET', lob.launch_seen())
-lob.launching = False                               # (the video over, the mission loading)
-check('... LAUNCH just over: still launching for LAUNCH_QUIET s', lob.launch_seen())
-lob.launch_live_t -= coop_lobby.LAUNCH_QUIET + 1.0
-check('... LAUNCH_QUIET s after the last LAUNCH: over', not lob.launch_seen())
+lob.launch_t -= 60.0
+check('... 60 s off the screen, host_state still OUTFIT (a long no-video load): still launching', lob.launch_seen())
+for st, name in ((host_state.MENU, 'main menu'), (host_state.SAVES, 'saves list')):
+    screen(outfit=True)
+    lob.start_input(BTN, True)
+    lob.start_input(BTN, False)
+    screen(outfit=False)
+    lob.host_screen = st
+    with redirect_stdout(io.StringIO()) as out:
+        gone = not lob.launch_seen() and lob.launch_t is None
+    check('... the host\'s game in its %s: forgotten at once, said (%s)' % (name, out.getvalue().strip()),
+          gone and 'no launch' in out.getvalue())
+lob.host_screen = None
 screen(outfit=True)
 lob.start_input(BTN, True)
 lob.start_input(BTN, False)
 screen(outfit=False)
 lob.box_up = lambda: True                           # (a Yes / No box of the game's over the screen)
-check('... one of the game\'s boxes up instead: forgotten at once', not lob.launch_seen() and lob.launch_t is None)
+with redirect_stdout(io.StringIO()) as out:
+    gone = not lob.launch_seen() and lob.launch_t is None
+check('... one of the game\'s boxes up instead: forgotten at once, logged', gone and 'game box' in out.getvalue())
 lob.box_up = None
+gst0 = types.SimpleNamespace(host_state=types.SimpleNamespace(state=host_state.SAVES), lobby=lob, lobby_msgs=[],
+                             name='skw', remote=True, joined=True, versus=False, lobby_in=False, lobby_t=0.0,
+                             s=types.SimpleNamespace(sendto=lambda pk, to: None))
+with redirect_stdout(io.StringIO()):
+    coop_guest.Guest.lobby_step(gst0, False)
+check('lobby_step gives the lobby host_state\'s state (host_screen)', lob.host_screen == host_state.SAVES)
+lob.host_screen = None
 
 # coop_guest.py Guest.lobby_step: 'launching' from host_state's LAUNCH, before the queued requests
 lob.ready, lob.launch_t = True, None

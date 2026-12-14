@@ -2057,6 +2057,7 @@ class Guest:
         second in the menus, every 3 s in a mission: there it only tells his window to hide the lobby)"""
         hs = getattr(self, 'host_state', None)               # (Outfit Complete went: no change of his from now on)
         self.lobby.launching = bool(hs) and not in_mission and hs.state == host_state.LAUNCH
+        self.lobby.host_screen = getattr(hs, 'state', None) if hs else None   # (MENU / SAVES: no launch, launch_seen)
         msgs, self.lobby_msgs = self.lobby_msgs, []          # (taken first: a request that fails was tried again
         for m in msgs:                                       # every turn, for ever, and held the others back)
             try:

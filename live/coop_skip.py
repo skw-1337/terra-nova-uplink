@@ -37,8 +37,10 @@
 # Never the host trapped by it (review of 14/12/2026):
 #   - his frame not known (0xFFFE: host_state's read failed) counts as standing still: the vote closes after STUCK_S
 #     without a known frame, and nothing is held back while the frame has not moved for STUCK_S (holding);
-#   - his override: his vote key pressed again within ALONE_S (a distinct press: SPACE, Enter or the left button), or
-#     Esc held ESC_HOLD_S, skips alone; flag 32, both windows say "The host skipped";
+#   - his override: his vote key pressed again ALONE_MIN to ALONE_S s after his first (a distinct press: SPACE, Enter or
+#     the left button; a quick double tap or a double click is not one, never the guest's vote bypassed by habit), or
+#     Esc held ESC_HOLD_S, skips alone; flag 32, both windows say "The host skipped". A key's press long after its last
+#     one (REPEAT_S) is a new press, even if its release was lost (Uplink's window left with the key down);
 #   - one video holds his presses HOLD_MAX s at most (a video that starts again counts on: its time carried over);
 #     past it his presses go to the game as before (flag 64: his window says one press skips);
 #   - Alt + X (the game's quit) always goes;
@@ -60,7 +62,9 @@ HEARD_S = 10.0                          # the guest's window counted as voting t
 STUCK_S = 5.0                           # its frame still that long: no vote (never the host's keys held for good if
                                         # the game's player were read as playing when it is not)
 OPEN, HOST, GUEST, SENT, CANT, ALONE, FREE = 1, 2, 4, 8, 16, 32, 64
-ALONE_S = 2.0                           # the host's vote key again within that long: he skips alone
+ALONE_S = 2.0                           # the host's vote key again within that long: he skips alone...
+ALONE_MIN = 0.5                         # ... but not sooner (a double tap, a double click: coop_lobby's OVERRIDE_MIN)
+REPEAT_S = 0.6                          # a key's press that soon after its last, its release not seen: a repeat
 ESC_HOLD_S = 1.5                        # Esc held that long while held back: he skips alone
 HOLD_MAX = 20.0                         # one video holds the host's presses that long at most (restarts included)
 CARRY_S = 5.0                           # the same video's vote again within that long: its held time carried over
@@ -115,6 +119,7 @@ class Vote:
         self.alone = False              # the host skipped alone (his override)
         self.host_t = None              # his first vote press (ALONE_S)
         self.downs = set()              # his keys down (a key's repeat is no second press)
+        self.down_t = {}                # when each key was last pressed (REPEAT_S)
         self.alt = set()                # his Alt keys down (Alt + X)
         self.esc_t = None               # Esc pressed while held back (ESC_HOLD_S)
 
@@ -232,16 +237,21 @@ class Vote:
         if not self.host:
             self.host, self.host_t = True, now
             self.log('skip vote %d: the host wants to skip %s' % (self.num, self.name))
-        elif again and not self.alone and self.host_t is not None and now - self.host_t <= ALONE_S:
+        elif not again or self.alone or self.host_t is None or now - self.host_t < ALONE_MIN:
+            pass                                            # (a repeat, a double tap / click: nothing, the window kept)
+        elif now - self.host_t <= ALONE_S:
             self._alone('pressed twice')
-        elif again and self.host_t is not None and now - self.host_t > ALONE_S:
+        else:
             self.host_t = now                               # (his window of ALONE_S starts again from this press)
 
     def host_key(self, sc, down):
         """a key of the host's (Uplink's 'K'): True when it is NOT sent to the game (a press while holding; SPACE or
         Enter is his vote, twice his override). Releases, Shift / Ctrl / Alt and Alt + X always go"""
-        repeat = down and sc in self.downs
+        now = self._clock()
+        repeat = down and sc in self.downs and now - self.down_t.get(sc, -1e9) < REPEAT_S
         (self.downs.add if down else self.downs.discard)(sc)
+        if down:
+            self.down_t[sc] = now
         if sc in ALTS:
             (self.alt.add if down else self.alt.discard)(sc)
         if sc == SKIP_KEY and not down:

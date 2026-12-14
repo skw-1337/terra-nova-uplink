@@ -381,10 +381,25 @@ lob.box_up = lambda: True
 lob.refuse_t = None
 check('a game box up: Enter goes, its release too, no launch taken', at(EN, True, 600.0) is False and at(EN, False, 600.1) is False
       and lob.launch_t is None)
+check('... and said in the log (each press it lets go: audited)', at(EN, True, 600.15) is False and 'game box is up' in at.log)
+at(EN, False, 600.16)
 check('a game box up: a click goes (the box\'s Yes / No)', at(CB, True, 600.2) is False and at(CB, False, 600.3) is False)
 lob.box_up = lambda: 1 / 0
 check('box_up failing: as no box (the guard as before)', at(EN, True, 601.0) is True and at(EN, False, 601.1) is True)
 lob.box_up = None
+lob.refuse_t = None
+
+# his override answers only the refusal he was just shown: the hold gone or changed meanwhile, the next press weighed anew
+check('a refusal ...', at(CB, True, 700.0) is True and at(CB, False, 700.1) is True and lob.refuse_t == 700.0)
+lob.request({'act': 'ready', 'on': True}, False)
+screen(outfit=True)
+check('... the guest READY a moment: the refusal forgotten', lob.hold == '' and lob.refuse_t is None)
+lob.request({'act': 'ready', 'on': False}, False)
+screen(outfit=True)
+n_forced = lob.forced
+check('... READY off again, the host clicks 1.2 s after the refusal: refused (a new refusal, his toast again), not forced',
+      lob.hold == 'ready' and at(CB, True, 701.2) is True and at(CB, False, 701.3) is True and lob.forced == n_forced
+      and lob.launch_t is None)
 lob.refuse_t = None
 
 # the guard turned off
@@ -412,6 +427,9 @@ for tag in ("pk[:1] == b'K'", "pk[:1] == b'B'", "pk[:1] == b'C'"):
           and part.index('skip_garde(') < part.index('depart_refuse('))
 check("bridge 'B': its left click weighed at centre()", "depart_refuse(('C', btn, centre()), down)" in hi)
 check('bridge: the game\'s boxes given to the guard', 'guest.lobby.box_up = boite_jeu' in src)
+bj = src[src.index('def boite_jeu'):]
+bj = bj[:bj.index('\ndef ')]
+check('bridge: a game box taken on two reads in a row only', bj.count('fail_box.dialog_waiting(g.read, BOX_DIALOG) is True') == 2)
 
 if not FR:                                               # the French run, in a python of its own (use_french first)
     r = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), '--french'], capture_output=True, text=True)

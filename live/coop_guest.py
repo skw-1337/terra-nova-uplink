@@ -198,8 +198,8 @@ JET_KICK, JET_FREE, AIR = 150, 200, 0x4000   # the ground kick, free airtime (ms
 # (TN_COOP_JET_BLIPS=0: none). His 1940 is not played again at these: once a press or a take-off (jet_snd)
 JET_BLIP0, JET_BLIP = 270, 500
 JET_BLIPS = os.environ.get('TN_COOP_JET_BLIPS') != '0'
-# His 1940 again only after a real landing (JET_LAND ms on the ground without a break) or a Space up of more than
-# JET_UP ms: brushing the ground, sinking low on little energy or the kick's bounces in one hold no longer play it
+# His 1940 again only after a real landing (Space held: JET_LAND ms on the ground without a break; Space up: any tick
+# on the ground) or a Space up of more than JET_UP ms: brushing the ground, sinking low on little energy or the kick's bounces in one hold no longer play it
 # once a hop, nor a Space up from the link (the host's watchdog, the pad's) while he is still in the air. The game's
 # own solo sound is noted two ways here (above: restarted at each blip; skw hears it once in solo): neither is
 # claimed, the guest follows skw's ear (14/12/2026). TN_COOP_JET_SND_LAND=0: as before (again at every ground touch
@@ -1243,21 +1243,28 @@ class Guest:
                 elif self.jet_snd:                             # his 1940 again after JET_UP ms up or a landing
                     if self.jet_up is None:
                         self.jet_up = c
-                    elif (c - self.jet_up) & 0xFFFFFFFF > JET_UP:   # (or the clock went back)
-                        self.jet_snd, self.jet_why = False, 'press'
-                    if self.jet_snd:
-                        if self.near_ground(self.gid):
-                            self.jet_landed(c)
-                        else:
-                            self.jet_ground = None
+                    if (c - self.jet_up) & 0xFFFFFFFF > JET_UP:     # (or the clock went back)
+                        self.jet_rearm('press')
+                    elif self.near_ground(self.gid):           # Space up and on the ground: a landing of his,
+                        self.jet_rearm('take-off')             # however short (the 300 ms rule is for Space held)
+            if self.jet_log_n and time.time() - self.jet_log >= 1.0:
+                print('guest: jets sound (+%d held back)' % self.jet_log_n, flush=True)   # (a burst's end)
+                self.jet_log, self.jet_log_n = time.time(), 0
         self.flush()
 
+    def jet_rearm(self, why):
+        """his jets' 1940 may play again (JET_SND_LAND): the log line's why set only here, as it goes off"""
+        if self.jet_snd:
+            self.jet_snd, self.jet_why = False, why
+        self.jet_up = self.jet_ground = None
+
     def jet_landed(self, c):
-        """a tick on the ground (jets' sound, JET_SND_LAND): his 1940 again once he stayed there over JET_LAND ms"""
+        """a tick on the ground with Space held (jets' sound, JET_SND_LAND): his 1940 again once he stayed there over
+        JET_LAND ms (the kick's bounces and ground brushes are shorter)"""
         if self.jet_ground is None or (c - self.jet_ground) & 0xFFFFFFFF > 0x7FFFFFFF:
             self.jet_ground = c                                # (first tick there, or the clock went back)
         elif (c - self.jet_ground) & 0xFFFFFFFF > JET_LAND and self.jet_snd:
-            self.jet_snd, self.jet_why = False, 'take-off'
+            self.jet_rearm('take-off')
 
     def jet_sound(self):
         """his jets' 1940 (coop_own_sound) and its log line, at most one a second (the rest counted in the next)"""
@@ -1276,7 +1283,7 @@ class Guest:
             self.jet_n = 0                                     # pressed: this tick is the first update
             self.jet_press, self.jet_blip = c, JET_BLIP0
             if self.jet_up is not None and (c - self.jet_up) & 0xFFFFFFFF > JET_UP:
-                self.jet_snd, self.jet_why = False, 'press'    # (up long enough: a press of his, not the link's)
+                self.jet_rearm('press')                        # (up long enough: a press of his, not the link's)
             self.jet_up = None
         elif dt:
             self.jet_n += 1

@@ -295,6 +295,21 @@ gd.turn(ADDR, 12)
 check(w.v == A0 + 64 and not lines, 'the game\'s own turn read by a turn: his turn added to it (%+d)' % (w.v - A0))
 
 
+# 1o. two hitch frames in a row (laptop's case): a new in-between value each frame is not decided on, only the
+# same value seen again in a later frame
+w = Word(100)
+gd, lines = guard(w, log_on=True, retry=True)
+for _ in range(3):
+    gd.turn(ADDR, 12)                                        # (112, 124, 136 in frame 0)
+w.frame(130); w.v = 112
+gd.step()                                                    # (frame 1, mid-substep: 112 pending)
+w.frame(130); w.v = 124
+gd.step()                                                    # (frame 2, mid-substep again: 124, a new value: pending)
+check(w.v == 124 and not lines and len(w.writes) == 3, 'two hitch frames: no decision on a new in-between value (%r)' % lines)
+w.frame(15)
+gd.step()                                                    # (frame 3: still 124, the frame-2 substep's final store: a real loss)
+check(w.v == 136 and len(lines) == 1 and 'written again' in lines[0], 'then the real store-back: written again once (%r)' % lines)
+
 # 1j. a race: game steps of 1/70 s with a load and a store 2 ms apart; 1000 Hz mouse counts, each a read-then-write at
 # its own time; the bridge's step every 5 ms; the clock in ms, as A_CLOCK. The heading should end at the sum of the turns
 def race(retry, seed=3, seconds=20, tick_at_load=False):

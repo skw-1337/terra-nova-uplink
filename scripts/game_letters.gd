@@ -46,6 +46,21 @@ func width(t: String) -> int:
 	return w
 
 
+# every letter of t is in the font, with columns of its own (width() and pic() skip the others without a word: a
+# text with one missing, a '%' say, is better written in another font than shown short of it)
+func has_all(t: String) -> bool:
+	if not ok():
+		return false
+	var first := f.decode_s16(36)
+	var last := f.decode_s16(38)
+	for ch in bytes_of(t):
+		if ch < first or ch > last or 88 + 2 * (ch - first) > f.size():
+			return false
+		if f.decode_s16(86 + 2 * (ch - first)) <= f.decode_s16(84 + 2 * (ch - first)):
+			return false
+	return true
+
+
 # the text in colour col: a picture of width(t) x height() (null: no font, or nothing to draw)
 func pic(t: String, col: Color) -> Texture2D:
 	if not ok() or t == "":

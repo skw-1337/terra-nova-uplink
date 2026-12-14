@@ -125,6 +125,15 @@ func _letters() -> RefCounted:
 	return letters if letters != null and letters.ok() else null
 
 
+# the game's letters for text t, or null (the bold sans): not when one of its letters is missing from the font (a
+# '%', a bracket...: game_letters.gd would leave it out without a word)
+func _letters_for(t: String) -> RefCounted:
+	var lt := _letters()
+	if lt != null and lt.has_method("has_all") and not lt.has_all(t):
+		return null
+	return lt
+
+
 # where the crosshair is (window pixels, its row): the middle of the game's 3D window (viewer.gd hud_win, 320 x 400)
 # and the middle of the window (the full view); the higher one
 func _cross_y(vs: Vector2) -> float:
@@ -142,7 +151,7 @@ func _cross_y(vs: Vector2) -> float:
 
 # the box for a window of size vs: its rectangle, the text's and the bars' in it, the scale (sx, sy game pixels)
 func _layout(vs: Vector2) -> Dictionary:
-	var lt := _letters()
+	var lt := _letters_for(shown)
 	var sy := maxi(1, roundi(vs.y / 540.0))
 	var out := {}
 	while true:
@@ -204,7 +213,7 @@ func _draw_box() -> void:
 	box.draw_rect(Rect2(Vector2.ZERO, sz), PANEL)
 	box.draw_rect(Rect2(0, 0, sz.x, sy), RULE)
 	var tr: Rect2 = lay["text"]
-	var lt := _letters()
+	var lt := _letters_for(shown)
 	if lt != null:
 		var pic: Texture2D = lt.pic(shown, INK)
 		if pic:

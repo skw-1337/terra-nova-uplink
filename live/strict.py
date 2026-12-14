@@ -1,4 +1,4 @@
-# Strict orders (on unless TN_STRICT_ORDERS=0): the squad keeps the player's last order until he gives another.
+# Strict orders (TN_STRICT_ORDERS=1, the launcher's switch): the squad keeps the player's last order until he gives another.
 # With or without the order wheel: the orders given with the game's own interface (its COMM panel, its Alt keys; the
 # co-op host's too) are read in the game's order block (see below), the wheel's are told by the bridge (given).
 #
@@ -121,9 +121,12 @@ ONE, ALL = 0x0400, 0x0200                                    # the block's flags
 
 def wanted(env):
     """(the order wheel, strict orders) as the launcher asked (env: the bridge's environment): the wheel off unless
-    TN_ORDER_WHEEL=1; strict orders on unless TN_STRICT_ORDERS=0, the wheel on or off (the bridge then makes the
-    game's orders reader, orders.Orders, for them alone: nothing of the wheel)"""
-    return env.get('TN_ORDER_WHEEL') == '1', env.get('TN_STRICT_ORDERS', '1') != '0'
+    TN_ORDER_WHEEL=1; strict orders with TN_STRICT_ORDERS=1, the wheel on or off (the bridge then makes the game's
+    orders reader, orders.Orders, for them alone: nothing of the wheel). The launcher always says one or the other
+    (its switch, on unless turned off; 0 in a demo or the benchmark); a bridge started without it (the prototype
+    .bat files, the rig's and other tools) writes nothing in the squad's groups, as when strict orders needed the
+    wheel (14/12/2026)"""
+    return env.get('TN_ORDER_WHEEL') == '1', env.get('TN_STRICT_ORDERS') == '1'
 
 
 class Strict:

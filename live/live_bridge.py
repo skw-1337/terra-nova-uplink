@@ -1694,9 +1694,9 @@ def ordre_mods(rendre=None):
 
 # The game's squad orders read and typed (orders.Orders): for the order wheel (the launcher's "Order wheel",
 # TN_ORDER_WHEEL=1: its packets 'O', its status and the map's orders, nothing of them otherwise) and for strict
-# orders (on unless TN_STRICT_ORDERS=0, with or without the wheel: they read the player's own orders in the game's
-# order block, its COMM panel and its Alt keys, see strict.py). One object for both: the keys of either are told
-# from the player's by it (sent_n). Neither: nothing of it.
+# orders (TN_STRICT_ORDERS=1, the launcher's switch, off without it; with or without the wheel: they read the
+# player's own orders in the game's order block, its COMM panel and its Alt keys, see strict.py). One object for
+# both: the keys of either are told from the player's by it (sent_n). Neither: nothing of it.
 import strict as strict_orders
 ROUE, STRICT_ON = strict_orders.wanted(os.environ) if PLAY else (False, False)
 ordres = None
@@ -1719,9 +1719,9 @@ def derniers_mots():
 
 
 tnre.last_words[0] = derniers_mots
-# Strict orders (strict.py): the squad's last order kept in force against the game's own changes of mind, on unless
-# TN_STRICT_ORDERS=0: the wheel's orders and the player's own (the game's COMM panel, its Alt keys), the co-op host's
-# too; the wheel is not needed
+# Strict orders (strict.py): the squad's last order kept in force against the game's own changes of mind, with
+# TN_STRICT_ORDERS=1 (strict.wanted): the wheel's orders and the player's own (the game's COMM panel, its Alt keys),
+# the co-op host's too; the wheel is not needed
 strict = None
 if ordres is not None and STRICT_ON:
     try:

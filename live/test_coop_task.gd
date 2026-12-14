@@ -138,6 +138,42 @@ func _initialize() -> void:
 	check(absf(float(l4["cross"]) - 60.0 * 1080 / 400.0) < 0.5 and Rect2(l4["at"], l4["size"]).end.y <= float(l4["cross"]) - 16.0
 			and (l4["at"] as Vector2).y >= 0, "a crosshair high in the window: the box above it")
 	fv.queue_free()
+	# the real game_letters.gd on a font made here (the game's header, 7 rows high): ' ' to 'Z', each letter 4 columns,
+	# but '%' and '(' with none (as if the game's font had no such letter): the box writes such a text in the sans,
+	# never the game's letters short of a character; a text the font has all of in the game's letters
+	var Letters := preload("res://scripts/game_letters.gd")
+	var gl: RefCounted = Letters.new()
+	var first := 32
+	var last := 90
+	var nl := last - first + 1
+	var bits := 88 + 2 * (nl + 1)
+	var font := PackedByteArray()
+	font.resize(bits + 7 * 40)
+	font.encode_s16(36, first)
+	font.encode_s16(38, last)
+	font.encode_s32(76, bits)
+	font.encode_s16(80, 40)
+	font.encode_s16(82, 7)
+	var col := 0
+	for i in nl + 1:
+		font.encode_s16(84 + 2 * i, col)
+		if i < nl and first + i != 0x25 and first + i != 0x28:
+			col += 4
+	gl.f = font
+	check(gl.ok() and gl.has_all("REPAIR: DONE") and not gl.has_all("REPAIR: WORKING 40 % (12.5 S LEFT)")
+			and not gl.has_all("A(B") and not gl.has_all("a"), "game_letters.has_all: a missing letter seen")
+	var t5: CanvasLayer = Task.new()
+	root.add_child(t5)
+	await process_frame
+	t5.letters = gl
+	t5.letters_asked = true
+	t5.feed(pk("GTK", 3, 0x34, 400, 125), 3)
+	check(t5._letters_for(t5.shown) == null and t5.lay["text"].size.x > 0,
+			"a text with a letter the game's font lacks ('%'): written in the sans")
+	t5.feed(pk("GTK", 4, 0x34, 1000, 0), 3)
+	check(t5._letters_for(t5.shown) == gl and is_equal_approx(t5.lay["text"].size.x, gl.width(t5.shown) * t5.lay["sx"]),
+			"a text the font has all of: the game's letters")
+	t5.queue_free()
 	t.queue_free()
 	print("%d failure(s)" % fails)
 	quit(1 if fails else 0)

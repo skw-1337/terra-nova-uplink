@@ -65,7 +65,7 @@ class HeadingGuard:
         self.vals = []
         self.c_last, self.fr = None, 0        # the clock last read; the changes of it seen (game frames)
         self.fr_w, self.t0 = None, 0.0        # the frame and time of our last watched write
-        self.pend, self.pend_t = None, 0.0    # the frame (and time) a mismatch was first seen in: decided in a later one
+        self.pend, self.pend_t = None, 0.0    # (frame, value) a mismatch was first seen with (and time): decided in a later frame if unchanged
         self.writes = self.lost = self.retried = 0
         self.log_t, self.held = -1e9, 0
 
@@ -175,10 +175,11 @@ class HeadingGuard:
                 self.vals = []                      # (the game's frames since kept it: done)
             return
         if f is not None:
-            if self.pend is None:
-                self.pend, self.pend_t = f, self.now()  # (seen in this frame only: maybe a hitch frame's in-between
-                return                              #  value; decided in a later frame, if still there)
-            if self.pend == f and self.now() - self.pend_t <= PEND_S:
+            if self.pend is None or self.pend[1] != got:
+                self.pend, self.pend_t = (f, got), self.now()  # (seen in this frame only, or a new value since: maybe
+                return                              #  a hitch frame's in-between value; decided in a later frame, if
+                                                    #  the same value is still there)
+            if self.pend[0] == f and self.now() - self.pend_t <= PEND_S:
                 return
         self.pend = None
         ent = self._find(got)

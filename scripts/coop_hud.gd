@@ -141,7 +141,7 @@ var down_text: Label
 var spec_label: Label
 var spec_t := -1.0                     # (clock) when the line was last said in full (_spec_place)
 var spec_said := ""
-const SPEC_FULL := 4.0
+const SPEC_FULL := 2.5
 const SPEC_SHORT := "WATCHING THE HOST"
 # watching: the host's lock and brackets drawn here from the host's views, every frame (coop_guest.py spec_marks_on).
 # TN_COOP_SPEC_MARKS=0: not asked, the game's own marks in the host's screen as before

@@ -58,6 +58,7 @@ Les touches ci-dessous sont celles du jeu sur un clavier QWERTY. Elles vont par 
 | [ / ] | page suivante du panneau de gauche / de droite |
 | M | grande carte |
 | , / . | zoom de la carte, avant / arrière (ou la molette sur une carte) |
+| F1 | masquer / afficher le texte du briefing (pendant que l'hôte regarde le briefing) |
 | F8 | objectifs (4 secondes, ou F8 à nouveau) |
 | F9 / F10 / F11 / F12 | options de la carte : noms de l'escouade, portées des capteurs, portées des armes, notes de la mission (ou un clic sur leur ligne dans le cadre de la grande carte) |
 | + / - | zoom du casque (pavé numérique aussi) |
@@ -85,6 +86,7 @@ Une manette marche aussi : activer **Gamepad** sur la page Co-op du lanceur. Ses
 - Dans une mission où l'hôte n'a aucun équipier (les entraînements et la première mission de la campagne, par exemple), l'invité regarde par les yeux de l'hôte. Pour jouer à deux dès le début, l'hôte choisit une mission plus loin dans **START AT** (page Play).
 - Si l'hôte meurt, la mission est finie pour les deux, comme dans le jeu.
 - La pause et le mode photo de l'hôte figent le jeu pour les deux.
+- Pendant que l'hôte regarde le briefing, si sa vidéo ne passe pas sur l'écran de l'invité, l'invité lit le briefing en texte de la mission dans un petit cadre en haut à gauche. Un long texte défile tout seul, et le cadre s'atténue au bout de 30 secondes ; F1 le masque ou l'affiche. Pour retrouver l'ancien grand cadre au milieu, mettre `TN_COOP_BRIEF_SMALL=0` avant de lancer Uplink.
 - Après la mission, l'invité a son propre débriefing : statut, durée, objectifs, et pour chaque équipier ses ennemis abattus, ses soutiens et sa précision.
 - **Run instead of Bound** (lanceur, **In game**) marche pour les deux, chacun avec son propre réglage. L'armure de l'invité avance à son propre rythme, comme dans le jeu.
 

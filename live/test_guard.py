@@ -85,7 +85,7 @@ def path(*parts):
 
 # module -> its attributes that name a file or folder it writes (module-level, set at import)
 WRITERS = {'coop_lobby': ['UNDO'], 'coop_name': ['UNDO'], 'host_anim': ['CACHE'], 'walk_anim': ['CACHE'],
-           'tnre': ['SNAPS', 'SHOTS'], 'coop_shot_log': ['PATH']}
+           'tnre': ['SNAPS', 'SHOTS'], 'coop_shot_log': ['PATH'], 'illegal_watch': ['LOGS']}
 
 
 def seal():

@@ -3870,6 +3870,60 @@ def camera_mort():
 # The game left by its Exit: DOS is back (the edition's own text menu, "Press a number key", behind Uplink). Seen by
 # the BIOS video mode (0x449 of DOS's memory): text (3) for a good second after a graphics mode was seen (at the very
 # start the game's loader is still in text mode). The bridge stops then, and the launcher closes the game's window.
+# The game's illegal memory accesses (illegal_watch.py: DOSBox's stderr.txt followed, read only): said in the log as
+# they happen, with what the bridge knows of the moment, and the game's memory saved once. TN_ILLEGAL_WATCH=0: none
+# of it. Its step: with the video mode's read below (4 times a second; it looks at the file twice a second).
+ecran_vu = [None, time.time()]             # (the BIOS video mode last read, since when)
+
+
+def faute_ctx():
+    """what the bridge knows as the game's first illegal access is seen: asked once a burst, a few small reads"""
+    out, now = [], time.time()
+
+    def dit(f):
+        try:
+            out.append(f())
+        except Exception as ex:               # (not BaseException: a game gone ends the bridge as elsewhere)
+            out.append('not read (%s)' % type(ex).__name__)
+
+    dit(lambda: '%s, mission file %s, the game\'s clock last moved %s' % (
+        'in a mission' if en_mission_jeu() else 'not in a mission', fichier_mission() or 'not known',
+        ('%.1f s ago' % (now - clk_vu_t)) if globals().get('clk_vu_t') else 'not yet'))
+
+    def ecran():
+        mf = globals().get('m_frame')
+        fr = ('%d x %d' % struct.unpack('<hh', g.read(mf, 4))) if mf else 'not known'
+        return 'video mode %s for %.1f s, the game\'s frame %s, Uplink showing %s' % (
+            ('%#x' % ecran_vu[0]) if ecran_vu[0] is not None else '?', now - ecran_vu[1], fr,
+            'the game\'s own screen' if curseur.get('menu') else 'its 3D view')
+    dit(ecran)
+    w = getattr(g, 'last_write', None)
+    out.append(('the bridge\'s last write to the game: %#x (%d bytes), %.3f s before' % (w[0], w[1], now - w[2]))
+               if w else 'the bridge has written nothing to the game')
+    if PLAY and globals().get('fail_box'):
+        dit(lambda: 'game box open %s, game pause shown %s; now: %s' % (
+            'yes' if getattr(menu_step, 'box_dit', False) else 'no', 'yes' if getattr(menu_step, 'pause_dit', False) else 'no',
+            fail_box.describe(g.read, A_PAUSE, BOX_DIALOG, FAIL_BOX, CARTE_VUE)))
+    dit(derniers_mots)
+    return out
+
+
+faute = None
+try:
+    import illegal_watch
+    faute = illegal_watch.IllegalWatch(context=faute_ctx, read=g.snapshot)
+    atexit.register(faute.close)               # (a burst still going as the bridge ends: summed up; no read of the game)
+except Exception as ex:
+    print('illegal watch: %r' % (ex,), flush=True)
+# The 3D's index table cleaned once the game's Options screen, opened in a mission, has been drawn over it and left
+# (options_clean.py: the next mission's first frames read its pixels as vertex numbers). TN_OPTIONS_CLEAN=0: none of it.
+opt_clean = None
+try:
+    import options_clean
+    opt_clean = options_clean.OptionsClean(code, 0x200000, g.read, g.write, en_mission_jeu, lambda s: print(s, flush=True))
+    print(opt_clean.describe(), flush=True)
+except Exception as ex:
+    print('options clean: %r' % (ex,), flush=True)
 fin_t, fin_graph, fin_texte = 0.0, False, 0.0
 n = 0
 import bridge_beat                         # the loop's beat (bridge_beat.py)
@@ -3880,9 +3934,16 @@ perf = coop_perf.CoopPerf(lambda *a: print(*a, flush=True))
 while True:
     perf_t = time.perf_counter()
     beat_st.started(bridge_beat.clock())  # (the tick's work from here: bridge_beat.Beat)
+    if opt_clean:
+        try:
+            opt_clean.step(time.time())
+        except Exception as ex:               # (not BaseException: a game gone ends the bridge as elsewhere)
+            print('options clean: %r' % (ex,), flush=True); opt_clean = None
     if time.time() - fin_t > 0.25:
         fin_t = time.time()
         md = g.read(0x449, 1)
+        if md and md[0] != ecran_vu[0]: ecran_vu[0], ecran_vu[1] = md[0], fin_t
+        if faute: faute.step(fin_t)
         if md and md[0] != 3:
             fin_graph, fin_texte = True, 0.0
         elif md and fin_graph:

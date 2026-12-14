@@ -2084,8 +2084,7 @@ func _add_object(m: Dictionary, cls: int, sub: int, x: float, y: float, heading:
 			if cls == 2 or (cls == 4 and sub == MINE_TYPE):
 				mi.set_meta("half", md["half_len"])      # (its pitch on the ground: _ground_pitch)
 			if cls == 3 and sub >= SHIP_FIRST and sub <= SHIP_LAST:
-				mi.set_meta("foot", _foot_of(md["mesh"]) +  # (kept out of the slopes: ship_lift)
-						[0.0 if sub == SHIP_FIRST else SHIP_SINK])
+				mi.set_meta("foot", _foot_of(md["mesh"], 0.0 if sub == DROPSHIP_TYPE else SHIP_SINK))  # (ship_lift)
 	elif TNObjects.is_sprite(ref):
 		var sp: Dictionary = objects.sprite(ref, pal, pal_key)
 		if not sp.is_empty():
@@ -12237,7 +12236,13 @@ func _live_place(node: Node3D, e, m: Dictionary) -> void:
 			f = objects.draw_offset(e[0], e[1])
 		var y: float = e[5] - f
 		if node.has_meta("foot"):
-			y += ship_lift(node.get_meta("foot"), m, e[3], e[4], e[6], y)
+			# (worked out again only when it moved, turned or changed height: a landed ship costs nothing)
+			var at := [e[3], e[4], e[6], y]
+			if node.get_meta("ship_lift_at", []) != at or not is_same(node.get_meta("ship_lift_map", null), m):
+				node.set_meta("ship_lift_at", at)
+				node.set_meta("ship_lift_map", m)
+				node.set_meta("ship_lift_v", ship_lift(node.get_meta("foot"), m, e[3], e[4], e[6], y))
+			y += float(node.get_meta("ship_lift_v"))
 		node.set_meta("ez", y)
 		node.set_meta("ez_f", e[5] - y)                  # (the entity's own z less this: the target camera aims at it)
 		node.set_meta("pkt", Vector2(e[3], e[4]))
@@ -12281,22 +12286,31 @@ func _ground_pitch(m: Dictionary, x: float, y: float, heading: float, half: floa
 # objects over its ground (no depth test between the two), shows the whole ship even where its hull goes below the
 # slope. Here the ground hid what is under it: on a steep pickup point the dropship sank into the hill (its lower hull
 # and pod cut along the slope on mission 25, against the game's own picture at the same instant). Raised so: level as
-# the game has it, until the ground under its lowest part (the bottom quarter of its height, measured on the model;
-# sampled at its corners, edges and middle) no longer rises above its drawn bottom. On flat ground and in the air
-# nothing changes: the game's height, flight and heading are kept (its dropship really flies low, 1.7 above the
-# ground under it, as its own picture shows). The pickup dropship (type 7) was left out until now.
+# the game has it, until the ground no longer rises above any point of its hull's underside (the faces of its model
+# that look down or sideways, taken exactly: ship_lift). On flat ground and in the air nothing changes: the game's
+# height, flight and heading are kept (its dropship really flies low, 1.7 above the ground under it, as its own picture
+# shows). The pickup dropship (type 7) was left out until now.
 const SHIP_FIRST := 7
 const SHIP_LAST := 14
+const DROPSHIP_TYPE := 7                     # (its drawn bottom may not stay in the ground at its origin: sink 0)
+const SHIP_HULL_MAX := 1024                  # (more faces under a hull than that: the lowest kept; 249 the dropship)
 
 
-func _foot_of(mesh: Mesh) -> Array:
+# A ship's foot for ship_lift: [the model's lowest point, the rectangle (x, z) under its bottom quarter, sink (how far
+# its drawn bottom may stay under the ground at its origin), its hull's underside, the rectangle (x, z) under that
+# underside]. The underside: the faces that look down or sideways (a closed hull's lowest points), as {"v": their
+# corners in model space, "e": their edges (2 corner indices each), "f": the faces not standing upright (3 corner
+# indices each)}, each without repeats and the lowest first.
+static func _foot_of(mesh: Mesh, sink: float) -> Array:
 	var bb := mesh.get_aabb()
 	var lo := bb.position.y
 	var cut := lo + 0.25 * bb.size.y
 	var r := Rect2()
 	var first := true
+	var faces: Array = []                    # [its lowest y, a, b, c, upright]
 	for s in mesh.get_surface_count():
-		var v: PackedVector3Array = mesh.surface_get_arrays(s)[Mesh.ARRAY_VERTEX]
+		var arr := mesh.surface_get_arrays(s)
+		var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 		for p in v:
 			if p.y <= cut:
 				if first:
@@ -12304,38 +12318,201 @@ func _foot_of(mesh: Mesh) -> Array:
 					first = false
 				else:
 					r = r.expand(Vector2(p.x, p.z))
-	return [lo, r]
+		if mesh.surface_get_primitive_type(s) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
+		var idx = arr[Mesh.ARRAY_INDEX]
+		var n: int = v.size() if idx == null else (idx as PackedInt32Array).size()
+		for t in range(0, n - 2, 3):
+			var p0 := v[t if idx == null else idx[t]]
+			var p1 := v[t + 1 if idx == null else idx[t + 1]]
+			var p2 := v[t + 2 if idx == null else idx[t + 2]]
+			# its outward normal: Godot's front faces turn clockwise (the game's own normals agree, on every ship)
+			var nrm := (p2 - p0).cross(p1 - p0)
+			var l := nrm.length()
+			if l > 1e-12 and nrm.y <= 1e-3 * l:      # looking down, or upright
+				faces.append([minf(p0.y, minf(p1.y, p2.y)), p0, p1, p2, absf(nrm.y) <= 1e-7 * l])
+	faces.sort_custom(func(fa: Array, fb: Array) -> bool: return fa[0] < fb[0])
+	if faces.size() > SHIP_HULL_MAX:
+		push_warning("ship hull: %d faces under it, the lowest %d kept" % [faces.size(), SHIP_HULL_MAX])
+		faces.resize(SHIP_HULL_MAX)
+	var corners: Array = []                  # [y, point]
+	var at := {}                             # point -> its index in corners (before sorting)
+	for f: Array in faces:
+		for j in range(1, 4):
+			if not at.has(f[j]):
+				at[f[j]] = corners.size()
+				corners.append([(f[j] as Vector3).y, f[j]])
+	var order := range(corners.size())
+	order.sort_custom(func(i: int, j: int) -> bool: return corners[i][0] < corners[j][0])
+	var rank := PackedInt32Array()
+	rank.resize(corners.size())
+	var hv := PackedVector3Array()
+	var hr := r
+	for k in order.size():
+		var p: Vector3 = corners[order[k]][1]
+		rank[order[k]] = k
+		hv.append(p)
+		hr = Rect2(p.x, p.z, 0.0, 0.0) if k == 0 else hr.expand(Vector2(p.x, p.z))
+	var edges: Array = []                    # [lower corner, upper corner] (indices into hv: lower = lower y)
+	var seen := {}
+	var hf := PackedInt32Array()
+	for f: Array in faces:
+		var ids := [rank[at[f[1]]], rank[at[f[2]]], rank[at[f[3]]]]
+		if not f[4]:
+			hf.append_array(PackedInt32Array(ids))
+		for j in 3:
+			var a: int = mini(ids[j], ids[(j + 1) % 3])
+			var b: int = maxi(ids[j], ids[(j + 1) % 3])
+			if not seen.has(Vector2i(a, b)):
+				seen[Vector2i(a, b)] = true
+				edges.append([a, b])
+	edges.sort_custom(func(ea: Array, eb: Array) -> bool: return ea[0] < eb[0])   # (hv is sorted: lowest first)
+	var he := PackedInt32Array()
+	for ed: Array in edges:
+		he.append_array(PackedInt32Array(ed))
+	return [lo, r, sink, {"v": hv, "e": he, "f": hf}, hr]
 
 
-# How much a ship whose origin is drawn at height oy (the entity's z less its draw offset) is raised: by what the
-# highest ground under its foot rises above its drawn bottom (oy + the model's lowest point), that bottom taken no
-# lower than the ground under its origin (the game itself draws types 8 to 14 0.133 into flat ground, z - 0.667 with z
-# 0.533 above it, MISS31's shuttle and cruiser; that is kept). Landed: the rise of the ground under its foot over the
-# ground under its origin, as before. In the air: 0, unless the ground under it reaches its hull (the game holds the
-# dropship only 0.2 to 0.4 above a ridge's crest at its origin). The highest of the ground's planes under points
-# moving with it: continuous along its path and its turns, no jump from one draw to the next.
-# foot[2], how far the drawn bottom may stay under the ground at its origin (_add_object: SHIP_SINK for types 8 to 14, 0
-# for the dropship). The dropship flies with z only 0.1 to 0.45 over a crest at its origin, its drawn bottom (z - 0.5)
-# under that ground; floored there, its nose stayed up to 0.28 in the crest (mission 12, hidden rig 14/12/2026). With
-# 0 its whole bottom clears the highest ground under its foot. (No foot[2]: no limit, the bottom floored at the
-# origin's ground as before.)
+# How much a ship whose origin is drawn at height oy (the entity's z less its draw offset) is raised: by how far the
+# ground rises above the highest-reaching point of its hull's underside (the most of ground - hull over every point of
+# it), less how far its drawn bottom (oy + the model's lowest point) is allowed under the ground at its origin: foot[2]
+# (_add_object: SHIP_SINK for types 8 to 14, the game itself drawing them 0.133 into flat ground, z - 0.667 with z
+# 0.533 above it, MISS31's shuttle and cruiser, which is kept; 0 for the dropship, which flies with z only 0.1 to 0.45
+# over a crest at its origin, its drawn bottom under that ground: floored there, its nose stayed up to 0.28 in the
+# crest, mission 12, hidden rig 14/12/2026). No foot[2]: its bottom floored at the ground under its origin, as before.
+# Landed: the rise of the ground under its hull over its allowed floor. In the air: 0, unless the ground under it
+# reaches its hull. The most and least of terms continuous along its path and its turns: no jump from one draw to the
+# next.
+# Exact: the ground is planes over triangles (1-unit cells inside the middle 512, 4-unit cells outside, each cut by one
+# diagonal: TNData._planar) and each face of the hull is a plane, so ground - face is linear on each piece where they
+# overlap, and its most over a face is at one of: the face's corners; a cell vertex inside the face; where an edge of
+# the face crosses a cell's side or diagonal (both diagonals and both zones' lines: more points than needed, never
+# fewer). An upright face: its edges only (its lowest point over any spot is on one). Without a hull (foot[3] missing):
+# the flat bottom of foot[1], the rectangle under the bottom quarter, at its lowest point (9ee6ba4; it held a hull
+# narrowing under that quarter 0.06 to 0.21 above a slope).
 const SHIP_SINK := 0.134
 const SHIP_FOOT_GRID := 64                  # (more cells than that a side in one zone: not that zone's lines; a foot is
 #                                            a few units)
-# The highest ground under the turned rectangle of a foot, exactly: the ground is planes over triangles (1-unit cells
-# inside the middle 512, 4-unit cells outside, each cut by one diagonal: TNData._planar), so its highest point over a
-# convex shape is one of the shape's corners, a cell vertex inside it, or where an edge of the shape crosses a cell's
-# side or diagonal. 055201d sampled 3 x 3 points half the foot apart and missed a crest between two rows (laptop
-# review, 14/12/2026).
 static func ship_lift(foot: Array, m: Dictionary, x: float, y: float, heading: float, oy: float) -> float:
-	var r: Rect2 = foot[1]
 	var c := cos(-heading)
 	var s := sin(-heading)
+	var bottom := oy + float(foot[0])
+	var sink: float = float(foot[2]) if foot.size() > 2 else INF
+	# how far its bottom may stay under the ground (0 or more): the ground at its origin, at most sink
+	var give := maxf(bottom, minf(TNData.height_at(m, x, y), bottom + sink)) - bottom
+	var hull: Dictionary = foot[3] if foot.size() > 4 else {}
+	# First its flat bottom under the whole hull's rectangle: never less than the hull's own lift (every point of the
+	# hull is over that rectangle and no lower than its bottom), so 0 there is 0 for the hull too (the air, flat ground)
+	var top := _ground_top(foot[4] if not hull.is_empty() else foot[1], m, x, y, c, s)
+	var flat := maxf(0.0, top - bottom - give)
+	if flat == 0.0 or hull.is_empty():
+		return flat
+	# Its corners, edges and faces, each list the lowest first: once no ground over the hull's rectangle (top) reaches
+	# above an item's lowest point by more than the most so far, or than give, neither it nor any after it can change
+	# the lift
+	var hv: PackedVector3Array = hull["v"]
+	var wx := PackedFloat64Array()                              # (local to world as Basis(UP, -heading) turns it:
+	var wy := PackedFloat64Array()                              # x' = x cos + z sin, z' = -x sin + z cos)
+	var wh := PackedFloat64Array()
+	wx.resize(hv.size())
+	wy.resize(hv.size())
+	wh.resize(hv.size())
+	var lox := INF
+	var loy := INF
+	var hix := -INF
+	var hiy := -INF
+	for k in hv.size():
+		var p := hv[k]
+		wx[k] = x + p.x * c + p.z * s
+		wy[k] = y - p.x * s + p.z * c
+		wh[k] = oy + p.y
+		lox = minf(lox, wx[k])
+		loy = minf(loy, wy[k])
+		hix = maxf(hix, wx[k])
+		hiy = maxf(hiy, wy[k])
+	var most := -INF                                            # (ground - hull, the most so far)
+	for k in hv.size():
+		if top - wh[k] <= maxf(most, give):
+			break
+		most = maxf(most, TNData.height_at(m, wx[k], wy[k]) - wh[k])
+	# A bound on the ground over each edge and face, from the highest corner of each 1-unit cell under the hull (a
+	# cell's two planes never rise above its corners): those that cannot reach the most so far are skipped. Only in the
+	# middle 512 (outside it: top alone).
+	var cells := _cell_tops(m, lox, loy, hix, hiy)
+	var cx0 := floori(lox)
+	var cy0 := floori(loy)
+	var cw := floori(hix) - cx0 + 1
+	var he: PackedInt32Array = hull["e"]
+	for k in range(0, he.size(), 2):
+		var a := he[k]
+		var need := maxf(most, give)
+		if top - wh[a] <= need:
+			break
+		var b := he[k + 1]
+		if not cells.is_empty() and _cells_top(cells, cw, cx0, cy0, minf(wx[a], wx[b]), minf(wy[a], wy[b]),
+				maxf(wx[a], wx[b]), maxf(wy[a], wy[b])) - minf(wh[a], wh[b]) <= need:
+			continue
+		most = maxf(most, _edge_rise(m, wx[a], wy[a], wh[a], wx[b], wy[b], wh[b]))
+	var hf: PackedInt32Array = hull["f"]
+	for k in range(0, hf.size(), 3):
+		var a := hf[k]
+		var b := hf[k + 1]
+		var e := hf[k + 2]
+		var need := maxf(most, give)
+		var low := minf(wh[a], minf(wh[b], wh[e]))
+		if top - low <= need:
+			break
+		if not cells.is_empty() and _cells_top(cells, cw, cx0, cy0, minf(wx[a], minf(wx[b], wx[e])),
+				minf(wy[a], minf(wy[b], wy[e])), maxf(wx[a], maxf(wx[b], wx[e])),
+				maxf(wy[a], maxf(wy[b], wy[e]))) - low <= need:
+			continue
+		most = maxf(most, _inside_rise(m, wx[a], wy[a], wh[a], wx[b], wy[b], wh[b], wx[e], wy[e], wh[e]))
+	return maxf(0.0, most - give)
+
+
+# The highest corner of each 1-unit cell under a box on the map (lox, loy to hix, hiy), row by row from cell
+# (floor(lox), floor(loy)): an upper bound on the ground over each cell. Empty when the box is not all inside the middle
+# 512's grid (or more than SHIP_FOOT_GRID cells a side).
+static func _cell_tops(m: Dictionary, lox: float, loy: float, hix: float, hiy: float) -> PackedFloat32Array:
+	var out := PackedFloat32Array()
+	var g: Dictionary = m["detail"]
+	var n: int = g["n"]
+	var x0 := floori(lox)
+	var y0 := floori(loy)
+	var x1 := floori(hix)
+	var y1 := floori(hiy)
+	if (lox < 0.0 or loy < 0.0 or hix >= 512.0 or hiy >= 512.0 or x1 + 1 > n - 2 or y1 + 1 > n - 2
+			or x1 - x0 > SHIP_FOOT_GRID or y1 - y0 > SHIP_FOOT_GRID):
+		return out
+	var h: PackedFloat32Array = g["h"]
+	out.resize((x1 - x0 + 1) * (y1 - y0 + 1))
+	var k := 0
+	for j in range(y0, y1 + 1):
+		for i in range(x0, x1 + 1):
+			var r := j * n + i
+			out[k] = maxf(maxf(h[r], h[r + 1]), maxf(h[r + n], h[r + n + 1]))
+			k += 1
+	return out
+
+
+# The most of _cell_tops' cells (cw a row, from cell (cx0, cy0)) under a box on the map inside theirs
+static func _cells_top(cells: PackedFloat32Array, cw: int, cx0: int, cy0: int, lox: float, loy: float, hix: float,
+		hiy: float) -> float:
+	var top := -INF
+	for j in range(floori(loy) - cy0, floori(hiy) - cy0 + 1):
+		for i in range(floori(lox) - cx0, floori(hix) - cx0 + 1):
+			top = maxf(top, cells[j * cw + i])
+	return top
+
+
+# The highest ground under the turned rectangle r of a foot (its origin at x, y; c, s: cos and sin of -heading),
+# exactly: its corners, the cell vertices inside it, where its edges cross the cells' sides and diagonals. 055201d
+# sampled 3 x 3 points half the foot apart and missed a crest between two rows (laptop review, 14/12/2026).
+static func _ground_top(r: Rect2, m: Dictionary, x: float, y: float, c: float, s: float) -> float:
 	var pts: Array[Vector2] = []
 	for k in 4:
 		var lx := r.position.x + (r.size.x if k == 1 or k == 2 else 0.0)
 		var lz := r.position.y + (r.size.y if k >= 2 else 0.0)
-		# (local to world as Basis(UP, -heading) turns it: x' = x cos + z sin, z' = -x sin + z cos)
 		pts.append(Vector2(x + lx * c + lz * s, y - lx * s + lz * c))
 	var top := -INF
 	for p in pts:
@@ -12353,10 +12530,11 @@ static func ship_lift(foot: Array, m: Dictionary, x: float, y: float, heading: f
 			hi = hi.max(q)
 		if hi.x - lo.x > SHIP_FOOT_GRID or hi.y - lo.y > SHIP_FOOT_GRID:
 			continue
+		var poly := PackedVector2Array(g)
 		for gi in range(ceili(lo.x), floori(hi.x) + 1):        # (cell vertices inside)
 			for gj in range(ceili(lo.y), floori(hi.y) + 1):
 				var v := Vector2(gi, gj)
-				if Geometry2D.is_point_in_polygon(v, PackedVector2Array(g)) or _on_edges(v, g):
+				if Geometry2D.is_point_in_polygon(v, poly) or _on_edges(v, g):
 					top = maxf(top, TNData.height_at(m, gi * sz + off, gj * sz + off))
 		for e in 4:                                             # (edges across sides and diagonals)
 			var a := g[e]
@@ -12369,9 +12547,7 @@ static func ship_lift(foot: Array, m: Dictionary, x: float, y: float, heading: f
 				for k in range(ceili(minf(da, db)), floori(maxf(da, db)) + 1):
 					var q := a.lerp(b, (float(k) - da) / (db - da))
 					top = maxf(top, TNData.height_at(m, q.x * sz + off, q.y * sz + off))
-	var bottom := oy + float(foot[0])
-	var sink: float = float(foot[2]) if foot.size() > 2 else INF
-	return maxf(0.0, top - maxf(bottom, minf(TNData.height_at(m, x, y), bottom + sink)))
+	return top
 
 
 static func _on_edges(v: Vector2, g: Array[Vector2]) -> bool:
@@ -12379,6 +12555,81 @@ static func _on_edges(v: Vector2, g: Array[Vector2]) -> bool:
 		if Geometry2D.get_closest_point_to_segment(v, g[e], g[(e + 1) % 4]).distance_to(v) < 1e-6:
 			return true
 	return false
+
+
+# The most the ground rises over one edge of a hull's underside (its ends on the map (f0, g0), (f1, g1), at heights
+# h0, h1): ground - edge at its ends and where it crosses the cells' sides and diagonals, in both zones' cells where it
+# reaches them (ship_lift). Plain floats, not Vector2: 64 bits.
+static func _edge_rise(m: Dictionary, f0: float, g0: float, h0: float, f1: float, g1: float, h1: float) -> float:
+	var most := maxf(TNData.height_at(m, f0, g0) - h0, TNData.height_at(m, f1, g1) - h1)
+	for zone in 2:
+		if not _in_zone(zone, minf(f0, f1), minf(g0, g1), maxf(f0, f1), maxf(g0, g1)):
+			continue
+		var sz := 1.0 if zone == 0 else 4.0
+		var off := 0.0 if zone == 0 else -256.0
+		var a0 := (f0 - off) / sz
+		var b0 := (g0 - off) / sz
+		var a1 := (f1 - off) / sz
+		var b1 := (g1 - off) / sz
+		if absf(a1 - a0) > SHIP_FOOT_GRID or absf(b1 - b0) > SHIP_FOOT_GRID:
+			continue
+		for line in 4:                                          # (x = k, y = k, x + y = k, x - y = k)
+			var dp := a0 if line == 0 else (b0 if line == 1 else (a0 + b0 if line == 2 else a0 - b0))
+			var dq := a1 if line == 0 else (b1 if line == 1 else (a1 + b1 if line == 2 else a1 - b1))
+			if absf(dq - dp) < 1e-12:
+				continue
+			for k in range(ceili(minf(dp, dq)), floori(maxf(dp, dq)) + 1):
+				var t := (float(k) - dp) / (dq - dp)
+				most = maxf(most, TNData.height_at(m, lerpf(f0, f1, t), lerpf(g0, g1, t)) - lerpf(h0, h1, t))
+	return most
+
+
+# The most the ground rises over the cell vertices inside one face of a hull's underside not standing upright (its
+# corners on the map (ax, ay), (bx, by), (cx, cy), at heights ha, hb, hc): ground - its plane there (ship_lift; its
+# corners and edges are taken on their own). Plain floats: a face nearly upright (the game's have 0.00002 of slant)
+# keeps its plane exact.
+static func _inside_rise(m: Dictionary, ax: float, ay: float, ha: float, bx: float, by: float, hb: float,
+		cx: float, cy: float, hc: float) -> float:
+	var most := -INF
+	var e1x := bx - ax
+	var e1y := by - ay
+	var e2x := cx - ax
+	var e2y := cy - ay
+	var d := e1x * e2y - e1y * e2x                              # (twice its area on the map, signed)
+	if d == 0.0:
+		return most
+	var lox := minf(ax, minf(bx, cx))
+	var loy := minf(ay, minf(by, cy))
+	var hix := maxf(ax, maxf(bx, cx))
+	var hiy := maxf(ay, maxf(by, cy))
+	for zone in 2:
+		if not _in_zone(zone, lox, loy, hix, hiy):
+			continue
+		var sz := 1.0 if zone == 0 else 4.0
+		var off := 0.0 if zone == 0 else -256.0
+		var glox := (lox - off) / sz
+		var gloy := (loy - off) / sz
+		var ghix := (hix - off) / sz
+		var ghiy := (hiy - off) / sz
+		if ghix - glox > SHIP_FOOT_GRID or ghiy - gloy > SHIP_FOOT_GRID:
+			continue
+		for gi in range(ceili(glox), floori(ghix) + 1):
+			for gj in range(ceili(gloy), floori(ghiy) + 1):
+				var qx := gi * sz + off
+				var qy := gj * sz + off
+				var u := ((qx - ax) * e2y - (qy - ay) * e2x) / d
+				var w := (e1x * (qy - ay) - e1y * (qx - ax)) / d
+				if u >= -1e-9 and w >= -1e-9 and u + w <= 1.0 + 1e-9:
+					most = maxf(most, TNData.height_at(m, qx, qy) - (ha + u * (hb - ha) + w * (hc - ha)))
+	return most
+
+
+# Whether a box on the map (lox, loy to hix, hiy) reaches the middle 512 (zone 0: its 1-unit cells) or outside it
+# (zone 1: its 4-unit cells)
+static func _in_zone(zone: int, lox: float, loy: float, hix: float, hiy: float) -> bool:
+	if zone == 0:
+		return hix >= 0.0 and hiy >= 0.0 and lox < 512.0 and loy < 512.0
+	return lox < 0.0 or loy < 0.0 or hix >= 512.0 or hiy >= 512.0
 
 
 # Half the model's length by class and type, when its node has none (no model in the data: a box).

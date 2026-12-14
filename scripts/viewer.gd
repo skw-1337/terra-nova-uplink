@@ -844,6 +844,7 @@ func _load(index: int) -> void:
 	live_alarm = false                        # (cleared by the game at each mission start)
 	live_sizes.clear()
 	live_gaits.clear()
+	live_gaits_t.clear()
 	far_eye_host = Vector3.INF                # (the last mission's host suit, _far_eye)
 	live_drawn = PackedByteArray()            # (the last mission's DRAW bits)
 	mission_tag = String(entry["file"]).get_file().to_upper()
@@ -2874,6 +2875,12 @@ var far_eye_host := Vector3.INF                    # the host's suit where it wa
 var gait_n := [0, 0, 0, 0]                         # (the log, every 5 s: steps kept going, suits without their walk,
 var gait_n_t := -1                                 # own-steps frames, walks given late; _gait_update)
 const GAIT_DRAWN_MIN := 0.3                        # units a second: slower as drawn is the easing settling, not a walk
+const GAIT_DRAWN_MAX := 8.0                        # units a second between two packets: faster is no run (a soldier: 3
+const GAIT_DRAWN_JUMP := 1.0                       # to 5) but put elsewhere (respawn, teleport) if over this (units)...
+const GAIT_JUMP_MS := 250                          # ... and its steps not as drawn this long (the jump eased: _note_move)
+var live_gaits_t := {}                             # (guest: when each walk came in its GAIT, _gaits_apply)
+const GAIT_GIVE_MS := 1500                         # a walk this old is not given to a suit new in the list (the index
+                                                   # may be someone else's now; GAIT relayed every 0.5 s)
 
 
 func _far_simple(node: Node3D) -> bool:
@@ -3036,6 +3043,12 @@ func _gait_stale(node: Node3D, now: int) -> int:
 # pose sooner (_gait_stale). No move for 120 ms: stopped (a late picture of the game: not yet).
 func _note_move(node: Node3D, p2: Vector2) -> void:
 	var now := _ticks()
+	if guest_win and gait_drawn:                     # (put elsewhere: over GAIT_DRAWN_JUMP since its last packet, faster
+		var pk_was: Array = node.get_meta("pk_was", [])   # than a run; a gap's catch-up is a walk over the gap: _gait_game)
+		if not pk_was.is_empty() and (pk_was[1] as Vector2).distance_to(p2) > GAIT_DRAWN_JUMP \
+				and (pk_was[1] as Vector2).distance_to(p2) * 1000.0 > GAIT_DRAWN_MAX * maxf(float(now - int(pk_was[0])), 1.0):
+			node.set_meta("gait_jump_t", now)
+		node.set_meta("pk_was", [now, p2])
 	if not node.has_meta("mv"):
 		node.set_meta("mv", [[now, p2]])
 		return
@@ -3432,7 +3445,8 @@ func _lod_hyst(prev: int, raw: int) -> int:
 # packets' moves (v2) while they come; none (after a view gap the suit drawn catches up, eased: its legs stood still
 # while it went 0.2 unit, then took 0.1 s to get going) its move as drawn since its last steps (p_was to p_now in dt),
 # a walk's speed only and no further back than across the way the packets last took it (v_pk: an easing back after a
-# real stop is no step backwards; not the steps' own speed, which has died away after a long gap)
+# real stop is no step backwards; not the steps' own speed, which has died away after a long gap). (The catch-up
+# drawn after a gap goes at 8 to 10 units a second for a walk of 3: a jump is told by its packets, _note_move.)
 static func gait_drawn_vel(v2: Vector2, v_pk: Vector2, p_now: Vector2, p_was: Vector2, dt: float) -> Vector2:
 	if v2 != Vector2.ZERO or dt <= 0.0:
 		return v2
@@ -3475,7 +3489,8 @@ func _gait_game(node: Node3D, m: Dictionary, dt: float) -> void:
 		st["p_last_t"] = now
 		if v2 != Vector2.ZERO:
 			st["v_pk"] = v2                          # (where the packets last took it)
-		var vd := gait_drawn_vel(v2, st.get("v_pk", Vector2.ZERO), p_now, p_was, (now - t_was) / 1000.0)
+		var vd := v2 if now - int(node.get_meta("gait_jump_t", -1000000000)) < GAIT_JUMP_MS \
+				else gait_drawn_vel(v2, st.get("v_pk", Vector2.ZERO), p_now, p_was, (now - t_was) / 1000.0)
 		if vd != v2:
 			v2 = vd
 			gait_n[0] += 1
@@ -8377,6 +8392,8 @@ func _live_update() -> void:
 						q[o + 5] != 0, q.decode_float(o + 88), q.decode_float(o + 92), int(q[o + 6]),   # sets: height, lean, stance,
 						q.slice(o + 96, o + 120).to_float32_array(),                             # each arm's aim, the height
 						Vector2(q.decode_float(o + 120), q.decode_float(o + 124))]                # and lean it stood with
+				if guest_win and gait_drawn:
+					live_gaits_t[q.decode_s32(o)] = _ticks()
 			live_gaits_new = true
 		elif q.size() >= 6 and q.slice(0, 4).get_string_from_ascii() == "ARMS" and q.size() == 6 + 5 * q.decode_u16(4):
 			for k in q.decode_u16(4):
@@ -10175,11 +10192,14 @@ func _gaits_apply(ents: Dictionary) -> void:
 	if not fresh and not (guest_win and gait_drawn):
 		return
 	live_gaits_new = false
+	var now := _ticks()
 	for idx in live_gaits:
 		var ge = ents.get(idx)
 		var gn := _live_node(idx) if ge != null and ge[0] == 1 else null
 		if gn != null and gn.has_meta("soldier") and (fresh or not gn.has_meta("gk")):
 			if not fresh:
+				if now - int(live_gaits_t.get(idx, -1000000000)) > GAIT_GIVE_MS:
+					continue                         # (from a GAIT long gone: maybe another soldier's, the next one)
 				gait_n[3] += 1
 			gn.set_meta("gk", live_gaits[idx])
 

@@ -8,7 +8,10 @@
 #  2. at the real stop, on and off: its steps' speed under 0.1 within 0.3 s, never a step backwards;
 #  3. a suit new in the list takes the last GAIT's walk at once (_gaits_apply), off and in the host's window only at
 #     the next GAIT;
-#  4. the host's suit lost a moment: the game's player stays where it was (_far_eye), off the guest's own camera.
+#  4. the host's suit lost a moment: the game's player stays where it was (_far_eye), off the guest's own camera;
+#  5. a far suit (steps 80 ms apart) put elsewhere (respawn, teleport) 1.2 units on in one packet: told by its packets
+#     (_note_move), no burst of running steps (the real _gait_game; without the check: one at ~14 units/s); a catch-up
+#     drawn at 10 units/s still steps; a walk from a GAIT over GAIT_GIVE_MS old is not given to a suit new in the list.
 # No port, no file written.
 #   godot --headless --audio-driver Dummy --path . --script res://live/test_coop_gait_drawn.gd
 extends SceneTree
@@ -69,7 +72,13 @@ func _process(_delta: float) -> bool:
 			"gait_drawn_vel: across the packets' last way (turning in the gap): its speed as drawn")
 	_check(Viewer.gait_drawn_vel(Vector2.ZERO, Vector2(3.0, 0.0), Vector2(1.0004, 0.0), Vector2(1.0, 0.0), 0.004) == Vector2.ZERO,
 			"gait_drawn_vel: the easing settling (0.1 unit/s): no steps")
+	_check(Viewer.gait_drawn_vel(Vector2.ZERO, Vector2(3.0, 0.0), Vector2(1.4, 0.0), Vector2(1.0, 0.0), 0.08).is_equal_approx(Vector2(5.0, 0.0)),
+			"gait_drawn_vel: a far suit running 5 units/s, steps 80 ms apart: its speed as drawn")
+	_check(Viewer.gait_drawn_vel(Vector2.ZERO, Vector2(3.0, 0.0), Vector2(1.04, 0.0), Vector2(1.0, 0.0), 0.004).is_equal_approx(Vector2(10.0, 0.0)),
+			"gait_drawn_vel: the catch-up after a gap (10 units/s drawn for a walk of 3): its speed as drawn (no cap at a run)")
+	_test_teleport()
 	_test_gaits_apply()
+	_test_gaits_stale()
 	_test_far_eye()
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)
@@ -176,7 +185,9 @@ func _test_gaits_apply() -> void:
 		var old := Node3D.new()
 		old.set_meta("soldier", true)
 		v.live_extra[5] = old
+		v.clock_stop = 50000
 		v.live_gaits = {5: _gk(), 7: _gk()}
+		v.live_gaits_t = {5: 49800, 7: 49800}
 		v.live_gaits_new = true
 		v._gaits_apply({5: [1]})
 		var given_old := old.has_meta("gk")
@@ -229,3 +240,68 @@ func _test_far_eye() -> void:
 		host.free()
 		v.camera.free()
 		v.free()
+
+
+# 5. a far suit put elsewhere between two of its steps (80 ms apart; packets every 40 ms): the real _note_move and
+# _gait_game, no burst of running steps; without the packets' jump check (gait_jump_t taken away) the burst is there
+func _test_teleport() -> void:
+	for c in [["standing", 0.0, true], ["standing, no jump check", 0.0, false], ["walking 3 units/s", 3.0, true]]:
+		var v = _viewer_in_tree()
+		v.guest_win = true
+		v.gait_drawn = true
+		v.camera = Camera3D.new()
+		root.add_child(v.camera)
+		v.camera.position = Vector3(50.0, 2.0, 0.0)
+		var unit := Node3D.new()
+		root.add_child(unit)
+		unit.set_meta("soldier", true)
+		unit.set_meta("gk", _gk())
+		unit.set_meta("sp", Viewer.SuitParts.new())
+		var m := {"detail": {"n": 2, "h": PackedFloat32Array([0.0, 0.0, 0.0, 0.0])}, "outer": {}}
+		var x := 50.0
+		var top := 0.0
+		var flagged := false
+		for k in 16:
+			var t := T0 + 40 * k
+			v.clock_stop = t
+			x += float(c[1]) * 0.04
+			if k == 8:
+				x += 1.2                                    # (put 1.2 units on in one packet)
+			v._note_move(unit, Vector2(x, 30.0))
+			flagged = flagged or unit.has_meta("gait_jump_t")
+			if not c[2]:
+				unit.remove_meta("gait_jump_t")
+			unit.position = Vector3(x, 0.0, 30.0)
+			if k % 2 == 0:                                  # (its steps every 80 ms)
+				v._gait_game(unit, m, 0.08)
+				if k >= 8:
+					top = maxf(top, ((unit.get_meta("gait") as Dictionary)["vel"] as Vector2).length())
+		if c[2]:
+			_check(flagged and top < float(c[1]) + 1.0, "%s, put 1.2 units on: told by its packets, its steps at most %.2f units/s" % [c[0], top])
+		else:
+			_check(top > 5.0, "%s (the finding): a burst of steps at %.2f units/s" % [c[0], top])
+		v.camera.free()
+		unit.free()
+		v.free()
+
+
+# 5. a suit new in the list: a walk from a GAIT long gone (its index maybe someone else's now) is not given
+func _test_gaits_stale() -> void:
+	var v = Viewer.new()
+	v.guest_win = true
+	v.gait_drawn = true
+	v.clock_stop = 50000
+	var a := Node3D.new()
+	a.set_meta("soldier", true)
+	var b := Node3D.new()
+	b.set_meta("soldier", true)
+	v.live_extra[5] = a
+	v.live_extra[7] = b
+	v.live_gaits = {5: _gk(), 7: _gk()}
+	v.live_gaits_t = {5: 50000 - Viewer.GAIT_GIVE_MS - 500, 7: 49500}
+	v._gaits_apply({5: [1], 7: [1]})
+	_check(not a.has_meta("gk") and b.has_meta("gk") and v.gait_n[3] == 1,
+			"a walk from a GAIT %d ms old is not given (%s), one 500 ms old is (%s)" % [Viewer.GAIT_GIVE_MS + 500, a.has_meta("gk"), b.has_meta("gk")])
+	a.free()
+	b.free()
+	v.free()

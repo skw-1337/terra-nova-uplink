@@ -4,6 +4,8 @@
 # Now, as soon as it crosses: its range 0 and the unit's x, y, z on it (the game's own impact); the unit's place again
 # when the hit is handed; range -1 once the game took it. A slot reused by another entity or record, a spent shot: not
 # frozen, not handed, not retired. TN_COOP_HIT_FREEZE=0 (freeze off): the writes as before.
+# Range 0 already at the crossing (the ground ended it in that bridge tick): a direct weapon's hit handed unfrozen, an
+# explosive's skipped and logged. The retire (range -1) one bridge tick after G_HIT reads 0, never in that same tick.
 # python live/test_coop_hit_freeze.py   (numpy for coop_guest: not with python -I)
 import io, os, struct, sys
 from contextlib import redirect_stdout
@@ -55,6 +57,24 @@ def shot(g, x, rec=REC, shooter=GUEST, left=100, z=10.3):
     put(g, SHOT, 5, x, 100.0, z, rec)
     g.write(cu.PROJ + cu.PROJ_N * rec + 6, struct.pack('<h', shooter))
     g.write(cu.PROJ + cu.PROJ_N * rec + cu.LEFT, struct.pack('<i', left))
+
+
+def kind(g, blast, t=5):
+    """his shot of weapon type t (its entity's byte +2); W_TABLE[t] + 7: its blast type (0: a direct weapon)"""
+    g.write(MASTER + 0x25 * SHOT + 2, bytes([t]))
+    g.write(cu.W_TABLE + cu.W_N * t + 7, bytes([blast]))
+
+
+def ended(g, rec=REC):
+    """the ground ended it in this bridge tick: range 0"""
+    g.write(cu.PROJ + cu.PROJ_N * rec + cu.LEFT, struct.pack('<i', 0))
+
+
+def said(f, *a):
+    out = io.StringIO()
+    with redirect_stdout(out):
+        f(*a)
+    return out.getvalue()
 
 
 def move(g, e, x):
@@ -116,7 +136,9 @@ check(pos(g, SHOT) == pos(g, UNIT), "handed: the unit's place on it again (it ha
 check(left(g) == 0 and u.n == 1, 'handed: still frozen, one hit')
 g.write(cg.G_HIT, b'\x00')                           # the game took it
 quiet(u.tick)
-check(left(g) == -1, 'taken: retired (range -1)')
+check(left(g) == 0, 'taken: not retired in the tick that reads G_HIT 0 (its blast spawns at the frame\'s end)')
+quiet(u.tick)
+check(left(g) == -1, 'taken: retired (range -1) one tick later')
 quiet(u.tick)
 check(hit(g)[0] == 0 and u.n == 1, 'no second hit for the same shot')
 
@@ -139,7 +161,19 @@ quiet(u.tick)                                        # handed
 shot(g, 101.0, rec=OTHER, left=50)                   # the slot now another shot (another record)
 g.write(cg.G_HIT, b'\x00')
 quiet(u.tick)
+quiet(u.tick)
 check(left(g, OTHER) == 50 and left(g, REC) == 0, 'reused before the retire: neither record touched')
+
+# reused between the tick that reads G_HIT 0 and the retire a tick later
+g, u = unit_case()
+quiet(u.tick)
+quiet(u.tick)                                        # handed
+g.write(cg.G_HIT, b'\x00')
+quiet(u.tick)                                        # taken: the retire for the next tick
+check(left(g) == 0, 'pending retire: nothing in the tick that reads G_HIT 0')
+shot(g, 101.0, rec=OTHER, left=50)                   # the slot now another shot
+quiet(u.tick)
+check(left(g, OTHER) == 50 and left(g, REC) == 0, 'reused before the delayed retire: neither record touched')
 
 # reused before the crossing is seen: the slot taken by another shooter's projectile
 g, u = unit_case()
@@ -149,13 +183,53 @@ quiet(u.tick)
 quiet(u.tick)
 check(left(g) == 100 and pos(g, SHOT) == p0 and hit(g)[0] == 0, "another's projectile: not frozen, no hit")
 
-# spent already when it crosses (the game ended it: range 0)
+# range 0 already when it crosses (the ground ended it in that bridge tick): an explosive weapon
+cu._said.clear()
+n0 = dict(cu.after_ground)
 g, u = unit_case()
-g.write(cu.PROJ + cu.PROJ_N * REC + cu.LEFT, struct.pack('<i', 0))
+kind(g, 3)
+ended(g)
 p0 = pos(g, SHOT)
+out = said(u.tick)
+n = len(g.writes)
+out += said(u.tick)
+check(pos(g, SHOT) == p0 and hit(g)[0] == 0 and left(g) == 0 and len(g.writes) == n,
+      'ground first, explosive: not moved, no hit (no second blast), nothing written')
+check('guest: hit after the ground (explosive, skipped)' in out, 'ground first, explosive: logged')
+check(cu.after_ground['explosive, skipped'] == n0['explosive, skipped'] + 1, 'ground first, explosive: counted')
+g, u = unit_case()                                   # the line rate-limited
+kind(g, 3)
+ended(g)
+out = said(u.tick)
+check(out.count('hit after the ground') == 0 and cu.after_ground['explosive, skipped'] == n0['explosive, skipped'] + 2,
+      'ground first, explosive again at once: counted, line not repeated')
+
+# the same with a direct weapon: its hit handed, unfrozen
+g, u = unit_case()
+kind(g, 0)
+ended(g)
+p0 = pos(g, SHOT)
+out = said(u.tick)
+check(pos(g, SHOT) == p0 and left(g) == 0 and hit(g)[0] == 0, 'ground first, direct: not frozen (not moved), queued')
+check('hit after the ground (direct, handed)' in out and cu.after_ground['direct, handed'] == n0['direct, handed'] + 1,
+      'ground first, direct: logged and counted')
+move(g, UNIT, 100.5)
+quiet(u.tick)
+check(hit(g)[:8] == b'\x01\x00' + struct.pack('<HHH', UNIT, 0, SHOT) and pos(g, SHOT) == p0 and u.n == 1,
+      'ground first, direct: the hit handed (its W+5), his shot not moved')
+g.write(cg.G_HIT, b'\x00')
+quiet(u.tick)
+check(left(g) == 0, 'ground first, direct: not retired in the tick that reads G_HIT 0')
+quiet(u.tick)
+check(left(g) == -1, 'ground first, direct: retired one tick later')
+
+# retired already (range -1) when it crosses: nothing
+g, u = unit_case()
+g.write(cu.PROJ + cu.PROJ_N * REC + cu.LEFT, struct.pack('<i', -1))
+n = len(g.writes)
 quiet(u.tick)
 quiet(u.tick)
-check(pos(g, SHOT) == p0 and hit(g)[0] == 0 and left(g) == 0, 'spent shot: not moved, no hit, not retired')
+check(hit(g)[0] == 0 and len(g.writes) == n, 'retired shot: no hit, nothing written')
 
 # freeze off: the old writes (no range 0, no move; the hit handed, then range -1)
 g, u = unit_case(freeze=False)
@@ -197,7 +271,9 @@ check(hit(g)[:8] == b'\x01\x00' + struct.pack('<HHH', HOST, 0, SHOT) and pos(g, 
       "versus: the hit handed, the host's place on it again")
 g.write(cg.G_HIT, b'\x00')
 quiet(v.versus_hits, HOST)
-check(left(g) == -1, 'versus taken: retired (range -1)')
+check(left(g) == 0, 'versus taken: not retired in the tick that reads G_HIT 0')
+quiet(v.versus_hits, HOST)
+check(left(g) == -1, 'versus taken: retired (range -1) one tick later')
 
 g, v = versus_case()
 quiet(v.versus_hits, HOST)
@@ -212,15 +288,43 @@ quiet(v.versus_hits, HOST)                            # handed
 shot(g, 101.0, rec=OTHER, left=50, z=11.0)
 g.write(cg.G_HIT, b'\x00')
 quiet(v.versus_hits, HOST)
+quiet(v.versus_hits, HOST)
 check(left(g, OTHER) == 50, 'versus reused before the retire: the new record not touched')
 
-g, v = versus_case()                                  # spent: the old retire of a spent shot (range 0 -> -1)
-g.write(cu.PROJ + cu.PROJ_N * REC + cu.LEFT, struct.pack('<i', 0))
+g, v = versus_case()
+quiet(v.versus_hits, HOST)
+quiet(v.versus_hits, HOST)                            # handed
+g.write(cg.G_HIT, b'\x00')
+quiet(v.versus_hits, HOST)                            # taken: the retire for the next tick
+shot(g, 101.0, rec=OTHER, left=50, z=11.0)
+quiet(v.versus_hits, HOST)
+check(left(g, OTHER) == 50 and left(g, REC) == 0, 'versus reused before the delayed retire: neither record touched')
+
+cu._said.clear()
+g, v = versus_case()                                  # ground first, explosive: the old retire of a spent shot
+kind(g, 3)
+ended(g)
+p0 = pos(g, SHOT)
+out = said(v.versus_hits, HOST)
+check(pos(g, SHOT) == p0 and v.hits == [], 'versus ground first, explosive: not moved, no hit')
+check('versus: hit after the ground (explosive, skipped)' in out, 'versus ground first, explosive: logged')
+quiet(v.versus_hits, HOST)
+check(hit(g)[0] == 0 and left(g) == -1, 'versus ground first, explosive: retired as a spent shot, no hit')
+
+g, v = versus_case()                                  # ground first, direct: its hit handed unfrozen
+kind(g, 0)
+ended(g)
 p0 = pos(g, SHOT)
 quiet(v.versus_hits, HOST)
-check(pos(g, SHOT) == p0 and v.hits == [], 'versus spent shot: not moved, no hit')
+check(pos(g, SHOT) == p0 and v.hits == [SHOT] and hit(g)[0] == 0, 'versus ground first, direct: not frozen, queued')
 quiet(v.versus_hits, HOST)
-check(hit(g)[0] == 0 and left(g) == -1, 'versus spent shot: retired as before, no hit')
+check(hit(g)[:8] == b'\x01\x00' + struct.pack('<HHH', HOST, 0, SHOT) and pos(g, SHOT) == p0,
+      'versus ground first, direct: the hit handed, his shot not moved')
+g.write(cg.G_HIT, b'\x00')
+quiet(v.versus_hits, HOST)
+check(left(g) == 0, 'versus ground first, direct: not retired in the tick that reads G_HIT 0')
+quiet(v.versus_hits, HOST)
+check(left(g) == -1 and hit(g)[0] == 0, 'versus ground first, direct: retired one tick later, no second hit')
 
 cu.FREEZE = False
 g, v = versus_case()

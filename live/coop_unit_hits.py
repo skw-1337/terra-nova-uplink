@@ -16,6 +16,14 @@
 # pitch +0x1D and +0x1F, not copied: the blast does not use them and his shot keeps its own facing on screen); the
 # unit's place again when the hit is handed (it has moved since). A shot of his already spent (range 0 or less), or a
 # slot taken by another entity or record, is neither frozen, nor handed, nor retired. TN_COOP_HIT_FREEZE=0: as before.
+# A crossing is seen only after the shot passed the unit: met the ground in that same bridge tick, the game set its range
+# to 0 already (its ground hit; an explosive one's blast spawned). A direct weapon (blast type, W_TABLE[its type] + 7,
+# 0) still gets its hit, unfrozen, as before the freeze; an explosive one none (another hit would be a second blast).
+# Its type: its entity's byte +2 (the weapon type, as coop_world_sound reads it; +0x18 of its record is the top half of
+# the range left, an i32 at +0x16).
+# The retire (range -1) of a handed shot waits one more bridge tick (same gate): the game's blast for that hit spawns at
+# the end of its frame and needs the shot still a live projectile, and the bridge may read G_HIT back at 0 in that same
+# frame, before the end; range -1 makes the game's next move put it away (a range-0 record lingers until freed).
 import os, struct, time
 from coop_aim import UNIT_BODY
 from game_addr import ga
@@ -25,6 +33,7 @@ FREEZE = os.environ.get('TN_COOP_HIT_FREEZE') != '0'
 G_HIT = 0x46C200                  # (coop_guest.py) 1 = a hit to take, +2 the entity hit, +6 the projectile
 PROJ, PROJ_N = ga(0x39BDF0), 0x1E      # projectile records: +6 the shooter, +0x16 range left
 LEFT = 0x16
+W_TABLE, W_N = ga(0x395110), 0x24  # weapon table: +7 the blast type (0: a direct weapon)
 FRESH = 0.4                        # a projectile of his that appears this long after his fire is that shot's (s)
 SLACK = 0.05                       # (the body a little wider than the cast's: the projectile's steps are long)
 
@@ -63,6 +72,28 @@ def freeze(g, M, i, rec, e):
     g.write(M + 0x25 * i + 0x0F, g.read(M + 0x25 * e + 0x0F, 12))
 
 
+def explosive(g, M, i):
+    """projectile i has a blast: its type's W_TABLE line (its entity's byte +2) has a blast type (+7) not 0"""
+    return g.read(W_TABLE + W_N * g.read(M + 0x25 * i + 2, 1)[0] + 7, 1)[0] != 0
+
+
+after_ground = {'direct, handed': 0, 'explosive, skipped': 0}
+_said = {}
+
+
+def after_the_ground(g, M, i, who='guest'):
+    """a crossing seen on a shot of his the ground already ended (range 0): True to hand its hit (direct weapon, no
+    freeze), False to skip it (explosive: its ground blast happened); counted, the line at most every 2 s per case"""
+    case = 'explosive, skipped' if explosive(g, M, i) else 'direct, handed'
+    after_ground[case] += 1
+    now = time.monotonic()
+    if now - _said.get(case, -1e9) >= 2.0:
+        _said[case] = now
+        print('%s: hit after the ground (%s) (so far: %d direct handed, %d explosive skipped)'
+              % (who, case, after_ground['direct, handed'], after_ground['explosive, skipped']), flush=True)
+    return case == 'direct, handed'
+
+
 def place(g, M, i, e):
     """e's x, y, z on the frozen shot i again (when the hit is handed: e has moved since)"""
     g.write(M + 0x25 * i + 0x0F, g.read(M + 0x25 * e + 0x0F, 12))
@@ -74,6 +105,7 @@ class UnitHits:
         self.fired = (0.0, 0)          # (when, the entity his shot was aimed at; 0: none)
         self.shots = {}                # his projectile -> [its target, its last place] ('done': hit or spent)
         self.queue, self.retire = [], []   # queue: (shot, unit, record, shooter, frozen); retire: (shot, record, shooter)
+        self.pending = []                  # retires for the next tick (taken in this one: the game's frame may not be over)
         self.n = 0
         self.on = ON
         self.freeze = FREEZE
@@ -91,10 +123,17 @@ class UnitHits:
             return
         cg = self.cg
         g, M, gid = cg.g, cg.master, cg.gid
+        for i, rec, who in self.pending:                      # taken a tick ago: its blast is out by now
+            if his_shot(g, M, i, who, rec) is not None:      # (not another entity's slot or record by now)
+                g.write(PROJ + PROJ_N * rec + LEFT, struct.pack('<i', -1))
+        self.pending = []
         if g.read(G_HIT, 1)[0] == 0:                          # the game took the last hit: retire it, send the next
-            for i, rec, who in self.retire:
-                if his_shot(g, M, i, who, rec) is not None:  # (not another entity's slot or record by now)
-                    g.write(PROJ + PROJ_N * rec + LEFT, struct.pack('<i', -1))
+            if self.freeze:
+                self.pending = self.retire                    # (next tick)
+            else:
+                for i, rec, who in self.retire:
+                    if his_shot(g, M, i, who, rec) is not None:
+                        g.write(PROJ + PROJ_N * rec + LEFT, struct.pack('<i', -1))
             self.retire = []
             while self.queue:
                 i, e, rec, who, frozen = self.queue.pop(0)
@@ -135,8 +174,12 @@ class UnitHits:
                 if crosses(s[1], p, c, r, lo, hi):
                     seen[i] = 'done'
                     k = his_shot(g, M, i, gid)
-                    if k is None or left(g, k) <= 0:           # gone, reused, or spent already: no hit
+                    if k is None or left(g, k) < 0:            # gone, reused, or retired already: no hit
                         continue
+                    if left(g, k) == 0:                       # the ground ended it in the same tick
+                        if self.freeze and after_the_ground(g, M, i):
+                            self.queue.append((i, e, k, gid, False))
+                        continue                              # (freeze off: as d90db8e, no hit)
                     if self.freeze:
                         freeze(g, M, i, k, e)
                     self.queue.append((i, e, k, gid, self.freeze))

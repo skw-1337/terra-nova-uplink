@@ -803,11 +803,20 @@ class Guest:
     def versus_hits(self, me):
         # His shot that crosses the host is frozen there as the game's own impact (coop_unit_hits.py, freeze: range 0,
         # the host's x, y, z on it; TN_COOP_HIT_FREEZE=0: as before), else an explosive one flew on to the ground and
-        # blew up a second time. A spent shot, or a slot / record taken by another, is neither handed nor retired.
+        # blew up a second time. A slot / record taken by another is neither handed nor retired. A crossing on a shot
+        # the ground ended in the same tick (range 0): a direct weapon's hit handed unfrozen, an explosive's skipped
+        # (coop_unit_hits.after_the_ground). A handed shot is retired a tick after the cave took its hit (its blast).
         g, M, uh = self.g, self.master, coop_unit_hits
-        vs = self.__dict__.setdefault('vs_rec', {})
-        if g.read(G_HIT, 1)[0] == 0:                         # the cave took the last hit: retire, send the next
-            for i in self.retire:
+        vs = self.__dict__.setdefault('vs_rec', {})          # shot -> (record, shooter, frozen, retire a tick later)
+        pend = self.__dict__.setdefault('vs_pending', [])
+        taken = g.read(G_HIT, 1)[0] == 0                     # (read once: the cave clears it on its own time)
+        if taken:                                            # the cave took the last hit: retire, send the next
+            later = [i for i in self.retire if len(vs.get(i, ())) > 3 and vs[i][3]]
+            todo, self.vs_pending = pend + [i for i in self.retire if i not in later], later
+        else:
+            todo, self.vs_pending = pend, []
+        if todo:
+            for i in todo:
                 k = vs.pop(i, None)
                 if g.read(M + 0x25 * i, 2) != b'':      # gone already
                     continue
@@ -815,11 +824,13 @@ class Guest:
                     continue
                 rec = struct.unpack('<h', g.read(M + 0x25 * i + 3, 2))[0]
                 g.write(PROJ + PROJ_N * rec + 0x16, struct.pack('<i', -1))
+        if taken:
             self.retire = []
             while self.hits:
                 i = self.hits.pop(0)
                 k = vs.get(i)
-                if k is None or uh.his_shot(g, M, i, k[1], k[0]) is None or (k[2] and uh.left(g, k[0]) != 0):
+                if k is None or uh.his_shot(g, M, i, k[1], k[0]) is None or uh.left(g, k[0]) < 0 or (
+                        k[2] and uh.left(g, k[0]) != 0):
                     vs.pop(i, None)                           # gone, reused or ended otherwise: no hit
                     continue
                 if k[2]:
@@ -841,7 +852,7 @@ class Guest:
                 continue
             p = tuple(v / 65536 for v in struct.unpack_from('<3i', b, 0x0F))
             last = self.shots.get(i)
-            if last == 'done' or i in self.hits or i in self.retire:
+            if last == 'done' or i in self.hits or i in self.retire or i in self.vs_pending:
                 seen[i] = 'done'
                 continue
             seen[i] = p
@@ -852,8 +863,13 @@ class Guest:
                 if uh.his_shot(g, M, i, self.gid, k) is not None and uh.left(g, k) > 0:
                     if uh.FREEZE:
                         uh.freeze(g, M, i, k, me)
-                    vs[i] = (k, self.gid, uh.FREEZE)
+                    vs[i] = (k, self.gid, uh.FREEZE, uh.FREEZE)
                     self.hits.append(i)
+            elif (uh.FREEZE and struct.unpack_from('<i', rec, 0x16)[0] == 0 and last is not None
+                  and self.crosses(last, p, (hx, hy, hz)) and uh.after_the_ground(g, M, i, 'versus')):
+                seen[i] = 'done'                              # the ground ended it this tick: a direct weapon's hit
+                vs[i] = (k, self.gid, False, True)
+                self.hits.append(i)
             elif struct.unpack_from('<i', rec, 0x16)[0] == 0 and i not in self.retire:
                 vs[i] = (k, self.gid, False)
                 self.retire.append(i)                         # spent (hit the ground): free its slot

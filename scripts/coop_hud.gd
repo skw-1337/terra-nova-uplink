@@ -689,10 +689,10 @@ func _mission_watch() -> void:
 		if n.has_method("mission_key"):
 			key = n.mission_key()
 			break
-	if key != "" and key != mission_key_seen:
-		var was := mission_key_seen
-		mission_key_seen = key
-		if was != "" and not mission_cleared:
+	if key != "" and key != mission_key_seen and not (same_mission(key, mission_key_seen) and not key.contains("#")):
+		var was := mission_key_seen                           # (a key that lost its stamp a moment, a read error of the
+		mission_key_seen = key                                # host's lobby: the one with it kept)
+		if was != "" and not mission_cleared and not same_mission(key, was):
 			print("coop: the host's game is on another mission (%s, was %s) with no end seen" % [key, was])
 			_mission_reset()
 	var s := _host_state_now()
@@ -706,6 +706,17 @@ func _mission_watch() -> void:
 	if not mission_cleared and out_long(s, clock - out_t):
 		mission_cleared = true
 		_mission_reset()
+
+
+# two of coop_net.gd mission_key the same mission: the same file / number, and the same file stamp when both have one
+# ("c:MISS18.RES#<md5>": two generated missions on one file told apart; one without a stamp, the lobby's state not
+# read then, is either)
+static func same_mission(a: String, b: String) -> bool:
+	var pa := a.split("#", true, 1)
+	var pb := b.split("#", true, 1)
+	if pa[0] != pb[0]:
+		return false
+	return pa.size() < 2 or pb.size() < 2 or pa[1] == pb[1]
 
 
 # everything the HUD keeps of a mission, dropped: its cockpit picture (with the host's panels and clock put in it),

@@ -35,6 +35,7 @@ class Viewer:
 	var asked: Array[String] = []
 	var instant := true                    # the load done at once (else: on_its_way, finished by done())
 	var fail := false                      # the load fails: nothing changes (the viewer's "Cannot read")
+	var editor = null                      # the mission editor (Editor: unsaved changes or not)
 
 	func _load_by_label(t: String) -> void:
 		asked.append(t)
@@ -48,6 +49,12 @@ class Viewer:
 	func done(t: String) -> void:
 		load_pending = ""
 		current = {"entry": {"file": "C:/TN/" + t}, "map_path": "C:/TN/MAP_" + t}
+
+
+class Editor:                              # mission_editor.gd as the follow sees it: unsaved changes (its box opens)
+	extends RefCounted
+	var dirty := false
+	var lg = {}
 
 
 class Hud:                                 # coop_hud.gd as coop_net.gd sees it: its lobby's state
@@ -91,6 +98,11 @@ func _initialize() -> void:
 	_hud_ckq()
 	_sum()
 	_load_grace()
+	_msn_late()
+	_stale_lag()
+	_hud_stamp()
+	_old_host_return()
+	_editor_box()
 	print("%d / %d checks passed" % [checks - fails, checks])
 	quit(1 if fails else 0)
 
@@ -454,9 +466,9 @@ func _msn_cross() -> void:
 	for k in 20:
 		cn.clock += 0.5
 		cn._follow_mission()
-	_check(cn.msn_trust == "MISS2.RES" and vp.asked == ["MISS1.RES", "MISS2.RES"], "'MSN' disagreeing for long: trusted (%s)" % str(vp.asked))
+	_check(cn.msn_trust and cn.map_target() == "MISS2.RES" and vp.asked == ["MISS1.RES", "MISS2.RES"], "'MSN' disagreeing for long: trusted (%s)" % str(vp.asked))
 	cn._hst_said(AFTER)
-	_check(cn.msn_trust == "" and not cn.msn_checked, "the mission over: checked again in the next")
+	_check(not cn.msn_trust and not cn.msn_checked, "the mission over: checked again in the next")
 	var o := _net()
 	var ocn = o[2]
 	ocn.host_mission = 1
@@ -466,7 +478,7 @@ func _msn_cross() -> void:
 	for k in 12:
 		ocn.clock += 0.5
 		ocn._follow_mission()
-	_check(ocn.msn_trust == "" and ocn.msn_checked, "agreeing: nothing changed")
+	_check(not ocn.msn_trust and ocn.msn_checked, "agreeing: nothing changed")
 	var q := _net()                               # (a late 'MSN', the last mission's: never trusted)
 	var qcn = q[2]
 	qcn.host_mission = 1
@@ -479,7 +491,7 @@ func _msn_cross() -> void:
 	for k in 12:
 		qcn.clock += 0.5
 		qcn._follow_mission()
-	_check(qcn.msn_trust == "", "a late 'MSN' (the last mission's): not trusted")
+	_check(not qcn.msn_trust, "a late 'MSN' (the last mission's): not trusted")
 	for n in [vp, o[0], q[0]]:
 		n.free()
 
@@ -682,3 +694,160 @@ func _load_grace() -> void:
 	_check(cn.clock - cn.rx_t < cn.guest_drop_s + cn.LOAD_GRACE_S and cn.rx_t - cn.guest_load_t < 1.0,
 		"... LOAD_GRACE_S more at most")
 	cn.free()
+
+
+# (2nd review of 14/12/2026) joined in his base, his window's 'MSN' late into the mission for longer than STALE_MAX +
+# MSN_DIFF_S (its start map, the map before the join; a slow load, the editor's box): never trusted, the 'HST' map kept;
+# 'MSN' trusted only on the same other value twice, followed as it is, let go when it names the 'HST' number's
+func _msn_late() -> void:
+	for late in ["MISSFLAT.RES", "MISS2.RES"]:
+		var r := _net()
+		var vp: Viewer = r[0]
+		var hud: Hud = r[1]
+		var cn = r[2]
+		cn._link_reset()
+		cn._heard()
+		cn.hst_t = cn.clock
+		_step(cn, BASE, 3, "MISS2.RES", "", hud)
+		_check(vp.asked == ["MISS3.RES"], "joined in his base: the 'HST' map (%s)" % str(vp.asked))
+		_step(cn, LAUNCH, 3, late, "", hud)
+		cn._hst_said(MISSION_ON)
+		for k in 20:                              # (10 s of a late 'MSN')
+			_step(cn, MISSION_ON, 3, late, "", hud)
+		_check(not cn.msn_trust and cn.map_target() == "MISS3.RES" and vp.asked == ["MISS3.RES"],
+			"'MSN' still %s 10 s into the mission: not trusted, nothing loaded (%s)" % [late, str(vp.asked)])
+		for k in 8:
+			_step(cn, MISSION_ON, 3, "MISS3.RES", "", hud)
+		_check(cn.map_target() == "MISS3.RES" and vp.asked == ["MISS3.RES"], "... then right: the guest ends on the 'HST' map")
+		vp.free()
+	# two different readings in turn: never the same one twice, not trusted
+	var f := _net()
+	var fcn = f[2]
+	fcn.host_mission = 1
+	fcn.msn_host = "MISS38.RES"
+	fcn._hst_said(MISSION_ON)
+	for k in 24:
+		_step(fcn, MISSION_ON, 1, "MISS2.RES" if (k / 3) % 2 == 0 else "MISS3.RES", "", f[1])
+	_check(not fcn.msn_trust and (f[0] as Viewer).asked == ["MISS1.RES"], "'MSN' changing each reading: not trusted (%s)" % str((f[0] as Viewer).asked))
+	# trusted, then it moves on (followed as it is), then it names the 'HST' number's: the number again
+	var t := _net()
+	var tcn = t[2]
+	tcn.host_mission = 1
+	tcn.msn_host = "MISS38.RES"
+	tcn._hst_said(MISSION_ON)
+	for k in 20:
+		_step(tcn, MISSION_ON, 1, "MISS2.RES", "", t[1])
+	_check(tcn.msn_trust and tcn.map_target() == "MISS2.RES", "the same other 'MSN' for long: trusted")
+	_step(tcn, MISSION_ON, 1, "MISS3.RES", "", t[1])
+	_check(tcn.map_target() == "MISS3.RES", "... followed as it is now, not a copy")
+	_step(tcn, MISSION_ON, 1, "MISS1.RES", "", t[1])
+	_check(not tcn.msn_trust and tcn.map_target() == "MISS1.RES", "... it names the 'HST' number's: trust let go")
+	for n in [f[0], t[0]]:
+		n.free()
+
+
+# a generated mission with no lobby file, his window's 'MSN' late 6 s (more than STALE_MAX): the last map never loaded
+# again; the same file reused and loaded here already: taken as its own after STALE_MAX (nothing loaded by it)
+func _stale_lag() -> void:
+	for here in ["MISS3.RES", "MISS38.RES"]:
+		var r := _net()
+		var vp: Viewer = r[0]
+		var hud: Hud = r[1]
+		var cn = r[2]
+		cn.host_custom = true
+		_step(cn, MISSION_ON, 43, "MISS38.RES", "", hud)
+		cn._hst_said(MISSION_ON)
+		cn.clock += 5.0
+		cn._hst_said(AFTER)
+		cn._hst_said(OUTFIT)
+		cn.clock += 5.0
+		cn._hst_said(MISSION_ON)
+		vp.done(here)                             # (the map loaded here as the next mission starts)
+		vp.asked.clear()
+		for k in 12:                              # (6 s of the last 'MSN')
+			_step(cn, MISSION_ON, 44, "MISS38.RES", "", hud)
+		_check(vp.asked.is_empty(), "late 'MSN' 6 s, %s loaded here: the last map not loaded (%s)" % [here, str(vp.asked)])
+		if here == "MISS38.RES":
+			_check(cn.msn_stale == "" and cn.map_target() == "MISS38.RES", "... the same file loaded here: its own after STALE_MAX")
+		_step(cn, MISSION_ON, 44, "MISS2.RES", "", hud)
+		_check(vp.asked == ["MISS2.RES"], "... its own 'MSN' then: loaded once (%s)" % str(vp.asked))
+		vp.free()
+
+
+# two generated missions on the same file (the lobby's stamp differs): a rejoin across them drops the last one's HUD;
+# a stamp missing a moment (a read error) or coming late: the same mission
+func _hud_stamp() -> void:
+	var r := _net()
+	var hud: Hud = r[1]
+	var cn = r[2]
+	cn.host_custom = true
+	cn.host_game = MISSION_ON
+	hud.lobby.st = {"msnfile": "MISS18.RES", "msnsum": "AA"}
+	_check(cn.mission_key() == "c:MISS18.RES#aa", "custom key: the file and its stamp (%s)" % cn.mission_key())
+	hud.lobby.st = {"msnfile": "MISS18.RES"}
+	_check(cn.mission_key() == "c:MISS18.RES", "... no stamp: the file alone")
+	(r[0] as Node).free()
+	_check(CoopHud.same_mission("c:F#a", "c:F") and CoopHud.same_mission("c:F", "c:F#a") and not CoopHud.same_mission("c:F#a", "c:F#b")
+		and not CoopHud.same_mission("c:F", "c:G") and CoopHud.same_mission("3", "3") and not CoopHud.same_mission("3", "4"), "same_mission")
+	var vp := Node.new()
+	var kn := Node.new()
+	kn.set_script(_script(KeyNet))
+	vp.add_child(kn)
+	var h: Node = _script(HudReset).new()
+	vp.add_child(h)
+	kn.key = "c:MISS18.RES"
+	h._mission_watch()
+	kn.key = "c:MISS18.RES#aa"
+	h._mission_watch()
+	_check(h.resets == 0, "the stamp coming after the file: the same mission")
+	kn.key = "c:MISS18.RES"
+	h._mission_watch()
+	kn.key = "c:MISS18.RES#aa"
+	h._mission_watch()
+	_check(h.resets == 0 and h.mission_key_seen == "c:MISS18.RES#aa", "a stamp missing a moment: the same mission, kept with it")
+	kn.key = ""
+	h._mission_watch()
+	kn.key = "c:MISS18.RES#bb"
+	h._mission_watch()
+	_check(h.resets == 1, "a rejoin in another generated mission on the same file: dropped")
+	vp.free()
+
+
+# an older host: once his window named the map asked, a later 'MSN' of the one left is followed (a save of it loaded)
+func _old_host_return() -> void:
+	var r := _net()
+	var vp: Viewer = r[0]
+	var hud: Hud = r[1]
+	var cn = r[2]
+	vp.done("MISS38.RES")
+	_step(cn, -1, 0, "MISS38.RES", "MISS1.RES", hud)
+	_step(cn, -1, 0, "MISS38.RES", "", hud)
+	_check(vp.asked == ["MISS1.RES"], "older host, late 'MSN' of the map left: not followed")
+	_step(cn, -1, 0, "MISS1.RES", "", hud)
+	_step(cn, -1, 0, "MISS38.RES", "", hud)
+	_check(vp.asked == ["MISS1.RES", "MISS38.RES"], "... his window on the new map, then back on the one left: followed (%s)" % str(vp.asked))
+	vp.free()
+
+
+# the guest's mission editor with unsaved changes: its box opened once, not again by the retries nor from his base
+func _editor_box() -> void:
+	var r := _net()
+	var vp: Viewer = r[0]
+	var hud: Hud = r[1]
+	var cn = r[2]
+	vp.fail = true                                 # (the box up: nothing loaded)
+	vp.editor = Editor.new()
+	vp.editor.dirty = true
+	_step(cn, OUTFIT, 2, "", "MISS2.RES", hud)
+	for k in 40:
+		_step(cn, OUTFIT, 2, "", "MISS2.RES", hud)
+	_check(vp.asked == ["MISS2.RES"], "unsaved changes: asked once, not again (%s)" % str(vp.asked))
+	var t0: float = cn.msn_want_t
+	cn._hst_said(LAUNCH)
+	_step(cn, LAUNCH, 2, "", "MISS2.RES", hud)
+	_check(vp.asked.size() == 1 and cn.msn_want_t == t0, "... nor from his launch (the hold's clock kept)")
+	vp.editor.dirty = false                        # (he answered: not loaded, e.g. he kept his changes then saved)
+	for k in 10:
+		_step(cn, LAUNCH, 2, "", "MISS2.RES", hud)
+	_check(vp.asked.size() == 2, "... no changes left: asked again (%d asks)" % vp.asked.size())
+	vp.free()

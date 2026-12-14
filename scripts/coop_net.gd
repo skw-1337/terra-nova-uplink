@@ -132,12 +132,16 @@ var msn_retry_t := -100.0
 var msn_tries := 0
 var heard_t := -100.0
 var hst_t := -100.0
-var msn_trust := ""
+var msn_trust := false               # (2nd review: 'MSN' followed as it is now while set, not a copy of one reading)
 var msn_checked := false
 var old_prev := ""
 var old_prev_lobby := false
+var old_next := ""                    # (the map asked then: once his 'MSN' names it, old_prev is let go)
 var sum_said := ""
 var msn_diff_t := -100.0
+var msn_diff_m := ""                  # (the 'MSN' that disagreed: the same one MSN_DIFF_S later, else counted again)
+var msn_in := ""                      # ('MSN' as his game went into the mission: his window's map before it, never trusted)
+const FLAT_MAP := "MISSFLAT.RES"      # (the host's viewer's start map, before the game's 'MIS': never trusted)
 const MSN_DIFF_S := 2.5
 var loaded_file := ""
 var loaded_sum := ""
@@ -1602,10 +1606,14 @@ func _link_reset() -> void:
 		msn_tries = 0
 		heard_t = -1.0                                   # (his 'HST' waited for before anything is followed)
 		hst_t = -100.0
-		msn_trust = ""
+		msn_trust = false
 		msn_checked = false
+		msn_diff_t = -100.0
+		msn_diff_m = ""
+		msn_in = ""
 		old_prev = ""
 		old_prev_lobby = false
+		old_next = ""
 		sum_said = ""
 	friends_t = -100.0                                  # (the invite / join list as it now is, at the next frame)
 	_link_buttons(false)
@@ -1626,8 +1634,10 @@ func _host_in_mission() -> bool:
 func map_target() -> String:
 	if host_mode:
 		return ""
-	if msn_trust != "" and _host_in_mission():
-		return msn_trust                                     # ('HST' and 'MSN' disagreed in this mission: _msn_check)
+	if msn_trust and _host_in_mission():                     # ('HST' and 'MSN' disagreed in this mission: _msn_check;
+		var m := msn_host.strip_edges().to_upper()           # 'MSN' as it is now, not as it was when trusted)
+		if m != "" and m != FLAT_MAP:
+			return m
 	var lf := _lobby_file()
 	return MissionPick.target(host_game, host_mission, host_custom, lf, msn_host, msn_stale)
 
@@ -1637,9 +1647,12 @@ func map_target() -> String:
 func mission_key() -> String:
 	if host_mode or not (host_game in MissionPick.NUMBER_STATES):
 		return ""
-	if host_custom:
-		var lf := _lobby_file().strip_edges().to_upper()
-		return "c:" + lf if lf != "" else ""
+	if host_custom:                                          # (with the lobby's stamp of the file when it says one: two
+		var lf := _lobby_file().strip_edges().to_upper()     # generated missions on the same file told apart; a key
+		if lf == "":                                         # without it is the same as one with it, coop_hud.gd
+			return ""                                        # same_mission)
+		var s := _lobby_sum()
+		return "c:" + lf + ("#" + s if s != "" else "")
 	return "%d" % host_mission if host_mission > 0 else ""
 
 
@@ -1691,9 +1704,17 @@ func _follow_mission() -> void:
 	if heard_t == -1.0 or (clock - heard_t < HST_GATE_S and hst_t < heard_t):
 		return
 	_msn_check()
-	if msn_stale != "" and _host_in_mission() and clock - mission_in_t >= MissionPick.STALE_MAX:
-		msn_stale = ""                                   # (a generated mission on the same file as the last: its
-		                                                 # 'MSN' named, not taken as late for the whole mission)
+	if msn_stale != "" and _host_in_mission():
+		var ms := msn_host.strip_edges().to_upper()
+		if ms != "" and ms != msn_stale.to_upper():
+			msn_stale = ""                               # (his window moved on: its 'MSN' its own from now)
+		elif clock - mission_in_t >= MissionPick.STALE_MAX and _map_loaded() == msn_stale.to_upper():
+			msn_stale = ""                               # (a generated mission on the same file as the last, loaded
+			                                             # here already: named, nothing loaded by it. Not on time alone:
+			                                             # a window later than STALE_MAX loaded the last map again)
+	if old_prev != "" and msn_host.strip_edges().to_upper() == old_next:
+		old_prev = ""                                    # (an older host's window on the map asked: a later 'MSN' of
+		                                                 # the one left is a real way back, a save of it loaded)
 	var want := map_target()
 	if vp == null or want == "" or not vp.has_method("_load_by_label"):
 		return
@@ -1720,6 +1741,9 @@ func _follow_mission() -> void:
 	if msn_want == want:                                     # (asked: on its way, or it failed. Again RETRY_S apart,
 		if msn_tries >= MissionPick.RETRY_MAX or clock - msn_retry_t < MissionPick.RETRY_S:   # RETRY_MAX times)
 			return
+		if _editor_waits(vp):                                # (the mission editor's unsaved-changes box: his answer
+			msn_retry_t = clock                              # loads it, the box not opened again)
+			return
 		msn_tries += 1
 		msn_retry_t = clock
 		_log("map of the host's mission %s still not loaded here (%s): asked again (%d of %d)" % [
@@ -1735,6 +1759,7 @@ func _follow_mission() -> void:
 	if host_game < 0:
 		old_prev = cur                                       # (an older host: the map left, not followed back to)
 		old_prev_lobby = want == _lobby_file().strip_edges().to_upper()
+		old_next = want
 	msn_want = want
 	msn_want_t = clock
 	msn_retry_t = clock
@@ -1742,6 +1767,13 @@ func _follow_mission() -> void:
 	_log("map of the host's mission %s asked (his game: state %d, mission %d%s; loaded here: %s)" % [
 		want, host_game, host_mission, ", custom" if host_custom else "", cur if cur != "" else "none"])
 	_load_ask(vp, want)
+
+
+# the viewer's mission editor has unsaved changes: a load opens its "unsaved changes" box (mission_editor.gd allow_load)
+# and waits for his answer, which loads it then
+func _editor_waits(vp: Node) -> bool:
+	var ed = vp.get("editor") if vp else null
+	return ed is Object and bool(ed.get("dirty")) and ed.get("lg") != null
 
 
 const NOT_HERE_TEXT := "This mission isn't in your game files: you see the host's view on another map."
@@ -1783,26 +1815,39 @@ func _sum_check(vp: Node, want: String, sum: String) -> void:
 
 
 # once in a mission, STALE_MAX s in (his window's 'MSN' had time to name it): the 'HST' number and 'MSN' should name the
-# same mission. Not: said, and 'MSN' trusted for the rest of it (his viewer has it loaded; not a late 'MSN', msn_stale)
+# same mission. Not, the same other one MSN_DIFF_S on (two of his 'MSN'): said, and 'MSN' followed (as it is, map_target)
+# until it names the 'HST' number's. Never a window not on this mission yet: its late 'MSN' (msn_stale), the map it had
+# as the mission began (msn_in: his viewer loads the mission's map only at the game's 'MIS', a slow load or the mission
+# editor's unsaved-changes box can hold it there for longer), its start map (FLAT_MAP)
 func _msn_check() -> void:
-	if msn_checked or not _host_in_mission() or clock - mission_in_t < MissionPick.STALE_MAX or host_custom:
+	if (msn_checked and not msn_trust) or not _host_in_mission() or clock - mission_in_t < MissionPick.STALE_MAX \
+			or host_custom:
 		return
 	var by_no := MissionPick.target(host_game, host_mission, false, "", "", "")
 	var m := msn_host.strip_edges().to_upper()
 	if m == "" or by_no == "":
 		return
-	if m == by_no or m == msn_stale.to_upper():
+	if m == by_no:
+		if msn_trust:
+			_log("the host's window now has mission %d's map (%s): his game's number followed again" % [host_mission, by_no])
+		msn_trust = false
 		msn_checked = true                                   # (the same: done for this mission)
 		msn_diff_t = -100.0
 		return
-	if msn_diff_t < 0.0 or msn_diff_t < mission_in_t:                          # (another: still so MSN_DIFF_S later, two of his 'MSN')
+	if msn_trust:
+		return
+	if m == msn_stale.to_upper() or m == msn_in or m == FLAT_MAP:
+		msn_diff_t = -100.0                                  # (his window not on this mission yet)
+		return
+	if msn_diff_t < mission_in_t or m != msn_diff_m:         # (another: the same one MSN_DIFF_S later)
 		msn_diff_t = clock
+		msn_diff_m = m
 		return
 	if clock - msn_diff_t < MSN_DIFF_S:
 		return
 	msn_checked = true
-	msn_trust = m
-	_log("the host's game says mission %d (%s) but his window has %s loaded: his window's taken" % [host_mission, by_no, m])
+	msn_trust = true
+	_log("the host's game says mission %d (%s) but his window has %s loaded: his window's followed" % [host_mission, by_no, m])
 
 
 # guest: the host's game's state from his 'HST'; out of a mission, the 'MSN' his window says then kept (late, it still
@@ -1813,13 +1858,16 @@ func _hst_said(st: int) -> void:
 	host_game = st
 	if was_in and not _host_in_mission():
 		msn_stale = msn_host
-		msn_trust = ""                                   # (the next mission's 'HST' and 'MSN' checked again: _msn_check)
+		msn_trust = false                                # (the next mission's 'HST' and 'MSN' checked again: _msn_check)
 		msn_checked = false
+		msn_diff_t = -100.0
 	elif _host_in_mission() and not was_in:
 		mission_in_t = clock
+		msn_in = msn_host.strip_edges().to_upper()
 		if hold_said != "" and hold_said == map_target():   # (said as his base named it: again as it starts)
 			_toast(NOT_HERE_TEXT, true)
-	if st != was and (st == MissionPick.BASE or st == MissionPick.LAUNCH) and msn_want != "" and msn_want != _map_loaded():
+	if st != was and (st == MissionPick.BASE or st == MissionPick.LAUNCH) and msn_want != "" and msn_want != _map_loaded() \
+			and not _editor_waits(get_parent()):             # (his editor's box up: his answer loads it, not asked again)
 		_log("map %s asked and still not loaded here: asked again from his %s" % [msn_want, "base" if st == MissionPick.BASE else "launch"])
 		msn_want = ""                                    # (a load that failed: asked again, _follow_mission)
 		msn_tries = 0

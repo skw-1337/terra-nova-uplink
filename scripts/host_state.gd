@@ -30,6 +30,12 @@
 # game first plays its video (state LOADING or AFTER with a video playing), then its debriefing. Shown as soon as the
 # state read AFTER, it came for a second before that video, then again after it (13/12/2026, each mission's end). It
 # shows once a video of the end has played (or the state went through LOADING), or after DEBRIEF_WAIT s without one.
+# Never while the host is down or has aborted (flags 4, 8: the game's death menu, no debriefing): a death menu longer
+# than the 3 s DEBRIEF_WAIT was showed the guest's debriefing over it (gone on Replay Mission, or shown twice after an
+# abort and its end video; v5.6 review, 14/12/2026). The line says the host is choosing there. DEBRIEF_WAIT is past
+# the death's way to that menu (4.4 to 4.7 s, measured 02/12/2026: the flag 4 may come only with the menu), and the
+# debriefing waits DEBRIEF_QUIET s after his copy of a video stopped (the death's video ends, the menu's flag follows).
+# The versus mode (the lobby's 'GLB' "versus"): no column asked of him, no one-man line (his suit is the other side's).
 extends Node
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -65,6 +71,7 @@ var names_read := false
 var host_op_m := 0                                  # the host's own name of mission MISSn host_op_m (0: none said yet)
 var host_op := ""
 var squad := 0                                      # the host's squad size, the lobby's 'GLB' "squad" (0 not known)
+var versus := false                                 # the lobby's 'GLB' "versus" (coop_lobby.gd feed)
 var lobby_node: Node                                # coop_lobby.gd (the guest's outfitting screen), once found
 var lobby_brief := false                            # the briefing text handed to it
 var briefs := PackedStringArray()
@@ -83,7 +90,9 @@ var note_said := ""                                 # the one last shown
 var note_t := -1.0                                  # when it began to show (-1: not yet)
 var note_seen := -100.0                             # the last 'TNB'
 var note_label: Label
-const DEBRIEF_WAIT := 3.0
+const DEBRIEF_WAIT := 6.0
+const DEBRIEF_QUIET := 1.0
+var video_t := -100.0                               # his copy of the host's video last playing or wanted (DEBRIEF_QUIET)
 var end_t := -100.0                                 # the mission's end (MISSION_ON / PAUSED -> another state); -100: none
 var end_seen := true                                # since then, the end's video (or LOADING) seen: his debriefing may show
 var line_in_lobby := false                          # the line handed to the lobby's row (coop_lobby.gd set_host_line)
@@ -151,8 +160,10 @@ func _process(delta: float) -> void:
 		end_seen = true                                 # (the end's video: his debriefing comes after it)
 	# (nor while his copy of the host's video is still to come: 'want' set, decoding or held. LOADING sets end_seen as
 	# this packet comes, before his own video opens: the debriefing came up for the decoding's time, then the video)
-	debrief.show(debrief_due(state, end_seen, clock - end_t) and clock - last < 6.0 and not movie_node.is_playing()
-		and movie_node.want == "")
+	if movie_node.is_playing() or movie_node.want != "":
+		video_t = clock
+	debrief.show(debrief_due(state, end_seen, clock - end_t, host_down or host_aborted) and clock - last < 6.0
+		and clock - video_t >= DEBRIEF_QUIET)
 	_note()
 	var t := _text()
 	if movie_node.is_playing():
@@ -196,9 +207,9 @@ func _end_step(was: int) -> void:
 
 
 # his debriefing may show: the host's game on it (AFTER), after the end's video (or LOADING), or DEBRIEF_WAIT s after the
-# mission's end without one
-static func debrief_due(st: int, seen: bool, since_end: float) -> bool:
-	return st == AFTER and (seen or since_end >= DEBRIEF_WAIT)
+# mission's end without one; never with the host down or the mission aborted (down: the game's death menu, no debriefing)
+static func debrief_due(st: int, seen: bool, since_end: float, down := false) -> bool:
+	return st == AFTER and not down and (seen or since_end >= DEBRIEF_WAIT)
 
 
 func _text() -> String:
@@ -221,6 +232,8 @@ func _text() -> String:
 		BRIEFING:
 			return "The host is watching the briefing" + (" of " + m if m != "" else "") + ". You join when he picks the squad."
 		OUTFIT:
+			if versus:
+				return "The host is outfitting his squad" + (" for " + m if m != "" else "") + ": in versus, you fight it."
 			if squad == 1:
 				return "The host is outfitting" + (" for " + m if m != "" else "") + ": a one-man mission, you follow him."
 			return "The host is picking the squad" + (" for " + m if m != "" else "") + ": take a column below."
@@ -233,7 +246,10 @@ func _text() -> String:
 				return "The host is in photo mode: his game is paused."
 			return "The host's game is paused (pause, options, map, help)."
 		AFTER:
-			return _ended("Mission over: the host is on the debriefing.")
+			var e := _ended("Mission over: the host is on the debriefing.")
+			if host_down or host_aborted:
+				e += " He is choosing: Replay Mission or the main menu."   # (the game's death menu)
+			return e
 		MISSION_ON:
 			if host_photo:
 				return "The host is in photo mode: his game is paused."
@@ -289,6 +305,11 @@ func host_name(msnfile: String, op: String) -> void:
 # the host's squad size (coop_lobby.gd feed, the lobby's "squad": 1 a one-man mission, 0 not known)
 func host_squad(n: int) -> void:
 	squad = n
+
+
+# the versus mode (coop_lobby.gd feed, the lobby's "versus"; an older host: false)
+func host_versus(on: bool) -> void:
+	versus = on
 
 
 # the guest's outfitting screen (coop_lobby.gd), when it is up: the briefing text goes in its panel

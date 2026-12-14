@@ -105,6 +105,9 @@ const FLASH_S := 4.0
 var host_line: Label                   # where the host's game is (host_state.gd set_host_line), under the title
 var shield: Control                    # over the lobby while it is covered (_covered): its clicks stop there
 var covered := false
+# The mouse's arrow, made visible as the lobby shows: not while the host's video covers it (coop_movie.gd hides the
+# arrow over its video; forced visible here it showed over the video; v5.6 review, 14/12/2026): once it no longer does
+var pointer_due := false
 var join_t := -100.0                   # our last TAKE THIS COLUMN: a LEAVE right after it is the same double click
 const LEAVE_AFTER_JOIN := 1.0          # (the column's card is built again with LEAVE where TAKE was)
 const HOST_LAUNCH := 8                 # host_state.gd LAUNCH
@@ -494,6 +497,8 @@ func feed(pk: PackedByteArray) -> void:
 		hs.host_name(str(st.get("msnfile", "")), str(st.get("op", "")))
 	if hs and hs.has_method("host_squad"):           # (a one-man mission: his banner says so, not "take a column")
 		hs.host_squad(int(st.get("squad", 0)))
+	if hs and hs.has_method("host_versus"):          # (versus: no column asked of him)
+		hs.host_versus(bool(st.get("versus", false)))
 	_refresh()
 	_chat_refresh()
 	_mission_map()
@@ -506,14 +511,16 @@ func _process(delta: float) -> void:
 	if want != shown:
 		shown = want
 		root.visible = want
-		if want:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		pointer_due = want                           # (the arrow: shown once nothing covers the lobby)
 	var cover := shown and _covered()
 	if cover != covered:
 		covered = cover
 		shield.visible = cover
 		if cover:
 			_drop_focus()
+	if pointer_due and shown and not covered:
+		pointer_due = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	if not shown:
 		return
 	var flash := clock < flash_until and str(st.get("hold", "")) != ""
@@ -601,7 +608,7 @@ func _refresh() -> void:
 	# twice a second the same state: rebuilt only when it changed (else an open drop-down would close)
 	var sig := JSON.stringify([st.get("cols"), st.get("col"), st.get("locked"), st.get("outfit"), st.get("pilots"),
 		st.get("suits"), st.get("weapons"), st.get("asf"), st.get("ready"), st.get("host_col"), st.get("op"),
-		st.get("squad"), st.get("names"), st.get("hold")])
+		st.get("squad"), st.get("names"), st.get("hold"), st.get("versus")])
 	if sig == built_sig:
 		return
 	built_sig = sig
@@ -627,7 +634,7 @@ func _refresh() -> void:
 		# he locked it: coop_lobby.py guard, so no "editing" mark there)
 	picker.visible = true
 	# (nothing of his to outfit nor confirm: a one-man mission, he follows the host; or no column on yet)
-	loadout_panel.visible = not one_man(st) and (cols_on(st) or st.get("outfit", false))
+	loadout_panel.visible = not one_man(st) and not versus(st) and (cols_on(st) or st.get("outfit", false))
 	_fill_picker(cols[col] if col > 0 and col < cols.size() else {}, locked, col > 0)
 	busy = false
 
@@ -637,6 +644,8 @@ func _refresh() -> void:
 static func info_text(st: Dictionary, col: int, locked: bool) -> String:
 	var hold := str(st.get("hold", ""))
 	var t := ""
+	if versus(st):
+		return "Versus: you fight the host's squad with a suit of the other side.  Its columns are his."
 	if one_man(st):
 		return "A one-man mission: no teammate's column to take.  You follow the host."
 	elif not st.get("outfit", false) and not cols_on(st):
@@ -663,6 +672,12 @@ static func info_text(st: Dictionary, col: int, locked: bool) -> String:
 # outfitting screen they may all read off without the mission being a one-man one
 static func one_man(s: Dictionary) -> bool:
 	return int(s.get("squad", 0)) == 1
+
+
+# the versus mode, as the host's bridge says it ("versus": coop_lobby.py; absent: an older host, not versus): his suit
+# is one of the other side's, the squad's columns are none of his (no column to take, nothing asked of him)
+static func versus(s: Dictionary) -> bool:
+	return bool(s.get("versus", false))
 
 
 static func cols_n(s: Dictionary) -> int:
@@ -741,7 +756,9 @@ func _column_card(i: int, c: Dictionary, mine: int, locked: bool, editing: bool)
 			v.add_child(_plate(_weapon_name(int(w[arm + 1])), BLUE))
 	var asf := int(c.get("asf", 0))
 	v.add_child(_plate(_asf_name(asf), RED if asf < 2 else BLUE))
-	if i > 0 and i != mine and not (locked and mine > 0):
+	if versus(st):
+		pass                                           # (versus: no column of the squad is his)
+	elif i > 0 and i != mine and not (locked and mine > 0):
 		var b := _button("TAKE THIS COLUMN", BLUE)
 		b.pressed.connect(func(): _sound(SND_PICK); join_t = clock; _send({"act": "join", "col": i}))
 		v.add_child(b)

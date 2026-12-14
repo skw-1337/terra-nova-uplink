@@ -50,6 +50,17 @@ var start_us := -1                                  # engine usec when the host'
 var first_seen_us := 0
 var marks := []                                     # [engine usec, frame] of the host's last packets
 var held := false                                   # the host's game said its frame 0 (or not yet known): shown still
+# v5.6 review (14/12/2026): a frame 'not known' for good (or frame 0 for good) held the first frame over the window for
+# ever: the lobby under it shielded (no column, no READY), the debriefing kept waiting, the mouse's arrow hidden. Held
+# HELD_MAX s at most. And a frame number that no longer moves (the host's video over, its player not cleared): its tail
+# played, stopped, the next packet opened the same name again, in a loop (the window flickering, the lobby's shield
+# and the arrow going on and off). Stopped after STILL_MAX s, and a video ended (or stopped so) is not opened again
+# until another video, or none, is said
+const HELD_MAX := 6.0
+const STILL_MAX := 2.0
+var ended := ""                                     # the video last ended: not opened again while it is still said
+var still_fr := -1                                  # the host's last frame (>= 1), and since when (engine usec)
+var still_us := 0
 var cur := ""                                       # the video loaded
 var file: FileAccess
 var w := 0
@@ -128,8 +139,22 @@ func host(state: int, movie: String, frame: int, mission: int, custom: bool) -> 
 	var now := Time.get_ticks_usec()
 	if not plays:
 		want = ""
+		ended = ""                                  # (none said: the same video may play again later)
+		return
+	if movie != ended:
+		ended = ""                                  # (another video)
+	else:
+		want = ""                                   # (ended: not again)
+		return
+	if frame >= 1 and frame != still_fr:
+		still_fr = frame
+		still_us = now
+	elif frame >= 1 and movie == want and now - still_us > STILL_MAX * 1e6:
+		_end()                                      # (its frame no longer moves: over)
 		return
 	if movie != want:
+		still_fr = frame if frame >= 1 else -1
+		still_us = now
 		want = movie
 		start_us = -1
 		marks.clear()
@@ -299,9 +324,21 @@ func _mouse_step() -> void:
 	was_playing = playing
 
 
+# the video wanted ended (played to its end, its frame still, held too long): stopped, not opened again while said
+func _end() -> void:
+	if want != "":
+		ended = want
+	want = ""
+	if playing or cur != "":
+		_stop()
+
+
 func _process(_delta: float) -> void:
 	_pump()
 	_mouse_step()
+	if want != "" and held and start_us < 0 and Time.get_ticks_usec() - first_seen_us > HELD_MAX * 1e6:
+		print("coop video: %s held %.0f s on its first frame: stopped" % [want, HELD_MAX])
+		_end()
 	if not on or want == "" or (cur != "" and cur != want):
 		if playing or cur != "":
 			_stop()
@@ -325,8 +362,7 @@ func _process(_delta: float) -> void:
 	var p := (Time.get_ticks_usec() - start_us) / 1e6
 	var dur := frames * period
 	if p >= dur + 0.3:
-		_stop()
-		want = ""
+		_end()
 		return
 	if p < 0.0:
 		return
@@ -440,6 +476,9 @@ func _stop() -> void:
 
 
 func _exit_tree() -> void:
+	if hid_mouse and Input.mouse_mode == Input.MOUSE_MODE_HIDDEN:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE   # (the arrow it hid: given back)
+	hid_mouse = false
 	jobs.clear()
 	if worker != null:
 		worker.wait_to_finish()

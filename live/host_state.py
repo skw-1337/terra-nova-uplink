@@ -64,6 +64,13 @@ FRAME_AT = 0x370
 # before the mission has run once (MISSION_ON seen), for LOAD_HOLD s at most: LAUNCH. (A bridge started with the host
 # paused in a mission: PAUSED as before.)
 LOAD_HOLD = 5.0
+# Off Mission Outfitting with another video than its last one, not in a mission (v5.6 review, 14/12/2026): it read LAUNCH
+# for as long as it lasted, with no limit, and before the briefing's own check: the host going back from the outfitting
+# screen to the briefing (BRIEFnnA played again) read LAUNCH, the guest's lobby hidden and his changes refused, the
+# host's lobby controls hidden. Now a briefing's video really playing there (its frame read) is BRIEFING (the screen's
+# redraws, no video playing, stay OUTFIT), and LAUNCH lasts LAUNCH_HOLD s after it began or after a video was last seen
+# playing (the launch's video), then the mission not begun: read on as any other screen (LOADING at the end)
+LAUNCH_HOLD = 8.0
 
 
 def campaign_no(mission):
@@ -148,6 +155,7 @@ class HostState:
                                                 # options) is the host's own, not a Yes to the failed mission's box
         self.outfit_mov = ''                    # the video last opened while Mission Outfitting was seen
         self.in_t, self.played = 0.0, False     # this mission's start; it has run once (LOAD_HOLD)
+        self.launch_t0 = self.launch_vid_t = None   # LAUNCH off the outfitting screen: since, a video last seen (LAUNCH_HOLD)
 
     def _u16(self, a):
         return struct.unpack('<H', self.g.read(a, 2))[0]
@@ -240,6 +248,19 @@ class HostState:
             f |= 64
         return f
 
+    def _video_frame(self, movie):
+        """the frame of the video playing now (MovieFrame: 0xFFFF none, 0xFFFE not known)"""
+        return self.movie.frame(movie)
+
+    def _launch(self, movie, now):
+        """off the outfitting screen with another video than its last one: LAUNCH for LAUNCH_HOLD s after it began or
+        after a video was last seen playing (or not known yet); then False (the mission not begun: another screen)"""
+        if self.launch_t0 is None:
+            self.launch_t0 = now
+        if movie and self._video_frame(movie) != 0xFFFF:
+            self.launch_vid_t = now
+        return now - max(self.launch_t0, self.launch_vid_t or 0.0) <= LAUNCH_HOLD
+
     def read(self, menu_flag=False, movie='', now=None):
         now = time.time() if now is None else now
         g = self.g
@@ -272,6 +293,7 @@ class HostState:
                 # notes flickered; a new mission clears the game's abort dword, 0x26180D)
                 self.aborted = self.failed = self.fail_open = self.fail_no = False
             self.was_in, self.outfitted = True, False
+            self.launch_t0 = self.launch_vid_t = None
             if not self.aborted:
                 self._fail_answer()
             dead = dead and not self.stale
@@ -286,9 +308,15 @@ class HostState:
                 self.why = ''                           # host down)
             if st == OUTFIT:
                 self.outfitted, self.outfit_mov = True, movie
-        elif self.outfitted:
-            st = LAUNCH if movie != self.outfit_mov else OUTFIT   # Outfit Complete: its video, the mission loading;
-                                                                  # else a redraw of that screen
+                self.launch_t0 = self.launch_vid_t = None
+        elif self.outfitted and movie.startswith('BRIEF') and self._video_frame(movie) < 0xFFFE:
+            st = BRIEFING                               # back to the briefing: its video playing again (LAUNCH_HOLD)
+            self.outfitted = False
+            self.launch_t0 = self.launch_vid_t = None
+        elif self.outfitted and movie == self.outfit_mov:
+            st = OUTFIT                                 # a redraw of that screen
+        elif self.outfitted and self._launch(movie, now):
+            st = LAUNCH                                 # Outfit Complete: its video, the mission loading
         elif movie.startswith('BRIEF'):
             st = BRIEFING
         elif movie in ('LGA', 'OPENERA'):
@@ -300,7 +328,7 @@ class HostState:
                 self.down = True                        # his death's video, then the game's death menu; that menu
                 self.why = 'the death camera' if dead else "the game's death menu"   # also ends an abort)
         else:
-            st = self.state if self.state != NONE else LOADING
+            st = self.state if self.state not in (NONE, LAUNCH) else LOADING   # (a LAUNCH past LAUNCH_HOLD: not kept)
         return st, mission, movie
 
     def step(self, menu_flag=False, movie=''):

@@ -397,7 +397,7 @@ func _process(delta: float) -> void:
 		while udp_in.get_available_packet_count() > 0:
 			var pk := udp_in.get_packet()
 			if pk.size() >= 5 and pk[0] == 72 and pk[1] == 83 and pk[2] == 84:   # 'HST': where our own game is
-				_host_game(pk[4], hst_video(pk))
+				_host_game(pk[4], hst_video_at(pk, hst_seen, clock))
 			elif pk.size() > 3 and pk[0] == 84 and pk[1] == 78 and pk[2] == 66:   # 'TNB': our game's TN+ coop build
 				_tnp_build(pk)
 			elif pk.size() >= 15 and pk[0] == 83 and pk[1] == 75 and pk[2] == 80:   # 'SKP': the vote to skip our video
@@ -1685,6 +1685,26 @@ static func hst_video(pk: PackedByteArray) -> bool:
 	if pk.size() < 18 or pk[4] in [2, 3, 7, 9, 10] or pk.slice(7, 15).get_string_from_ascii().strip_edges() == "HISPLASA":
 		return false
 	return pk.decode_u16(16) < 0xFFFE
+
+
+# hst_video with what the packets before said (mem: this window's, hst_seen): a frame number that no longer moves is no
+# video playing (v5.6 review, 14/12/2026: the host's video over, its player not cleared, the frame said stayed the last
+# one, and the host's lobby controls stayed hidden): a frame >= 1 the same for HST_STILL s, frame 0 (held on its first
+# frame) for HST_HELD s. LAUNCH (8) as before otherwise: host_state.py bounds it (LAUNCH_HOLD)
+const HST_STILL := 2.0
+const HST_HELD := 6.0
+var hst_seen := {}
+
+
+static func hst_video_at(pk: PackedByteArray, mem: Dictionary, now: float) -> bool:
+	var fr := pk.decode_u16(16) if pk.size() >= 18 else -1
+	var key := (pk.slice(7, 15).get_string_from_ascii().strip_edges() if pk.size() >= 15 else "") + "/%d" % fr
+	if key != str(mem.get("key", "")):
+		mem["key"] = key
+		mem["t"] = now
+	if fr >= 0 and fr < 0xFFFE and now - float(mem["t"]) >= (HST_STILL if fr >= 1 else HST_HELD):
+		return false
+	return hst_video(pk)
 
 
 # host: the state of our own game, from the bridge's 'HST' (it goes to the guest when one is connected). Its videos:

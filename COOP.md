@@ -69,7 +69,7 @@ The keys below are the game's defaults on a QWERTY keyboard. They go by the key'
 
 With the mouse free, click the cockpit's buttons, right-click a name in the COMM panel to take that squadmate, or click your map to put a marker the host sees too (right-click takes it away).
 
-Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY keyboard W is Z, A is Q, Q is A, and M is the comma key. The launcher's **Controls** page shows every key with your keyboard's letters. The keys you change there work for the guest too, except Tab, F1, F6 and F8.
+Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY keyboard W is Z, A is Q, Q is A, and M is the comma key. The launcher's **Controls** page shows every key with your keyboard's letters. The keys you change there work for the guest too, except Tab, F6 and F8.
 
 A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its buttons are on the **Controls** page.
 

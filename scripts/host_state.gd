@@ -37,7 +37,8 @@
 # debriefing waits DEBRIEF_QUIET s after his copy of a video stopped (the death's video ends, the menu's flag follows).
 # The versus mode (the lobby's 'GLB' "versus"): no column asked of him, no one-man line (his suit is the other side's).
 # The text briefing over his view (no lobby up) is small (14/12/2026: centred, 62 % of the width and with no height
-# cap, it covered 42 to 49 % of the screen at 1080p, a long one ran off the bottom): in the top left corner, a third
+# cap, it covered 42 to 49 % of the screen at 1080p, a long one ran off the bottom): in the top left corner (under
+# his status line and the host's line when it would meet them: _brief_avoid), a third
 # of the width at most (BRIEF_W), a quarter of the height at most (BRIEF_MAXH); a longer text rolls a line every
 # BRIEF_STEP_S s after BRIEF_HOLD_S s (then from the top again), dims to BRIEF_FADE_A after BRIEF_FADE_S s. F1 folds it
 # to its title and back (bright again, from the top). F1 is kept from the game while the panel shows (brief_key): the
@@ -215,7 +216,7 @@ func _process(delta: float) -> void:
 	sb.content_margin_bottom = 8 * k
 	label.add_theme_stylebox_override("normal", sb)
 	label.reset_size()
-	label.position = Vector2(roundf((vs.x - label.size.x) * 0.5), roundf(vs.y * 0.06))
+	label.position = _line_at(vs, label.size)
 
 
 # each 'HST': the mission's end noted (its debriefing waits for the end's video: debrief_due)
@@ -524,14 +525,45 @@ func _brief_small(vs: Vector2) -> void:
 	panel.custom_minimum_size = Vector2(w, 0)
 	panel.reset_size()
 	panel.size = Vector2(w, panel.get_combined_minimum_size().y)
+	# under what it would cover: his own status line (coop_net.gd, top left), the host's line (centred). Its height is
+	# set above from the window's alone: moved down, it stays within BRIEF_MAXH
 	var at := Vector2(roundf(16 * k), roundf(16 * k))
-	if label.visible:                                   # (the line of where the host's game is, centred: under it if
-		var lr := Rect2(label.position, label.size)     # the two meet)
-		if lr.position.x < at.x + w and lr.end.x > at.x:
-			at.y = maxf(at.y, lr.end.y + roundf(8 * k))
+	var h := panel.size.y
+	var avoid := _brief_avoid(vs)
+	for i in avoid.size() + 1:
+		var moved := false
+		for r: Rect2 in avoid:
+			if r.intersects(Rect2(at, Vector2(w, h))):
+				at.y = r.end.y + roundf(8 * k)
+				moved = true
+		if not moved:
+			break
+	at.y = minf(at.y, vs.y - h)
 	panel.position = at
 	panel.modulate.a = lerpf(1.0, BRIEF_FADE_A, clampf(t - BRIEF_FADE_S, 0.0, 1.0))
 	panel.visible = true
+
+
+# what the small panel keeps clear of, as they are this frame: the guest's status line (coop_net.gd's 'label' at
+# (12, 8), layer 10: ONLINE · CONNECTED TO HOST, LINK LOST..., never hidden on the guest's side) and the host's line
+# (this node's, centred: _line_at; measured from its text, not its last laid-out size)
+func _brief_avoid(vs: Vector2) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if v != null:
+		for n in v.get_children():
+			if n is CanvasLayer and (n as CanvasLayer).visible:
+				var l = n.get("label")
+				if l is Label and (l as Label).visible and (l as Label).text != "":
+					out.append(Rect2((l as Label).position, (l as Label).get_combined_minimum_size()))
+	if label.visible and label.text != "":
+		var s := label.get_combined_minimum_size()
+		out.append(Rect2(_line_at(vs, s), s))
+	return out
+
+
+# the host's line: centred, at 6 % of the window's height
+func _line_at(vs: Vector2, s: Vector2) -> Vector2:
+	return Vector2(roundf((vs.x - s.x) * 0.5), roundf(vs.y * 0.06))
 
 
 # F1 while the small panel shows: folds it or opens it again; kept from the game (its release too). Not while Uplink's

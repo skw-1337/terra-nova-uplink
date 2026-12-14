@@ -1,7 +1,8 @@
 # Test, without the game, of the co-op guest's text briefing over his view (host_state.gd brief_place, 14/12/2026:
 # the old panel covered 42 to 49 % of the screen at 1080p). At 1280x720, 1920x1080, 2560x1440 and 3840x2160: inside
 # the window, 34 % of its width and 25 % of its height at most, its text 11 px or more; under the host's line when
-# the two meet; a long text rolls (BRIEF_HOLD_S, then a line every BRIEF_STEP_S, then from the top again), a short one
+# the two meet, even one changed this frame; never over the guest's own status line (coop_net.gd, (12, 8), two lines
+# at 16 px: CONNECTED TO HOST, LINK LOST, CONNECTION FAILED); a long text rolls (BRIEF_HOLD_S, then a line every BRIEF_STEP_S, then from the top again), a short one
 # does not; dimmed after BRIEF_FADE_S; F1 folds it and opens it again, its press and release kept from the game, not
 # when the panel is not there or Uplink's menu is open; TN_COOP_BRIEF_SMALL=0 (brief_small false): the old panel,
 # centred at 13 % of the height. The host_state.gd node is never put in the tree (no _ready: no port); only its panel
@@ -29,6 +30,12 @@ class Menu:
 class Viewer:
 	extends Node
 	var uplink_menu := Menu.new()
+
+
+# coop_net.gd as the guest's window has it: a CanvasLayer (layer 10) and its status 'label' at (12, 8), font 16, two lines
+class Status:
+	extends CanvasLayer
+	var label: Label
 
 
 func _check(ok: bool, what: String) -> void:
@@ -124,6 +131,71 @@ func _run() -> void:
 			else:
 				_check(r.position.y < vs.y * 0.05, t + ": at the top (y %d)" % r.position.y)
 	hs.label.visible = false
+
+	# the guest's own status line (coop_net.gd, top left, never hidden on his side): never under the panel
+	root.add_child(hs.v)
+	var st := Status.new()
+	st.layer = 10
+	st.label = Label.new()
+	st.label.position = Vector2(12, 8)
+	st.label.add_theme_font_size_override("font_size", 16)
+	st.label.add_theme_constant_override("outline_size", 4)
+	st.add_child(st.label)
+	hs.v.add_child(st)
+	const STATUS := ["● ONLINE · CONNECTED TO HOST\n   skw-1337   2.4 Mbit/s · 38 ms",
+		"● ONLINE · LINK LOST\n   nothing from A-Rather-Long-Steam-Name for 12 s",
+		"● ONLINE · CONNECTION FAILED\n   Could not connect to skw-1337 (firewall or network): timeout"]
+	for vs in SIZES:
+		var k := clampf(vs.y / 1080.0, 0.7, 2.2)
+		for i in STATUS.size() + 1:
+			var hls := Vector2.ZERO
+			var with_line: bool = i == STATUS.size()
+			st.label.text = STATUS[mini(i, STATUS.size() - 1)]
+			hs.label.visible = with_line
+			if with_line:
+				hs.label.add_theme_font_size_override("font_size", maxi(12, roundi(22 * k)))
+				hs.label.text = "The host is watching the briefing of Mission 29 (Operation Sparkplug). You join when he picks the squad."
+				await process_frame                      # (a new font size reaches the Label's theme a frame late)
+				hs.label.reset_size()
+				hls = hs.label.get_combined_minimum_size()
+				hs.label.position = hs._line_at(vs, hls)
+			await _place(hs, vs)
+			var r: Rect2 = Rect2(hs.panel.position, hs.panel.size)
+			var sr := Rect2(st.label.position, st.label.get_combined_minimum_size())
+			var t := "%dx%d status '%s'%s" % [vs.x, vs.y, st.label.text.split("\n")[0], " + host's line" if with_line else ""]
+			_check(not sr.intersects(r), t + ": not over the status line (%s, panel %s)" % [sr, r])
+			if with_line:
+				_check(not Rect2(hs.label.position, hls).intersects(r), t + ": not over the host's line (%s)" % Rect2(hs.label.position, hls))
+			_check(Rect2(Vector2.ZERO, vs).encloses(r), t + ": inside the window")
+			_check(r.size.x <= vs.x * 0.34 + 0.5, t + ": width %.1f %% <= 34 %%" % (r.size.x / vs.x * 100))
+			_check(r.size.y <= vs.y * 0.25 + 0.5, t + ": height %.1f %% <= 25 %%" % (r.size.y / vs.y * 100))
+	hs.label.visible = false
+	st.label.visible = false
+	var vs0 := Vector2(1920, 1080)
+	await _place(hs, vs0)
+	_check(hs.panel.position.y < vs0.y * 0.05, "status line hidden: the panel at the top again (y %d)" % hs.panel.position.y)
+	st.visible = false
+	st.label.visible = true
+	await _place(hs, vs0)
+	_check(hs.panel.position.y < vs0.y * 0.05, "its layer hidden: the panel at the top (y %d)" % hs.panel.position.y)
+	st.visible = true
+
+	# the host's line changed this frame, not laid out again yet: kept clear of its new text all the same
+	st.label.visible = false
+	hs.label.visible = true
+	hs.label.text = "Briefing"
+	hs.label.reset_size()
+	hs.label.position = hs._line_at(vs0, hs.label.size)
+	await _place(hs, vs0)
+	_check(hs.panel.position.y < vs0.y * 0.05, "a short host's line clear of it: the panel at the top (y %d)" % hs.panel.position.y)
+	hs.label.text = "The host is watching the briefing of Mission 29 (Operation Sparkplug). You join when he picks the squad."
+	hs.brief_place(vs0)                              # (same frame: no layout in between)
+	var ms: Vector2 = hs.label.get_combined_minimum_size()
+	var fresh := Rect2(hs._line_at(vs0, ms), ms)
+	_check(not fresh.intersects(Rect2(hs.panel.position, hs.panel.size)), "the host's new line, same frame: not under the panel")
+	hs.label.visible = false
+	st.label.visible = true
+	st.label.text = ""
 
 	# rolling, at 1080p
 	var vs := Vector2(1920, 1080)

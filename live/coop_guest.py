@@ -828,12 +828,13 @@ class Guest:
                 g.write(PROJ + PROJ_N * rec + 0x16, struct.pack('<i', -1))
         taken = g.read(G_HIT, 1)[0] == 0                     # (read once: the cave clears it on its own time)
         if taken:                                            # the cave took the last hit: retire, send the next
+            gt = uh.game_clock(g) if uh.FREEZE else None    # (the take's clock read after G_HIT: no frame lost)
             todo = []
             for i in self.retire:
                 k = vs.get(i)
                 if k is not None and k[3]:
                     del vs[i]
-                    pend[i] = (k[0], k[1], [now, gc, 0])      # (two game frames from now)
+                    pend[i] = (k[0], k[1], [now, gt, 0])      # (two game frames from now)
                 else:
                     todo.append(i)
             for i in todo:

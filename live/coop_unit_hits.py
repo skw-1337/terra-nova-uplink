@@ -185,7 +185,8 @@ class UnitHits:
         self.pending = wait
         if g.read(G_HIT, 1)[0] == 0:                          # the game took the last hit: retire it, send the next
             if self.freeze:
-                self.pending += [(i, rec, who, [now, gc, 0]) for i, rec, who in self.retire]   # (frames from now)
+                gt = game_clock(g)                            # (the take's clock read after G_HIT: no frame lost)
+                self.pending += [(i, rec, who, [now, gt, 0]) for i, rec, who in self.retire]   # (frames from now)
             else:
                 for i, rec, who in self.retire:
                     if his_shot(g, M, i, who, rec) is not None:

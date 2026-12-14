@@ -21,6 +21,7 @@ from coop_name import NameTag
 from guest_equipment import GuestEquipment
 from coop_aim import GuestAim
 from coop_unit_hits import UnitHits, ON as UNIT_HITS_ON
+import coop_unit_hits
 import coop_map_split
 from coop_own_sound import OwnSounds
 from coop_world_sound import WorldSounds
@@ -647,6 +648,7 @@ class Guest:
         self.lock_seen = []
         self.heights, self.heights_t = {}, 0.0                 # the models' heights (model_height)
         self.shots, self.hits, self.retire = {}, [], []      # versus: the guest's projectiles (last spot), hits to send
+        self.vs_rec = {}                                       # versus: shot -> (its record, its shooter, frozen)
         self.squad, self.state, self.down_t, self.hud_t, self.amax, self.next = [], OK, 0.0, 0.0, 1, False
         self.down_gid = 0                                      # the suit he lost (EVAC: the game may fly it out after)
         self.x_t = -1e9                                        # his last 'X', monotonic (a packet late after it is not a join)
@@ -799,20 +801,34 @@ class Guest:
         return bytes([len(out)]) + b''.join(out) + slots + bytes([1 if self.jump_ok() else 0, en])
 
     def versus_hits(self, me):
-        g, M = self.g, self.master
+        # His shot that crosses the host is frozen there as the game's own impact (coop_unit_hits.py, freeze: range 0,
+        # the host's x, y, z on it; TN_COOP_HIT_FREEZE=0: as before), else an explosive one flew on to the ground and
+        # blew up a second time. A spent shot, or a slot / record taken by another, is neither handed nor retired.
+        g, M, uh = self.g, self.master, coop_unit_hits
+        vs = self.__dict__.setdefault('vs_rec', {})
         if g.read(G_HIT, 1)[0] == 0:                         # the cave took the last hit: retire, send the next
             for i in self.retire:
+                k = vs.pop(i, None)
                 if g.read(M + 0x25 * i, 2) != b'':      # gone already
+                    continue
+                if k is not None and uh.his_shot(g, M, i, k[1], k[0]) is None:   # another's slot or record by now
                     continue
                 rec = struct.unpack('<h', g.read(M + 0x25 * i + 3, 2))[0]
                 g.write(PROJ + PROJ_N * rec + 0x16, struct.pack('<i', -1))
             self.retire = []
-            if self.hits:
+            while self.hits:
                 i = self.hits.pop(0)
+                k = vs.get(i)
+                if k is None or uh.his_shot(g, M, i, k[1], k[0]) is None or (k[2] and uh.left(g, k[0]) != 0):
+                    vs.pop(i, None)                           # gone, reused or ended otherwise: no hit
+                    continue
+                if k[2]:
+                    uh.place(g, M, i, me)                     # (the host has moved since)
                 g.write(G_HIT + 2, struct.pack('<HHH', me, 0, i))
                 g.write(G_HIT, b'\x01')
                 self.retire.append(i)
                 print('versus: hit on the host', flush=True)
+                break
         hx, hy, hz = (self.i32(M + me * 0x25 + o) / 65536 for o in (0x0F, 0x13, 0x17))
         tab = g.read(M, 0x25 * self.nent)
         seen = {}
@@ -829,10 +845,17 @@ class Guest:
                 seen[i] = 'done'
                 continue
             seen[i] = p
-            if self.crosses(last or p, p, (hx, hy, hz)):
-                self.hits.append(i)
+            k = struct.unpack_from('<h', b, 3)[0]
+            spent = struct.unpack_from('<i', rec, 0x16)[0] <= 0
+            if not spent and self.crosses(last or p, p, (hx, hy, hz)):
                 seen[i] = 'done'
+                if uh.his_shot(g, M, i, self.gid, k) is not None and uh.left(g, k) > 0:
+                    if uh.FREEZE:
+                        uh.freeze(g, M, i, k, me)
+                    vs[i] = (k, self.gid, uh.FREEZE)
+                    self.hits.append(i)
             elif struct.unpack_from('<i', rec, 0x16)[0] == 0 and i not in self.retire:
+                vs[i] = (k, self.gid, False)
                 self.retire.append(i)                         # spent (hit the ground): free its slot
                 seen[i] = 'done'
         self.shots = seen

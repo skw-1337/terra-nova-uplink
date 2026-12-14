@@ -7,13 +7,24 @@
 # where it is NOW on the host, the game is handed the hit (G_HIT mailbox: the game's damage queue, 0x2D64E8: damage by
 # weapon, side, shield, armour, death) and the projectile is retired, as a hit ends it. Only that unit: like the
 # game's own shots, his pass through the others. TN_COOP_UNIT_HITS=0: off (the shots as before).
+# The hit is frozen as the game's own impact (14/12/2026, rig QA: his missiles did 5-8 % more than the host's, 1849
+# and 1900 against 1751): the game ends the host's missile by copying its target's place onto it (MASTER[target]+0xF
+# onto MASTER[proj]+0xF) and its range to 0, so its blast is at the target's middle (d = 0) and it never moves again
+# (the game's moves return at range 0). His went on flying until the retire (range -1) a bridge tick later: met the
+# ground meanwhile, the game's ground contact made a second blast behind the unit. Now, as soon as his shot crosses the
+# unit: range 0 and the unit's x, y, z on it (the game's copy is 18 bytes: the 6 after x, y, z are the heading +0x1B,
+# pitch +0x1D and +0x1F, not copied: the blast does not use them and his shot keeps its own facing on screen); the
+# unit's place again when the hit is handed (it has moved since). A shot of his already spent (range 0 or less), or a
+# slot taken by another entity or record, is neither frozen, nor handed, nor retired. TN_COOP_HIT_FREEZE=0: as before.
 import os, struct, time
 from coop_aim import UNIT_BODY
 from game_addr import ga
 
 ON = os.environ.get('TN_COOP_UNIT_HITS') != '0'
+FREEZE = os.environ.get('TN_COOP_HIT_FREEZE') != '0'
 G_HIT = 0x46C200                  # (coop_guest.py) 1 = a hit to take, +2 the entity hit, +6 the projectile
 PROJ, PROJ_N = ga(0x39BDF0), 0x1E      # projectile records: +6 the shooter, +0x16 range left
+LEFT = 0x16
 FRESH = 0.4                        # a projectile of his that appears this long after his fire is that shot's (s)
 SLACK = 0.05                       # (the body a little wider than the cast's: the projectile's steps are long)
 
@@ -27,14 +38,45 @@ def crosses(a, b, c, r, lo, hi):
     return (x - c[0]) ** 2 + (y - c[1]) ** 2 < (r + SLACK) ** 2 and c[2] + lo - SLACK < z < c[2] + hi + SLACK
 
 
+def his_shot(g, M, i, gid, rec=None):
+    """entity i is still a live projectile (class 5) shot by suit gid, in record rec if given: its record, else None"""
+    b = g.read(M + 0x25 * i, 5)
+    if not (gid and b[0] and b[1] == 5):
+        return None
+    r = struct.unpack_from('<h', b, 3)[0]
+    if rec is not None and r != rec:
+        return None
+    if struct.unpack('<h', g.read(PROJ + PROJ_N * r + 6, 2))[0] != gid:
+        return None
+    return r
+
+
+def left(g, rec):
+    """a projectile record's range left"""
+    return struct.unpack('<i', g.read(PROJ + PROJ_N * rec + LEFT, 4))[0]
+
+
+def freeze(g, M, i, rec, e):
+    """his shot i (record rec) ended on entity e as the game ends the host's missile: range 0 first (the game moves it
+    no more), then e's x, y, z on it (its blast at e's middle)"""
+    g.write(PROJ + PROJ_N * rec + LEFT, struct.pack('<i', 0))
+    g.write(M + 0x25 * i + 0x0F, g.read(M + 0x25 * e + 0x0F, 12))
+
+
+def place(g, M, i, e):
+    """e's x, y, z on the frozen shot i again (when the hit is handed: e has moved since)"""
+    g.write(M + 0x25 * i + 0x0F, g.read(M + 0x25 * e + 0x0F, 12))
+
+
 class UnitHits:
     def __init__(self, guest):
         self.cg = guest
         self.fired = (0.0, 0)          # (when, the entity his shot was aimed at; 0: none)
         self.shots = {}                # his projectile -> [its target, its last place] ('done': hit or spent)
-        self.queue, self.retire = [], []
+        self.queue, self.retire = [], []   # queue: (shot, unit, record, shooter, frozen); retire: (shot, record, shooter)
         self.n = 0
         self.on = ON
+        self.freeze = FREEZE
 
     def aimed(self, what, game=False):
         """his fire this frame, aimed as the bridge's aim line says ('pick unit N', 'unit N', 'lock N'). game: the
@@ -50,17 +92,22 @@ class UnitHits:
         cg = self.cg
         g, M, gid = cg.g, cg.master, cg.gid
         if g.read(G_HIT, 1)[0] == 0:                          # the game took the last hit: retire it, send the next
-            for i in self.retire:
-                rec = struct.unpack('<h', g.read(M + 0x25 * i + 3, 2))[0]
-                g.write(PROJ + PROJ_N * rec + 0x16, struct.pack('<i', -1))
+            for i, rec, who in self.retire:
+                if his_shot(g, M, i, who, rec) is not None:  # (not another entity's slot or record by now)
+                    g.write(PROJ + PROJ_N * rec + LEFT, struct.pack('<i', -1))
             self.retire = []
-            if self.queue:
-                i, e = self.queue.pop(0)
+            while self.queue:
+                i, e, rec, who, frozen = self.queue.pop(0)
+                if his_shot(g, M, i, who, rec) is None or (frozen and left(g, rec) != 0):
+                    continue                                  # gone, reused or ended otherwise: no hit
+                if frozen:
+                    place(g, M, i, e)
                 g.write(G_HIT + 2, struct.pack('<HHH', e, 0, i))
                 g.write(G_HIT, b'\x01')
-                self.retire.append(i)
+                self.retire.append((i, rec, who))
                 self.n += 1
                 print('guest: hit on %d (his shot %d)' % (e, i), flush=True)
+                break
         if not gid:
             return
         tab = g.read(M, 0x25 * cg.nent)
@@ -86,8 +133,13 @@ class UnitHits:
                 r, lo, hi = UNIT_BODY[u[1]]
                 c = tuple(v / 65536 for v in struct.unpack_from('<3i', u, 0x0F))
                 if crosses(s[1], p, c, r, lo, hi):
-                    self.queue.append((i, e))
                     seen[i] = 'done'
+                    k = his_shot(g, M, i, gid)
+                    if k is None or left(g, k) <= 0:           # gone, reused, or spent already: no hit
+                        continue
+                    if self.freeze:
+                        freeze(g, M, i, k, e)
+                    self.queue.append((i, e, k, gid, self.freeze))
                     continue
             s[1] = p
             seen[i] = s

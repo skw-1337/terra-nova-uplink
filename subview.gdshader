@@ -30,8 +30,44 @@ float idx(vec2 p) {
 	return floor(texture(hud, p / vec2(320.0, 400.0)).r * 255.0 + 0.5);
 }
 
+// The game's black (index 0) is let through only inside a tooltip: a black box framed by lines of index tip_edge (the
+// HUD's green, 0x84), a framing line found within TIP_W columns on its left and right and TIP_H rows above and below
+// (its inside next to it black). Any black before (13/12/2026: "the crates glitch in the target camera"): the game's
+// own 3D under the panel has it too, a crate's dark faces, and its low, late picture showed through Uplink's view in
+// black blocks. tip_edge < 0: any black, as before
+uniform float tip_edge = 132.0;
+const int TIP_W = 200;
+const int TIP_H = 48;
+
+bool tip_line(vec2 q, vec2 along, vec2 inward) {
+	return idx(q) == tip_edge && idx(q + inward) == 0.0 && idx(q + along) == tip_edge && idx(q - along) == tip_edge;
+}
+
 bool over(vec2 p) {
-	return idx(p) == 0.0;
+	if (idx(p) != 0.0) {
+		return false;
+	}
+	if (tip_edge < 0.0) {
+		return true;
+	}
+	bool l = false;
+	bool r = false;
+	for (int i = 1; i <= TIP_W && !(l && r); i++) {
+		vec2 o = vec2(float(i), 0.0);
+		l = l || tip_line(p - o, vec2(0.0, 1.0), vec2(1.0, 0.0));
+		r = r || tip_line(p + o, vec2(0.0, 1.0), vec2(-1.0, 0.0));
+	}
+	if (!(l && r)) {
+		return false;
+	}
+	bool u = false;
+	bool d = false;
+	for (int i = 1; i <= TIP_H && !(u && d); i++) {
+		vec2 o = vec2(0.0, float(i));
+		u = u || tip_line(p - o, vec2(1.0, 0.0), vec2(0.0, 1.0));
+		d = d || tip_line(p + o, vec2(1.0, 0.0), vec2(0.0, -1.0));
+	}
+	return u && d;
 }
 
 bool cursor(vec2 p) {

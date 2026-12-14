@@ -36,6 +36,13 @@
 # the death's way to that menu (4.4 to 4.7 s, measured 02/12/2026: the flag 4 may come only with the menu), and the
 # debriefing waits DEBRIEF_QUIET s after his copy of a video stopped (the death's video ends, the menu's flag follows).
 # The versus mode (the lobby's 'GLB' "versus"): no column asked of him, no one-man line (his suit is the other side's).
+# The text briefing over his view (no lobby up) is small (14/12/2026: centred, 62 % of the width and with no height
+# cap, it covered 42 to 49 % of the screen at 1080p, a long one ran off the bottom): in the top left corner, a third
+# of the width at most (BRIEF_W), a quarter of the height at most (BRIEF_MAXH); a longer text rolls a line every
+# BRIEF_STEP_S s after BRIEF_HOLD_S s (then from the top again), dims to BRIEF_FADE_A after BRIEF_FADE_S s. F1 folds it
+# to its title and back (bright again, from the top). F1 is kept from the game while the panel shows (brief_key): the
+# host's bridge does nothing with a guest's 0x3B anyway (coop_guest.py read_input: none of its keys, and nothing of his
+# in the briefing), nor does the skip vote (Space / Enter / Esc, coop_skip.gd). TN_COOP_BRIEF_SMALL=0: the old panel.
 extends Node
 
 const LGRes = preload("res://scripts/lgres.gd")
@@ -79,6 +86,20 @@ var briefs_read := false
 var panel: PanelContainer
 var panel_text: Label
 var panel_of := -1
+var brief_small := OS.get_environment("TN_COOP_BRIEF_SMALL") != "0"
+const BRIEF_W := 0.34                               # of the window's width, at most
+const BRIEF_MAXH := 0.25                            # of its height, at most
+const BRIEF_HOLD_S := 6.0                           # a longer text: its first lines held that long...
+const BRIEF_STEP_S := 3.5                           # ... then a line rolls up every that many s
+const BRIEF_FADE_S := 30.0                          # then dimmed to BRIEF_FADE_A
+const BRIEF_FADE_A := 0.55
+var brief_t := 0.0                                  # (clock) the text shown from its top
+var brief_folded := false                           # F1: only its title
+var brief_eaten := false                            # an F1 press kept from the game: its release too
+var brief_lines := PackedStringArray()              # the text wrapped to the panel's width
+var brief_wrap := ""                                # (what it was wrapped for: mission, width, size)
+var brief_hint: Label
+var brief_k := -1.0                                 # (the scale its sizes were set for)
 var movie_frame := -1                               # (-1 not said: an older host; -2 no video plays; -3 not known yet)
 var movie_node: CoopMovie                           # coop_movie.gd
 var debrief: CoopDebrief                            # his debriefing after the mission ('DBF', coop_debrief.gd)
@@ -350,7 +371,14 @@ func _briefing_text() -> void:
 		lobby_brief = true
 		lob.set_briefing(briefs[mission])
 		return
-	var vs: Vector2 = get_viewport().get_visible_rect().size
+	brief_place(get_viewport().get_visible_rect().size)
+
+
+# the text briefing's panel over the guest's view, in a window of size vs (the test calls it: live/test_coop_brief.gd)
+func brief_place(vs: Vector2) -> void:
+	if brief_small:
+		_brief_small(vs)
+		return
 	var k := clampf(vs.y / 1080.0, 0.7, 2.2)
 	if panel == null:
 		panel = PanelContainer.new()
@@ -390,6 +418,150 @@ func _briefing_text() -> void:
 	panel.reset_size()
 	panel.position = Vector2(roundf((vs.x - panel.size.x) * 0.5), roundf(vs.y * 0.13))
 	panel.visible = true
+
+
+# the small panel: the top left corner, BRIEF_W of the width and BRIEF_MAXH of the height at most, its title and F1 on
+# the first row; a text longer than its lines rolls; dimmed after BRIEF_FADE_S s; folded (F1) to its first row
+func _brief_small(vs: Vector2) -> void:
+	var k := clampf(vs.y / 1080.0, 0.7, 2.2)
+	var m := roundf(12 * k)
+	var fs_h := maxi(12, roundi(17 * k))
+	var fs := maxi(11, roundi(15 * k))                   # (11 px at 720p)
+	var ls := maxi(1, roundi(2 * k))
+	var sep := maxi(2, roundi(4 * k))
+	var head: Label
+	if panel == null:
+		panel = PanelContainer.new()
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var col := VBoxContainer.new()
+		col.name = "col"
+		col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.add_child(col)
+		var row := HBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		col.add_child(row)
+		head = Label.new()
+		head.name = "head"
+		head.add_theme_font_override("font", label.get_theme_font("font"))
+		head.add_theme_color_override("font_color", ORANGE)
+		head.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS   # (a long name: cut, never wider)
+		row.add_child(head)
+		brief_hint = Label.new()
+		brief_hint.add_theme_font_override("font", label.get_theme_font("font"))
+		brief_hint.add_theme_color_override("font_color", Color8(150, 165, 158))
+		row.add_child(brief_hint)
+		panel_text = Label.new()
+		var f := SystemFont.new()
+		f.font_names = PackedStringArray(["Bahnschrift", "Segoe UI", "Arial"])
+		panel_text.add_theme_font_override("font", f)
+		panel_text.add_theme_color_override("font_color", Color8(214, 226, 220))
+		col.add_child(panel_text)
+		layer.add_child(panel)
+		panel.visible = false
+	head = panel.get_child(0).get_child(0).get_node("head") as Label
+	var bw := maxi(2, roundi(3 * k))
+	if brief_k != k:                                    # (sizes set again only when the window's height changes)
+		brief_k = k
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.05, 0.10, 0.094, 0.88)
+		sb.border_color = BLUE
+		sb.border_width_left = bw
+		sb.set_corner_radius_all(roundi(5 * k))
+		sb.set_content_margin_all(m)
+		panel.add_theme_stylebox_override("panel", sb)
+		(panel.get_child(0) as VBoxContainer).add_theme_constant_override("separation", sep)
+		head.add_theme_font_size_override("font_size", fs_h)
+		brief_hint.add_theme_font_size_override("font_size", maxi(11, roundi(14 * k)))
+		panel_text.add_theme_font_size_override("font_size", fs)
+		panel_text.add_theme_constant_override("line_spacing", ls)
+	if panel_of != mission:
+		panel_of = mission
+		brief_folded = false
+		brief_t = clock
+		brief_wrap = ""
+	elif not panel.visible:
+		brief_t = clock                                  # (back after his own video, say: from the top again)
+	var ht := "BRIEFING  ·  " + _mission_name()             # (again each time: the host's name may come after)
+	if head.text != ht:
+		head.text = ht
+	var hint := "F1 show" if brief_folded else "F1 hide"
+	if brief_hint.text != hint:
+		brief_hint.text = hint
+	var w := floorf(minf(vs.x * BRIEF_W, 640.0 * k))
+	var inner := w - 2 * m - bw
+	var tf: Font = panel_text.get_theme_font("font")
+	var key := "%d %d %d" % [mission, inner, fs]
+	if brief_wrap != key:
+		brief_wrap = key
+		brief_lines = PackedStringArray()
+		var blank := true
+		for para in briefs[mission].replace("\r", "").strip_edges().split("\n"):
+			var p := para.strip_edges()
+			if p == "":
+				if not blank:
+					brief_lines.append("")
+				blank = true
+				continue
+			blank = false
+			brief_lines.append_array(preload("res://scripts/coop_net.gd").wrap_words(p, inner, tf, fs).split("\n"))
+	# the lines that fit: the panel's height (margins, title row, gap, n lines) within BRIEF_MAXH of the window's
+	var fh := tf.get_height(fs)
+	var row_h := maxf(head.get_theme_font("font").get_height(fs_h), brief_hint.get_theme_font("font").get_height(brief_hint.get_theme_font_size("font_size")))
+	var room := vs.y * BRIEF_MAXH - 2 * m - row_h - sep
+	var n := maxi(2, floori((room + ls) / (fh + ls)))
+	var t := clock - brief_t
+	var extra := brief_lines.size() - n
+	var skip := 0
+	if extra > 0:                                       # rolls, then holds the end, then from the top again
+		var p := fmod(t, BRIEF_HOLD_S * 2 + extra * BRIEF_STEP_S)
+		if p >= BRIEF_HOLD_S:
+			skip = mini(extra, int((p - BRIEF_HOLD_S) / BRIEF_STEP_S) + 1)
+	var shown := "\n".join(brief_lines.slice(skip, skip + n))
+	if panel_text.text != shown:
+		panel_text.text = shown
+	panel_text.visible = not brief_folded
+	panel.custom_minimum_size = Vector2(w, 0)
+	panel.reset_size()
+	panel.size = Vector2(w, panel.get_combined_minimum_size().y)
+	var at := Vector2(roundf(16 * k), roundf(16 * k))
+	if label.visible:                                   # (the line of where the host's game is, centred: under it if
+		var lr := Rect2(label.position, label.size)     # the two meet)
+		if lr.position.x < at.x + w and lr.end.x > at.x:
+			at.y = maxf(at.y, lr.end.y + roundf(8 * k))
+	panel.position = at
+	panel.modulate.a = lerpf(1.0, BRIEF_FADE_A, clampf(t - BRIEF_FADE_S, 0.0, 1.0))
+	panel.visible = true
+
+
+# F1 while the small panel shows: folds it or opens it again; kept from the game (its release too). Not while Uplink's
+# menu is open (a key being chosen there)
+func brief_key(ev: InputEvent) -> bool:
+	if not (ev is InputEventKey) or (ev as InputEventKey).physical_keycode != KEY_F1:
+		return false
+	if not ev.is_pressed():
+		var was := brief_eaten
+		brief_eaten = false
+		return was
+	if not (brief_small and panel != null and panel.visible) or _menu_open():
+		return brief_eaten and ev.is_echo()
+	brief_eaten = true
+	if not ev.is_echo():
+		brief_folded = not brief_folded
+		if not brief_folded:
+			brief_t = clock                              # (open again: bright, from the top)
+	return true
+
+
+func _menu_open() -> bool:
+	var um = v.get("uplink_menu") if v != null else null
+	return um is Node and um.has_method("is_open") and um.is_open()
+
+
+# before the viewer's own _input (a child's comes first): its F1 never goes on to the host's game
+func _input(event: InputEvent) -> void:
+	if brief_key(event):
+		get_viewport().set_input_as_handled()
 
 
 # 'TNB': the host's TN+ coop build (live/coop_build.py): as his Uplink expects, or what the guest misses with it

@@ -56,6 +56,7 @@ The keys below are the game's defaults on a QWERTY keyboard. They go by the key'
 | [ / ] | next page of the left / right panel |
 | M | big map |
 | , / . | map zoom in / out (or the wheel over a map) |
+| F1 | hide / show the briefing text (while the host watches the briefing) |
 | F8 | objectives (4 seconds, or F8 again) |
 | F9 / F10 / F11 / F12 | map options: squad names, sensor ranges, weapon ranges, mission notes (or click them in the big map's box) |
 | + / - | helmet zoom (numpad too) |
@@ -68,7 +69,7 @@ The keys below are the game's defaults on a QWERTY keyboard. They go by the key'
 
 With the mouse free, click the cockpit's buttons, right-click a name in the COMM panel to take that squadmate, or click your map to put a marker the host sees too (right-click takes it away).
 
-Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY keyboard W is Z, A is Q, Q is A, and M is the comma key. The launcher's **Controls** page shows every key with your keyboard's letters. The keys you change there work for the guest too, except Tab, F6 and F8.
+Keys are places on the keyboard, named here as on a QWERTY one: on an AZERTY keyboard W is Z, A is Q, Q is A, and M is the comma key. The launcher's **Controls** page shows every key with your keyboard's letters. The keys you change there work for the guest too, except Tab, F1, F6 and F8.
 
 A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its buttons are on the **Controls** page.
 
@@ -83,6 +84,7 @@ A gamepad works too: switch on **Gamepad** on the launcher's Co-op page. Its but
 - In a mission where the host has no squadmate (the trainings and the campaign's first mission, for example), the guest watches through the host's eyes. To play together from the start, the host picks a later mission in **START AT** (Play page).
 - If the host dies, the mission is over for both of you, as in the game.
 - The host's pause and photo mode freeze the game for both.
+- While the host watches the briefing and its video doesn't play on the guest's screen, the guest reads the mission's text briefing in a small box at the top left. A long one scrolls by itself, and the box dims after 30 seconds; F1 hides or shows it. For the old big box in the middle, set `TN_COOP_BRIEF_SMALL=0` before starting Uplink.
 - After the mission the guest gets his own debriefing: status, time, objectives, and each squadmate's kills, assists and accuracy.
 - **Run instead of Bound** (launcher, **In game**) works for both of you, each with his own setting. The guest's suit moves at its own pace, as in the game.
 

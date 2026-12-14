@@ -4,7 +4,9 @@
 # voice / sample, started after it); not a 2059 of his long after he fired. His window's loop ends ('E') as soon as
 # the bridge stops holding it, once; the voice ended, an 'A' goes in the next update (an 'E' lost online). Leaving his
 # suit (take 0, before any early return of the step) stops it. A single tap and the host's own sounds as before. A shot
-# not started yet (pos 0) is tried again, not logged as stopped; the next suit's AI shot is not his.
+# not started yet (pos 0) is tried again, not logged as stopped, its passes left set to one; the next suit's AI shot is
+# not his. Held, one look that misses his loop does not cut nor restart it on his window, a game loop whose 'once'
+# flips is not cut either: only his stopped laser (its voice and sound) is.
 # python live/test_coop_laser_end.py   (numpy for coop_guest: not with python -I)
 import io, os, struct, sys, time as real_time
 from contextlib import redirect_stdout
@@ -218,13 +220,33 @@ check(gu.looped == (3, 2) and (3, 2046, 0) in r['S'], 'tap: held within the grac
 r = update(gu, False, dt=0.2)
 check(pos_of(g, 2) == 40000 - 1024 and r['E'] == [3], 'tap: stopped and ended on his window (%s)' % r['E'])
 
-# 5. looping dropped while held (sample ran out): his window's loop ended once, the voice still there
+# 5. held, one look where his sample is not at status 4 (looped dropped for that update): his window's loop neither
+#    ended nor started again (before: 'E' then 'S', a cut mid-burst)
 g, gu = setup()
 hold(g, gu)
 sample(g, 2, status=2)
 r = update(gu, True)
+sample(g, 2)
 r2 = update(gu, True)
-check(r['E'] == [3] and r2['E'] == [] and not r2['S'], "looping dropped: 'E' once (%s then %s)" % (r['E'], r2['E']))
+r3 = update(gu, True)
+check(r['E'] == [] and not r['S'] and r2['E'] == [] and not r2['S'] and not r3['S'] and gu.looped == (3, 2),
+      'held, one look missed: no end, no restart (%s %s, %s %s)' % (r['E'], r['S'], r2['E'], r2['S']))
+free(g, 3)
+r = update(gu, True)
+check(r['E'] == [3], "  its voice ended: 'E' (%s)" % r['E'])
+
+# 5b. a game loop on another voice whose 'once' flips 0 -> 1, his laser held: not ended on his window
+g, gu = setup()
+voice(g, 8, 10, sound=1700, ent=300, once=0, kind=1)
+sample(g, 10)
+update(gu, None)
+hold(g, gu)
+voice(g, 8, 10, sound=1700, ent=300, once=1, kind=1)
+r = update(gu, True)
+voice(g, 8, 10, sound=1700, ent=300, once=0, kind=1)
+r2 = update(gu, True)
+check(8 not in r['E'] and 8 not in r2['E'] and not [s for s in r2['S'] if s[0] == 8],
+      "game loop's 'once' flipped: no end, no restart (%s %s)" % (r['E'], r2['S']))
 
 # 6. the host's own sounds: a one-shot and a game loop on other voices, his laser held and released: never ended early
 g, gu = setup()
@@ -289,6 +311,36 @@ sample(g, 6, pos=2500, loops=struct.unpack('<i', g.read(SAMPLE0 + 0x600 + 0x30, 
 r = update(gu, False)
 check(pos_of(g, 6) == 40000 - 1024 and 'laser sound stopped (voice 5, sample 6' in r['log'],
       'next update: stopped (%s)' % r['log'].strip())
+
+# 9b. the same with passes left (loops 3): set to its last pass, so it is not played three times should the retries
+#     stop (the 0.5 s gate)
+g, gu = setup()
+hold(g, gu)
+sample(g, 2, status=2)
+update(gu, True)
+free(g, 3)
+gu.laser_off(GID, True)
+his_voice(g, 5)
+voice(g, 5, 6)
+sample(g, 6, pos=0, loops=3)
+r = update(gu, False, dt=0.2)
+check(struct.unpack('<i', g.read(SAMPLE0 + 0x600 + 0x30, 4))[0] == 1 and pos_of(g, 6) == 0,
+      'pos 0, loops 3: its last pass, nothing cut (%s)' % r['log'].strip())
+
+# 9c. his laser stopped on voice 3, which ends and is taken by a game loop (1700) before the next update: the stop is
+#     his laser's (voice and sound), not the slot's: the loop's 'once' flipping is not ended, the 'A' goes at once
+g, gu = setup()
+hold(g, gu)
+update(gu, False, dt=0.2)
+check(gu.laser_end == (3, 2059), 'stopped: voice and sound kept (%s)' % (gu.laser_end,))
+voice(g, 3, 4, sound=1700, ent=300, once=0, kind=1)
+sample(g, 4)
+r = update(gu, None)
+check(gu.laser_end is None and (3, 1700, 0) in r['S'], 'voice 3 taken by a game loop: stop dropped (%s)' % (gu.laser_end,))
+voice(g, 3, 4, sound=1700, ent=300, once=1, kind=1)
+gu.laser_end = (3, 2059)                                 # (even should it still be there)
+r = update(gu, None)
+check(r['E'] == [], "  its 'once' flipped: not ended (%s)" % r['E'])
 
 # 10. he fires, then takes another suit within 0.5 s that still rings a 2059 its AI fired: not cut
 SUIT2, GID2 = 0x320000, 40

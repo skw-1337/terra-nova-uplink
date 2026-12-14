@@ -607,7 +607,7 @@ class Guest:
         self.fired_t, self.laser_said = 0.0, None             # when he last held the fire (his laser's sound: laser_off)
         self.snd_piece = None                                  # (the TN+ build's sound piece: None not looked yet)
         self.looped = None                                     # (voice, driver sample) of his laser held looping (laser_off)
-        self.laser_t, self.laser_end = 0.0, None              # when he last fired / the voice of his laser stopped (laser_off)
+        self.laser_t, self.laser_end = 0.0, None              # when he last fired / (voice, sound) of his laser stopped (laser_off)
         self.voices, self.voices_t = {}, 0.0                   # the game's voices seen playing: slot -> (sound, kind, ent, sample pos)
         self.step_ground, self.step_speed = 4, 0.0
         self.jet_paid = False
@@ -1871,14 +1871,14 @@ class Guest:
         self.looped = None
         said = (v, k, status, loops)
         if status == 4 and (loops == 0 or self.snd_piece):
-            if loops == 0:
-                g.write(p + 0x30, struct.pack('<i', 1))
+            if loops != 1:                                     # (its last pass: also a shot not started yet, below,
+                g.write(p + 0x30, struct.pack('<i', 1))        # that would play its passes left)
             if 0 < pos < length - 2048:
                 g.write(p + 0x18, struct.pack('<i', length - 1024))   # (and its end now: under a twentieth of a second)
             elif pos <= 0 and self.snd_piece:                  # (not started yet: nothing cut, tried again next update
                 self.laser_said = said                         # while he fired lately)
                 return
-            self.laser_t, self.laser_end = 0.0, v              # (stopped once, not again; its end on his window caught
+            self.laser_t, self.laser_end = 0.0, (v, sound)     # (stopped once, not again; its end on his window caught
                                                                # up at once: sounds)
             print('guest: laser sound stopped (voice %d, sample %d, entity %d%s)' % (
                 v, k, e, ', not seen held' if stale else ''), flush=True)
@@ -1950,6 +1950,7 @@ class Guest:
         if own < 0:
             self.line_cut = None
         t_now = time.time()
+        lend = getattr(self, 'laser_end', None)                # (voice, sound) of his laser stopped: laser_off above
         for k in range(n):
             r = t[VOICE_N * k:VOICE_N * (k + 1)]
             drv = struct.unpack_from('<b', r, 0)[0]
@@ -2018,8 +2019,11 @@ class Guest:
                 out.append(b'S' + struct.pack('<BHBBBH3f', k, sound, kind & 0xFF, once, vol, ent, *at))
             elif was[4] and not once:                          # (held looping since: his window loops it too, from
                 out.append(b'S' + struct.pack('<BHBBBH3f', k, sound, kind & 0xFF, once, vol, ent, *at))   # the start)
-            elif once and not was[4]:                          # (no longer held looping, laser_off: his window's loop
-                out.append(b'E' + bytes([k]))                  # ends now, the host's tail is under a tenth of a second)
+            elif once and not was[4]:                          # (no longer held looping:
+                if lend == (k, raw_now[k][0]):                 # his laser stopped, laser_off: his window's loop ends
+                    out.append(b'E' + bytes([k]))              # now, the host's tail is under a tenth of a second)
+                else:                                          # (else his window loops on, not cut nor started again:
+                    now[k] = now[k][:4] + (0,)                 # a held look that missed it once, a game's own loop)
         for k in self.voices:
             if k not in now:
                 out.append(b'E' + bytes([k]))
@@ -2052,7 +2056,7 @@ class Guest:
         if time.time() - self.voices_t > 0.5:                 # twice a second, the voices playing: online the sounds
             self.voices_t = time.time()                        # go unreliable, an end lost is caught up this way
             out.append(b'A' + bytes([len(now)]) + b''.join(struct.pack('<BH', k, v[0]) for k, v in sorted(now.items())))
-        if getattr(self, 'laser_end', None) is not None and self.laser_end not in now:
+        if lend is not None and raw_now.get(lend[0], (None,))[0] != lend[1]:
             self.laser_end, self.voices_t = None, 0.0          # (his laser stopped, its voice ended: 'A' next update, a
                                                                # second packet should this one's 'E' be lost online)
         out = getattr(self, 'snd_carry', []) + out

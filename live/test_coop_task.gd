@@ -48,6 +48,20 @@ func _initialize() -> void:
 			"the time up but the game skipped it: target lost")
 	check(Task.text(Task.parse(pk("GTK", 0, 0, 0, 0), 3), false) == "", "state 0: nothing")
 	check(Task.text(Task.parse(pk("GTK", 2, 0x77, 0, 0), 3), false) == "Task: press K", "an unknown code: \"Task\"")
+	# a French game: French texts
+	check(Task.text(Task.parse(pk("GTK", 2, 0x34, 0, 0), 3), false, true) == "Réparation : appuyez sur K",
+			"French: press his key")
+	check(Task.text(Task.parse(pk("GTSK", 3, 0x19, 400, 125), 4), true, true) == "Invité : Pose de charge  40 %  (12,5 s)",
+			"French: the host about his teammate, a decimal comma")
+	check(Task.text(Task.parse(pk("GTK", 1, 0x3D, 0, 0), 3), false, true) == "Électronique : allez jusqu'à la cible",
+			"French: go there")
+	for st in [1, 2, 3, 4, 5, 6, 7]:
+		for h in [false, true]:
+			var en := Task.text(Task.parse(pk("GTK", st, 0x34, 500, 10), 3), h)
+			var fr := Task.text(Task.parse(pk("GTK", st, 0x34, 500, 10), 3), h, true)
+			if en == "" or fr == "" or en == fr:
+				check(false, "French: state %d (host %s) has its own text" % [st, h])
+	check(Task.text(Task.parse(pk("GTK", 0, 0, 0, 0), 3), false, true) == "", "French: state 0: nothing")
 	var t: CanvasLayer = Task.new()
 	root.add_child(t)
 	await process_frame
@@ -62,5 +76,26 @@ func _initialize() -> void:
 	t._process(0.0)
 	check(not t.box.visible, "no packet for STALE_S: hidden")
 	t.queue_free()
+	# the window's language: asked of the first parent that has _own_french (the guest's box sits in coop_hud.gd,
+	# the viewer's child)
+	var gs := GDScript.new()                               # (a viewer whose game is French)
+	gs.source_code = "extends Node\n\nfunc _own_french() -> bool:\n\treturn true\n"
+	gs.reload()
+	var fake_viewer: Node = gs.new()
+	var mid := CanvasLayer.new()
+	root.add_child(fake_viewer)
+	fake_viewer.add_child(mid)
+	var t2: CanvasLayer = Task.new()
+	mid.add_child(t2)
+	await process_frame
+	t2.feed(pk("GTK", 2, 0x34, 0, 0), 3)
+	check(t2.label.text == "Réparation : appuyez sur K", "a French viewer two levels up: the box in French")
+	var t3: CanvasLayer = Task.new()
+	root.add_child(t3)
+	await process_frame
+	t3.feed(pk("GTK", 2, 0x34, 0, 0), 3)
+	check(t3.label.text == "Repair: press K", "no parent that knows: English")
+	fake_viewer.queue_free()
+	t3.queue_free()
 	print("%d failure(s)" % fails)
 	quit(1 if fails else 0)

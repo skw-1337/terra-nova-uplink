@@ -9,6 +9,9 @@
 # bar while the game counts the work. The guest reads "Repair: walk to the target", "... press K", "Repair 40 %"; the
 # host reads the same about his teammate ("Guest: Repair 40 %"). Hidden when no packet came for STALE_S, in photo mode,
 # and with state 0. TN_COOP_TASK=0 on the host: no packet, nothing shown.
+# On a French game the texts are French ("Réparation : appuyez sur K"): each window its own game's language, as the
+# subtitles and the pause note (viewer.gd _own_french: its RESGAME.RES items; the guest's coop_hud.gd is the viewer's
+# child, so the box asks the first parent that has it).
 extends CanvasLayer
 
 const BLUE := Color8(61, 139, 240)
@@ -18,6 +21,8 @@ const RED := Color8(220, 80, 70)
 const STALE_S := 1.5
 const NAMES := {0x34: "Repair", 0x19: "Place charge", 0x42: "Place charge", 0x3C: "Electronics", 0x3D: "Electronics",
 		9: "Fly aircraft"}
+const NAMES_FR := {0x34: "Réparation", 0x19: "Pose de charge", 0x42: "Pose de charge", 0x3C: "Électronique",
+		0x3D: "Électronique", 9: "Pilotage"}
 
 var v: Node
 var host := false                      # the host's window: about his teammate
@@ -28,6 +33,7 @@ var sb: StyleBoxFlat
 var seen := -100.0
 var clock := 0.0
 var st := {"state": 0, "code": 0, "permille": 0, "left": 0, "key": "K"}
+var fr := -1                           # this window's game in French (1) or not (0); -1 not asked yet
 
 
 # the packet's body from offset off (after its tag); false: too short or another version
@@ -41,8 +47,10 @@ static func parse(pk: PackedByteArray, off: int) -> Dictionary:
 			"left": pk.decode_u16(off + 5), "key": pk.slice(off + 8, off + 8 + n).get_string_from_ascii()}
 
 
-# what the box says for a state (host: about the guest)
-static func text(s: Dictionary, for_host: bool) -> String:
+# what the box says for a state (host: about the guest; french: the window's game is the French one)
+static func text(s: Dictionary, for_host: bool, french := false) -> String:
+	if french:
+		return text_fr(s, for_host)
 	var what: String = NAMES.get(int(s.get("code", 0)), "Task")
 	var who := "Guest: " if for_host else ""
 	match int(s.get("state", 0)):
@@ -61,6 +69,40 @@ static func text(s: Dictionary, for_host: bool) -> String:
 		7:
 			return who + what + ": target lost, not done"
 	return ""
+
+
+static func text_fr(s: Dictionary, for_host: bool) -> String:
+	var what: String = NAMES_FR.get(int(s.get("code", 0)), "Tâche")
+	var who := "Invité : " if for_host else ""
+	match int(s.get("state", 0)):
+		1:
+			return who + what + (" : il doit aller à la cible" if for_host else " : allez jusqu'à la cible")
+		2:
+			return who + what + (" : près de la cible (sa touche %s)" % s["key"] if for_host else " : appuyez sur %s" % s["key"])
+		3:
+			return who + what + ("  %d %%  (%.1f s)" % [int(s["permille"]) / 10, int(s["left"]) / 10.0]).replace(".", ",")
+		4:
+			return who + what + " : terminé"
+		5:
+			return who + what + (" : pas lancé, approchez-vous de la cible" if not for_host else " : pas encore lancé")
+		6:
+			return who + what + " : interrompu"
+		7:
+			return who + what + " : cible perdue, non fait"
+	return ""
+
+
+# this window's game in French: the first parent that knows it (viewer.gd _own_french), asked once
+func _french() -> bool:
+	if fr < 0:
+		fr = 0
+		var n := get_parent()
+		while n != null:
+			if n.has_method("_own_french"):
+				fr = 1 if n._own_french() else 0
+				break
+			n = n.get_parent()
+	return fr == 1
 
 
 func _ready() -> void:
@@ -106,7 +148,7 @@ func feed(pk: PackedByteArray, off: int) -> void:
 func _show() -> void:
 	if box == null:
 		return
-	var t := text(st, host)
+	var t := text(st, host, _french())
 	if t == "" or clock - seen > STALE_S or _photo():
 		box.visible = false
 		return

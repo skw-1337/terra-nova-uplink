@@ -232,7 +232,21 @@ var bad_col := Color(1.0, 0.35, 0.3)
 const HOST_OUT := [2, 3, 4, 5, 6, 7, 8, 11]  # host_state.gd MENU, SAVES, LOADING, BASE, BRIEFING, OUTFIT, LAUNCH, AFTER
 const OUT_S := 1.0
 const OUT_AFTER_S := 3.0
+# (review of 14/12/2026) the states read from a mission's flicker of his entity's record (host_state.py): AFTER, and
+# BRIEFING (the last video opened is still the briefing's in a mission): OUT_AFTER_S. The game's own script positions
+# (menu, saves, base, outfitting) and LAUNCH come only out of a mission: OUT_S
+const OUT_WEAK := [6, 11]
 const CK_WAIT_S := 4.0
+# his cockpit asked again of the host's bridge ('CKQ', coop_guest.py read_input) when none came CKQ_AFTER_S after the
+# mission's first 'GHD' (a HUD dropped mid-mission, a rejoin: the bridge sends one only every 15 to 60 s then), every
+# CKQ_EVERY s, CKQ_MAX times at most per mission
+const CKQ_AFTER_S := 1.5
+const CKQ_EVERY := 3.0
+const CKQ_MAX := 5
+var ckq_t := -100.0
+var ckq_n := 0
+var ckq_from := -1.0                   # (clock) since when he has no cockpit in a mission (-1: he has one, or not in one)
+var mission_key_seen := ""             # the host's mission (coop_net.gd mission_key) last seen
 var pilot_seen := {}                   # the suits that had a pilot in this mission (squad_shown)
 var host_state_node: Node
 var out_t := -1.0                      # (clock) since when the host's game is out of a mission (-1: in one, or not known)
@@ -537,6 +551,7 @@ func _process(delta: float) -> void:
 	_mission_watch()
 	if ck_wait and (cockpit.texture != null or (ck_wait_t >= 0.0 and clock - ck_wait_t > CK_WAIT_S)):
 		ck_wait = false                                       # (its own cockpit came, or none: the plain crosshair)
+	_ck_ask()
 	root.visible = clock - last < TIMEOUT and not ck_wait
 	if clock - mark_want_t < 3.0 and clock - mark_sent_t > 0.4 and (own_mark - mark_want).length() > 0.05:
 		_mark_ask()                                           # (asked and not answered yet)
@@ -633,7 +648,28 @@ func _host_state_now() -> int:
 
 # the host's game out of its mission long enough (out_for s, in state s) to drop its HUD: OUT_S, AFTER OUT_AFTER_S
 static func out_long(s: int, out_for: float) -> bool:
-	return s in HOST_OUT and out_for >= (OUT_AFTER_S if s == 11 else OUT_S)
+	return s in HOST_OUT and out_for >= (OUT_AFTER_S if s in OUT_WEAK else OUT_S)
+
+
+# his own suit in the host's mission, his HUD packets coming and no cockpit picture: asked again (see CKQ_AFTER_S)
+func _ck_ask() -> void:
+	var want := state == 0 and cockpit.texture == null and clock - last < TIMEOUT and _host_state_now() in [9, 10] \
+			and (ck_wait_t >= 0.0 or not ck_wait)
+	if not want:
+		ckq_from = -1.0
+		return
+	if ckq_from < 0.0:
+		ckq_from = clock
+	if ckq_n < CKQ_MAX and clock - ckq_from >= CKQ_AFTER_S and clock - ckq_t >= CKQ_EVERY:
+		ckq_t = clock
+		ckq_n += 1
+		print("coop: no cockpit picture of the host's for %.1f s in his mission: asked again (%d)" % [clock - ckq_from, ckq_n])
+		_ck_send()
+
+
+func _ck_send() -> void:
+	if lobby != null and lobby.out != null:
+		lobby.out.put_packet("CKQ".to_ascii_buffer())   # (to the bridge: through the host's window online)
 
 
 # the host's game out of its mission for OUT_S: the HUD of that mission dropped, once (see HOST_OUT)
@@ -645,6 +681,20 @@ func _mission_watch() -> void:
 	if cur != map_seen:                                       # (another map loaded, in a mission too: his map panel
 		map_seen = cur                                        # drawn again from it, not only at the next 'GHD')
 		map_dirty = true
+	# the host's game on another mission than the last one seen, with no time out of a mission seen between (the link
+	# lost across the change, a rejoin): the last one's HUD dropped all the same (its cockpit, palette, squad, the
+	# pilots seen that hid this one's squadmates, its marks)
+	var key := ""
+	for n in (vp.get_children() if vp else []):
+		if n.has_method("mission_key"):
+			key = n.mission_key()
+			break
+	if key != "" and key != mission_key_seen and not (same_mission(key, mission_key_seen) and not key.contains("#")):
+		var was := mission_key_seen                           # (a key that lost its stamp a moment, a read error of the
+		mission_key_seen = key                                # host's lobby: the one with it kept)
+		if was != "" and not mission_cleared and not same_mission(key, was):
+			print("coop: the host's game is on another mission (%s, was %s) with no end seen" % [key, was])
+			_mission_reset()
 	var s := _host_state_now()
 	if not (s in HOST_OUT):
 		out_t = -1.0
@@ -656,6 +706,17 @@ func _mission_watch() -> void:
 	if not mission_cleared and out_long(s, clock - out_t):
 		mission_cleared = true
 		_mission_reset()
+
+
+# two of coop_net.gd mission_key the same mission: the same file / number, and the same file stamp when both have one
+# ("c:MISS18.RES#<md5>": two generated missions on one file told apart; one without a stamp, the lobby's state not
+# read then, is either)
+static func same_mission(a: String, b: String) -> bool:
+	var pa := a.split("#", true, 1)
+	var pb := b.split("#", true, 1)
+	if pa[0] != pb[0]:
+		return false
+	return pa.size() < 2 or pb.size() < 2 or pa[1] == pb[1]
 
 
 # everything the HUD keeps of a mission, dropped: its cockpit picture (with the host's panels and clock put in it),
@@ -703,6 +764,8 @@ func _mission_reset() -> void:
 	spec_t = -1.0
 	ck_wait = true
 	ck_wait_t = -1.0
+	ckq_n = 0                                                 # (his cockpit asked again in the next one if none comes)
+	ckq_from = -1.0
 
 
 # the mission the host's game is on as a cockpit picture comes (coop_net.gd map_target): its palette is that mission's.

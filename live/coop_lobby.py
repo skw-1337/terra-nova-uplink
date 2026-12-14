@@ -41,7 +41,7 @@
 #                   data page, 0x46C400); his face: RESBASE 215 (64 x 64 portraits, in memory while the screen is
 #                   up) offset for his pilot pointed at a raw 64 x 64 picture written over two portraits no
 #                   campaign pilot has (31, 32). Both put back when he leaves, the mission starts or the bridge ends.
-import atexit, base64, json, os, struct, time
+import atexit, base64, hashlib, json, os, struct, time
 SCAN_CACHE = os.environ.get('TN_COOP_SCAN_CACHE') != '0'
 from game_addr import ga
 
@@ -171,6 +171,16 @@ def start_hold(joined, outfit, squad, col, col_in_squad, ready, open_col, on=Non
 MOUSE_SIG = rb'\x0f\xbf\x35(....)\xc1\xe6\x04\x8d\xb6(....)'
 
 
+# the mission files whose stamp the guest's window checks (msn_sum): the mission editor's two slots and the generator's
+# own files, the ones a host may have made or changed. Not the campaign's: a copy in another language differs too
+STAMPED_SLOTS = ('MISS18.RES', 'MISS28.RES')
+
+
+def stamped(msnfile):
+    u = msnfile.strip().upper()
+    return u in STAMPED_SLOTS or (u.startswith('MISS') and u.endswith('.RES') and not u[4:-4].isdigit())
+
+
 class Lobby:
     def __init__(self, g, data_dir=None):
         self.g = g
@@ -215,6 +225,8 @@ class Lobby:
         self.forced_on = False           # the last start was forced (follow's log line)
         self.box_up = None               # the bridge's: one of the game's Yes / No boxes is up (start_input)
         self.note_of = None              # the mission (_mission_key) the screen's note was read in
+        self.data_dir = data_dir         # the host's game files: his mission file's stamp (msn_sum)
+        self.sums = {}                   # (file, size, mtime) -> its MD5
         self._load(data_dir)
         self._undo_old_run()
         atexit.register(self.untag)
@@ -400,7 +412,7 @@ class Lobby:
                 'guard': READY_GUARD and not self.versus,   # (off: the host's window warns as before, coop_net.gd)
                 'locked': self.locked, 'ready': self.ready and here, 'host_col': self.u8(HOST_COL) & 3,
                 'op': op, 'note': self.note if self.note_of == self._mission_key() else '', 'squad': self.squad_size(),
-                'msnfile': msnfile, 'chat': self.chat[-12:],
+                'msnfile': msnfile, 'msnsum': self.msn_sum(msnfile), 'chat': self.chat[-12:],
                 'cols': cols, 'pilots': self.pilots(),
                 'suits': [[s, self.snames.get(s, 'Suit %d' % s), self.suit_spec(s)] for s in suits],
                 'weapons': [[w, self.wnames.get(w, '#%d' % w), self.wmask.get(w, 0xFF), 1 if self.two_slot(w) else 0,
@@ -408,6 +420,27 @@ class Lobby:
                 'asf': [[a, self.anames.get(a, '#%d' % a), self.amask.get(a, 0xFF)] for a in asf],
                 'names': inames,
                 'fixed_asf': {'Demolitions': self.anames.get(0, ''), 'Repair': self.anames.get(1, '')}}
+
+    def msn_sum(self, msnfile):
+        """the host's mission file's stamp (its MD5, '' none): the guest's window tells another version of it from his
+        own (a generated or edited mission on the same file name, coop_net.gd _sum_check). Read again only when its size
+        or time changes"""
+        d = getattr(self, 'data_dir', None)             # (a Lobby made without __init__: the tests')
+        if not msnfile or not d or not stamped(msnfile):
+            return ''
+        sums = self.__dict__.setdefault('sums', {})
+        p = os.path.join(d, msnfile)
+        try:
+            st = os.stat(p)
+            key = (msnfile.upper(), st.st_size, st.st_mtime_ns)
+            if key not in sums:
+                if len(sums) >= 16:
+                    sums.clear()
+                with open(p, 'rb') as f:
+                    sums[key] = hashlib.md5(f.read()).hexdigest()
+            return sums[key]
+        except OSError:
+            return ''
 
     def _mission_key(self):
         """the mission the screens are on (its number, the generator's flag and index): the outfitting screen's note is

@@ -23,6 +23,9 @@ const NUMBER_STATES := [5, 6, 7, 8, 9, 10, 11]   # BASE, BRIEFING, OUTFIT, LAUNC
                                       # number is the mission's (on the main menu or the saves it may be any old one)
 const HOLD_MAX := 8.0                 # s: a map asked for and still not there is not waited for longer (it failed)
 const STALE_MAX := 4.0                # s: a generated mission's late 'MSN' (the mission before's) waited for at most
+const BASE := 5                       # host_state.gd BASE
+const RETRY_S := 4.0                  # s: a map asked and still not loaded here asked again (coop_net.gd _follow_mission),
+const RETRY_MAX := 3                  # that many times at most (and again from the host's base or launch)
 
 
 # the mission file the host's game is on ("" none to follow): hst_state -1 no 'HST' came (an older host); msn_stale

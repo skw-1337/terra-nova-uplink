@@ -163,6 +163,7 @@ PTS_FAST = 1100               # online: the shots' dust with each view while its
 # upload cap, 02/12/2026); his window is up when he joins online (his coop_net.gd is in it) and the picture comes
 # reliable
 GCK_AGAIN, GCK_SLOW = 5.0, 60.0
+CKQ_GAP = 2.0                      # s: his window's asks for the cockpit again ('CKQ', cockpit_again) taken this far apart
 # online: the bridge's packets about the picture relayed to the guest (relay), and their least gap (s): the sky's
 # drift 5 a second (it moves slowly), the waypoint (its angle word turns every frame) twice; the rest when it changes
 RELAY_GAP = {b'SKYO': 0.2, b'WAYP': 0.5, b'HAZE': 0.25, b'SLEN': 0.25, b'ARMS': 0.25, b'GAIT': 0.5, b'DEBR': 0.1,
@@ -2875,6 +2876,16 @@ class Guest:
             self.taken_t = time.time()                     # and his cockpit again
             self.fxr.resync()                              # and the ground tiles whole
 
+    def cockpit_again(self):
+        """'CKQ' from his window (coop_hud.gd _ck_ask): the cockpit sent at the next HUD tick, not 15 to 60 s later
+        (sent at once only as a teammate is taken: a HUD dropped mid-mission or a rejoin waited for the next one).
+        CKQ_GAP s apart at most"""
+        now = time.time()
+        if now - getattr(self, 'ckq_t', -1e9) >= CKQ_GAP:
+            self.ckq_t = now
+            self.tpl_t = 0.0
+            print('coop: %s his window asks for the cockpit again' % time.strftime('%H:%M:%S'), flush=True)
+
     def read_input(self, active):
         """the guest window: keys, mouse, buttons, online gamepad; returns the turn. Key and button releases count
         even while he has no suit (else a key let go while down stays held on the next teammate); look and F8 do not"""
@@ -2899,6 +2910,9 @@ class Guest:
                 continue
             if pk[:3] == b'VHZ' and len(pk) >= 4:              # the view rate his link carries (the host's coop_net.gd)
                 self.view_rate(pk[3])
+                continue
+            if pk == b'CKQ':                                   # his window has no cockpit picture in the mission (its
+                self.cockpit_again()                           # HUD dropped, a rejoin): at the next HUD tick
                 continue
             if not self.joined:
                 # after his 'X' (he closed, or the host's lobby changed), a mouse or pad packet sent before it can come

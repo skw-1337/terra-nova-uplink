@@ -813,6 +813,7 @@ class Guest:
         vs, pend = self.vs_rec, self.vs_pending              # shot -> (record, shooter, frozen, retire waits)
         now = uh.clock()
         todo = [i for i, t in pend.items() if now - t >= uh.RETIRE_WAIT]
+        waited = set(todo)                                   # (handed shots: still range 0, or his next shot by now)
         for i in todo:
             del pend[i]
         taken = g.read(G_HIT, 1)[0] == 0                     # (read once: the cave clears it on its own time)
@@ -830,6 +831,8 @@ class Guest:
                 if k is not None and uh.his_shot(g, M, i, k[1], k[0]) is None:   # another's slot or record by now
                     continue
                 rec = struct.unpack('<h', g.read(M + 0x25 * i + 3, 2))[0]
+                if i in waited and uh.left(g, rec) != 0:      # his next shot in that slot and record: leave it
+                    continue
                 g.write(PROJ + PROJ_N * rec + 0x16, struct.pack('<i', -1))
         if taken:
             self.retire = []

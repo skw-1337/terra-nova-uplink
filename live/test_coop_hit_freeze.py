@@ -198,6 +198,18 @@ quiet(u.tick)
 check(left(g, OTHER) == 50 and left(g, REC) == 0 and u.pending == [],
       'reused during the wait: neither record touched once it is over, retire dropped')
 
+# his next shot given the SAME slot and record during the wait (rapid fire): it flies (range > 0), never retired
+g, u = unit_case()
+quiet(u.tick)
+quiet(u.tick)
+g.write(cg.G_HIT, b'\x00')
+quiet(u.tick)
+later(0.05)
+shot(g, 95.0, rec=REC, shooter=GUEST, left=100)      # the game freed it and gave his new shot the same record
+later(0.12)
+quiet(u.tick)
+check(left(g) == 100 and u.pending == [], 'same slot and record reused during the wait: his new shot keeps its range')
+
 # a hit handed while the last one's retire waits: each retired on its own time
 g, u = unit_case()
 quiet(u.tick)
@@ -355,6 +367,17 @@ later(0.1)
 quiet(v.versus_hits, HOST)
 check(left(g, OTHER) == 50 and left(g, REC) == 0 and v.vs_pending == {},
       'versus reused during the wait: neither record touched once it is over, retire dropped')
+
+g, v = versus_case()
+quiet(v.versus_hits, HOST)
+quiet(v.versus_hits, HOST)
+g.write(cg.G_HIT, b'\x00')
+quiet(v.versus_hits, HOST)
+later(0.05)
+shot(g, 95.0, rec=REC, shooter=GUEST, left=100, z=11.0)
+later(0.12)
+quiet(v.versus_hits, HOST)
+check(left(g) == 100 and v.vs_pending == {}, 'versus same slot and record reused during the wait: new shot keeps its range')
 
 cu._said.clear()
 g, v = versus_case()                                  # ground first, explosive: the old retire of a spent shot

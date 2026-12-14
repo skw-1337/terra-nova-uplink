@@ -43,9 +43,10 @@ SLACK = 0.05                       # (the body a little wider than the cast's: t
 
 def _retire_wait():
     try:
-        return max(0.0, float(os.environ.get('TN_COOP_HIT_RETIRE_MS', '150')) / 1000.0)
+        w = float(os.environ.get('TN_COOP_HIT_RETIRE_MS', '150')) / 1000.0
     except ValueError:
         return 0.15
+    return w if 0.0 <= w <= 2.0 else 0.15             # (nan, inf or past 2 s: the default)
 
 
 RETIRE_WAIT = _retire_wait()       # a handed shot retired this long after the game took its hit, not before (s)
@@ -142,7 +143,9 @@ class UnitHits:
         for i, rec, who, t in self.pending:                   # taken RETIRE_WAIT ago: its blast is out by now
             if now - t < RETIRE_WAIT:
                 wait.append((i, rec, who, t))
-            elif his_shot(g, M, i, who, rec) is not None:    # (not another entity's slot or record by now)
+            elif his_shot(g, M, i, who, rec) is not None and left(g, rec) == 0:
+                # (not another entity's slot or record by now, and still the handed shot: range 0. His next shot,
+                # given the same slot and record by the game while this one waited, flies with range > 0)
                 g.write(PROJ + PROJ_N * rec + LEFT, struct.pack('<i', -1))
         self.pending = wait
         if g.read(G_HIT, 1)[0] == 0:                          # the game took the last hit: retire it, send the next

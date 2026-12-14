@@ -114,10 +114,21 @@ try:
     g.top(OPT_TOP); g.dirty(); t = run(c, t, 20); g.top(0x46BC40); t = run(c, t, 20); g.top(FULL); t = run(c, t, 20)
     check('a screen on that memory outside a mission: nothing written', g.writes == [] and g.said == [] and not c.armed)
 
-    # ---- one look only (the set-up's own allocations pass through the range)
+    # ---- the game's own passing blocks (0x46C9C0 between two pictures, measured: 2 looks in 100)
     g = Game(); c = g.cleaner(); t = run(c, 400.0, 5)
     g.dirty(); g.top(IDX + 0x10000); t = run(c, t, 1); g.top(FULL); t = run(c, t, 20)
     check('the top in the range for one look: not taken for a screen', g.writes == [] and not c.armed)
+    g.top(0x46C9C0); t = run(c, t, 3); g.top(FULL); t = run(c, t, 20)
+    check('... for three looks in a row: not yet', g.writes == [] and not c.armed)
+    for k in range(40):
+        g.top((0x46C9C0, 0x46BC40, 0x46C9C0, FULL)[k % 4]); t = run(c, t, 1)
+    check('... every other look for two seconds: not a screen', g.writes == [] and not c.armed)
+    for k in range(40):
+        g.top((0x46C9C0, 0x46D2E0)[k % 2]); t = run(c, t, 1)
+    g.top(FULL); t = run(c, t, 20)
+    check('... in the range but never the same top four times running: not a screen', g.writes == [] and not c.armed)
+    g.top(0x46C9C0); t = run(c, t, 4); g.top(FULL); t = run(c, t, 2)
+    check('the same top four looks in a row: a screen, cleaned after it', g.writes == [(IDX, 0x10000)], g.writes)
 
     # ---- the allocator moving as the screen closes
     g = Game(); c = g.cleaner(); t = run(c, 500.0, 5)

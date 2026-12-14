@@ -1,20 +1,23 @@
 # The 3D's vertex index table cleaned after a game screen was drawn over it (14/12/2026: illegal memory accesses at
 # the first frames of the mission that follows one where the game's Options screen was opened, 96 at each try).
-# The game's 3D takes three tables from its stack allocator at set-up ("mov eax, size / call alloc / mov [x], eax"
-# three times, EN 0x2ADF00, FR 0x2ADEF0): the index table (EN [0x438C34]; 0x4000 bytes in the plain game, 0x10000
-# with Terra Nova Plus), the points (39 bytes each) and the polygon list. It never clears them. Its Options screen,
-# opened in a mission, closes the 3D, takes its 640 x 480 picture from the same allocator, at the same place, and
-# gives it back; the 3D set up again then gets the same addresses with the picture's pixels in them. The terrain
-# code writes the index of each vertex it draws (0x2AE6AA) and the polygons read them back (0x2B1947: index * 39 +
-# points); a model that reads a slot not written that frame gets pixels as an index (0xF9F9F9 * 39: far outside the
-# game's memory).
+# The game's 3D takes three tables from its stack allocator for each picture ("mov eax, size / call alloc /
+# mov [x], eax" three times, EN 0x2ADF00, FR 0x2ADEF0) and gives them back after it: the index table (EN [0x438C34];
+# 0x4000 bytes in the plain game, 0x10000 with Terra Nova Plus), the points (39 bytes each) and the polygon list.
+# It gets the same addresses each time and never clears them. Its Options screen, opened in a mission, takes its
+# 640 x 480 picture from the same allocator, at the same place; once it is closed the 3D's index table holds the
+# picture's pixels. The terrain code writes the index of each vertex it draws (0x2AE6AA) and the polygons read them
+# back (0x2B1947: index * 39 + points); a model that reads a slot not written that frame gets pixels as an index
+# (0xF9F9F9 * 39: far outside the game's memory).
 # Here, read and written from outside the game:
-#   - the allocator's top is watched (20 times a second, 24 bytes read). Top between the index table's start and
-#     the tables' end, twice in a row, in a mission: something else holds that memory (the Options screen);
-#   - once it no longer does, the same top twice in a row, either at or past the tables' end (the 3D set up again:
-#     the tables are the 3D's own) or at or below the table's start (the memory is free: the mission was left from
-#     the Options screen), the table is read and, if anything is in it, zeros are written over it: what a table
-#     never drawn over holds. Once per screen left.
+#   - the allocator's top is watched (20 times a second, 5 small reads). The 3D takes its tables for each picture
+#     and gives them back: in a mission the top goes up and down, and a small block of the game's own passes over
+#     the table's first bytes between two pictures (seen 2 looks in 100). The same top between the index table's
+#     start and the tables' end four looks in a row, in a mission: something holds that memory (the Options screen:
+#     its picture stays there as long as it is open; the full-screen MFDs, mission info and objectives do not);
+#   - once it no longer does, the same top twice in a row, either at or past the tables' end (a picture being
+#     drawn: the tables are the 3D's own) or at or below the table's start (the memory is free: between two
+#     pictures, or the mission was left from the Options screen), the table is read and, if anything is in it,
+#     zeros are written over it: what a table never drawn over holds. Once per screen left.
 # Zeros in the middle of a frame: a polygon whose vertex was written before and read after takes point 0 for that
 # one picture (a point of the game's own table: no wild address); the terrain writes its indexes anew each frame.
 # The size written: the set-up code's own size, read from the game as it runs (TN+ changes it), never past the
@@ -25,6 +28,7 @@ import os, re, struct
 
 ON = os.environ.get('TN_OPTIONS_CLEAN', '1') != '0'
 PERIOD = 0.05
+HELD = 4                             # looks in a row with the same top on the tables: a screen, not a passing block
 MAX_SIZE = 0x40000                   # (an index table larger than this is not believed)
 _SETUP = re.compile(b'\xb8(....)\xe8(....)\xa3(....)' * 3 + b'\xe9', re.S)
 _ALLOC = re.compile(b'\x53\x51\x52\x89\xc2\x80\x3d....\x00\x74\x0c\xb8(....)\xe8', re.S)
@@ -54,7 +58,7 @@ class OptionsClean:
         self.on = ON if on is None else on
         self.read, self.write, self.in_mission, self.say = read, write, in_mission, say
         self.adr = find(code, base) if self.on else None
-        self.t, self.over, self.armed, self.last_top, self.cleans = 0.0, 0, False, None, 0
+        self.t, self.over, self.over_top, self.armed, self.last_top, self.cleans = 0.0, 0, None, False, None, 0
 
     def describe(self):
         if not self.on: return 'options clean: off (TN_OPTIONS_CLEAN=0)'
@@ -95,8 +99,8 @@ class OptionsClean:
             return False
         top, idx, n, end = st
         if idx < top < end:                                      # something else on the tables' memory
-            self.over += 1
-            if self.over >= 2 and not self.armed and self.in_mission(): self.armed = True
+            self.over, self.over_top = (self.over + 1 if top == self.over_top else 1), top
+            if self.over >= HELD and not self.armed and self.in_mission(): self.armed = True
             self.last_top = None
             return False
         self.over = 0

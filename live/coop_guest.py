@@ -1875,6 +1875,9 @@ class Guest:
                 g.write(p + 0x30, struct.pack('<i', 1))
             if 0 < pos < length - 2048:
                 g.write(p + 0x18, struct.pack('<i', length - 1024))   # (and its end now: under a twentieth of a second)
+            elif pos <= 0 and self.snd_piece:                  # (not started yet: nothing cut, tried again next update
+                self.laser_said = said                         # while he fired lately)
+                return
             self.laser_t, self.laser_end = 0.0, v              # (stopped once, not again; its end on his window caught
                                                                # up at once: sounds)
             print('guest: laser sound stopped (voice %d, sample %d, entity %d%s)' % (
@@ -2111,6 +2114,7 @@ class Guest:
             try:
                 self.fired_t = 0.0
                 self.laser_off(self.gid)                       # (the suit he leaves: its sound would never be stopped)
+                self.laser_t = 0.0                             # (and the next suit's 2059 not his: its AI fired it)
             except (OSError, struct.error):
                 pass
         if gid != self.gid:

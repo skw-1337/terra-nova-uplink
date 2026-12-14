@@ -3,7 +3,8 @@
 # he fires and stopped once he lets go, also when the last held look did not see it looping (a new shot on another
 # voice / sample, started after it); not a 2059 of his long after he fired. His window's loop ends ('E') as soon as
 # the bridge stops holding it, once; the voice ended, an 'A' goes in the next update (an 'E' lost online). Leaving his
-# suit (take 0, before any early return of the step) stops it. A single tap and the host's own sounds as before.
+# suit (take 0, before any early return of the step) stops it. A single tap and the host's own sounds as before. A shot
+# not started yet (pos 0) is tried again, not logged as stopped; the next suit's AI shot is not his.
 # python live/test_coop_laser_end.py   (numpy for coop_guest: not with python -I)
 import io, os, struct, sys, time as real_time
 from contextlib import redirect_stdout
@@ -268,6 +269,43 @@ update(gu, True)
 r = update(gu, False, dt=0.2)
 check(struct.unpack('<i', g.read(SAMPLE0 + 0x200 + 0x30, 4))[0] == 1 and pos_of(g, 2) == 40000 - 1024,
       'older build: its last pass, at its end (%s)' % r['log'].strip())
+
+# 9. released on a stale shot whose sample still reads its start (pos 0): nothing cut, not logged as stopped, tried
+#    again next update and stopped then
+g, gu = setup()
+hold(g, gu)
+sample(g, 2, status=2)
+update(gu, True)
+free(g, 3)
+gu.laser_off(GID, True)
+his_voice(g, 5)
+voice(g, 5, 6)
+sample(g, 6, pos=0)
+g.writes.clear()
+r = update(gu, False, dt=0.2)
+check(pos_of(g, 6) == 0 and 'stopped' not in r['log'] and gu.laser_t and gu.laser_end is None,
+      'pos 0: nothing cut, not logged as stopped, retry kept (%s)' % r['log'].strip())
+sample(g, 6, pos=2500, loops=struct.unpack('<i', g.read(SAMPLE0 + 0x600 + 0x30, 4))[0])
+r = update(gu, False)
+check(pos_of(g, 6) == 40000 - 1024 and 'laser sound stopped (voice 5, sample 6' in r['log'],
+      'next update: stopped (%s)' % r['log'].strip())
+
+# 10. he fires, then takes another suit within 0.5 s that still rings a 2059 its AI fired: not cut
+SUIT2, GID2 = 0x320000, 40
+g, gu = setup()
+gu.suit = lambda e: SUIT if e == GID else SUIT2
+hold(g, gu)
+g.put(SUIT2 + cg.SOUND, struct.pack('<i', 7))
+voice(g, 7, 8, ent=GID2)
+sample(g, 8, pos=3000)
+free(g, 3)                                               # (his laser's voice already over: nothing stopped on leaving)
+with redirect_stdout(io.StringIO()):
+    gu.take(0)
+gu.gid = GID2                                            # (as take(GID2) leaves it)
+Clock.t += 0.05
+with redirect_stdout(io.StringIO()):
+    gu.laser_off(GID2, False)
+check(pos_of(g, 8) == 3000, "suit changed: the new suit's AI shot left alone (%d)" % pos_of(g, 8))
 
 print('all ok' if not fails else '%d FAILED' % fails)
 sys.exit(1 if fails else 0)

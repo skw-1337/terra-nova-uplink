@@ -8702,8 +8702,10 @@ func _sub_views(q: PackedByteArray) -> void:
 		# the drone's panel: the game's red messages over its camera, anywhere ("DRONE / RECALLED" at 24, 24 while it
 		# flies back, the Explod-O-Drone's target lock at 40, 15: colour 0x44, index 68, as the target camera's name)
 		(tr.material as ShaderMaterial).set_shader_parameter("alert", 68.0 if panel in [3, 4] else -1.0)
-		# the game's black let through in its tooltips only (subview.gdshader tip_edge); TN_SUBVIEW_BLACK=1: any, as before
-		(tr.material as ShaderMaterial).set_shader_parameter("tip_edge", -1.0 if sub_black_any else 132.0)
+		# the game's black let through in its tooltips only (subview.gdshader tip_edge) in the target camera (its crates'
+		# dark faces, 13/12/2026); the drone's panels let all of it through as before (14/12/2026: its compass and
+		# "DRONE RECALLED" came out cut or crossed with the rule on). TN_SUBVIEW_BLACK=1: any, everywhere
+		(tr.material as ShaderMaterial).set_shader_parameter("tip_edge", -1.0 if sub_black_any or panel in [3, 4] else 132.0)
 		# and its buttons, where the game has drawn them (the bar's colour down to the frame's last row)
 		(tr.material as ShaderMaterial).set_shader_parameter("bar_rows", float(SUB_BAR) if panel in [3, 4] and not recalled else 0.0)
 		# the 360 view's panels are mirrors: what is on the player's left is on the left of the one behind him, and the

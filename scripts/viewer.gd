@@ -7978,6 +7978,9 @@ func _input(event: InputEvent) -> void:
 		for n in get_children():                         # typing in coop_net.gd's search or chat
 			if n.has_method("wants_keys") and n.wants_keys():
 				return
+		var fo := get_viewport().gui_get_focus_owner()  # typing in any other text field: a letter of it, not a key
+		if event.pressed and (fo is LineEdit or fo is TextEdit) and fo.is_visible_in_tree():   # of the game (a K
+			return                                       # there is not the co-op guest's task key; releases still go)
 	if event is InputEventMouse:
 		for n in get_children():                         # coop_net.gd's own buttons (invite a friend, lock, chat)
 			if n.has_method("owns_point") and n.owns_point(event.position):

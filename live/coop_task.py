@@ -18,6 +18,12 @@
 #     within 1 unit while the byte its pointer +0xAD names is 0 (0x256B6E..0x256BC6);
 #     (its distance, 0x2EC930: the larger of |dx|, |dy| plus half the smaller, counted here the same way);
 #   - a point: whole-unit Manhattan distance <= 2, <= 3 while brain +0x129 is not 0 (0x2558C4).
+#     (Where a charge then goes, read 14/12/2026: the dispatcher's charge (0x2706D8 -> 0x26FAB4) reads neither the
+#     worker's place nor the group's point; it copies the order's own record (0x392140 + 12 x slot: +1 the target unit,
+#     +3 / +7 the point the host pointed at, written by 0x27ADAC) into the slot's queue (0x27AE24), and the object it
+#     makes from that queue is put at the record's point (0x27AEEC: entity +0x0F / +0x13 = record +3 / +7). So the
+#     charge lands at the order's point whoever stands 2 or 3 units away: the mark widening the press to 3 is what the
+#     game's own stuck soldier gets, nothing moves the charge.)
 # It ends (0x25597C) once +0x161 x 1000 ms have gone by, the target still there and the worker's brain in use: the
 # dispatcher 0x27065C then does what the task does (a turret's side 0x288E40, the mission's flags 0x270930...). Walking
 # away does not stop it: the game checks only the time, the target and the worker.
@@ -44,11 +50,28 @@
 #   key pressed but the game did not start it, 6 cut short, 7 the time ran out but the game skipped the task: its
 #   target destroyed or the worker's brain gone meanwhile) + code (u8) + progress (u16, per mille) + seconds left
 #   (u16, tenths) + the key's name (u8 length + ASCII)
-# Its end, as the game decides it (0x25597C): it keeps state 3 until the time is up, then skips the dispatcher when the
-# target's entity is gone (its byte 0) or the worker's brain +0 is 0 (0x2559F4..0x255A2F). So "done" is shown only
-# when the time is up and, at every look while the state was 3, the target and the worker's brain were still there;
-# a target or brain seen gone meanwhile shows "target lost" (7). (A target destroyed in the last tenth of a second,
-# between our last look and the game's end, still shows "done": the one case this reading cannot see.)
+# Its end, as the game decides it (0x25597C): it keeps state 3 until more than +0x161 x 1000 ms have gone (its test is
+# "clock - start > time", 0x2559D3), then skips the dispatcher when the target's entity is gone (its byte 0) or the
+# worker's brain +0 is 0 (0x2559F4..0x255A2F), then sets the state to 4 (0x255AB4: the only place that writes 4) or 0.
+# So "done" is shown only when the state left 3 after the full time, and the game's end is what changed it: the old
+# group's record at state 4, or our last look at work already past the time, or state 0 with the same code, target
+# and start (a new task writes its own state 1 / 2, code and target, 0x2549DF..0x254A42; other orders write 0 too, so
+# only an order given within the last look's tenth of a second can still pass for the end); a state that left 3
+# before the full time, or for a new task, is "cut short". And at every look while the state was 3, the target and the worker's
+# brain were still there; a target or brain seen gone meanwhile shows "target lost" (7). (A target destroyed in the
+# last tenth of a second, between our last look and the game's end, still shows "done": the one case this reading
+# cannot see.) A game clock that jumped forward by more than the task's time (+ 2 s) between two looks (a save loaded)
+# is taken as a restart, as one gone backwards: no end shown.
+# The target unit is known by its slot; its class and type (entity +1, +2) are kept when his task is first seen, and a
+# slot that then holds another kind of unit (the target destroyed and its slot reused before the game dropped the
+# task) is taken as the target gone: no mark. A new order brings the kind seen anew when a look sees the task leave
+# his group or come back from at work; one case stays: the slot reused and the same task ordered again on the new unit
+# all within one tenth of a second while it waits (state 2 both times): his key then does nothing until the host
+# orders it once more (rare: the game drops a task whose target went at its next look, once a second).
+# The mark is put back at once when the group's order changes (code, target or point) after the press, when a read
+# fails (the game's state unknown: never left behind; a mark that cannot itself be read is kept and tried again at the
+# next look, HOLD_WALL at most), and when the bridge ends (live_bridge.py's atexit: drop()). A key pressed during
+# failing reads is dropped, not kept for a later look.
 # All the times here are the game's own ms clock (0x446AE8), not the PC's: a host who pauses or a long hitch does not
 # make the mark go before the game's look (gated by that clock, +0xAB = clock + 1000, 0x256640) could see it; a clock
 # gone backwards (the mission restarted or loaded) drops the mark and the task seen at work without showing an end.
@@ -91,7 +114,10 @@ GROUP_N, BRAIN_N, ENT_N = 0x170, 0x14E, 0x25
 G_LEADER, G_TARGET, G_STATE, G_WORKER, G_PX, G_PY, G_START, G_SECS, G_CODE = (
     0x0F, 0xA9, 0x157, 0x158, 0x159, 0x15B, 0x15D, 0x161, 0x162)
 B_INUSE, B_GROUP, B_ENT, B_STUCK = 0, 6, 0x0B, 0x129
-E_BRAIN, E_X, E_Y = 0x21, 0x0F, 0x13
+E_CLASS, E_TYPE, E_BRAIN, E_X, E_Y = 1, 2, 0x21, 0x0F, 0x13
+NENT = 300                           # the entity table's size when the guest does not say it (live_bridge.py NENT)
+GAME_END = 4                         # the group's state the game's end writes (0x255AB4), and nothing else
+JUMP = 2000                          # ms over the task's time: a clock that jumped further between two looks restarted
 TO_POINT, TO_UNIT, AT_WORK = 1, 2, 3
 CODES = {0x34: 'Repair', 0x19: 'Place charge', 0x42: 'Place charge', 0x3C: 'Electronics', 0x3D: 'Electronics',
          9: 'Fly aircraft'}
@@ -174,15 +200,32 @@ def since(clock, then):
     return d if d < 0x80000000 else None
 
 
-def ended(secs, start, clock, lost):
-    """how the work seen at work last time ended, now that the group's state is no longer 3 (clock: now): DONE when
-    its time was up and nothing the game's end checks was seen gone (lost), LOST when the time was up but the target or
-    the worker's brain went meanwhile (the game skipped it), CUT when the state went before the time (another order),
-    None when the clock went backwards (a restart: nothing to show)"""
+def ended(secs, start, clock, lost, last=None, after=None, code=None, target=None):
+    """how the work seen at work last time ended, now that the group's state is no longer 3 (clock: now; last: the
+    game's clock at our last look while at work; after: that group's record now, parse_group; code, target: the task's
+    while at work). DONE when the game's
+    end is what changed it (its time up, by the game's own test "> time", and: the record at state 4, which only the
+    end writes, or our last look already past the time, or state 0 with the same code, target and start) and nothing
+    its end checks was seen gone (lost); LOST the same but the target or the worker's brain went meanwhile (the game
+    skipped it); CUT otherwise (another order, before the time or for a new task); None when the clock went backwards
+    or jumped forward by more than the task's time between two looks (a restart or a save loaded: nothing to show)"""
     gone = since(clock, start)
     if gone is None:
         return None
-    if gone < secs * 1000 - 300:
+    total = secs * 1000
+    if last is not None:
+        step = since(clock, last)
+        if step is None or step > total + JUMP:
+            return None
+    if gone <= total:
+        return CUT
+    if after is None:                                  # (nothing known of the record now: the time alone)
+        game = True
+    else:
+        game = after['state'] == GAME_END or \
+            (last is not None and (since(last, start) or 0) > total) or \
+            (after['state'] == 0 and after['start'] == start and after['code'] == code and after['target'] == target)
+    if not game:
         return CUT
     return LOST if lost else DONE
 
@@ -198,11 +241,14 @@ class GuestTask:
     def __init__(self, guest, say=print, now=time.time):
         self.guest, self.say, self.now = guest, say, now
         self.want = False             # his key pressed, not looked at yet
-        self.held = None              # (brain, the mark's address, what was there, what we wrote, since: PC, game clock)
+        # (brain, the mark's address, what was there, what we wrote, since: PC, game clock, the order at the press:
+        # (code, target, px, py))
+        self.held = None
         self.t = 0.0
         self.sent_t, self.last = 0.0, None   # the last packet's (state, code)
         self.end = None               # (state, code, until): done / not started / cut short, shown a moment
-        self.was = None               # (brain, code, target, secs, start, clock, lost): the task last seen at work
+        self.was = None               # (brain, code, target, secs, start, clock, lost, group): the task last seen at work
+        self.seen = None              # (code, target, (class, type), state): his task's target unit as first seen
         self.said_err = False
 
     def u8(self, a):
@@ -217,41 +263,72 @@ class GuestTask:
         return True
 
     def drop(self):
-        """he leaves that suit (another one, he left, the mission ends): the mark put back"""
-        self.want, self.was = False, None
+        """he leaves that suit (another one, he left, the mission ends, the bridge ends): the mark put back"""
+        self.want, self.was, self.seen = False, None, None
         self._put_back('his suit left')
 
     def _put_back(self, why):
+        """the mark as it was (unless the game wrote its own since); kept to try again at the next look when the game
+        could not be read or written"""
         h = self.held
         if h is None:
             return
-        self.held = None
         try:
             g = self.guest.g
-            if g.read(h[1], 4) == h[3]:            # (still ours: the game did not write its own since)
+            cur = g.read(h[1], 4)
+            if cur is None:                         # (tnre: a failed read of a game still running; kept, tried again)
+                return
+            if cur == h[3]:                         # (still ours: the game did not write its own since)
                 g.write(h[1], h[2])
+        except Exception:                           # (OSError, struct.error; a game gone as the bridge ends)
+            return
+        self.held = None
+        try:
             self.say('guest: task: stuck mark put back (%s)' % why, flush=True)
-        except (OSError, struct.error):
+        except Exception:
             pass
 
     def _read(self, gid):
-        """(his brain, its group's task, his position, the target's position or None)"""
+        """(his brain, its group, its group's task or None, his position, the target's position or None, the target's
+        (class, type) or None)"""
         gu = self.guest
         g, M = gu.g, gu.master
         rec = g.read(M + ENT_N * gid, ENT_N)
         b = rec[E_BRAIN]
         if not b:
-            return 0, None, None, None
+            return 0, 0, None, None, None, None
         grp = self.u8(BRAINS + BRAIN_N * b + B_GROUP)
-        task = parse_group(g.read(GROUPS + GROUP_N * grp, GROUP_N))
         me = (struct.unpack_from('<i', rec, E_X)[0], struct.unpack_from('<i', rec, E_Y)[0])
-        tg = None
+        if not grp:                                 # (group 0: none of his; its record is someone else's)
+            return b, 0, None, me, None, None
+        task = parse_group(g.read(GROUPS + GROUP_N * grp, GROUP_N))
+        tg = kind = None
         t = task['target']
-        if t and t < 0x400:
+        if t and t < (getattr(gu, 'nent', 0) or NENT):
             trec = g.read(M + ENT_N * t, ENT_N)
             if trec[0]:
                 tg = (struct.unpack_from('<i', trec, E_X)[0], struct.unpack_from('<i', trec, E_Y)[0])
-        return b, task, me, tg
+                kind = (trec[E_CLASS], trec[E_TYPE])
+        return b, grp, task, me, tg, kind
+
+    def _same_target(self, task, b, tg, kind):
+        """the target's position, or None when its slot now holds another kind of unit than when his task was first
+        seen (the target gone, its slot reused before the game dropped the task)"""
+        if task is None or not mine(task, b) or not task['target']:
+            self.seen = None
+            return tg
+        if tg is None:
+            return None
+        if self.seen is None or self.seen[:2] != (task['code'], task['target']) or \
+                (self.seen[3] == AT_WORK and task['state'] != AT_WORK):    # (back to "reach it": a new order)
+            self.seen = (task['code'], task['target'], kind, task['state'])
+            return tg
+        if task['state'] == AT_WORK:
+            self.seen = self.seen[:3] + (AT_WORK,)
+        if self.seen[2] != kind:
+            if task['state'] != AT_WORK:
+                return None
+        return tg
 
     def tick(self, active):
         """from the bridge's loop: his key looked at, the mark kept or put back, both windows told"""
@@ -265,24 +342,28 @@ class GuestTask:
         gid = gu.gid if active else 0
         try:
             if not gid:
-                self.want, self.was = False, None
+                self.want, self.was, self.seen = False, None, None
                 self._put_back('no suit of his')
                 self._show(now, NONE, 0, 0, 0)
                 return
-            b, task, me, tg = self._read(gid)
-            v = judge(task, b, me, tg) if task else NONE
+            b, grp, task, me, tg, kind = self._read(gid)
+            tgj = self._same_target(task, b, tg, kind)
+            v = judge(task, b, me, tgj) if task else NONE
             clock = struct.unpack('<I', gu.g.read(CLOCK, 4))[0]
             if self.want:
                 self.want = False
                 self._pressed(v, b, task, clock, now)
             if self.held is not None:
                 held_ms = since(clock, self.held[5])           # (the game's clock since the mark; None: it went back)
+                order = (task['code'], task['target'], task['px'], task['py']) if task else None
                 if v == WORK:
                     self.say('guest: task: the game started the work (%s, %d s)' % (CODES.get(task['code'], '?'),
                                                                                     task['secs']), flush=True)
                     self._put_back('the work began')
                 elif held_ms is None:
                     self._put_back('the game\'s clock went back: the mission restarted or loaded')
+                elif self.held[0] == b and v != NONE and order != self.held[6]:
+                    self._put_back('the order changed')
                 elif self.held[0] != b or v == NONE or held_ms > HOLD or now - self.held[4] > HOLD_WALL:
                     if v != NONE and self.held[0] == b:
                         self.end = (NOT_STARTED, task['code'], now + SHOW_END)
@@ -302,19 +383,20 @@ class GuestTask:
                     self.say('guest: task: %s gone while at work: the game will skip it at the end (%s)' % (
                         'the target' if task['target'] and tg is None else 'the worker\'s brain',
                         CODES.get(task['code'], '?')), flush=True)
-                self.was = (b, task['code'], task['target'], task['secs'], task['start'], clock, lost)
+                self.was = (b, task['code'], task['target'], task['secs'], task['start'], clock, lost, grp)
                 self.end = None
             elif self.was is not None:
-                wb, wc, wt, ws, wst, wclk, lost = self.was
+                wb, wc, wt, ws, wst, wclk, lost, wgrp = self.was
                 self.was = None
                 if since(clock, wclk) is None:
                     r = None                                   # (the clock went back: a restart, nothing to show)
                 else:
                     lost = lost or b != wb or not self.u8(BRAINS + BRAIN_N * wb + B_INUSE)
-                    r = ended(ws, wst, clock, lost)
+                    after = task if grp == wgrp else parse_group(gu.g.read(GROUPS + GROUP_N * wgrp, GROUP_N))
+                    r = ended(ws, wst, clock, lost, wclk, after, wc, wt)
                 if r is None:
-                    self.say('guest: task: the game\'s clock went back while at work (the mission restarted or '
-                             'loaded): no end shown (%s)' % CODES.get(wc, '?'), flush=True)
+                    self.say('guest: task: the game\'s clock went back or jumped while at work (the mission restarted '
+                             'or loaded): no end shown (%s)' % CODES.get(wc, '?'), flush=True)
                 else:
                     self.end = (r, wc, now + SHOW_END)
                     self.say('guest: task: %s (%s)' % ({DONE: 'done', LOST: 'time up but the game skipped it (the '
@@ -328,22 +410,34 @@ class GuestTask:
                 self._show(now, v, task['code'], 0, 0)
             else:
                 self._show(now, NONE, 0, 0, 0)
-        except (OSError, struct.error, IndexError) as ex:
+        except (OSError, struct.error, IndexError, TypeError, ValueError) as ex:
+            self.want = False                               # (a press not looked at now is not kept for later)
             if not self.said_err:
                 self.said_err = True
                 self.say('guest: task: %r' % (ex,), flush=True)
+            self._put_back('the game could not be read')    # (never left behind with the game's state unknown)
+        finally:
+            if self.held is not None and now - self.held[4] > HOLD_WALL:   # (whatever happened above: the PC's
+                self._put_back('%d s of the PC\'s clock' % HOLD_WALL)      # clock and self.held only)
 
     def _pressed(self, v, b, task, clock, now):
         gu = self.guest
         if v == NEAR:
             a = BRAINS + BRAIN_N * b + B_STUCK
             old = gu.g.read(a, 4)
+            if old is None:                         # (tnre: a failed read; nothing written without the old value)
+                return
             mark = struct.pack('<I', clock or 1)
+            order = (task['code'], task['target'], task['px'], task['py'])
             if self.held is None or self.held[0] != b:
                 self._put_back('another brain')
-                self.held = (b, a, old, mark, now, clock)
+                if self.held is not None:           # (the other brain's mark could not be put back: it first)
+                    self.say('guest: task: key pressed, but the last mark is not put back yet: try again',
+                             flush=True)
+                    return
+                self.held = (b, a, old, mark, now, clock, order)
             else:
-                self.held = (b, a, self.held[2], mark, now, clock)
+                self.held = (b, a, self.held[2], mark, now, clock, order)
             gu.g.write(a, mark)
             self.say('guest: task: key pressed near the target (%s, unit %d): stuck mark written, the game\'s look '
                      'starts it' % (CODES.get(task['code'], '?'), task['target']), flush=True)

@@ -8,6 +8,9 @@
                0 and it is set only once S1 and S2 are in; from the cave's write on, the bridge's exit (and a co-op
                guest joining, or an error during the install) sets it to 0 again. A bridge that installs nothing (demo,
                co-op guest at start) sets it to 0 too when it finds the cave there (disable()).
+               The player's own squadmates go through them instead (TN_UNIT_SQUAD=0: pushed off as the others):
+               walking into a plant held them 2 seconds at a time, until the stuck check's jump (measured in
+               mission 13, 15/12/2026; mission 16's woods, following him: 6 units behind instead of 10). Their entity numbers are kept in 4 words of the cave by squad().
   P2 unstick  (TN_UNIT_UNSTICK): the 2-second stuck check sidesteps twice (one side, then the other) before the
                game's own jump, and the count starts again after each jump (cave over the dead ailow_24EA04, its call
                to the jump pointed at it); soldiers keep the away point the game computed after touching an object
@@ -17,7 +20,8 @@
                spawn of missions 0x1D / 0x2E kept (pointed at the table's fallback rows), and a place on an impassable
                square sent to the fallback (signed jg -> unsigned ja on the step cost, whose 'impassable' is -1).
 
-Each switch: '1' (default) or '0' (not installed). Parts, for tests (default '1'): TN_UNIT_SPACING_D=0 installs P3
+Each switch: '1' or '0' (not installed); P1 on unless told otherwise, P2 and P3 off (15/12/2026: no gain measured, left
+for tests). Parts, for tests (default '1'): TN_UNIT_SPACING_D=0 installs P3
 without D (the 1996 signed test kept), TN_UNIT_UNSTICK_AWAY=0 installs P2 without P2b-S (the random jitter kept). A part
 already written in this DOSBox session stays counted (code is never taken out). TN_UNIT_COUNT=1 (tests only): counters where P1's tail acts and
 where P2's sidestep and jump paths run, their addresses printed; unset, the bytes written are the verified ones.
@@ -103,7 +107,7 @@ SIG_EDMS = '56 55 89e5 8b750c 56 81e1ff000000 8b1b 8b12 8b00 e8........ 5d 5e c2
 SIG_FFT = '56 57 55 81ec1c010000 89c6 89d7 899c2494000000 888c2404010000'                # FF_terrain
 NENT = 300                              # the entity table's records (0x25 bytes each)
 P1_DEAD = 0x1C8                         # interact_29775C up to ObjectInteraction, which follows it
-P1_TILE, P1_FLAG, P1_CNT = 0x6C, 0x1C4, 0x1C0
+P1_TILE, P1_FLAG, P1_CNT, P1_SQUAD = 0x6C, 0x1C4, 0x1C0, 0x1B8
 P1_SHA = {'EN': '26844ac0823d264c29746d11a61b705a88482ed53835ee7b61c4bf2c38d335f5',
           'FR': 'a9a9b5adce1379362a3ebe7d43364ba3bbed445f04d5df18a19aeb428e906681'}
 # cave2 with the enable byte at CAVE + 0x1C4 (adv/cave2.py + build_final.py; keystone-built, the per-edition
@@ -132,6 +136,37 @@ P1C_TPL = bytes.fromhex(
     '00000084c0755a8b4c24148b54240c3b51087f4d8b7424042b75008b5c24082b5d0489f09931d029d089c189d89931d029d08b542410'
     '8b3d0000000039c17c0f85f67d02f7df893a31ff897a04eb0d85db7d02f7df897a0431ff893a897a08b001c3')
 P1C_FIELDS = P1_FIELDS[:11] + [(0x144, 'CAVE', 'abs', P1_CNT), (0x17D, 'SHAPE_R', 'abs', 0)]
+# ... and the two with the player's squad let through (what is installed now; those above are only told apart from
+# unknown bytes, when an older bridge put them in this DOSBox): the tail looks the soldier up in 4 entity numbers at
+# CAVE + 0x1B8 (squad(); 0xFFFF: none) and for them answers 'nothing there' (no push, not his ground)
+P1S_TPL = bytes.fromhex(
+    '55575653515289c6ff742428ff742428ff742428ff742428e8000000000fbfee6bed2581c500000000807d0100753481bc24540100000000'
+    '000075270fb64d0283c50fff742424ff742424ff742424ff742410ff742418ff742414e88600000083c4185a595b5e5f5dc2100055575653'
+    '515289c6ff74242cff74242cff74242cff74242cff74242ce8000000000fb7ee6bed1d81c500000000807d0000753481bc24580100000000'
+    '000075270fb64d018b2c24ff742428ff742428ff742428ff742428ff742414ff74241ce81600000083c4185a595b5e5f5dc214008b4c2418'
+    'c6010031c0c3803d000000000074f683f94073f1ba1f3e000083f9207205ba00e010000fa3ca73dd8b0d0000000083f95f77d20fbf0c4d00'
+    '000000663b0d0000000074c189c6916a0459bf00000000f266af74a89189f06bc92580b9000000000175a28b4c24188039007461c6010084'
+    'c0755a8b4c24148b54240c3b51087f4d8b7424042b75008b5c24082b5d0489f09931d029d089c189d89931d029d08b5424108b3d00000000'
+    '39c17c0f85f67d02f7df893a31ff897a04eb0d85db7d02f7df897a0431ff893a897a08b001c3')
+P1S_FIELDS = [(0x19, 'OBJINT', 'rel', 0), (0x25, 'ENT', 'abs', 0), (0x36, 'EDMS_RET', 'abs', 0),
+              (0x89, 'TILEINT', 'rel', 0), (0x95, 'TT', 'abs', 0), (0xA6, 'EDMS_RET', 'abs', 0),
+              (0xE8, 'CAVE', 'abs', P1_FLAG), (0x10A, 'CALLER', 'abs', 0), (0x117, 'PHYS_ENT', 'abs', 0),
+              (0x11E, 'PLAYER', 'abs', 0), (0x12B, 'CAVE', 'abs', P1_SQUAD), (0x13C, 'ENT', 'abs', 1),
+              (0x184, 'SHAPE_R', 'abs', 0)]
+P1SC_TPL = bytes.fromhex(
+    '55575653515289c6ff742428ff742428ff742428ff742428e8000000000fbfee6bed2581c500000000807d0100753481bc24540100000000'
+    '000075270fb64d0283c50fff742424ff742424ff742424ff742410ff742418ff742414e88c00000083c4185a595b5e5f5dc2100055575653'
+    '515289c6ff74242cff74242cff74242cff74242cff74242ce8000000000fb7ee6bed1d81c500000000807d0000753481bc24580100000000'
+    '000075270fb64d018b2c24ff742428ff742428ff742428ff742428ff742414ff74241ce81c00000083c4185a595b5e5f5dc214008b4c2418'
+    'c6010031c0ff0500000000c3803d000000000074f683f94073f1ba1f3e000083f9207205ba00e010000fa3ca73dd8b0d0000000083f95f77'
+    'd20fbf0c4d00000000663b0d0000000074c189c6916a0459bf00000000f266af74a29189f06bc92580b9000000000175a28b4c2418803900'
+    '7461c6010084c0755a8b4c24148b54240c3b51087f4d8b7424042b75008b5c24082b5d0489f09931d029d089c189d89931d029d08b542410'
+    '8b3d0000000039c17c0f85f67d02f7df893a31ff897a04eb0d85db7d02f7df897a0431ff893a897a08b001c3')
+P1SC_FIELDS = [(0x19, 'OBJINT', 'rel', 0), (0x25, 'ENT', 'abs', 0), (0x36, 'EDMS_RET', 'abs', 0),
+              (0x89, 'TILEINT', 'rel', 0), (0x95, 'TT', 'abs', 0), (0xA6, 'EDMS_RET', 'abs', 0),
+              (0xE7, 'CAVE', 'abs', P1_CNT), (0xEE, 'CAVE', 'abs', P1_FLAG), (0x110, 'CALLER', 'abs', 0),
+              (0x11D, 'PHYS_ENT', 'abs', 0), (0x124, 'PLAYER', 'abs', 0), (0x131, 'CAVE', 'abs', P1_SQUAD),
+              (0x142, 'ENT', 'abs', 1), (0x18A, 'SHAPE_R', 'abs', 0)]
 
 # P2 (verified, corrected: sites of journal result 11)
 SIG_P2_CALL = ('8b 43 09 c1 f8 10 e8 ........ c6 04 24 01 80 3c 24 00 74 43 8b 53 09 a1 ........ c1 fa 10 89 83 25 01'
@@ -265,13 +300,15 @@ def plan_plants(m, count):
     p = dict(CAVE=cave, OBJINT=oi, TILEINT=ti, ENT=m.u32(oi + 0x1F), TT=m.u32(ti + 0x1D), CALLER=m.u32(cl + 0x0B),
              PLAYER=m.u32(pp + 9), PHYS_ENT=m.u32(pp + 0x11), SHAPE_R=m.u32(sr + 7), EDMS_RET=ed + 0x19)
     _data(p['ENT'], p['TT'], p['CALLER'], p['PLAYER'], p['PHYS_ENT'], p['SHAPE_R'], m.u32(cl + 0x12))
-    blobs = {'': fill(P1_TPL, P1_FIELDS, p), 'count': fill(P1C_TPL, P1C_FIELDS, p)}
+    blobs = {'': fill(P1S_TPL, P1S_FIELDS, p), 'count': fill(P1SC_TPL, P1SC_FIELDS, p),
+             'old': fill(P1_TPL, P1_FIELDS, p), 'old count': fill(P1C_TPL, P1C_FIELDS, p)}
     want = 'count' if count else ''
     cur = m.rd(cave, P1_DEAD)
     sha = hashlib.sha256(cur).hexdigest()
     new = bytearray(cur)
     new[:len(blobs[want])] = blobs[want]
     if count: new[P1_CNT:P1_CNT + 4] = bytes(4)
+    new[P1_SQUAD:P1_SQUAD + 8] = b'\xff' * 8
     new[P1_FLAG] = 0                    # (set after S1 / S2: install())
     new = bytes(new[:P1_FLAG + 1])
     if sha in P1_SHA.values():
@@ -290,7 +327,8 @@ def plan_plants(m, count):
     _need(t2 in (ti, cave + P1_TILE), 'S2 calls %#x (neither ObjectTiledInteraction nor the cave)' % t2)
     P.site('S2', s2, 'orig' if t2 == ti else 'ours', b'\xe8' + _rel(s2, cave + P1_TILE))
     P.info.update(cave=cave, flag=cave + P1_FLAG, blob=blobs[P.info['variant']], params=p)
-    if P.info['variant'] == 'count': P.counters['plants'] = cave + P1_CNT
+    if 'count' in P.info['variant']: P.counters['plants'] = cave + P1_CNT
+    P.info['squad'] = None if 'old' in P.info['variant'] else cave + P1_SQUAD
     P.text = 'cave %#x, S1 %#x, S2 %#x, enable byte %#x' % (cave, s1, s2, cave + P1_FLAG)
     return P
 
@@ -398,13 +436,14 @@ def mission_ran(m, ent=None, player=None):
     return False, 'no mission yet (mission name %#x empty)' % name
 
 
-state = {'flag': None, 'g': None, 'blob': None, 'cave': None}
+state = {'flag': None, 'g': None, 'blob': None, 'cave': None, 'squad': None, 'mates': None}
 _exit = {'registered': False}
 
 
 def _track(g, pl, register_exit=True):
     """P1's cave is ours in this memory: its enable byte managed from now on (bridge exit, co-op guest, error)"""
-    state.update(g=g, flag=pl.info['flag'], blob=pl.info['blob'], cave=pl.info['cave'])
+    state.update(g=g, flag=pl.info['flag'], blob=pl.info['blob'], cave=pl.info['cave'],
+                 squad=pl.info['squad'], mates=None)
     if register_exit and not _exit['registered']:
         atexit.register(shutdown)
         _exit['registered'] = True
@@ -426,6 +465,21 @@ def _flag_set(g, v):
 def shutdown():
     """the bridge ends: P1 off (its enable byte), nothing else touched"""
     if state['g'] is not None: _flag_set(state['g'], 0)
+
+
+def squad(entities):
+    """the player's squadmates (entity numbers), whom plants let through (P1's cave with its table, only where it is
+    ours and on): written when they change. The bridge calls it once a second, with none outside a mission."""
+    a = state['squad']
+    new = tuple(sorted(int(e) for e in entities if 0 < e < NENT))[:4]
+    if a is None or new == state['mates']: return
+    if os.environ.get('TN_UNIT_SQUAD') == '0': new = ()
+    try:
+        if state['g'].read(state['cave'], 32) != state['blob'][:32]: return
+        state['g'].write(a, struct.pack('<4H', *(new + (0xFFFF,) * (4 - len(new)))))
+        state['mates'] = new
+    except Exception:
+        pass
 
 
 def _find_off(g):
@@ -474,15 +528,15 @@ def coop_started(g, log=print):
         log('units: plants enable byte NOT SET to 0 (co-op guest)', flush=True)
 
 
-def _sw(env, k):
-    return env.get(k, '1') != '0'
+def _sw(env, k, on='1'):
+    return env.get(k, on) != '0'
 
 
 def install(g, env=None, log=print, register_exit=True):
     """once per bridge start. Returns {'line': the start line, 'patches': {name: result}, 'counters': {...}}"""
     env = os.environ if env is None else env
-    want = {'plants': _sw(env, 'TN_UNIT_PLANTS'), 'unstick': _sw(env, 'TN_UNIT_UNSTICK'),
-            'spacing': _sw(env, 'TN_UNIT_SPACING')}
+    want = {'plants': _sw(env, 'TN_UNIT_PLANTS'), 'unstick': _sw(env, 'TN_UNIT_UNSTICK', '0'),
+            'spacing': _sw(env, 'TN_UNIT_SPACING', '0')}
     count = env.get('TN_UNIT_COUNT') == '1'
     away, d_on = _sw(env, 'TN_UNIT_UNSTICK_AWAY'), _sw(env, 'TN_UNIT_SPACING_D')
     res, counters, done = {}, {}, []

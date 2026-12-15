@@ -134,6 +134,8 @@ FRENCH = {
     0x442439: 0x4424E9,   # ENERGY_F
     0x442870: 0x442920,   # ASF_FULL
     0x442F18: 0x442FC8,   # RSB_INDEX
+    0x44B9E4: 0x44BA94,   # SLOTS (squad_pace: a body handle's slot; by the code that uses it, 15/12/2026)
+    0x44F2EC: 0x44F39C,   # BODIES (squad_pace: 96 bodies of 0xA0 bytes; the same)
     0x4465F0: 0x4466A0,   # SUM (0x28 bytes)
     0x446690: 0x446740,   # SLOTS (0x78 bytes)
     0x446AE8: 0x446B98,   # CLOCK

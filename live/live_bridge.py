@@ -2228,6 +2228,8 @@ def handle_input():
             guest.hud_src, guest.post_key, guest.fov_rest = (lambda: hud_last), (post_key if PLAY else None), fov_rest
             guest.game_key = cle_invite
             print('coop: hosting online', flush=True)
+            import unit_fix                       # (a guest now: the plants patch off, as when one is there at start)
+            unit_fix.coop_started(g)
         elif pk in (b'LOCK1', b'LOCK0') and guest is not None:   # the host window's lock of the guest's column
             guest.lobby.locked = pk == b'LOCK1'
             guest.lobby_t = 0.0
@@ -3773,6 +3775,16 @@ def routes_set(on):
 
 routes_set(os.environ.get('TN_ROUTES', '1') != '0')
 atexit.register(lambda: routes_set(False))
+# Units that get stuck (unit_fix.py): soldiers never stand on trees and bushes, two sidesteps before the stuck check's
+# jump, formation places twice as far apart. Code written once per DOSBox session before its first mission and never
+# taken out (the game's dynamic core keeps what it translated); the bridge's exit only turns the plants patch off.
+# Host / solo only: not with a co-op guest, not while the game records or plays a demo (its AI as recorded).
+# TN_UNIT_PLANTS / TN_UNIT_UNSTICK / TN_UNIT_SPACING = 0: that patch not installed.
+import unit_fix
+if guest is None and not os.environ.get('TN_DEMO'):
+    unit_fix.install(g)
+else:
+    unit_fix.disable(g, 'co-op guest' if guest is not None else 'demo')   # (P1 off if an earlier bridge left it on)
 if not RUN: courir_fin()                  # (a bridge with the run on, stopped dead, left the Bound off: free again)
 atexit.register(lambda: guest and guest.tag.restore())   # coop: the pilot's own name back in the game
 atexit.register(lambda: guest and guest.run.back())       # coop: the guest's suit at its own pace again (coop_run.py)

@@ -6,8 +6,8 @@
 // tn_model_light: xyz towards the sun (Godot axes), w 1 = on; tn_model_shade: x ambient, y diffuse (map res 82).
 // The haze: the ground's (tn_haze, the game's levels in its own colours), not Godot's fog: in linear light that lifted
 // the models' dark colours far more than the ground around them (buildings and vehicles washed out blue-grey in the
-// distance, on ground still green: seen 12/12/2026). And only up to the game's own cap for objects, level 6
-// (tn_haze_model: still too grey next to the game on 13/12/2026).
+// distance, on ground still green: seen 12/12/2026). One level per object, and more than the ground's
+// from afar (tn_haze_model).
 shader_type spatial;
 render_mode unshaded, cull_back, fog_disabled;
 

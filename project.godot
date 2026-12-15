@@ -43,7 +43,7 @@ tn_haze_range={
 }
 tn_haze_obj={
 "type": "float",
-"value": 15.0
+"value": 0.0
 }
 tn_view_bcs={
 "type": "vec4",

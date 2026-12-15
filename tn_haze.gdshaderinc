@@ -78,20 +78,22 @@ vec3 tn_haze(vec3 col, vec3 wpos, vec3 cam, uint layers) {
 // draw (0x2A23DB) picks one of only four light tables: none for L < 2, else the light table through the haze row
 // 2, 4 or 6 (min((L - 2) >> 1, 2), tables built by 0x299C24 at 0x417AD8). A model never gets past level 6 (0.18 of
 // the way to the haze colour) where the ground goes on to 15 (0.70): far buildings and vehicles stand out of the haze
-// (seen on the owner's screenshots of 13/12/2026: Uplink's were greyer than the game's). Here the same steps, smooth:
-// l - 0.5 (the game's step value in the middle of each pair of rings), at most tn_haze_obj (6; 15 or more: hazed as
-// the ground, TN_OBJECT_HAZE=0). One level for the whole object, as the game's: from its origin (opos, the model's
+// (seen on the owner's screenshots of 13/12/2026: Uplink's were greyer than the game's). That cap is not kept here:
+// drawn this sharp and this far, the domes' full colours looked cut out of a hazed land (the owner, 15/12/2026). Near
+// ones keep the game's steps, smooth (l - 0.5: the step value in the middle of each pair of rings); from level 2 to 7
+// the share then grows to tn_haze_obj times the ground's (1.6, picked on pictures at 1, 1.3, 1.6 and 2: plain faces
+// need more than the ground's texture to look as far), at most 0.75. 0: hazed as the ground, TN_OBJECT_HAZE=0. One level for the whole object, as the game's: from its origin (opos, the model's
 // node), not from each pixel (a big building's far end came out hazier than its near one, 13/12/2026 review).
 global uniform float tn_haze_obj;
 
 vec3 tn_haze_model(vec3 col, vec3 wpos, vec3 opos, vec3 cam, uint layers) {
-	if (tn_haze_obj >= 15.0 || tn_haze_range.w < 0.5 || tn_haze_range.w >= 1.5 || (layers & (1u << 16u)) == 0u) {
+	if (tn_haze_obj < 0.5 || tn_haze_range.w < 0.5 || tn_haze_range.w >= 1.5 || (layers & (1u << 16u)) == 0u) {
 		return tn_haze(col, wpos, cam, layers);
 	}
 	vec2 dd = abs(opos.xz - cam.xz);
 	float l = clamp(16.0 * (1.0 - exp(-max(max(dd.x, dd.y) - 20.0, 0.0) / tn_haze_range.x)) - 0.5, 0.0, 15.0);
-	float h = clamp(l - 0.5, 0.0, tn_haze_obj);
-	float a = (tn_haze_range.y + tn_haze_range.z * h) * h;
+	float h = max(l - 0.5, 0.0);
+	float a = min((tn_haze_range.y + tn_haze_range.z * h) * h * mix(1.0, tn_haze_obj, smoothstep(2.0, 7.0, h)), 0.75);
 	float b = tn_haze_color.a;
 	return tn_haze_linear(mix(tn_haze_srgb(col * b), tn_haze_color.rgb, a)) / b;
 }

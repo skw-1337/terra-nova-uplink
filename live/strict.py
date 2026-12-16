@@ -59,6 +59,16 @@
 #   real bridge: mission 5, 135 units: arrived in 170 s, 8 to 9 off the line (the game's own: 152 to 162 s, 36 to
 #   50 off, one time in three stuck 50 to 60 short); mission 30, 105 units: 105 s and 5 to 8 off (the game's own:
 #   126 s, 12 to 18 off). Off with the launcher's "Shorter squad routes" (TN_ROUTES=0).
+#   The point is written as soon as the game's own record shows the order (SOON, _taken), and the group's place moved
+#   at once the first time, not QUIET and LEAP_CALM later: until then the squad ran on towards the point before
+#   (mission 30, 15/12/2026, an order given on the way to another: 16 to 18 units the wrong way, 4 times out of 4;
+#   5 times out of 5 turned round at once so).
+# - following him from far (15/12/2026, TN_ROUTES too; also as a mission begins, with no order): by itself the game
+#   gives the squad short stretches behind him, and its squadmates run no faster than he does (2.3 units/s at best,
+#   he 2.4, 3 and more with his jets): they never made up what they lost at the start. Their group's place is put
+#   on his own way, near him (_lead), and the ones more than PACE_ON units behind run faster (squad_pace.py).
+#   Nothing of it while they fight, but for one left very far (PACE_FIGHT), nor while one climbs a cliff.
+# (+0x90, "a leg out" above: what the game sets there is "engaged in a fight"; the squad then walks in legs.)
 # Take cover and retreat are left as the game carries them out (they end the order kept before).
 # No order is typed for a squadmate who lags or wanders (the rule of 29/11: "his order again after 10 seconds far"):
 # the squad sets off one after the other, the last one 10 seconds and more after the order, and an order that reaches
@@ -97,6 +107,7 @@ from orders import ATTACK, MOVE, COVER, RETREAT, FOLLOW, HOLD, FORM
 
 STAY, FORMATION = 4, 8
 QUIET = 1.5                        # seconds after an order in which nothing is written (the game takes it in)
+SOON = 0.5                         # ... but for a point to walk to, once the game's own record shows the order (see _taken)
 AFTER = 3.0                        # ... and in which the bridge types no order of its own
 ARRIVE = 3.5                       # units from the point: arrived
 AGAIN = 2                          # "go to nav point" is typed again that many times at most for one order
@@ -106,6 +117,9 @@ KICK_S, KICKS, KICK_GAP = 2.5, 2, 15.0   # ... then "follow me" for that long, t
 KICK_NEAR = 20.0                   # ... only with the player that near the point (else "follow me" walks them to him)
 LEAP_MIN, LEAP, LEAP_AGAIN, LEAP_END = 24, 40, 30, 3   # a straight way (see the top): squares |dx| + |dy|
 LEAP_CALM = 1.0                    # seconds of "go to" (no fight) before the group's place is moved again
+LEAD_FROM, LEAD_BACK = 8.0, 4.0    # following him from far (see _lead)
+PACE_ON, PACE_OFF, PACE_FIGHT = 8.0, 5.0, 15.0     # a squadmate that far behind runs faster, until that near (squad_pace.py)
+LEAD_STUCK, LEAD_OFF = 4.0, 10.0   # ... no nearer its place in that many seconds: left to the game for that long
 NAMES = {HOLD: 'the point held', FOLLOW: 'follow me'}
 # the game's order codes (its COMM menu; the tactics and the rules of engagement are one code, 0x0A, and a parameter)
 KEEP = -1                                                    # (an order that leaves the one kept as it is)
@@ -130,7 +144,8 @@ def wanted(env):
 
 
 class Strict:
-    def __init__(self, o, log=print, human=lambda: 0, quiet=QUIET, straight=True):
+    def __init__(self, o, log=print, human=lambda: 0, quiet=QUIET, straight=True, lead=True,
+                 soon=True, pace=None):
         self.o, self.log = o, log
         self.human = human         # the squadmate a person plays (co-op's guest; 0: none): his entity, never held
         self.want = {}             # squadmate's entity -> the order kept (follow: [FOLLOW, ..]; a point: see _point)
@@ -145,6 +160,12 @@ class Strict:
         self.kick = {}             # group -> until when it is told "follow me" to set it going again
         self.straight = straight   # far points walked to in a straight way (see the top)
         self.leaps = {}            # group -> the straight way it is on (see _straight)
+        self.lead = lead           # a squad that follows him from far: its place put near him (see _lead)
+        self.soon = soon           # a point written as soon as the game has the order (see _taken)
+        self.pace = pace           # what makes a squadmate far behind him run faster (squad_pace.Pace; None: nothing)
+        self.late = set()          # the squadmates it is for now
+        self.trail = []            # where he walked lately, a point a unit (x, y)
+        self.leads = {}            # group -> (when its place was last put near him, where)
         # the game's groups: their table ends where its AI records begin (32 of them, 0x170 bytes each)
         n = (o.ai - o.groups) // 0x170 if getattr(o, 'ai', None) and getattr(o, 'groups', None) else 0
         self.ngroups = n if 0 < n <= 64 else 32
@@ -158,6 +179,10 @@ class Strict:
         self.stand.clear()
         self.kick.clear()
         self.leaps.clear()
+        self.leads.clear()
+        self.late = set()
+        if self.pace: self.pace.off()
+        self.trail = []
         self.block, self.to, self.fresh = None, None, False
         self.sent_n = getattr(self.o, 'sent_n', 0)
 
@@ -305,12 +330,15 @@ class Strict:
         if o.typing or o.busy.locked() or not running:
             return
         self._own_keys(now)
+        if self.lead or self.pace:
+            self._behind(now)
         if not self.want:
             return
         # The game is taking an order in: it puts squadmates in groups of their own, joins them again... Nothing is
         # written meanwhile (a precaution: the game failed once, a second after an order, in a session of 33 orders
         # in three minutes; not known to be these writes' doing, and not seen again on the rig).
-        if self.quiet_s and now - self.quiet < self.quiet_s:
+        early = bool(self.quiet_s) and now - self.quiet < self.quiet_s
+        if early and not (self.soon and now - self.quiet >= SOON):
             return
         g = o.g
         me = o.u16(o.pid + 2)
@@ -334,6 +362,8 @@ class Strict:
             w = self.want[ents[0]]
             ents = [e for e in ents if self.want[e][0] == w[0]]      # (a group has one state: the first one's order)
             st, fol = o.u8(a + 0xCB), o.u16(a + 0xA9)
+            if early and not self._taken(a, st, w):
+                continue
             if w[0] == ATTACK:                          # free to attack until the target is down, then the order before
                 t = o.master + 0x25 * w[1]
                 if o.u8(t) and o.u8(t + 0x21):
@@ -440,6 +470,16 @@ class Strict:
                     self.log('strict orders: %d of group %d left standing short of the point (%d, %d): "follow me" for a moment, then the point again' % (
                         left, gi, pt[0], pt[1]))
 
+    def _taken(self, a, st, w):
+        """whether the game's record of the group shows the order just given, a point to walk to: its own "go to"
+        there (its destination +0x91 is the point), or the "hold position" typed for it (state 4; its handler
+        writes both as it takes the order, 0x2555F5). Anything else waits for QUIET."""
+        if w[0] != HOLD or w[11]:
+            return False
+        if w[4]:
+            return st == 1 and struct.unpack('<2H', self.o.g.read(a + 0x91, 4)) == w[1]
+        return st == STAY
+
     def _near(self, me, pt):
         """the player within KICK_NEAR of the point: "follow me" for a moment sets the squad going towards it, not
         back to him far away (mission 5, 12/12/2026: the squad 11 units from its point walked back 135 to the player)"""
@@ -478,7 +518,7 @@ class Strict:
             return
         if lp['calm'] is None:
             lp['calm'] = now
-        if now - lp['calm'] < LEAP_CALM:
+        if now - lp['calm'] < (LEAP_CALM if lp['n'] or not self.soon else 0.0):
             return
         if lp['last'] is not None and abs(cx - gx) + abs(cy - gy) > LEAP_AGAIN:
             return
@@ -499,16 +539,111 @@ class Strict:
         path = struct.unpack_from('<I', rec, 0x95)[0]
         if not path:
             return
-        g.write(path, bytes(1))                         # (its route found again from the new place, to the point)
-        g.write(a + 0x16, struct.pack('<2i', tx << 16, ty << 16))
-        g.write(a + 0x12, struct.pack('<2H', tx, ty))
-        g.write(path, bytes(1))
-        g.write(a + 0x9A, bytes([max(0, rec[0x11] - rec[0x9B])]))   # (one step at once: the squadmates told their places)
+        self._put(a, rec, path, tx, ty)
         lp['last'] = (tx, ty)
         lp['n'] += 1
         if lp['n'] == 1 or lp['end']:
             self.log('strict orders: group %d on a straight way to (%d, %d): its place put at (%d, %d)%s' % (
                 gi, pt[0], pt[1], tx, ty, ', the last time (%d before)' % (lp['n'] - 1) if lp['end'] else ''))
+
+    def _walked(self, me):
+        """his way, a point each unit he walks: where the squad's place can be put (ground he stood on)"""
+        x, y = (v / 65536.0 for v in struct.unpack('<2i', self.o.g.read(self.o.master + 0x25 * me + 0xF, 8)))
+        d = math.hypot(x - self.trail[-1][0], y - self.trail[-1][1]) if self.trail else 0.0
+        if d > 6.0:                                     # (put elsewhere at once: not a way walked)
+            self.trail = []
+        if not self.trail or d >= 1.0:
+            self.trail.append((x, y))
+            del self.trail[:-40]
+
+    def _behind(self, now):
+        """The squadmates who follow him (their group in state 8 after him, by his order or as the mission began):
+        from far behind, their group's place near him (_lead) and their own pace up (squad_pace)"""
+        o, g = self.o, self.o.g
+        me = o.u16(o.pid + 2)
+        self._walked(me)
+        x, y = self.trail[-1]
+        hm, groups, late = self.human(), {}, set()
+        for k, e, p in self._mates():
+            b = o.u8(o.master + 0x25 * e + 0x21) if o.u8(o.master + 0x25 * e) else 0
+            if b and e != hm:
+                groups.setdefault(o.u8(o.ai + 0x14E * b + 6), []).append((e, b))
+        for gi, es in groups.items():
+            a = o.groups + 0x170 * gi
+            if not 0 < gi < self.ngroups or o.u8(a + 7) != 1:
+                continue
+            rec = g.read(a, 0x170)
+            if rec[0xCB] != FORMATION or struct.unpack_from('<H', rec, 0xA9)[0] != me:
+                continue
+            if any(e in self.want and self.want[e][0] != FOLLOW for e, b in es):     # (told to go elsewhere: the game
+                continue                                                             # is about to take it in)
+            fight = rec[0x90] == 1                      # (engaged: they fight where they like, unless very far from him)
+            on, off = (PACE_FIGHT, PACE_FIGHT - 3.0) if fight else (PACE_ON, PACE_OFF)
+            at = [tuple(v / 65536.0 for v in struct.unpack('<2i', g.read(o.master + 0x25 * e + 0xF, 8))) for e, b in es]
+            climb = [o.u8(o.ai + 0x14E * b + 0x116) for e, b in es]
+            for (e, b), p, c in zip(es, at, climb):
+                if not c and math.hypot(p[0] - x, p[1] - y) > (off if e in self.late else on):
+                    late.add(e)
+            if self.lead and not fight and not any(climb):            # (one of them climbs a cliff: let him finish)
+                self._lead(gi, a, rec, x, y, sum(p[0] for p in at) / len(at), sum(p[1] for p in at) / len(at), now)
+        self.late = late
+        if self.pace:
+            self.pace.step(late)
+
+    def _lead(self, gi, a, rec, x, y, cx, cy, now):
+        """Following him (x, y) from far (cx, cy: their middle): the group's place put on his own way, LEAD_BACK units
+        behind him, and its destination on him, so that the squadmates run straight there instead of in short
+        stretches. The game moves the destination by itself only once he is half their distance from it (0x2569E4),
+        and puts the place back on them each time (0x2573C0): here first, after a third of it. The place never 2
+        squares or less from the destination: an arrival for the game, which then lets the squad walk the rest at
+        leisure (0x256D50)."""
+        d = math.hypot(cx - x, cy - y)
+        # (its order "go to" him, its route found, no region holds it)
+        if d < LEAD_FROM or not (rec[0x24] == 0x20 and rec[0x37] == 2 and rec[0x99] == 0 and rec[0x120] == 0
+                                 and rec[0x157] == 0 and rec[0x167] == 0):
+            return
+        n = self.leads.get(gi)
+        if n is None or now - n[0] > 5.0:
+            n = self.leads[gi] = [now, (cx, cy), now, 0.0, 0, -1e9]    # last look, where they were, since when, off until, times, last put
+        n[0] = now
+        if math.hypot(cx - n[1][0], cy - n[1][1]) > 1.0:
+            n[1], n[2] = (cx, cy), now
+        if now < n[3]:
+            n[2] = now
+            return
+        path = struct.unpack_from('<I', rec, 0x95)[0]
+        if not path:
+            return
+        if now - n[2] > LEAD_STUCK:                     # (no way to it, it seems: back to the game's own)
+            n[2], n[3] = now, now + LEAD_OFF
+            self._put(a, rec, path, int(cx), int(cy))
+            self.log('strict orders: group %d no nearer you for %d s: its way left to the game' % (gi, LEAD_STUCK))
+            return
+        spot = next((p for p in reversed(self.trail) if math.hypot(p[0] - x, p[1] - y) >= LEAD_BACK), None)
+        if spot is None or math.hypot(spot[0] - cx, spot[1] - cy) < 4.0:
+            return
+        gx, gy = struct.unpack_from('<2H', rec, 0x12)
+        dx, dy = struct.unpack_from('<2H', rec, 0x91)
+        back = math.hypot(gx - cx, gy - cy) < 3.0       # (the game put it back on them)
+        if not back and (now - n[5] < 1.0 or math.hypot(dx - x, dy - y) < min(4.0, 0.35 * d)):
+            return
+        n[4], n[5] = n[4] + 1, now
+        self._put(a, rec, path, int(spot[0]), int(spot[1]), (int(x), int(y)))
+        if n[4] == 1:
+            self.log('strict orders: group %d far behind you: its place put near you, (%d, %d)' % (gi, spot[0], spot[1]))
+
+    def _put(self, a, rec, path, tx, ty, to=None):
+        """the group's place put at (tx, ty), its route found again from there (rec: its record, as just read);
+        to: its destination too, the order's and its own"""
+        g = self.o.g
+        if to:
+            g.write(a + 0x27, struct.pack('<2H', *to))
+            g.write(a + 0x91, struct.pack('<2H', *to))
+        g.write(path, bytes(1))                         # (its route found again from the new place, to the point)
+        g.write(a + 0x16, struct.pack('<2i', tx << 16, ty << 16))
+        g.write(a + 0x12, struct.pack('<2H', tx, ty))
+        g.write(path, bytes(1))
+        g.write(a + 0x9A, bytes([max(0, rec[0x11] - rec[0x9B])]))   # (one step at once: the squadmates told their places)
 
     def _go(self, ents, w, hm, now, why):
         """the game's own "go to nav point" typed for a point to walk to (to the entire squad when all of them have

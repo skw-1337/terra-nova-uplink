@@ -1706,7 +1706,7 @@ if ROUE or STRICT_ON:
         ordres = orders.Orders(g, code, A_MASTER, A_PID, post_key, tnp_touches, mods=ordre_mods, log=lambda *a: print(*a, flush=True))
     except Exception as ex:
         print('orders: %r' % (ex,), flush=True)
-ordres_t = 0.0
+ordres_t = unites_t = 0.0
 
 
 def derniers_mots():
@@ -1725,9 +1725,14 @@ tnre.last_words[0] = derniers_mots
 strict = None
 if ordres is not None and STRICT_ON:
     try:
+        pace_on = os.environ.get('TN_ROUTES', '1') != '0' and os.environ.get('TN_SQUAD_GAIN', '1') != '0'
+        if pace_on: import squad_pace          # (tests: TN_SQUAD_GAIN, TN_STRICT_LEAD, _SOON = 0)
         strict = strict_orders.Strict(ordres, log=lambda *a: print(*a, flush=True),
                                       human=lambda: guest.gid if guest and guest.state == 0 else 0,   # (co-op's guest)
-                                      straight=os.environ.get('TN_ROUTES', '1') != '0')   # (far points: strict.py's top)
+                                      straight=os.environ.get('TN_ROUTES', '1') != '0',   # (far points: strict.py's top)
+                                      lead=os.environ.get('TN_ROUTES', '1') != '0' and os.environ.get('TN_STRICT_LEAD', '1') != '0',
+                                      soon=os.environ.get('TN_STRICT_SOON', '1') != '0',
+                                      pace=squad_pace.Pace(g, A_MASTER) if pace_on else None)
     except Exception as ex:
         print('strict orders: %r' % (ex,), flush=True)
 strict_t = [0.0, -1, False]               # its last look, the game's clock then, an error already told
@@ -2228,6 +2233,8 @@ def handle_input():
             guest.hud_src, guest.post_key, guest.fov_rest = (lambda: hud_last), (post_key if PLAY else None), fov_rest
             guest.game_key = cle_invite
             print('coop: hosting online', flush=True)
+            import unit_fix                       # (a guest now: the plants patch off, as when one is there at start)
+            unit_fix.coop_started(g)
         elif pk in (b'LOCK1', b'LOCK0') and guest is not None:   # the host window's lock of the guest's column
             guest.lobby.locked = pk == b'LOCK1'
             guest.lobby_t = 0.0
@@ -3773,6 +3780,17 @@ def routes_set(on):
 
 routes_set(os.environ.get('TN_ROUTES', '1') != '0')
 atexit.register(lambda: routes_set(False))
+# Units that get stuck (unit_fix.py): soldiers never stand on trees and bushes, the player's squadmates go through
+# them; off unless asked for: two sidesteps before the stuck check's jump, formation places twice as far apart. Code
+# written once per DOSBox session before its first mission and never taken out (the game's dynamic core keeps what it
+# translated); the bridge's exit only turns the plants patch off.
+# Host / solo only: not with a co-op guest, not while the game records or plays a demo (its AI as recorded).
+# TN_UNIT_PLANTS = 0: not installed; TN_UNIT_UNSTICK / TN_UNIT_SPACING = 1: installed; TN_UNIT_SQUAD = 0: the squad as the others.
+import unit_fix
+if guest is None and not os.environ.get('TN_DEMO'):
+    unit_fix.install(g)
+else:
+    unit_fix.disable(g, 'co-op guest' if guest is not None else 'demo')   # (P1 off if an earlier bridge left it on)
 if not RUN: courir_fin()                  # (a bridge with the run on, stopped dead, left the Bound off: free again)
 atexit.register(lambda: guest and guest.tag.restore())   # coop: the pilot's own name back in the game
 atexit.register(lambda: guest and guest.run.back())       # coop: the guest's suit at its own pace again (coop_run.py)
@@ -4434,6 +4452,11 @@ while True:
                 s.sendto(ordres.status(tab, NENT, x + y > 0 and not curseur['menu']), ('127.0.0.1', 47821))
             except Exception as ex:
                 if os.environ.get('TN_DEBUG'): print('orders:', repr(ex), flush=True)
+        if ordres is not None and time.time() - unites_t > 1.0:                  # the squadmates whom plants let through
+            unites_t = time.time()
+            try: unit_fix.squad([e for k, e, p in ordres.squad()[1]] if x + y > 0 else [])
+            except Exception as ex:
+                if os.environ.get('TN_DEBUG'): print('units:', repr(ex), flush=True)
         if strict is not None and time.time() - strict_t[0] > 0.1:               # the squad's last order kept in force
             ck = d32(A_CLOCK)
             try:

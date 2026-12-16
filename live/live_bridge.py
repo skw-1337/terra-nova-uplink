@@ -1696,7 +1696,8 @@ def ordre_mods(rendre=None):
 # TN_ORDER_WHEEL=1: its packets 'O', its status and the map's orders, nothing of them otherwise) and for strict
 # orders (TN_STRICT_ORDERS=1, the launcher's switch, off without it; with or without the wheel: they read the
 # player's own orders in the game's order block, its COMM panel and its Alt keys, see strict.py). One object for
-# both: the keys of either are told from the player's by it (sent_n). Neither: nothing of it.
+# both: the keys of either are told from the player's by it (sent_n). Neither: `ordres` is None, and a reader of its own
+# (`escouade`, no key ever typed with it) tells the plants patch who the squadmates are (unit_fix.squad).
 import strict as strict_orders
 ROUE, STRICT_ON = strict_orders.wanted(os.environ) if PLAY else (False, False)
 ordres = None
@@ -1706,6 +1707,13 @@ if ROUE or STRICT_ON:
         ordres = orders.Orders(g, code, A_MASTER, A_PID, post_key, tnp_touches, mods=ordre_mods, log=lambda *a: print(*a, flush=True))
     except Exception as ex:
         print('orders: %r' % (ex,), flush=True)
+escouade = ordres
+if PLAY and escouade is None:
+    try:
+        import orders
+        escouade = orders.Orders(g, code, A_MASTER, A_PID, post_key, tnp_touches, mods=ordre_mods)
+    except Exception as ex:
+        print('squad: %r' % (ex,), flush=True)
 ordres_t = unites_t = 0.0
 
 
@@ -1732,9 +1740,17 @@ if ordres is not None and STRICT_ON:
                                       straight=os.environ.get('TN_ROUTES', '1') != '0',   # (far points: strict.py's top)
                                       lead=os.environ.get('TN_ROUTES', '1') != '0' and os.environ.get('TN_STRICT_LEAD', '1') != '0',
                                       soon=os.environ.get('TN_STRICT_SOON', '1') != '0',
-                                      pace=squad_pace.Pace(g, A_MASTER) if pace_on else None)
+                                      pace=squad_pace.Pace(g, A_MASTER) if pace_on else None,
+                                      me=lambda: guest.host_id() if guest else u16(A_PID + 2))
     except Exception as ex:
         print('strict orders: %r' % (ex,), flush=True)
+allure = None                             # none of it on: a squadmate an earlier bridge or a save left fast is put back
+if PLAY and (strict is None or strict.pace is None):
+    try:
+        import squad_pace
+        allure = squad_pace.Pace(g, A_MASTER)
+    except Exception as ex:
+        print('squad pace: %r' % (ex,), flush=True)
 strict_t = [0.0, -1, False]               # its last look, the game's clock then, an error already told
 # Noclip (noclip.py): the launcher's Cheats (TN_CHEATS=1), nothing of it otherwise. Its key is TN+'s noclip key
 # (TN_KEY_NOCLIP: U unless the player changed it; TN+ itself only sees it with the game's own window in front), the
@@ -4452,9 +4468,11 @@ while True:
                 s.sendto(ordres.status(tab, NENT, x + y > 0 and not curseur['menu']), ('127.0.0.1', 47821))
             except Exception as ex:
                 if os.environ.get('TN_DEBUG'): print('orders:', repr(ex), flush=True)
-        if ordres is not None and time.time() - unites_t > 1.0:                  # the squadmates whom plants let through
+        if time.time() - unites_t > 1.0:                  # the squadmates whom plants let through
             unites_t = time.time()
-            try: unit_fix.squad([e for k, e, p in ordres.squad()[1]] if x + y > 0 else [])
+            try:
+                if escouade is not None: unit_fix.squad([e for k, e, p in escouade.squad()[1]] if x + y > 0 else [])
+                if allure is not None: allure.scan(set())
             except Exception as ex:
                 if os.environ.get('TN_DEBUG'): print('units:', repr(ex), flush=True)
         if strict is not None and time.time() - strict_t[0] > 0.1:               # the squad's last order kept in force

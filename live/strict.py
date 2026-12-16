@@ -145,9 +145,10 @@ def wanted(env):
 
 class Strict:
     def __init__(self, o, log=print, human=lambda: 0, quiet=QUIET, straight=True, lead=True,
-                 soon=True, pace=None):
+                 soon=True, pace=None, me=None):
         self.o, self.log = o, log
         self.human = human         # the squadmate a person plays (co-op's guest; 0: none): his entity, never held
+        self.me = me or (lambda: o.u16(o.pid + 2))     # the player's entity (co-op's host: never his guest's, coop_guest.host_entity)
         self.want = {}             # squadmate's entity -> the order kept (follow: [FOLLOW, ..]; a point: see _point)
         self.block = None          # the game's order block as last taken (16 bytes): his own orders change it
         self.to = None             # whom the COMM menu was last seen open for (0 the squad, else his entity)
@@ -341,7 +342,7 @@ class Strict:
         if early and not (self.soon and now - self.quiet >= SOON):
             return
         g = o.g
-        me = o.u16(o.pid + 2)
+        me = self.me()
         groups = {}                                     # group -> the squadmates of it that were given an order
         hm = self.human()
         mates = set(e for k, e, p in self._mates())
@@ -560,7 +561,7 @@ class Strict:
         """The squadmates who follow him (their group in state 8 after him, by his order or as the mission began):
         from far behind, their group's place near him (_lead) and their own pace up (squad_pace)"""
         o, g = self.o, self.o.g
-        me = o.u16(o.pid + 2)
+        me = self.me()
         self._walked(me)
         x, y = self.trail[-1]
         hm, groups, late = self.human(), {}, set()
@@ -585,18 +586,19 @@ class Strict:
                 if not c and math.hypot(p[0] - x, p[1] - y) > (off if e in self.late else on):
                     late.add(e)
             if self.lead and not fight and not any(climb):            # (one of them climbs a cliff: let him finish)
-                self._lead(gi, a, rec, x, y, sum(p[0] for p in at) / len(at), sum(p[1] for p in at) / len(at), now)
+                self._lead(gi, a, rec, x, y, sum(p[0] for p in at) / len(at), sum(p[1] for p in at) / len(at), now,
+                           min(math.hypot(p[0] - x, p[1] - y) for p in at))
         self.late = late
         if self.pace:
             self.pace.step(late)
 
-    def _lead(self, gi, a, rec, x, y, cx, cy, now):
+    def _lead(self, gi, a, rec, x, y, cx, cy, now, near=1e9):
         """Following him (x, y) from far (cx, cy: their middle): the group's place put on his own way, LEAD_BACK units
         behind him, and its destination on him, so that the squadmates run straight there instead of in short
         stretches. The game moves the destination by itself only once he is half their distance from it (0x2569E4),
         and puts the place back on them each time (0x2573C0): here first, after a third of it. The place never 2
         squares or less from the destination: an arrival for the game, which then lets the squad walk the rest at
-        leisure (0x256D50)."""
+        leisure (0x256D50). near: how far the nearest of them is."""
         d = math.hypot(cx - x, cy - y)
         # (its order "go to" him, its route found, no region holds it)
         if d < LEAD_FROM or not (rec[0x24] == 0x20 and rec[0x37] == 2 and rec[0x99] == 0 and rec[0x120] == 0
@@ -605,6 +607,8 @@ class Strict:
         n = self.leads.get(gi)
         if n is None or now - n[0] > 5.0:
             n = self.leads[gi] = [now, (cx, cy), now, 0.0, 0, -1e9]    # last look, where they were, since when, off until, times, last put
+        if now - n[0] > 3.0:                            # (the game paused or a menu open: no time spent stuck)
+            n[2] = now
         n[0] = now
         if math.hypot(cx - n[1][0], cy - n[1][1]) > 1.0:
             n[1], n[2] = (cx, cy), now
@@ -616,7 +620,8 @@ class Strict:
             return
         if now - n[2] > LEAD_STUCK:                     # (no way to it, it seems: back to the game's own)
             n[2], n[3] = now, now + LEAD_OFF
-            self._put(a, rec, path, int(cx), int(cy))
+            if near >= LEAD_FROM:                       # (one stuck, another at his side: that one is not sent back)
+                self._put(a, rec, path, int(cx), int(cy))
             self.log('strict orders: group %d no nearer you for %d s: its way left to the game' % (gi, LEAD_STUCK))
             return
         spot = next((p for p in reversed(self.trail) if math.hypot(p[0] - x, p[1] - y) >= LEAD_BACK), None)

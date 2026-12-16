@@ -545,6 +545,12 @@ g.write(G + 0x12, struct.pack('<2H', 300, 300)); look(1.0); look(5.0)
 check('... for ten seconds', gplace() == (300, 300))
 look(2.0); look(1.5); look(1.0); look(0.1)
 check('... then again', gplace() == (326, 300))
+behind(); place(63, 327); place(64, 327); place(65, 270); game(leg=(310, 300)); look(0.1); look(2.0); look(2.5)
+check('one stuck far back, the others at his side: its place left near him, they are not sent back', gplace() == (326, 300)
+      and any('its way left to the game' in l for l in logs[-1:]))
+behind(); look(0.1); g.write(G + 0x9A, b'\x00'); look(4.5); look(0.1)
+check('a pause of 4.5 seconds is no time spent stuck', gplace() == (326, 300))
+check('the player: the one given (co-op), else the game\'s own', s.me() == 1 and strict.Strict(o, me=lambda: 7).me() == 7)
 behind(); s.lead = False; look(0.1); s.lead = True
 check('TN_STRICT_LEAD=0 (or TN_ROUTES=0): its place never moved', gplace() == (300, 300))
 # ... and their own pace (squad_pace.py): the body of each one far behind, nobody else's, put back afterwards

@@ -1877,6 +1877,7 @@ PAUSE_KEY = 0x19                          # the game's own key for it: P
 photo = {'want': False, 'ours': False, 'key': None, 'n': 0, 'hold': 0.0, 'was': False, 'fail': False, 'end': 0.0,
          'said': None, 'said_t': 0.0}
 if PLAY: print('photo mode: pause flag %s' % ('%#x' % A_PAUSE if A_PAUSE else 'not found'), flush=True)
+import coop_cursor_clean                  # the host's game cursor out of the guest's cockpit (coop_cursor_clean.py)
 import fail_box                           # the game's own "Abort Mission?" box, which TN+'s wide display hides (fail_box.py)
 entree_garde = fail_box.EnterGuard()
 FAIL_BOX = fail_box.find(code) if fail_box.ON else None
@@ -2793,14 +2794,19 @@ def send_hud():
     # coop: the guest's cockpit is made from ours (coop_guest.py); still: what of the 3D window has not changed for 30
     # pictures and is not the 3D (the cockpit's frame, the crosshair, the armour indicator), None when not known
     global hud_last
+    cur_at = curseur_place(scr) if (PLAY and not curseur['mission']) or guest is not None else None
     last = (scr.copy(), alpha.copy(), (fx0, fy0, fw, fh), g.read(PAL, 768), still)
     # (a watching guest: given only once the host's marks are hidden from it, below. His loop reads it from its own
     # thread: given here, every other packet he got still had the game's lock box, 13/12/2026)
     spec_now = guest is not None and guest.spec_marks_on()
     if not spec_now:
+        # (his own cockpit: without the host's game cursor wherever it was left, coop_cursor_clean.py)
         hud_last = last
+        if cur_at is not None:
+            c_scr, c_alpha, c_still = coop_cursor_clean.erase(last[0], last[1], last[4], (fx0, fy0, fw, fh), cur_at)
+            hud_last = (c_scr, c_alpha) + last[2:4] + (c_still,)
     if PLAY:
-        curseur_hud(scr, alpha)
+        curseur_hud(scr, alpha, cur_at)
     hud_n += 1
     pal = g.read(PAL, 768)
     if pal_fade(pal) < 0.999 and pal_ref is not None:
@@ -3013,9 +3019,18 @@ def send_hud():
 cur3d = {}
 
 
-def curseur_hud(scr, alpha):
+def curseur_hud(scr, alpha, at):
+    """its pixels marked (at: curseur_place, found once for this picture)"""
+    if curseur['mission'] or at is None: return          # (emptied: the viewer shows it itself, curseur_mission)
+    x0, y0, m = at
+    h, w = m.shape
+    zone = alpha[y0:y0 + h, x0:x0 + w]
+    zone[m & (zone == 255)] = 254
+
+
+def curseur_place(scr):
+    """where the game's cursor is drawn in its picture scr: (x0, y0, its opaque pixels' mask), None if not there"""
     import numpy as np
-    if curseur['mission']: return                        # (emptied: the viewer shows it itself, curseur_mission)
     try:
         rec = g.read(m_cur - 0x18, 0x1c)
         ptr, typ, _, w, h, row = struct.unpack_from('<IHHHHH', rec)
@@ -3049,12 +3064,10 @@ def curseur_hud(scr, alpha):
                         at = place(hx, hy)
                         if at: cur3d[ptr][1] = (hx, hy); break
                     if at: break
-        if at is None: return
-        x0, y0 = at
-        zone = alpha[y0:y0 + h, x0:x0 + w]
-        zone[m & (zone == 255)] = 254
+        if at is None: return None
+        return at[0], at[1], m
     except Exception:
-        return
+        return None
 
 
 # The game's own fades (a mission that ends: its palette goes to black in ~0.7 s, then it empties its entities and

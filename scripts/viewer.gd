@@ -6818,11 +6818,17 @@ func _look_swap() -> void:
 		for bt in play_buttons.keys():                   # (a button held in the look: let go there)
 			_play_send(PackedByteArray([0x42, bt, 0]))
 		play_buttons.clear()
-		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN      # the game draws its own cursor
+		Input.mouse_mode = _free_mouse_mode()
 		var vs := get_viewport().get_visible_rect().size
 		Input.warp_mouse((Vector2(_cross_pixel()) + Vector2(0.5, 0.5)) / Vector2(320.0, 400.0) * vs)   # (where the crosshair was)
 	else:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+# the mouse in the cursor mode: hidden, the game draws its own cursor (and _play_cursor shows its picture); a co-op
+# guest has no game of his own to draw one: the arrow (it was hidden too, and he could not see where he clicked)
+func _free_mouse_mode() -> Input.MouseMode:
+	return Input.MOUSE_MODE_VISIBLE if guest_win else Input.MOUSE_MODE_HIDDEN
 
 
 # old school on / off, or its grid: true if the key was one of the two (the game does not get it)
@@ -7305,7 +7311,7 @@ func _photo_set(on: bool) -> void:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		elif bool(photo_was["started"]):
 			play_started = true
-			Input.mouse_mode = Input.MOUSE_MODE_HIDDEN
+			Input.mouse_mode = _free_mouse_mode()
 		else:
 			play_started = false
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE

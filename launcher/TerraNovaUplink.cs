@@ -503,6 +503,9 @@ static partial class Uplink
         missionBox = new Drop { Caption = "START AT", Location = new Point(18 + 187 + 14, MH - 16 - 51), Size = new Size(230, 51), Rows = 14 };
         missionBox.Changed += delegate { SaveOptions(); };
         pg.Controls.Add(missionBox);
+        Btn saves = Ghost("Saves", missionBox.Right + 10, missionBox.Top + 10, 68);   // (START AT needs a free save slot: see SlotFreed)
+        saves.Click += delegate { Saves(null); };
+        pg.Controls.Add(saves);
         FillMissions();
         playLine = new LedLine { F = F12, Location = new Point(18, MH - 16 - 62 - 24), Size = new Size(MW - 36, 18) };   // (what PLAY would do now, or what it is doing: UxTick)
         pg.Controls.Add(playLine);
@@ -1164,7 +1167,7 @@ static partial class Uplink
             Status(cheatTick.Checked ? "Cheats on: START AT lists every mission. In a solo mission, " + (nk != null && nk.Sc > 0 ? ScanName(nk.Sc) : "the noclip key") +
                 " turns noclip on and off." : "Cheats off: START AT lists the missions you have reached.", cheatTick.Checked ? CAmber : CGreen);
         });
-        Key(c, MW - 36 - 13 - 70, 67, 70, 23, "Saves").Click += delegate { Saves(); };
+        Key(c, MW - 36 - 13 - 70, 67, 70, 23, "Saves").Click += delegate { Saves(null); };
 
         int ay = BuildAccessibility(pg, 130) + 12;
 
@@ -6697,7 +6700,8 @@ static partial class Uplink
         int target = ourSlot > 0 ? ourSlot : free;          // our own slot again, else a free one: never a save of yours
         if (target < 0)
         {
-            Status("The 9 save slots are all used: free one with Saves (or start from the game's menus).", CRed);
+            if (SlotFreed()) return MakeSave(game, index, prefix);
+            Status("Not started: the 9 save slots are all used. Free one with Saves, next to START AT on the Play page.", CRed);
             return null;
         }
         string label = prefix + (index + 1).ToString("00");
@@ -6712,16 +6716,31 @@ static partial class Uplink
         return label;
     }
 
-    // The game's 9 save slots: one can be deleted to free it (the file goes to components\save backups, not lost)
-    static void Saves()
+    // PLAY or HOST at a mission with the 9 slots used: the saves are shown there and then, and the start goes on once
+    // one is free. (From the start's own thread; no window in the checks: false)
+    static bool SlotFreed()
     {
-        if (!EnsureGame()) return;
+        if (form == null || form.IsDisposed) return false;
+        bool freed = false;
+        Action a = delegate { freed = Saves("All 9 save slots are used, and START AT needs one.\nPick one and click Delete: a copy is kept, and the game starts."); };
+        if (form.InvokeRequired) form.Invoke(a); else a();
+        return freed;
+    }
+
+    // The game's 9 save slots: one can be deleted to free it (the file goes to components\save backups, not lost).
+    // why: what it is opened for (null: by its own button), said over the list; it then closes as a slot is free (true)
+    static bool Saves(string why)
+    {
+        if (!EnsureGame()) return false;
+        bool freed = false;
+        int top = why != null ? 46 : 0;
         string g = Game();
         string dir = Path.Combine(g, "TNOVA");
-        Form d = new Form { Text = "Saves", ClientSize = new Size(460, 300), FormBorderStyle = FormBorderStyle.FixedDialog,
+        Form d = new Form { Text = "Saves", ClientSize = new Size(460, 300 + top), FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, BackColor = CBack, ForeColor = CText,
             Font = form.Font, ShowInTaskbar = false };
-        ListBox list = new ListBox { Location = new Point(12, 12), Size = new Size(436, 220), BackColor = CPanel, ForeColor = CText,
+        if (why != null) d.Controls.Add(new Label { Text = why, Location = new Point(12, 12), Size = new Size(436, 40), ForeColor = CText });
+        ListBox list = new ListBox { Location = new Point(12, 12 + top), Size = new Size(436, 220), BackColor = CPanel, ForeColor = CText,
             BorderStyle = BorderStyle.None, Font = Pt(new[] { "Consolas" }, 10f, FontStyle.Regular) };
         d.Controls.Add(list);
         Action fill = delegate {
@@ -6744,7 +6763,8 @@ static partial class Uplink
             }
         };
         fill();
-        Tile del = new Tile("Delete", null, Color.FromArgb(110, 34, 30), Color.FromArgb(150, 54, 46), CText) { Location = new Point(12, 250), Size = new Size(120, 34), Small = true };
+        Tile del = new Tile("Delete", null, Color.FromArgb(110, 34, 30), Color.FromArgb(150, 54, 46), CText) { Location = new Point(12, 250 + top), Size = new Size(120, 34), Small = true, Enabled = false };
+        list.SelectedIndexChanged += delegate { del.Enabled = list.SelectedIndex >= 0 && File.Exists(Path.Combine(dir, "SAVE" + (list.SelectedIndex + 1).ToString("00") + ".RES")); };
         del.Click += delegate {
             int slot = list.SelectedIndex + 1;
             string f = Path.Combine(dir, "SAVE" + slot.ToString("00") + ".RES");
@@ -6759,17 +6779,21 @@ static partial class Uplink
                 File.Move(f, to);
                 Log("save " + slot + " deleted (copy: " + to + ")");
                 Status("Save " + slot + " deleted: the slot is free.", CGreen);
+                freed = true;
+                if (why != null) { d.Close(); return; }
             }
             catch (Exception e) { Log("save " + slot + ": " + e.Message); MessageBox.Show(d, e.Message, "Saves"); }
             fill();
+            del.Enabled = false;                              // (the list filled again has no save selected)
         };
         d.Controls.Add(del);
-        Tile close = new Tile("Close", null, CButton, CButtonLine, CText) { Location = new Point(328, 250), Size = new Size(120, 34), Small = true };
+        Tile close = new Tile(why != null ? "Cancel" : "Close", null, CButton, CButtonLine, CText) { Location = new Point(328, 250 + top), Size = new Size(120, 34), Small = true };
         close.Click += delegate { d.Close(); };
         d.Controls.Add(close);
         Dpi(d);
         d.ShowDialog(form);
         d.Dispose();
+        return freed;
     }
 
     class Res

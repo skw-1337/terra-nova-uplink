@@ -37,8 +37,10 @@ MATE = 13                                               # the squadmates' varian
 JET_SOUND, SELECT_SOUND = 1940, 2023
 OWN_VOICE0, OWN_VOICES = 20, 4
 SHOT_VOICE = OWN_VOICE0 + OWN_VOICES - 1   # his shots' own voice (shot_now): each new one starts it again; the other
-                                           # sounds here take turns on the first three
+                                           # sounds here share the first three (_voice)
 OWN_VOL = 255
+OWN_KEEP = 1.4                  # s: his longest own sound here (2nd weapon's selection 1994: 1.34 s); a voice started
+                                # less long ago may still play
 HIT_SOUNDS, HIT_KINDS = ga(0x359858), 34                    # the damaging projectile's type -> the hit's sound (0: none)
 HIT_SIDE = {0: (64, 120), 1: (0, 120), 2: (64, 100), 3: (127, 120)}   # armour part (front, left, back, right): pan, volume
 PAN_LEFT = 1                    # the game's left (0) sent as 1, as far left in his window: an x of 0 there means no side
@@ -74,6 +76,7 @@ class OwnSounds:
         self.queue = []
         self.later = []                                 # (when, sound) of his shots due later (shot_now delay)
         self.n = 0
+        self.vo = [(-1e9, 0)] * (OWN_VOICES - 1)       # voices 20-22: (when, sound) of their last start
 
     def _table(self):
         if self.shots is None:
@@ -158,6 +161,16 @@ class OwnSounds:
                 pan, vol = HIT_SIDE[k]
                 self.queue.append((base + random.randrange(3), 0, vol, max(pan, PAN_LEFT)))
 
+    def _voice(self, sound, now):
+        """the voice for one of his sounds: one whose last sound is over, else the one with the oldest jets copy, else
+        the oldest: a jets copy (one every ~0.5 s in a hold, 17/12/2026) never cuts a hit's or a weapon key's sound
+        while another copy can make room"""
+        free = [k for k, (t, s) in enumerate(self.vo) if now - t >= OWN_KEEP]
+        jets = [k for k, (t, s) in enumerate(self.vo) if s == JET_SOUND]
+        k = min(free or jets or range(len(self.vo)), key=lambda k: self.vo[k][0])
+        self.vo[k] = (now, sound)
+        return OWN_VOICE0 + k
+
     def packets(self):
         """'S' starts for the sounds made since the last update (not placed, own volume or a hit's, played once)"""
         out = []
@@ -174,7 +187,7 @@ class OwnSounds:
                 shot, shots = q[1], shots + 1           # (several in one update: the last one, the game's player
                 continue                                # path keeps only that one too)
             sound, kind, vol, pan = q if isinstance(q, tuple) else (q, 0, OWN_VOL, 0)
-            out.append(b'S' + struct.pack('<BHBBBH3f', OWN_VOICE0 + self.n % (OWN_VOICES - 1), sound, kind, 1, vol, 0,
+            out.append(b'S' + struct.pack('<BHBBBH3f', self._voice(sound, time.time()), sound, kind, 1, vol, 0,
                                           float(pan), 0.0, 0.0))
             self.n += 1
         if shot is not None:

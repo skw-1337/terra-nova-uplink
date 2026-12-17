@@ -194,23 +194,16 @@ JET_KICK, JET_FREE, AIR = 150, 200, 0x4000   # the ground kick, free airtime (ms
 # Space held: the game reads its key up for one update 260-365 ms after the press and then every ~500 ms (its jets'
 # flag, suit +0xA4, back to 0 for one update: measured on the host's suit on 02/12/2026, solo and in co-op, the same,
 # with the key's repeats as Windows makes them; now and then one is skipped); that update its thrust drops to 0 and
-# the next one restarts it, with the game's 1940 each time (3 or 4 in a 2 s hold). His Space never goes through the
-# game's keyboard: the same drops here, the first one in his jets' ignition as mostly for the host's
-# (TN_COOP_JET_BLIPS=0: none). His 1940 is not played again at these: once a press or a take-off (jet_snd)
+# the next one restarts it. His Space never goes through the game's keyboard: the same drops here, the first one in
+# his jets' ignition as mostly for the host's (TN_COOP_JET_BLIPS=0: none).
 JET_BLIP0, JET_BLIP = 270, 500
 JET_BLIPS = os.environ.get('TN_COOP_JET_BLIPS') != '0'
-# His 1940 again only after a real landing (Space held: JET_LAND ms on the ground without a break; Space up: any tick
-# on the ground) or a Space up of more than JET_UP ms: brushing the ground, sinking low on little energy or the kick's bounces in one hold no longer play it
-# once a hop, nor a Space up from the link (the host's watchdog, the pad's) while he is still in the air. The game's
-# own solo sound is noted two ways here (above: restarted at each blip; skw hears it once in solo): neither is
-# claimed, the guest follows skw's ear (14/12/2026). TN_COOP_JET_SND_LAND=0: as before (again at every ground touch
-# and every Space up)
-JET_SND_LAND = os.environ.get('TN_COOP_JET_SND_LAND') != '0'
-JET_LAND, JET_UP = 300, 2000
-# Space up and a tick on the ground re-arm it only once Space has been up JET_UP_MIN ms: a one-tick Space up from the
-# link (the host's watchdog, a stale pad) while he skims low is not a hop of his; a real quick hop (let go, fell,
-# touched) is longer than that
-JET_UP_MIN = 250
+# His jets' sound, as the game's for its player (0x289241): 1940, played once (1.1 s), each time the thrust word
+# (+0xA8) goes from 0 to more, i.e. at the first paid update in the air after a press or a drop above. The game sets
+# the thrust to 0 only when its Space flag is 0 (let go, or a drop): not on landing (the ground path leaves it), not
+# when the energy is short (it returns before), so ground brushes and an empty pool start nothing; held in the air the
+# drops restart it, and the overlapping 1.1 s copies make the steady roar heard in solo (17/12/2026). Played once a
+# press only (13/12-14/12) it stopped after 1.1 s while Space was still held
 # The ground under him: the game's height map (English exe: pointer at 0x36F50A, 513 x 513 points of 3 bytes, the
 # height s16 at +1, >> 4, / 24 units), each cell cut in two triangles as the game's 0x2949C4 does. His suit's contact
 # bytes (CONTACT) are no help: the game keeps them for the player's suit only (in flight the host's +0xE2 reads 2,
@@ -627,8 +620,6 @@ class Guest:
         self.step_ground, self.step_speed = 4, 0.0
         self.jet_paid = False
         self.jet_lit = self.jet_ignited = False                # (jets: the game's thrust on; its ignition done)
-        self.jet_snd = False                                   # (the jets' 1940 played for this press / take-off)
-        self.jet_ground = self.jet_up = None                   # (game clock: on the ground since, Space up since)
         self.jet_why, self.jet_log, self.jet_log_n = 'press', 0.0, 0   # (the 1940's log line: why, when, held back)
         self.jet_press, self.jet_blip = 0, JET_BLIP0           # (jets: when Space was pressed, the next drop)
         self.steps_heard, self.step_due, self.step_n, self.step_at = 0, 0, 0, None   # (own_steps)
@@ -1320,40 +1311,23 @@ class Guest:
                 self.jets(self.suit(self.gid), c, dt)
             else:
                 self.jet_n = self.jet_air = None
-                self.jet_lit = False                           # (Space let go: the game's thrust back to 0)
-                if not JET_SND_LAND:
-                    self.jet_snd, self.jet_why = False, 'press'
-                elif self.jet_snd:                             # his 1940 again after JET_UP ms up or a landing
-                    if self.jet_up is None:
-                        self.jet_up = c
-                    up = (c - self.jet_up) & 0xFFFFFFFF
-                    if up > JET_UP:                            # (or the clock went back)
-                        self.jet_rearm('press')
-                    elif up >= JET_UP_MIN and self.near_ground(self.gid):   # Space up a while and on the ground: a
-                        self.jet_rearm('take-off')             # landing of his, however short (the 300 ms rule is for
-                        # Space held); a Space up shorter than JET_UP_MIN is the link's (watchdog, stale pad), not his
+                if self.jet_lit and dt:                        # (Space let go: the game's thrust back to 0, once an
+                    self.jet_drop(self.suit(self.gid), dt)     # update can pay its energy)
         if self.jet_log_n and time.time() - self.jet_log >= 1.0:
             print('guest: jets sound (+%d held back)' % self.jet_log_n, flush=True)   # (a burst's end, from any path)
             self.jet_log, self.jet_log_n = time.time(), 0
         self.flush()
 
-    def jet_rearm(self, why):
-        """his jets' 1940 may play again (JET_SND_LAND): the log line's why set only here, as it goes off"""
-        if self.jet_snd:
-            self.jet_snd, self.jet_why = False, why
-        self.jet_up = self.jet_ground = None
-
-    def jet_landed(self, c):
-        """a tick on the ground with Space held (jets' sound, JET_SND_LAND): his 1940 again once he stayed there over
-        JET_LAND ms (the kick's bounces and ground brushes are shorter)"""
-        if self.jet_ground is None or (c - self.jet_ground) & 0xFFFFFFFF > 0x7FFFFFFF:
-            self.jet_ground = c                                # (first tick there, or the clock went back)
-        elif (c - self.jet_ground) & 0xFFFFFFFF > JET_LAND and self.jet_snd:
-            self.jet_rearm('take-off')
+    def jet_drop(self, s, dt):
+        """an update with the game's Space flag at 0 (let go, or a drop) while the thrust is on: the game pays the
+        update's energy first and only then puts the thrust to 0 (0x2890B3, 0x2890CD); short of it, the thrust stays on
+        and no 1940 comes after. Nothing is paid here (the guest's energy use is left as it was)"""
+        cost = (dt << 32) // ((self.i32(ENERGY_F) + 0x20000) // 3)
+        if self.i32(s + EN_CUR) >= cost:
+            self.jet_lit = False
 
     def jet_sound(self):
         """his jets' 1940 (coop_own_sound) and its log line, at most one a second (the rest counted in the next)"""
-        self.jet_snd = True
         self.own_snd.jets()
         t = time.time()
         if t - self.jet_log >= 1.0:
@@ -1367,9 +1341,7 @@ class Guest:
         if self.jet_n is None:
             self.jet_n = 0                                     # pressed: this tick is the first update
             self.jet_press, self.jet_blip = c, JET_BLIP0
-            if self.jet_up is not None and (c - self.jet_up) & 0xFFFFFFFF > JET_UP:
-                self.jet_rearm('press')                        # (up long enough: a press of his, not the link's)
-            self.jet_up = None
+            self.jet_why = 'press'
         elif dt:
             self.jet_n += 1
         else:
@@ -1378,21 +1350,18 @@ class Guest:
             self.jet_press, self.jet_blip = c, JET_BLIP0      # (the clock went back: a mission again)
         if JET_BLIPS and (c - self.jet_press) & 0xFFFFFFFF >= self.jet_blip:
             self.jet_blip += JET_BLIP                          # (the game reads Space up for this update: its thrust
-            self.jet_lit = False                               # back to 0, nothing else; the next one restarts it)
+            if self.jet_lit:                                   # back to 0, nothing else; the next one restarts it)
+                self.jet_drop(s, dt)
+            self.jet_why = 'restart'
             return
         if self.near_ground(self.gid):                         # within 0.25 of the ground: the kick, unpaid
             if self.jet_air is not None:
                 self.jet_n = 0                                 # back from the air: the game kicks at once (0x288EF0)
             self.jet_air = None
             self.jet_ignited = False                           # (the game's ignition again at the next take-off)
-            if JET_SND_LAND:
-                self.jet_landed(c)                             # (his 1940 again only after a real landing)
-            else:
-                self.jet_snd, self.jet_why = False, 'take-off'
             if self.jet_n % 2 == 0:
                 self.kick(0, 0, JET_KICK << 16)
             return
-        self.jet_ground = None                                 # (in the air: a landing starts over)
         if self.jet_air is None:
             self.jet_air = c                                   # took off, or Space pressed again in the air: there
             self.jet_paid = self.jet_ignited                   # the game's thrust comes at once (its ignition is done)
@@ -1406,11 +1375,9 @@ class Guest:
             pool = self.i32(s + EN_CUR)
             if pool < cost:
                 return                                         # too little energy: nothing this update
-            if not self.jet_lit:                               # the thrust starts again
-                self.jet_lit = True
-                if not self.jet_snd:                           # the game's 1940 (coop_own_sound), once a press or a
-                    self.jet_sound()                           # take-off: not again at the blips (skw 13/12/2026:
-                    # solo plays it once while Space is held), nor at ground brushes / link Space ups (JET_SND_LAND)
+            if not self.jet_lit:                               # the thrust starts again: the game's 1940
+                self.jet_lit = True                            # (coop_own_sound), at a press and after each drop
+                self.jet_sound()
             burn = ((((struct.unpack_from('<H', r, 0)[0] // 15) << 9) * dt) >> 16) & 0xFF
             if self.i32(s + J_HALF) == 4:
                 burn >>= 1
@@ -2284,8 +2251,7 @@ class Guest:
             self.amax, self.state, self.taken_t = self.armour_max(gid), OK, time.time()
             self.pal_ok, self.pal_lvl, self.gck_lvl, self.pal_gck_lvl = None, None, None, None
             self.pending, self.jet_n, self.jet_air = [0, 0, 0], None, None
-            self.jet_lit = self.jet_ignited = self.jet_snd = False
-            self.jet_ground = self.jet_up = None
+            self.jet_lit = self.jet_ignited = False
             self.jet_why = 'press'
             self.steps, self.feet, self.stance, self.at, self.walk = 0, None, None, None, 0
             print('guest: entity %d' % gid, flush=True)

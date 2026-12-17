@@ -5249,7 +5249,7 @@ static partial class Uplink
         bool ok = BenchReady();
         benchBtn.Enabled = !b && ok;
         string last = BenchLine();
-        benchText.Text = !ok ? "The benchmark's film is missing or damaged: Repair (above) installs it again." :
+        benchText.Text = !ok ? "The benchmark's film is missing or damaged: Settings > Repair installs it again." :
             last != null ? "Last result: " + last + "." : "A fixed fight (mission 12, about 2 minutes), replayed by Uplink alone. Hands off while it runs.";
         benchText.Invalidate();
     }

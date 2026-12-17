@@ -7,6 +7,7 @@
 #   python demo_tape.py pack --raw FILE --out DEMODIR\tape.gz      the bridge's raw tape, cut to the mission and packed
 #   python demo_tape.py finish --dir CLIPDIR                       a clip (Uplink's Record key): its tape.raw packed
 #   python demo_tape.py play --tape DEMODIR\tape.gz --res 1280x720|native
+#   python demo_tape.py slim --tape IN --out OUT                   a film made for the benchmark only (slim)
 #
 # play opens Uplink (as the bridge does, without the controls) and feeds it. Uplink's bar (scripts/demo_player.gd) sends
 # its orders here (port 47826): 'TPAU' + 0/1, 'TSEK' + seconds (float), 'TSPD' + speed (float); this says where it is
@@ -15,12 +16,14 @@
 # HUD...), so the picture is whole at once; what comes once (the mission's name) is not sent twice.
 import bisect
 import gzip
+import lzma
 import os
 import socket
 import struct
 import subprocess
 import sys
 import time
+import zlib
 
 UPLINK, ORDERS = ('127.0.0.1', 47821), ('127.0.0.1', 47826)
 OFTEN = 20                                   # a kind of packet seen this many times comes "all the time"
@@ -36,8 +39,14 @@ def kind(port, pk):
     return b'raw<' if len(pk) < 200 else b'raw>'           # (the state itself has no name: floats first)
 
 
+XZ = b'\xfd7zXZ\x00'                          # a packed film is gzip, or xz (the benchmark's, slim): told by its first bytes
+
+
 def read(path, packed):
-    d = (gzip.open(path, 'rb') if packed else open(path, 'rb')).read()
+    if packed:
+        with open(path, 'rb') as f:
+            xz = f.read(6) == XZ
+    d = ((lzma.open if xz else gzip.open)(path, 'rb') if packed else open(path, 'rb')).read()
     out, o = [], 0
     while o + 14 <= len(d):
         t, port, n = struct.unpack_from('<dHI', d, o)
@@ -98,6 +107,40 @@ def finish_clip(d):
     return info
 
 
+def slim(src, out):
+    """A film for the benchmark only (play --bench: the cockpit and the HUD hidden, the camera flown): what it never shows
+    taken out, packed tighter (xz). The HUD's pictures ('HUZ': the game's cockpit screen) become blank ones under their
+    own numbers (Uplink still counts them: its start and the game's colours wait for one), the cursor's ('CUR') go, and
+    the ground tiles ('TEXL') go when none ever changes (no snow: the planet's own, which Uplink reads from the game).
+    Never for a film that is watched: its cockpit would be empty."""
+    pk = read(src, True)
+    seen = {}
+    for t, port, p in pk:
+        if port == UPLINK[1] and p[:4] == b'TEXL' and len(p) > 6:
+            px = zlib.decompress(p[6:])
+            for k in range(p[5]):
+                seen.setdefault(p[4] + k, set()).add(px[k * 4096:k * 4096 + 4096])
+    snow = any(len(v) > 1 for v in seen.values())
+    blank = zlib.compress(bytes(320 * 400 * 2), 9)
+    keep, gone = [], {}
+    for t, port, p in pk:
+        k = kind(port, p)
+        if k == b'hCUR' or (k == b'TEXL' and not snow):
+            gone[k] = gone.get(k, 0) + 1
+            continue
+        if k == b'hHUZ' and len(p) >= 7:
+            p = p[:7] + blank
+        keep.append((t, port, p))
+    with lzma.open(out + '.tmp', 'wb', preset=9 | lzma.PRESET_EXTREME) as f:
+        for t, port, p in keep:
+            f.write(struct.pack('<dHI', t, port, len(p))); f.write(p)
+    os.replace(out + '.tmp', out)
+    print('slim: %d -> %d packets (%s taken out, %d HUD pictures blank), %.1f MB' % (len(pk), len(keep),
+          ', '.join('%s %d' % (k.decode('latin-1'), n) for k, n in gone.items()) or 'none',
+          sum(1 for x in keep if kind(x[1], x[2]) == b'hHUZ'), os.path.getsize(out) / 1e6))
+    return keep
+
+
 def play(path, res, bench=False):
     # bench: the film as a benchmark (Uplink alone measures its frames, demo_bench.gd: no game). The film waits, paused
     # at its start, until Uplink says its map is loaded ('TGO'), so the measure never starts on a half-loaded Uplink
@@ -105,7 +148,12 @@ def play(path, res, bench=False):
         rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); rx.bind(ORDERS); rx.setblocking(False)
     except OSError:
         raise SystemExit('ERROR: another film is still open (close its Uplink window first).')
-    pk = read(path, True)
+    try:
+        pk = read(path, True)
+    except (OSError, EOFError, lzma.LZMAError, zlib.error):
+        print('ERROR: The %s could not be read (a damaged file): Settings > Repair installs it again.' %
+              ('benchmark\'s film' if bench else 'film'), flush=True)
+        sys.exit(1)
     if len(pk) < 10:
         raise SystemExit('ERROR: this demo has no film (tape.gz).')
     T = [x[0] for x in pk]; P = [x[2] for x in pk]; PORT = [x[1] for x in pk]; K = [kind(x[1], x[2]) for x in pk]
@@ -207,4 +255,5 @@ if __name__ == '__main__':
     if a[:1] == ['pack']: pack(opt('--raw'), opt('--out'))
     elif a[:1] == ['finish']: print('clip: %r' % (finish_clip(opt('--dir')),))
     elif a[:1] == ['play']: play(opt('--tape'), opt('--res', '1280x720'), '--bench' in a)
-    else: print(__doc__ or 'usage: demo_tape.py pack | play'); sys.exit(2)
+    elif a[:1] == ['slim']: slim(opt('--tape'), opt('--out'))
+    else: print(__doc__ or 'usage: demo_tape.py pack | finish | play | slim'); sys.exit(2)

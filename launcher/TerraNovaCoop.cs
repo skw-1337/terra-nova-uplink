@@ -1187,8 +1187,9 @@ static partial class Uplink
         toolsBtn.Click += delegate { ToolsMenu().Show(toolsBtn, new Point(0, toolsBtn.Height + 2)); };
         ay += 124 + 12;
 
-        // the benchmark (a fixed fight played by the game, data\benchmark) and the recordings (demos, clips), each on its
-        // key (the rest of the demos: More, Demos and benchmark). The benchmark is also in Uplink's Esc menu, Options
+        // the benchmark (a recorded fight replayed by Uplink alone, data\benchmark_stress) and the recordings (demos,
+        // clips), each on its key (the rest of the demos: More, Demos and benchmark). The benchmark is also in Uplink's
+        // Esc menu, Options
         c = Card(pg, "BENCHMARK AND RECORDINGS", COrange, null, 18, ay, MW - 36, 98);
         benchText = new Txt { Text = "", F = F115, Ink = CDim, Location = new Point(X, 30), Size = new Size(MW - 36 - 26, RH) };
         c.Controls.Add(benchText);
@@ -5248,7 +5249,7 @@ static partial class Uplink
         bool ok = BenchReady();
         benchBtn.Enabled = !b && ok;
         string last = BenchLine();
-        benchText.Text = !ok ? "The benchmark's files are not installed (components\\uplink\\data\\benchmark)." :
+        benchText.Text = !ok ? "The benchmark's film is missing or damaged: Repair (above) installs it again." :
             last != null ? "Last result: " + last + "." : "A fixed fight (mission 12, about 2 minutes), replayed by Uplink alone. Hands off while it runs.";
         benchText.Invalidate();
     }
@@ -5554,23 +5555,37 @@ static partial class Uplink
         RefreshUi();
     }
 
-    // ---- The benchmark on the film: Uplink alone replays the recorded fight (data\benchmark\tape.gz) and times its
-    // frames (live\demo_tape.py play --bench, scripts\demo_bench.gd). No game, no DOSBox, no menus: it starts in a few
-    // seconds. Its figures are Uplink's alone (a little higher than with the game running): kept in their own file,
-    // and said so. The full benchmark, with the game, stays in More…, Demos and benchmark.
+    // ---- The benchmark on the film: Uplink alone replays the recorded fight (data\benchmark_stress\tape.gz) and times
+    // its frames (live\demo_tape.py play --bench, scripts\demo_bench.gd). No game, no DOSBox, no menus: it starts in a
+    // few seconds. Its figures are Uplink's alone (a little higher than with the game running): kept in their own file,
+    // and said so. The full benchmark, with the game (data\benchmark), is in More…, Demos and benchmark only where its
+    // files were laid by hand: the releases come without them.
     static string BenchFilmFile { get { return Path.Combine(DemosDir, "last_benchmark_film.json"); } }
-    // the film benchmark's folder: the stress scene (a creation of the mission editor, scene.tnmod, with its film) when
-    // it is there, else the recorded fight of the full benchmark
+    // the film benchmark's folder: the stress scene (a creation of the mission editor, scene.tnmod, with its film), the
+    // one Uplink comes with; else the recorded fight of the full benchmark (data\benchmark: not in the releases)
     static string BenchFilmDir
     {
         get
         {
             string s = Path.Combine(UplinkDir, "data", "benchmark_stress");
-            return File.Exists(Path.Combine(s, "tape.gz")) ? s : BenchDemoDir;
+            return BenchFilmOk(s) ? s : BenchDemoDir;
         }
     }
     static string BenchTape { get { return Path.Combine(BenchFilmDir, "tape.gz"); } }
-    static bool BenchReady() { return File.Exists(BenchTape) || DemoRead(BenchDemoDir, "bench") != null; }
+    // a film that can be played: its tape there, at least 1 MB, packed as gzip or xz (demo_tape.py read)
+    static bool BenchFilmOk(string dir)
+    {
+        try
+        {
+            string f = Path.Combine(dir, "tape.gz");
+            if (!File.Exists(f) || new FileInfo(f).Length < 1000000) return false;
+            byte[] h = new byte[6];
+            using (FileStream s = File.OpenRead(f)) if (s.Read(h, 0, 6) != 6) return false;
+            return (h[0] == 0x1F && h[1] == 0x8B) || (h[0] == 0xFD && h[1] == 0x37 && h[2] == 0x7A && h[3] == 0x58 && h[4] == 0x5A && h[5] == 0);
+        }
+        catch { return false; }
+    }
+    static bool BenchReady() { return BenchFilmOk(BenchFilmDir) || DemoRead(BenchDemoDir, "bench") != null; }
     static string BenchLatest()
     {
         bool a = File.Exists(BenchFile), b = File.Exists(BenchFilmFile);
@@ -5582,7 +5597,9 @@ static partial class Uplink
     // "Run the benchmark": the film when it is installed, the full run with the game otherwise
     static void BenchRun()
     {
-        if (File.Exists(BenchTape)) BenchFilm(); else DemoStart("bench", BenchDemoDir);
+        if (BenchFilmOk(BenchFilmDir)) BenchFilm();
+        else if (DemoRead(BenchDemoDir, "bench") != null) DemoStart("bench", BenchDemoDir);
+        else Status("The benchmark's film is missing or damaged: Settings > Repair installs it again.", CRed);
     }
 
     static void BenchFilm()
@@ -5604,6 +5621,7 @@ static partial class Uplink
         coopRun = false;
         running = Mode.Play;
         try { Directory.CreateDirectory(DemosDir); File.Delete(BenchFilmFile); } catch { }
+        playError = "";
         Background(delegate {
             Dictionary<string, string> env = Env();
             env["PYTHONIOENCODING"] = "utf-8";
@@ -5632,7 +5650,12 @@ static partial class Uplink
                     Ui(delegate { RefreshUi(); });
                 }
             }
-            if (!stopping && !said) Status("Benchmark not finished: Uplink was closed before the fight ended.", CAmber);
+            if (!stopping && !said)
+            {
+                p.WaitForExit();                                    // (its last lines read: demo_tape.py's ERROR line)
+                if (p.ExitCode != 0) Status(playError != "" ? playError : "The benchmark could not start: see the log (Help > Show the log).", CRed);
+                else Status("Benchmark not finished: Uplink was closed before the fight ended.", CAmber);
+            }
         });
         RefreshUi();
     }
@@ -5894,7 +5917,8 @@ static partial class Uplink
             panel.Ref = pinned != null && pinned != f ? read(pinned) : null;
             panel.Invalidate();
             bool film = BenchNum(t, "source") == "film";
-            again.Enabled = !busy && (film ? File.Exists(BenchTape) : DemoRead(BenchDemoDir, "bench") != null);
+            again.Visible = film ? BenchFilmOk(BenchFilmDir) : DemoRead(BenchDemoDir, "bench") != null;   // (its files gone: no key)
+            again.Enabled = !busy;
             pin.Text = f == pinned ? "Unpin" : "Pin to compare";
             pin.Invalidate();
             tip.Text = pinned == null ? "Pin a run, then click another: both curves and the difference are shown." : "● the pinned run. Click another to compare.";
@@ -5946,8 +5970,8 @@ static partial class Uplink
     static void DemoMenu(ContextMenuStrip m)
     {
         ToolStripMenuItem dm = new ToolStripMenuItem("Demos and benchmark");
-        ToolStripItem b = dm.DropDownItems.Add("Full benchmark, with the game (slower to start)", null, delegate { DemoStart("bench", BenchDemoDir); });
-        b.Enabled = DemoRead(BenchDemoDir, "bench") != null;
+        if (DemoRead(BenchDemoDir, "bench") != null)                // (data\benchmark: not in the releases, only where it was laid)
+            dm.DropDownItems.Add("Full benchmark, with the game (slower to start)", null, delegate { DemoStart("bench", BenchDemoDir); });
         dm.DropDownItems.Add("Benchmark results", null, delegate { BenchShow(); });
         dm.DropDownItems.Add(new ToolStripSeparator());
         dm.DropDownItems.Add("Record a demo (the mission chosen in START AT)", null, delegate { DemoStart("rec", null); });

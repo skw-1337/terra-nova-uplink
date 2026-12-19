@@ -141,21 +141,26 @@ def slim(src, out):
     return keep
 
 
+def fail(why):
+    """the reason on stdout, the line the launcher shows (it reads 'ERROR: ' lines there only), exit 1"""
+    print('ERROR: ' + why, flush=True)
+    sys.exit(1)
+
+
 def play(path, res, bench=False):
     # bench: the film as a benchmark (Uplink alone measures its frames, demo_bench.gd: no game). The film waits, paused
     # at its start, until Uplink says its map is loaded ('TGO'), so the measure never starts on a half-loaded Uplink
     try:
         rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); rx.bind(ORDERS); rx.setblocking(False)
     except OSError:
-        raise SystemExit('ERROR: another film is still open (close its Uplink window first).')
+        fail('Another film is still open (close its Uplink window first).')
+    damaged = 'The %s could not be read (a damaged file): Settings > Repair installs it again.' % ('benchmark\'s film' if bench else 'film')
     try:
         pk = read(path, True)
     except (OSError, EOFError, lzma.LZMAError, zlib.error):
-        print('ERROR: The %s could not be read (a damaged file): Settings > Repair installs it again.' %
-              ('benchmark\'s film' if bench else 'film'), flush=True)
-        sys.exit(1)
+        fail(damaged)
     if len(pk) < 10:
-        raise SystemExit('ERROR: this demo has no film (tape.gz).')
+        fail(damaged if bench else 'this demo has no film (tape.gz).')   # (the benchmark's: there, packed, but no film in it)
     T = [x[0] for x in pk]; P = [x[2] for x in pk]; PORT = [x[1] for x in pk]; K = [kind(x[1], x[2]) for x in pk]
     length = T[-1]
     where = {}

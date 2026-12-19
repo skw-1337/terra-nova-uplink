@@ -76,6 +76,22 @@ if os.environ.get('TN_TEST_NO_PORT') != '1':
     r = subprocess.run([sys.executable, os.path.join(HERE, 'demo_tape.py'), 'play', '--bench', '--tape', bad], capture_output=True, text=True, env=env, timeout=60)
     check('damaged film: exit 1 and its ERROR line', r.returncode == 1 and r.stdout.startswith('ERROR: The benchmark\'s film could not be read'),
           (r.returncode, r.stdout.strip()[:120], r.stderr.strip()[-200:]))
+    # packed and whole but no film in it (xz of other bytes): the same line, on stdout (the launcher reads it there only)
+    nofilm = os.path.join(d, 'nofilm.gz')
+    open(nofilm, 'wb').write(lzma.compress(os.urandom(4000)))
+    r = subprocess.run([sys.executable, os.path.join(HERE, 'demo_tape.py'), 'play', '--bench', '--tape', nofilm], capture_output=True, text=True, env=env, timeout=60)
+    check('no film in it: exit 1 and the damaged line on stdout', r.returncode == 1 and r.stdout.startswith('ERROR: The benchmark\'s film could not be read'),
+          (r.returncode, r.stdout.strip()[:120], r.stderr.strip()[-200:]))
+    # the order port taken (a film window left open): its ERROR line on stdout too
+    import socket
+    held = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        held.bind(dt.ORDERS)
+        r = subprocess.run([sys.executable, os.path.join(HERE, 'demo_tape.py'), 'play', '--bench', '--tape', os.path.join(d, 'f0.gz')], capture_output=True, text=True, env=env, timeout=60)
+        check('another film open: exit 1 and its ERROR line on stdout', r.returncode == 1 and r.stdout.startswith('ERROR: Another film is still open'),
+              (r.returncode, r.stdout.strip()[:120], r.stderr.strip()[-200:]))
+    finally:
+        held.close()
 
 # the film Uplink ships: read whole, xz, every packet in time order, nothing of the game's cockpit or ground in it
 ship = os.path.join(os.path.dirname(HERE), 'data', 'benchmark_stress', 'tape.gz')

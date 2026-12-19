@@ -439,7 +439,7 @@ func _options(col: VBoxContainer) -> void:
 		_switch(right, "Skip the intro videos  (next start)", OS.get_environment("TN_SKIP_INTRO") == "1", func(on: bool):
 			_later("TN_SKIP_INTRO", "skip_intro", on))
 		if _bench_ok():
-			_button(right, "Run the benchmark  (restarts the game)", func(): _show("bench"))
+			_button(right, "Benchmark film  (closes the game)", func(): _show("bench"))   # (the game closed, Uplink alone plays the recorded fight)
 	_note(right, "Each setting is kept for the next games, and the launcher shows it the same. The old school look and Uplink's extras: Graphics. The subtitles: Accessibility.")
 	var back := _button(col, "Back", func(): _show("main"))
 	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN

@@ -13,6 +13,13 @@
 # each burst the first 400 and last 200 lines of stderr.txt, colours taken out, to dosbox_fault_<date>.txt (5 kept).
 # Both go to LOGS: the launcher's components\logs when the bridge runs from it, live\logs otherwise, TN_LOG_DIR first.
 # TN_ILLEGAL_WATCH=0: nothing at all (not even a look at the file). TN_ILLEGAL_DUMP=0: the lines, no memory file.
+# One burst is known and harmless (three reports of 14/12 and 17/12/2026): as a mission ends the game frees the
+# cockpit's click zones but tests the mouse against them for a moment more, and the hit test reads the freed memory
+# (up to DOSBox's 1000 lines in about 0.15 s, reads only, the game goes on). A burst of reads only, all from that
+# routine (KNOWN_CODE), whose first access comes while no mission is played but one has just ended
+# (end_of_mission()), is said in ONE line 'game memory: known, harmless: ...' at its end: no fault line, no file,
+# the session's memory file kept for a real fault, not counted in the session's faults or bursts. A write or a read
+# by other code in it before its end: a fault after all, said as any other from its first access.
 #   python live/illegal_watch.py STDERR.TXT     the scan of a whole file (tools/illegal_scan.py): exit 1 with a
 #                                               paragraph when it holds illegal accesses, 0 when not
 import collections, os, re, shutil, sys, time
@@ -22,6 +29,16 @@ PREFIX = 'game memory fault: '
 CAP = 1000                          # DOSBox says no more of a kind after this many
 RAM_NAME, COPY_NAME = 'game_fault_', 'dosbox_fault_'      # (only files with these names are ever removed)
 ANSI = re.compile(rb'\x1b\[[0-9;]*m')
+# the cockpit's click-zone hit test: [start, end) of its code by the exe that runs. It is the routine TN+ rewrites in
+# place, same size (UIFIX_AT / UIFIX_NEW in its TNPlus.cs: 72 bytes, so 0x2F249C..0x2F24E4 and 0x2F268C..0x2F26D4).
+# NOT at the same place in both exes: the English one has it at 0x2F249C only, the French one at 0x2F268C only (TN+
+# tries both and patches the one that holds the game's bytes; at 0x2F268C the English exe holds other code). Checked
+# on the code images of both exes; the same +0x1F0 as the JUMP wrapper in game_addr.py (0x2F0CA5 / FR 0x2F0E95). The
+# watch does not use game_addr (it is set up before it and knows no co-op address): the bridge passes french=FR.
+# The three real reports: code at 2f24c6, 2f24cb, 2f24d5 (English exe).
+KNOWN_CODE = {'en': (0x2F249C, 0x2F24E4), 'fr': (0x2F268C, 0x2F26D4)}
+KNOWN_SEG = 0x180                   # (the game's flat code selector)
+KNOWN_TEXT = 'known, harmless: the game reads freed click zones for a moment at the end of a mission'
 LINE = re.compile(rb'(?:(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)\s*\|\s*)?Illegal (read from|write to) ([0-9a-fA-F]+),'
                   rb'\s*CS:IP\s+([0-9a-fA-F]+):\s*([0-9a-fA-F]+)')
 
@@ -137,10 +154,13 @@ class IllegalWatch:
     """step() once a bridge step (or less often): everything else is its own. path: stderr.txt (default: in
     TN_GAME_DIR); log(text): one line; context(): a string or a list of strings, asked at the first access of a burst
     only; read(): the game's memory (bytes), asked once at most; logs: the folder of the files (default LOGS);
-    clock, free(folder): for the tests"""
+    clock, free(folder): for the tests; end_of_mission(): True when no mission is played but one has just ended,
+    asked at a burst's first access only and only when its accesses so far are all the hit test's reads (None: the
+    known burst is never recognised, every burst is a fault); french: the French exe runs (KNOWN_CODE)"""
 
     def __init__(self, path=None, log=None, context=None, read=None, logs=None, clock=time.time, free=_free,
-                 env=None, period=0.5, quiet=2.0, every=2.0, min_free=500 << 20, keep_ram=3, keep_copy=5):
+                 env=None, period=0.5, quiet=2.0, every=2.0, min_free=500 << 20, keep_ram=3, keep_copy=5,
+                 end_of_mission=None, french=False):
         env = os.environ if env is None else env
         self.on = env.get('TN_ILLEGAL_WATCH', '1') != '0'
         self.dump = env.get('TN_ILLEGAL_DUMP', '1') != '0'
@@ -159,6 +179,10 @@ class IllegalWatch:
         self.snapped = False                                # the memory file: asked for once a session
         self.copy = None                                    # this burst's copy of stderr.txt
         self.reads = 0                                      # (looks that read bytes: the tests)
+        self.end_of_mission = end_of_mission
+        self.known_code = KNOWN_CODE['fr' if french else 'en']
+        self.known = None                                   # the known burst going: [its first access, DOSBox's
+        self.known_n = 0                                    #  lines before it, seen at, Tally]; how many so far
 
     # ---------------------------------------------------------------- the file
     def _new_lines(self):
@@ -221,17 +245,67 @@ class IllegalWatch:
             self.total += old.total
             self.log(PREFIX + 'DOSBox\'s log already held %s when the bridge started' % old.text(self._capped()))
             found = []
+        if found and self.burst is None:
+            if self.known is None and self._is_known(found) and self._ending():
+                self.known = [found[0], before, now, Tally()]
+            if self.known is not None:
+                if self._is_known(found):
+                    for f in found: self.known[3].add(f)
+                    self.last_t = now
+                    found = []
+                else:                                       # (a write, or other code: a fault after all)
+                    self._unknown()
         if found:
             if self.burst is None:
                 self._start(found[0], before, now)
             for f in found: self.burst.add(f)
             self.total += len(found)
             self.last_t = now
+        if self.known is not None and now - self.last_t >= self.quiet:
+            self._known_end()
         if self.burst is not None:
             if now - self.last_t >= self.quiet:
                 self._end(now)
             elif self.burst.total > self.said_n and now - self.said_t >= self.every:
                 self._summary(now, 'so far')
+
+    def _is_known(self, found):
+        """every access a read by the click-zone hit test"""
+        a, b = self.known_code
+        for f in found:
+            seg, off = (int(x, 16) for x in f[3].split(':'))
+            if f[1] != 'read' or seg != KNOWN_SEG or not a <= off < b:
+                return False
+        return True
+
+    def _ending(self):
+        # Only at the end of a mission. The same reads while a mission is played stay a fault: the click zones are
+        # in use then, so the hit test reading outside the game's memory means the live zone list is broken while the
+        # player uses the cockpit (not the freed list of a mission that has ended), with the routine that can loop
+        # forever on it (TN+'s end-of-mission freeze guard) just ahead.
+        if self.end_of_mission is None:
+            return False
+        try:
+            return bool(self.end_of_mission())
+        except Exception:
+            return False
+
+    def _known_end(self):
+        k, self.known = self.known[3], None
+        self.known_n += 1
+        self.log('game memory: %s (%d read%s, code at %s, DOSBox %s to %s%s)' % (
+            KNOWN_TEXT, k.total, '' if k.total == 1 else 's', ', '.join('%s x%d' % c for c in k.ips.most_common(4)),
+            k.first[0] or 'gave no time', k.last[0][11:] if k.last[0][:10] == k.first[0][:10] else (k.last[0] or '?'),
+            '; DOSBox writes no more illegal reads until the game starts again' if 'read' in self._capped() else ''))
+
+    def _unknown(self):
+        """the burst taken for the known one holds something else: a fault, said from its first access as any other
+        (its accesses so far in it; the memory file, if it is the session's first, read now)"""
+        f, before, t0, k = self.known
+        self.known = None
+        self._start(f, before, t0)
+        self.burst.n, self.burst.ips, self.burst.first, self.burst.last = dict(k.n), collections.Counter(k.ips), k.first, k.last
+        self.total += k.total
 
     def _capped(self):
         return tuple(k for k in ('read', 'write') if self.kinds[k] >= CAP)
@@ -267,6 +341,11 @@ class IllegalWatch:
 
     def close(self):
         """the bridge ends: a burst still going is summed up (no read of the game)"""
+        if self.on and self.known is not None:
+            try:
+                self._known_end()
+            except Exception:
+                self.known = None
         if self.on and self.burst is not None:
             try:
                 self._summary(self.clock(), 'burst cut short by the bridge\'s end')

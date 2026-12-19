@@ -3955,10 +3955,16 @@ def faute_ctx():
     return out
 
 
+def faute_fin_mission():
+    """no mission is played but the game's clock (a mission's: it stands still in the menus) moved less than 5 s ago:
+    a mission has just ended (illegal_watch.py: the game's known reads of its freed click zones then)"""
+    return not en_mission_jeu() and bool(clk_vu_t) and time.time() - clk_vu_t < 5.0
+
+
 faute = None
 try:
     import illegal_watch
-    faute = illegal_watch.IllegalWatch(context=faute_ctx, read=g.snapshot)
+    faute = illegal_watch.IllegalWatch(context=faute_ctx, read=g.snapshot, end_of_mission=faute_fin_mission, french=FR)
     atexit.register(faute.close)               # (a burst still going as the bridge ends: summed up; no read of the game)
 except Exception as ex:
     print('illegal watch: %r' % (ex,), flush=True)

@@ -3,7 +3,10 @@
 # fault; a burst added in pieces (a line not finished, ANSI colours); the first line and its context; the summaries
 # and their pace; the file written anew; DOSBox's limit of 1000; the memory file written once, not with the switch
 # off, a full disk or a second burst; the old files removed; the switches; the scan of a whole file; a slice of the
-# real log of 14/12/2026.   python live/test_illegal_watch.py
+# real log of 14/12/2026; the known end-of-mission reads of the click zones (the three real bursts of 14/12 and
+# 17/12/2026, live/testdata/illegal_end_of_mission.txt): one line, no file, not a fault, and a fault again in the
+# middle of a mission, with a write or other code in it, on the other exe, or with no end_of_mission.
+#   python live/test_illegal_watch.py
 import contextlib, io, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -295,6 +298,130 @@ try:
     check('... a clean file: exit 0', p.returncode == 0 and 'no illegal access' in p.stdout, (p.returncode, p.stdout, p.stderr))
     p = subprocess.run([sys.executable, tool, os.path.join(game, 'none.txt')], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     check('... no such file: exit 2', p.returncode == 2 and 'not read' in p.stdout, (p.returncode, p.stdout, p.stderr))
+
+    # ---- the known end-of-mission reads of the freed click zones (the three real reports, as DOSBox wrote them)
+    def reports():
+        out, cur = {}, None
+        with open(os.path.join(HERE, 'testdata', 'illegal_end_of_mission.txt'), encoding='utf-8') as fh:
+            for l in fh.read().splitlines():
+                if l.startswith('# report '):
+                    cur = out.setdefault(l[9:28], [])
+                elif cur is not None and l and not l.startswith('...'):
+                    t, rest = l.split(' | ', 1)        # (coloured again as DOSBox writes them)
+                    cur.append((E + '\x1b[1;2m' + t + ' | ' + E + rest + E + '\r\n').encode())
+        return out
+
+    REP = reports()
+    check('the three real reports read: 542, 540 and 542 reads', sorted(REP) == [
+        '2026-12-14_16-22-18', '2026-12-14_20-26-20', '2026-12-17_15-16-30'] and
+        [sum(1 for l in REP[k] if b'Illegal read' in l) for k in sorted(REP)] == [542, 540, 542], {k: len(v) for k, v in REP.items()})
+    KNOWN = 'game memory: known, harmless: the game reads freed click zones for a moment at the end of a mission ('
+    state = {'end': True, 'asked': 0}
+
+    def ending():
+        state['asked'] += 1
+        if state['end'] == 'fail':
+            raise OSError('game gone')
+        return state['end']
+
+    def live(key, cut=300, **kw):
+        """a watch already looking at an empty stderr.txt, then a real report's lines in two looks (as on 14/12)"""
+        wipe()
+        put(b'', 'wb')
+        rig = Rig(**kw)
+        rig.step()
+        put(b''.join(REP[key][:cut]))
+        said = rig.step()
+        put(b''.join(REP[key][cut:]))
+        return rig, said + rig.step() + rig.step(2) + rig.step(2)
+
+    for key, n, c6, first, last in (('2026-12-14_16-22-18', 542, 182, '2026-12-14 16:22:18.969', '16:22:19.111'),
+                                    ('2026-12-14_20-26-20', 540, 180, '2026-12-14 20:26:19.596', '20:26:19.735'),
+                                    ('2026-12-17_15-16-30', 542, 182, '2026-12-17 15:16:30.415', '15:16:30.552')):
+        state['end'], state['asked'] = True, 0
+        r, said = live(key, end_of_mission=ending)
+        check('report %s just after a mission: ONE line, at the burst\'s end' % key, said == [
+            KNOWN + '%d reads, code at 180:2f24d5 x240, 180:2f24c6 x%d, 180:2f24cb x120, DOSBox %s to %s)' % (n, c6, first, last)], said)
+        check('... no file, no memory read, no context asked, not counted as a fault or a burst, asked once if it ended',
+              files('') == [] and r.ram_asked == 0 and r.ctx_asked == 0 and r.w.total == 0 and r.w.bursts == 0 and
+              r.w.known_n == 1 and state['asked'] == 1, (files(''), r.ram_asked, r.ctx_asked, r.w.total, r.w.bursts, state))
+    put(line('w', 0x1e00255, 0xaa56db, '2026-12-17 15:20:00.001'))
+    said = r.step(1)
+    check('a real fault after it: the session\'s first burst, its memory file (not used up by the known reads)',
+          said and said[0].startswith('game memory fault: illegal write to 0x1e00255') and 'burst' not in said[0] and
+          r.ram_asked == 1 and len(files(iw.RAM_NAME, '.ram')) == 1, (said, files('')))
+    r.step(3)
+
+    state['end'] = False
+    r, said = live('2026-12-14_16-22-18', end_of_mission=ending)
+    check('the same reads in the middle of a mission: a fault as before (first line, context, memory file, summary)',
+          said[0].startswith('game memory fault: illegal read from 0x53525252, code at 180:2f24c6 (DOSBox 2026-12-14 16:22:18.969, seen ')
+          and r.ctx_asked == 1 and r.ram_asked == 1 and len(files(iw.RAM_NAME, '.ram')) == 1 and r.w.total == 542 and
+          not any(l.startswith('game memory: ') for l in said) and
+          said[-1].startswith('game memory fault: burst over, ') and '542 illegal accesses (542 reads, 0 writes)' in said[-1], said)
+
+    state['end'] = True
+    r, said = live('2026-12-14_20-26-20', end_of_mission=lambda: None)
+    check('end_of_mission says no (None): a fault', said[0].startswith('game memory fault: illegal read from 0x2b2a2b2a') and r.w.total == 540, said[:1])
+    r, said = live('2026-12-14_20-26-20')
+    check('no end_of_mission given: a fault, as before', said[0].startswith('game memory fault: illegal read from 0x2b2a2b2a') and
+          r.ram_asked == 1 and r.w.known_n == 0, said[:1])
+    state['end'] = 'fail'
+    r, said = live('2026-12-14_20-26-20', end_of_mission=ending)
+    check('end_of_mission that fails: a fault', said[0].startswith('game memory fault: illegal read from 0x2b2a2b2a') and r.w.known_n == 0, said[:1])
+    state['end'] = True
+
+    # a mixed burst: in the same look, then in a later look (a fault from its first access, every access counted)
+    wipe(); put(b'', 'wb')
+    r = Rig(end_of_mission=ending); r.step()
+    put(b''.join(REP['2026-12-17_15-16-30'][:50]) + line('w', 0x7000f4f7, 0x2f24d5, '2026-12-17 15:16:30.420'))
+    said = r.step() + r.step(2) + r.step(2)
+    check('the known reads and a write in one look: a fault', said[0].startswith(
+        'game memory fault: illegal read from 0x53525252, code at 180:2f24c6 (DOSBox 2026-12-17 15:16:30.415') and
+        r.ram_asked == 1 and r.w.known_n == 0 and any('(49 reads, 1 write)' in l for l in said), said)
+    wipe(); put(b'', 'wb')
+    r = Rig(end_of_mission=ending); r.step()
+    put(b''.join(REP['2026-12-17_15-16-30'][:300]))
+    s1 = r.step()
+    put(b''.join(REP['2026-12-17_15-16-30'][300:310]) + line('r', 0x7000f4f7, 0x2a0000, '2026-12-17 15:16:30.552'))
+    s2 = r.step()
+    s3 = r.step(2) + r.step(2)
+    check('known reads, then other code in a later look: nothing said first, then the fault from its first access',
+          s1 == [] and s2[0].startswith('game memory fault: illegal read from 0x53525252, code at 180:2f24c6 (DOSBox 2026-12-17 15:16:30.415, seen ')
+          and r.ctx_asked == 1 and r.ram_asked == 1 and r.w.bursts == 1 and r.w.known_n == 0, (s1, s2[:1]))
+    check('... its summary counts the reads taken for known ones too',
+          len(s3) == 1 and '(310 reads, 0 writes)' in s3[0] and '180:2a0000 x1' in s3[0] and 'first address 0x53525252' in s3[0], s3)
+
+    # a read just outside the routine; the French exe (its routine at 0x2F268C: the English code there is other code)
+    for ip in (0x2f249b, 0x2f24e4):
+        wipe(); put(b'', 'wb')
+        r = Rig(end_of_mission=ending); r.step()
+        put(b''.join(REP['2026-12-14_16-22-18'][:20]) + line('r', 0x53525300, ip, '2026-12-14 16:22:18.973'))
+        said = r.step()
+        check('a read by code at %#x (just outside the routine): a fault' % ip, said and said[0].startswith('game memory fault: ') and r.w.known_n == 0, said[:1])
+    r, said = live('2026-12-14_16-22-18', end_of_mission=ending, french=True)
+    check('the French exe: the English routine\'s reads are a fault there', said[0].startswith('game memory fault: illegal read from 0x53525252') and r.w.known_n == 0, said[:1])
+    wipe(); put(b'', 'wb')
+    r = Rig(end_of_mission=ending, french=True); r.step()
+    put(b''.join(line('r', 0x53525252 + k, (0x2f24c6, 0x2f24cb, 0x2f24d5)[k % 3] + 0x1f0) for k in range(30)))
+    said = r.step() + r.step(2) + r.step(2)
+    check('... and the same reads 0x1F0 further (its routine at 0x2F268C): known', said == [
+        KNOWN + '30 reads, code at 180:2f26b6 x10, 180:2f26bb x10, 180:2f26c5 x10, DOSBox 2026-12-14 14:20:59.424 to 14:20:59.424)'] and files('') == [], said)
+
+    # DOSBox's limit reached by the known reads; the bridge ending in one
+    wipe(); put(b'', 'wb')
+    r = Rig(end_of_mission=ending); r.step()
+    put(b''.join(REP['2026-12-14_16-22-18']) + b''.join(line('r', 0x7000f4f0, 0x2f24c6, '2026-12-14 16:22:19.111') for k in range(458)))
+    said = r.step() + r.step(2) + r.step(2)
+    check('the known reads up to DOSBox\'s limit: one line, it says no more reads will be written', len(said) == 1 and said[0].startswith(KNOWN + '1000 reads, ')
+          and said[0].endswith('; DOSBox writes no more illegal reads until the game starts again)') and files('') == [], said)
+    wipe(); put(b'', 'wb')
+    r = Rig(end_of_mission=ending); r.step()
+    put(b''.join(REP['2026-12-14_20-26-20']))
+    r.step()
+    r.w.close()
+    check('the bridge ending in the known burst: its one line, once', len(r.said) == 1 and r.said[0].startswith(KNOWN + '540 reads') and
+          (r.w.close(), len(r.said))[1] == 1, r.said)
 finally:
     pass
 print('OK' if ok_all else 'FAILED')

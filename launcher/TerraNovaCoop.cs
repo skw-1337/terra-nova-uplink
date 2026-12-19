@@ -7029,6 +7029,7 @@ static partial class Uplink
     const string REPORT_NOTE =
         "WHAT IS IN THIS REPORT\r\n\r\n" +
         "- the launcher's log, Uplink's own logs (co-op, Godot) and the bridge's\r\n" +
+        "- after a game memory fault: DOSBox's lines around it (faults/)\r\n" +
         "- the settings of Uplink and of Terra Nova Plus (options, keys)\r\n" +
         "- the versions installed, Windows' version\r\n" +
         "- the graphics card and its driver, the screens and their scale (system.txt)\r\n" +
@@ -7057,6 +7058,10 @@ static partial class Uplink
             Newest(files, Path.Combine(UplinkDir, "live", "logs"), "coop_host_*.log", 3, "bridge/");
             Newest(files, Path.Combine(GodotData, "coop_logs"), "*.log", 4, "uplink_coop/");
             Newest(files, Path.Combine(GodotData, "logs"), "*.log", 2, "uplink_godot/");
+            // the game's memory faults (live/illegal_watch.py, into components\logs): DOSBox's lines around each burst and
+            // the lines said at the first one (the .txt beside the memory file; the .ram itself never goes in)
+            Newest(files, Path.Combine(Comp, "logs"), "dosbox_fault_*.txt", 3, "faults/");
+            Newest(files, Path.Combine(Comp, "logs"), "game_fault_*.txt", 3, "faults/");
             List<string[]> names = SteamNames(files);
             using (ZipArchive a = ZipFile.Open(zip, ZipArchiveMode.Create))
                 foreach (string[] f in files)

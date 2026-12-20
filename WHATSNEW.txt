@@ -84,8 +84,8 @@ TERRA NOVA UPLINK - WHAT'S NEW
 - Skip the intro videos also skips the French game's opening film.
 
 [ HUD ]
-- Uplink draws the lock box, its bar, the label and the brackets itself:
-  no more shaking or torn text under fire.
+- Uplink draws the lock box, its bar, the label and the brackets itself
+  (English game): no more shaking or torn text under fire.
 - A steadier target camera.
 
 [ GRAPHICS ]

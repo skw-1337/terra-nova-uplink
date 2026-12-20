@@ -2557,6 +2557,20 @@ def _gm_tick_cols(at, px, py):
     return tuple(out)
 
 
+def _gm_doubled(at, px, py):
+    """the game's doubled ticks (its aim on the lock): a second line inside each tick (top and bottom x -/+ 2, sides
+    y - 6 to y + 5), each taken when most of what the picture shows of it is in armour colours; doubled with 2 of
+    the 4 (the aiming cross can lie over two). One pixel each was read before: the cross covered the left one and
+    the ticks came out single (20/12/2026)"""
+    arm, yes = (0x84, 0x4E, 0x44), 0
+    for pts in ([(x, py - 9) for x in range(px - 2, px + 3)], [(px - 5, y) for y in range(py - 6, py + 6)],
+                [(x, py + 8) for x in range(px - 2, px + 3)], [(px + 5, y) for y in range(py - 6, py + 6)]):
+        v = [at(x, y) for x, y in pts]
+        n = len(v) - v.count(-1)
+        yes += n > 0 and 2 * sum(c in arm for c in v) > n
+    return yes >= 2
+
+
 def _gmk(flags, lk, who, lab, P, iff):
     return (b'GMK' + struct.pack('<BBHHBBBBB4BHhhB', 1, flags, lk, who, lab['cls'], lab['typ'], lab['kind'],
                                  lab['arg'], lab['bar'], *lab['cols'], lab['metres'],
@@ -2630,10 +2644,8 @@ def hud_drawn_marks(scr, alpha, rect, lock, targs, carte):
                 if q:
                     px, py, ln = q
                     P = (px, py)
-                    arm = (0x84, 0x4E, 0x44)
                     cols = _gm_tick_cols(at, px, py)
-                    held = dict(off=(px - mid[0], py - mid[1]), bar=ln, cols=cols,
-                                aim=at(px - 5, py) in arm and at(px, py - 9) in arm, t=now)
+                    held = dict(off=(px - mid[0], py - mid[1]), bar=ln, cols=cols, aim=_gm_doubled(at, px, py), t=now)
                     st['held'] = {who: held}
                     flags |= 32
                 if held:

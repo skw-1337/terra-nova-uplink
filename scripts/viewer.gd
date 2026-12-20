@@ -13649,6 +13649,8 @@ func _gm_draw() -> void:
 			return                                      # (behind the eye)
 		cl = gm["p"] if gm["p"].x > -32768.0 else gm["box"].get_center()   # (not drawn by Uplink: the game's point)
 	cl = (cl / px).round() * px
+	if not Rect2(hud_win).has_point(cl):
+		return                                          # (out of the window: the game drops its label there too)
 	if gm_dbg != "":
 		_gm_debug(lab, cl)
 	if gm["ticks"]:

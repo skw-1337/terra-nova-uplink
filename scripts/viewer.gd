@@ -9354,13 +9354,20 @@ func _mech_own_pose(r: Array, side: int, d: float, k: float) -> Array:
 # suits behind the player, the far ones): they glided past the flying camera.
 var film_view := OS.get_environment("TN_TAPE_PLAY") != "" or OS.get_environment("TN_BENCH_FILM") != ""
 func _pose_stuck(node: Node3D, j: Array, now: int) -> bool:
-	if not ((unit_lead and guest_win) or film_view) or j.size() < 6:
+	var host_air := air_pose and not guest_win and not film_view
+	if not ((unit_lead and guest_win) or film_view or host_air) or j.size() < 6:
 		return false
 	# (the bridge sends them in the suit's frame: left behind in the world, they still move against it; what stays is
 	# how far apart the two knees and the two ankles are)
 	var sep := Vector2((j[4] as Vector3).distance_to(j[5]), (j[2] as Vector3).distance_to(j[3]))
 	var was: Vector2 = node.get_meta("knees", Vector2(-1.0, -1.0))
 	node.set_meta("knees", sep)
+	if host_air:                                     # (the host's window and solo: in the air only, with the hold)
+		if was.distance_to(sep) >= 0.0002:
+			node.set_meta("knees_t", now)
+			return false
+		return now - int(node.get_meta("knees_t", now)) > STUCK_HOLD_MS and _suit_air(node) \
+				and _unit_velocity(node, now).length() > 0.3
 	if not stuck_hold or not guest_win:              # (a film as before: the hold was measured on the guest only)
 		return was.distance_to(sep) < 0.0002 and _unit_velocity(node, now).length() > 0.3
 	if was.distance_to(sep) >= 0.0002:
@@ -9374,6 +9381,24 @@ func _pose_stuck(node: Node3D, j: Array, now: int) -> bool:
 # not changed for longer than a repeat lasts. TN_COOP_STUCK_HOLD=0: at the first repeat, as before.
 const STUCK_HOLD_MS := 200
 var stuck_hold := OS.get_environment("TN_COOP_STUCK_HOLD") != "0"
+# A suit in the air (a jetpack hop), the host's window and solo (20/12/2026, hidden rig, missions 22, 29 and 37). In the
+# air the game holds a suit's legs in one of two still poses: the one it draws (both legs hanging, the guest's own
+# steps hold the same), and, on the pictures it does not draw the suit, a cheaper one with the feet under the hips and
+# the pelvis higher, which it never shows. The bridge sends both, so this window snapped between them with a cross-fade
+# every time the host's game stopped or started drawing that suit (up to 10 times in 4 s for a squadmate). The guest's
+# window took neither (its stuck test, above) and held the drawn pose: the two windows differed in the air only. Now this
+# window does the same as the guest's: in the air, a pose whose legs have not changed for STUCK_HOLD_MS while the suit
+# moves is left out, and the suit hangs its legs on its own steps (_gait_game, the game's air pose). TN_AIR_POSE=0: as
+# before.
+var air_pose := OS.get_environment("TN_AIR_POSE") != "0"
+const AIR_POSE_UP := 0.09                        # its entity this far over the ground (less the draw offset): in the air
+
+
+func _suit_air(node: Node3D) -> bool:
+	if not current.has("map"):
+		return false
+	var p: Vector2 = node.get_meta("pkt", Vector2(node.position.x, node.position.z))
+	return float(node.get_meta("ez", -1e9)) - TNData.height_at(current["map"], p.x, p.y) > AIR_POSE_UP
 
 
 # The game's infrared view on or off (key I): the host's as his bridge reads it ('IRVW'), a co-op guest's his own

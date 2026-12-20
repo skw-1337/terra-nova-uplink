@@ -6,7 +6,10 @@
 # With real files (never in the repository), each when set, else skipped:
 #   UPLINK_CD_IMG    = the English CD as a raw .img (2352): converted, its ISO must be SHA-256 c26bc5a5...
 #   UPLINK_CD_PATCH  = tnv109.zip (the official 1.09 patch): its exe must come out
-#   UPLINK_CD_EXES   = a folder with EN108.EXE, EN.EXE (1.09), FR_CD.EXE: each must be classed
+#   UPLINK_CD_EXES   = a folder with EN108.EXE, EN.EXE (1.09), FR_CD.EXE: each must be classed (with UPLINK_TNP)
+#   UPLINK_TNP       = the TNPlus.exe PLAY starts: its hash list classes the exes
+#   UPLINK_CD_TNOVA  = the English install made from that CD (TNOVA, any level): what a copy adds, language match
+#   UPLINK_CD_FR_ISO = the French CD as a 2048-byte ISO: recognised, its exe taken, an English install refused with it
 #   UPLINK_DOSBOX    = a DOSBox Staging exe: its version must read 0.82 or later
 # (exit 0 = all passed or skipped; no csc = skipped)
 import hashlib, io, os, re, shutil, struct, subprocess, sys, tempfile, zipfile
@@ -45,9 +48,11 @@ if not os.path.exists(CSC):
     print('skip: no csc (%s)' % CSC)
     sys.exit(1 if fails else 0)
 
-helpers = [re.search(r'(?m)^    const long EN_EXE = \d+;.*$', src).group(0), re.search(r'(?m)^    static string Hex\(byte\[\] b\).*$', src).group(0)]
-i = src.index('    static string ShaOf(byte[] b)')
-helpers.append(src[i:src.index('\n    }\n', i) + 6])
+helpers = [re.search(r'(?m)^    const long EN_EXE = \d+;.*$', src).group(0), re.search(r'(?m)^    const long FR_EXE = \d+;.*$', src).group(0),
+           re.search(r'(?m)^    const int FR_ODD_BYTE = .*$', src).group(0), re.search(r'(?m)^    static string Hex\(byte\[\] b\).*$', src).group(0)]
+for sig in ('    static string ShaOf(byte[] b)', '    static bool TnpKnows(byte[] tnp, byte[] exe)', '    static bool HasUtf16(byte[] b, string s)'):
+    i = src.index(sig)
+    helpers.append(src[i:src.index('\n    }\n', i) + 6])
 main = r'''
     static void Log(string s) { Console.Error.WriteLine("log: " + s); }
     static void Main(string[] a)
@@ -55,7 +60,28 @@ main = r'''
         string why;
         switch (a[0])
         {
-            case "kind": Console.WriteLine(CdExeKind(File.ReadAllBytes(a[1]))); break;
+            case "kind": Console.WriteLine(CdExeKind(File.ReadAllBytes(a[1]), a.Length > 2 ? File.ReadAllBytes(a[2]) : null)); break;
+            case "scr": foreach (string[] f in CdScr(File.ReadAllText(a[1]))) Console.WriteLine(string.Join("|", f)); break;
+            case "level": Console.WriteLine(CdLevel(File.ReadAllText(a[1]))); break;
+            case "level2": Console.Write(CdLevel2(File.ReadAllText(a[1]))); break;
+            case "tnbat": Console.Write(CD_TN_BAT); break;
+            case "mix": Console.WriteLine(CdMixWhy(File.ReadAllBytes(a[1]), File.ReadAllBytes(a[2])) ?? "match"); break;
+            case "missing":
+                using (CdSrc c = CdOpenFile(a[1], out why))
+                    foreach (KeyValuePair<IsoEntry, string> m in CdMissing(c, a[2])) Console.WriteLine(m.Value + "|" + m.Key.Size);
+                break;
+            case "addmissing":
+                using (CdSrc c = CdOpenFile(a[1], out why))
+                {
+                    long d = 0;
+                    foreach (KeyValuePair<IsoEntry, string> m in CdMissing(c, a[2])) IsoCopyFile(c, m.Key, Path.Combine(a[2], m.Value), ref d, null);
+                    Console.WriteLine(d);
+                }
+                break;
+            case "isoget": using (CdSrc c = CdOpenFile(a[1], out why)) File.WriteAllBytes(a[3], IsoBytes(c, a[2])); break;
+            case "isobytes":
+                using (CdSrc c = CdOpenFile(a[1], out why)) { byte[] b = IsoBytes(c, a[2]); Console.WriteLine(b == null ? "null" : b.Length + " " + ShaOf(b)); }
+                break;
             case "patch": { byte[] x = CdPatchExe(a[1], out why); Console.WriteLine(x != null ? "ok " + ShaOf(x) : "no " + why); break; }
             case "layout": using (FileStream s = File.OpenRead(a[1])) { int off; int r = CdLayout(s, out off); Console.WriteLine(r + " " + off); } break;
             case "datafile": Console.WriteLine(CdDataFile(a[1], out why) ?? "null " + why); break;
@@ -117,10 +143,19 @@ try:
             bytes([2 if isdir else 0, 0, 0]) + struct.pack('<H', 1) + struct.pack('>H', 1) + bytes([len(n)]) + n
         return r + bytes(ln - len(r))
 
+    # (the CD's copy list, as INSTALL.SCR writes it: source, name, destination, new name, flags, lowest install level)
+    SCR = ('// Install script\r\n\r\n"", "", "\\data", "", 4, 0\r\n"", "", "\\speech", "", 4, 0\r\n\r\n"", "__ff.exe", "", "", 0, 2\r\n'
+           '"\\instdata\\", "realtn.bat", "", "tn.bat", 0, 0\r\n"\\data\\", "resmiss.res", "\\data", "", 0, 0\r\n'
+           '"\\data\\", "resgame.res", "\\data", "", 0, 0\r\n"\\data\\", "resbase.res", "\\data", "", 0, 1\r\n'
+           '"\\speech\\", "resbrk01.res", "\\speech", "", 0, 2\r\n"\\sound", "x.res ", "\\sound", "", 0, 0\r\n'
+           '"..\\", "evil.res", "\\..\\..", "", 0, 0\r\n')
+
     def make_iso(tn=True):
         files = {'__FF.EXE': bytes((i * 31 + 7) & 0xFF for i in range(3000)), 'DATA/RESMISS.RES': b'LG Res File v2' + bytes(100),
-                 'MOVIE/A.SMK': bytes((i * 3) & 0xFF for i in range(5000)), 'MOVIE/B.SMK': b'B' * 10, 'SOUND/X.RES': b'x', 'SPEECH/Y.RES': b'y'}
-        dirs = ['DATA', 'MAPS', 'MOVIE', 'SOUND', 'SPEECH'] if tn else ['DATA', 'SOUND']
+                 'MOVIE/A.SMK': bytes((i * 3) & 0xFF for i in range(5000)), 'MOVIE/B.SMK': b'B' * 10, 'SOUND/X.RES': b'x', 'SPEECH/Y.RES': b'y',
+                 'INSTALL.SCR': SCR.encode('ascii'), 'DATA/RESGAME.RES': b'game', 'DATA/RESBASE.RES': bytes(range(256)) * 20,
+                 'SPEECH/RESBRK01.RES': b's1' * 1500, 'MAPS/MAP1.RES': b'm', 'INSTDATA/REALTN.BAT': b'@echo off\r\n'}
+        dirs = ['DATA', 'INSTDATA', 'MAPS', 'MOVIE', 'SOUND', 'SPEECH'] if tn else ['DATA', 'SOUND']
         if not tn:
             files = {k: v for k, v in files.items() if k.split('/')[0] in dirs + ['__FF.EXE']}
         lba = {'': 18}
@@ -228,6 +263,45 @@ try:
     check('another file is refused', run('patch', fake).startswith('no That file isn\'t the official 1.09 patch'))
     check('a missing file is refused, no crash', run('patch', os.path.join(tmp, 'nothing.zip')).startswith('no That file can\'t be read'))
 
+    # ---- exes through TN+'s own hash list (TnpKnows), never a list of ours
+    exe_a, exe_b = put('exe/a.exe', b'MZ' + bytes(range(256)) * 9), put('exe/b.exe', b'MZ' + bytes(300))
+    tnp_fake = put('exe/TNPlus.exe', b'MZ junk ' + sha(open(exe_a, 'rb').read()).encode('utf-16-le') + b' junk')
+    check('an exe TN+ names is "known" (whatever it is)', run('kind', exe_a, tnp_fake) == 'known')
+    check('an exe TN+ does not name is "other"', run('kind', exe_b, tnp_fake) == 'other')
+
+    # ---- the CD's copy list and what a Minimal / Normal install lacks
+    scr = run('scr', put('cd/INSTALL.SCR', SCR.encode('ascii'))).splitlines()
+    check('INSTALL.SCR: files with their TNOVA path and level, folders and paths out of TNOVA left out',
+          scr == ['__FF.EXE|__FF.EXE|2', 'INSTDATA/REALTN.BAT|TN.BAT|0', 'DATA/RESMISS.RES|DATA\\RESMISS.RES|0', 'DATA/RESGAME.RES|DATA\\RESGAME.RES|0',
+                  'DATA/RESBASE.RES|DATA\\RESBASE.RES|1', 'SPEECH/RESBRK01.RES|SPEECH\\RESBRK01.RES|2', 'SOUND/X.RES|SOUND\\X.RES|0'])
+    mini = os.path.join(tmp, 'mini', 'TNOVA')                            # a Minimal install: level 0 files only, no exe
+    put('mini/TNOVA/TN.CFG', b'sound_path c:\\tnova\\sound+D:\\sound\r\ntarg_dir c:\\tnova\r\ncd_dir D:\r\ninstall_level 0\r\n')
+    put('mini/TNOVA/_TN.BAT', b'@echo off\r\nD:\\__ff.exe %1 %2 %3 %4 %5 %6\r\n'); put('mini/TNOVA/TN.BAT', b'x')
+    put('mini/TNOVA/DATA/RESMISS.RES', files['DATA/RESMISS.RES']); put('mini/TNOVA/DATA/RESGAME.RES', b'game'); put('mini/TNOVA/SOUND/X.RES', b'x')
+    os.makedirs(os.path.join(mini, 'SPEECH'), exist_ok=True)
+    check('a Minimal install (no exe) is accepted', run('install', os.path.dirname(mini)) == mini)
+    check('its level is read: 0', run('level', os.path.join(mini, 'TN.CFG')) == '0')
+    got = run('missing', p2352, mini).splitlines()
+    check('Minimal: the copy adds the level 1 and 2 files from the CD (not the exe: its own step)',
+          got == ['DATA\\RESBASE.RES|%d' % len(files['DATA/RESBASE.RES']), 'SPEECH\\RESBRK01.RES|%d' % len(files['SPEECH/RESBRK01.RES'])])
+    run('addmissing', p2352, mini)
+    check('Minimal: the files added are the CD\'s, byte for byte', open(os.path.join(mini, 'DATA', 'RESBASE.RES'), 'rb').read() == files['DATA/RESBASE.RES']
+          and open(os.path.join(mini, 'SPEECH', 'RESBRK01.RES'), 'rb').read() == files['SPEECH/RESBRK01.RES'])
+    check('Minimal: nothing left to add after that', run('missing', p2048, mini) == '')
+    check('nothing written outside TNOVA (a path out of it in the list is ignored)', not os.path.exists(os.path.join(tmp, 'evil.res')) and
+          not any(f.lower() == 'evil.res' for r, _, fs in os.walk(tmp) for f in fs))
+    lv = subprocess.run([exe, 'level2', os.path.join(mini, 'TN.CFG')], capture_output=True).stdout
+    check('TN.CFG: install_level 0 -> 2, nothing else', lv == b'sound_path c:\\tnova\\sound+D:\\sound\r\ntarg_dir c:\\tnova\r\ncd_dir D:\r\ninstall_level 2\r\n')
+    lv = subprocess.run([exe, 'level2', put('cfg/nolevel.cfg', b'cd_dir D:\r\n')], capture_output=True).stdout
+    check('TN.CFG without install_level: install_level 2 added', lv == b'cd_dir D:\r\ninstall_level 2\r\n')
+    check('_TN.BAT: the copy\'s own exe', subprocess.run([exe, 'tnbat'], capture_output=True).stdout == b'@echo off\r\nc:\\tnova\\__ff.exe %1 %2 %3 %4 %5 %6\r\n')
+    check('the CD\'s exe read from the image', run('isobytes', p2352, '__FF.EXE') == '3000 ' + sha(files['__FF.EXE']))
+    en_m, fr_m = put('mix/en.res', bytes(8312)), put('mix/fr.res', b'f' * 8336)
+    check('same DATA file: they match', run('mix', en_m, en_m) == 'match')
+    check('English install, French CD: refused in one line', run('mix', en_m, fr_m) == 'English game, French CD: use the CD it came from')
+    check('French install, English CD: refused', run('mix', fr_m, en_m) == 'French game, English CD: use the CD it came from')
+    check('another difference: refused', run('mix', en_m, put('mix/x.res', bytes(8311) + b'x')) == 'This CD doesn\'t match your game\'s files')
+
     # ---- TN.CFG
     steam = 'digi_num 3\r\nmidi_num 3\r\nsound_path c:\\tnova\\sound+D:\\sound\r\ntarg_dir c:\\tnova\r\ncd_dir D:\r\ninstall_level 2\r\n'
     got = subprocess.run([exe, 'cfg', put('cfg/a.cfg', steam.encode(), 'wb')], capture_output=True).stdout
@@ -285,24 +359,66 @@ try:
         mv = os.path.join(tmp, 'real_movie')
         got = run('movie', out, mv).split()
         check('real CD: MOVIE has 87 files', got[:1] == ['True'] and len(os.listdir(mv)) == 87)
+        shutil.rmtree(mv, ignore_errors=True)
+        run('isoget', out, 'INSTALL.SCR', os.path.join(tmp, 'real.scr'))
+        rscr = [l.split('|') for l in run('scr', os.path.join(tmp, 'real.scr')).splitlines()]
+        check('real CD: INSTALL.SCR read, 18 SPEECH files at level 2, the exe at 2', sum(1 for f in rscr if f[0].startswith('SPEECH/') and f[2] == '2') == 18
+              and ['__FF.EXE', '__FF.EXE', '2'] in rscr)
+        tn = os.environ.get('UPLINK_CD_TNOVA')
+        if tn:
+            lv1 = set(f[1] for f in rscr if f[2] == '1')
+            for lvl in (2, 1, 0):                                          # Large: nothing to add; Normal: the level 2 files; Minimal: 1 and 2
+                want = sum(1 for f in rscr if f[0] != '__FF.EXE' and int(f[2]) > lvl)
+                sim = os.path.join(tmp, 'sim%d' % lvl, 'TNOVA')
+                for r, _, fs in os.walk(tn):
+                    for f in fs:
+                        rel = os.path.relpath(os.path.join(r, f), tn).upper()
+                        if rel.startswith('MOVIE\\') or rel == '__FF.EXE' or (lvl < 2 and rel.startswith('SPEECH\\')) or (lvl < 1 and rel in lv1): continue
+                        put(os.path.join('sim%d' % lvl, 'TNOVA', rel), b'')       # (only being there counts)
+                got = run('missing', out, sim).splitlines()
+                check('real CD, a simulated level %d install: %d files to add from the CD' % (lvl, want), len(got) == want)
+                shutil.rmtree(os.path.dirname(sim), ignore_errors=True)
+            run('isoget', out, 'DATA/RESMISS.RES', os.path.join(tmp, 'cd_resmiss'))
+            run('isoget', out, 'DATA/RESGAME.RES', os.path.join(tmp, 'cd_resgame'))
+            check('real CD and the install made from it: they match (RESMISS, RESGAME)',
+                  run('mix', os.path.join(tn, 'DATA', 'RESMISS.RES'), os.path.join(tmp, 'cd_resmiss')) == 'match'
+                  and run('mix', os.path.join(tn, 'DATA', 'RESGAME.RES'), os.path.join(tmp, 'cd_resgame')) == 'match')
+            fr = os.environ.get('UPLINK_CD_FR_ISO')
+            if fr:
+                run('isoget', fr, 'DATA/RESMISS.RES', os.path.join(tmp, 'fr_resmiss'))
+                check('English install, real French CD: refused', run('mix', os.path.join(tn, 'DATA', 'RESMISS.RES'), os.path.join(tmp, 'fr_resmiss'))
+                      == 'English game, French CD: use the CD it came from')
+        else:
+            print('skip  real install (set UPLINK_CD_TNOVA)')
         os.remove(out)
     else:
         print('skip  real CD image (set UPLINK_CD_IMG)')
+    fr = os.environ.get('UPLINK_CD_FR_ISO')
+    if fr:
+        check('real French CD: layout 2048, the Terra Nova CD', run('layout', fr) == '2048 0' and run('nottn', fr) == 'ok')
+        got = run('isobytes', fr, '__FF.EXE').split()
+        check('real French CD: its exe read (1856813 bytes)', got[:1] == ['1856813'])
+        tnp = os.environ.get('UPLINK_TNP')
+        if tnp:
+            run('isoget', fr, '__FF.EXE', os.path.join(tmp, 'fr_cd.exe'))
+            check('real French CD: its exe is one the real TN+ takes', run('kind', os.path.join(tmp, 'fr_cd.exe'), tnp) == 'known')
+    else:
+        print('skip  real French CD (set UPLINK_CD_FR_ISO)')
     pz = os.environ.get('UPLINK_CD_PATCH')
     if pz:
         check('real tnv109.zip: the 1.09 exe comes out', run('patch', pz) == 'ok b762c54509f1716282c4d357a72013b8d84ba25f17b0483b733678ff81e63dd1')
     else:
         print('skip  real patch (set UPLINK_CD_PATCH)')
-    ex = os.environ.get('UPLINK_CD_EXES')
-    if ex:
-        for n, k in (('EN108.EXE', 'en108'), ('EN.EXE', 'en109'), ('FR_CD.EXE', 'fr109')):
+    ex, tnp = os.environ.get('UPLINK_CD_EXES'), os.environ.get('UPLINK_TNP')
+    if ex and tnp:
+        for n, k in (('EN108.EXE', 'en108'), ('EN.EXE', 'known'), ('FR_CD.EXE', 'known')):
             p = os.path.join(ex, n)
             if os.path.exists(p):
-                check('real exe %s: %s' % (n, k), run('kind', p) == k)
+                check('real exe %s with the real TN+: %s' % (n, k), run('kind', p, tnp) == k)
             else:
                 print('skip  %s (not in UPLINK_CD_EXES)' % n)
     else:
-        print('skip  real exes (set UPLINK_CD_EXES)')
+        print('skip  real exes (set UPLINK_CD_EXES and UPLINK_TNP)')
     db = os.environ.get('UPLINK_DOSBOX')
     if db:
         check('real DOSBox Staging: version 0.82 or later read without starting it', run('dosver', db).endswith(' ok'))

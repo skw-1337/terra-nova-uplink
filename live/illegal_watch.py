@@ -15,11 +15,14 @@
 # TN_ILLEGAL_WATCH=0: nothing at all (not even a look at the file). TN_ILLEGAL_DUMP=0: the lines, no memory file.
 # One burst is known and harmless (three reports of 14/12 and 17/12/2026): as a mission ends the game frees the
 # cockpit's click zones but tests the mouse against them for a moment more, and the hit test reads the freed memory
-# (up to DOSBox's 1000 lines in about 0.15 s, reads only, the game goes on). A burst of reads only, all from that
-# routine (KNOWN_CODE), whose first access comes while no mission is played but one has just ended
+# (about 540 lines in about 0.15 s in the three reports, reads only, the game goes on). A burst of reads only, all
+# from that routine (KNOWN_CODE), whose first access comes while no mission is played but one has just ended
 # (end_of_mission()), is said in ONE line 'game memory: known, harmless: ...' at its end: no fault line, no file,
 # the session's memory file kept for a real fault, not counted in the session's faults or bursts. A write or a read
-# by other code in it before its end: a fault after all, said as any other from its first access.
+# by other code in it before its end: a fault after all, said as any other from its first access. So is the same
+# burst once the file's reads reach DOSBox's limit of 1000: the hit test reading on and on is also how the freeze
+# TN+'s end-of-mission guard prevents begins, and past the limit DOSBox shows nothing more, so it is kept as a fault
+# with its memory file.
 #   python live/illegal_watch.py STDERR.TXT     the scan of a whole file (tools/illegal_scan.py): exit 1 with a
 #                                               paragraph when it holds illegal accesses, 0 when not
 import collections, os, re, shutil, sys, time
@@ -39,6 +42,8 @@ ANSI = re.compile(rb'\x1b\[[0-9;]*m')
 KNOWN_CODE = {'en': (0x2F249C, 0x2F24E4), 'fr': (0x2F268C, 0x2F26D4)}
 KNOWN_SEG = 0x180                   # (the game's flat code selector)
 KNOWN_TEXT = 'known, harmless: the game reads freed click zones for a moment at the end of a mission'
+CAPPED_TEXT = ('the end-of-mission reads of the freed click zones reached DOSBox\'s limit of %d reads: not the short '
+               'known burst (about 540 reads) but how the end-of-mission freeze begins, so a fault' % CAP)
 LINE = re.compile(rb'(?:(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)?)\s*\|\s*)?Illegal (read from|write to) ([0-9a-fA-F]+),'
                   rb'\s*CS:IP\s+([0-9a-fA-F]+):\s*([0-9a-fA-F]+)')
 
@@ -249,10 +254,12 @@ class IllegalWatch:
             if self.known is None and self._is_known(found) and self._ending():
                 self.known = [found[0], before, now, Tally()]
             if self.known is not None:
-                if self._is_known(found):
+                if self._is_known(found) and self.kinds['read'] < CAP:
                     for f in found: self.known[3].add(f)
                     self.last_t = now
                     found = []
+                elif self._is_known(found):                 # (DOSBox's limit reached: the freeze's signature)
+                    self._unknown([CAPPED_TEXT])
                 else:                                       # (a write, or other code: a fault after all)
                     self._unknown()
         if found:
@@ -293,24 +300,24 @@ class IllegalWatch:
     def _known_end(self):
         k, self.known = self.known[3], None
         self.known_n += 1
-        self.log('game memory: %s (%d read%s, code at %s, DOSBox %s to %s%s)' % (
+        self.log('game memory: %s (%d read%s, code at %s, DOSBox %s to %s)' % (
             KNOWN_TEXT, k.total, '' if k.total == 1 else 's', ', '.join('%s x%d' % c for c in k.ips.most_common(4)),
-            k.first[0] or 'gave no time', k.last[0][11:] if k.last[0][:10] == k.first[0][:10] else (k.last[0] or '?'),
-            '; DOSBox writes no more illegal reads until the game starts again' if 'read' in self._capped() else ''))
+            k.first[0] or 'gave no time', k.last[0][11:] if k.last[0][:10] == k.first[0][:10] else (k.last[0] or '?')))
 
-    def _unknown(self):
-        """the burst taken for the known one holds something else: a fault, said from its first access as any other
-        (its accesses so far in it; the memory file, if it is the session's first, read now)"""
+    def _unknown(self, why=()):
+        """the burst taken for the known one holds something else, or has reached DOSBox's limit (why: the lines
+        that say so): a fault, said from its first access as any other (its accesses so far in it; the memory file,
+        if it is the session's first, read now)"""
         f, before, t0, k = self.known
         self.known = None
-        self._start(f, before, t0)
+        self._start(f, before, t0, why)
         self.burst.n, self.burst.ips, self.burst.first, self.burst.last = dict(k.n), collections.Counter(k.ips), k.first, k.last
         self.total += k.total
 
     def _capped(self):
         return tuple(k for k in ('read', 'write') if self.kinds[k] >= CAP)
 
-    def _start(self, f, before, now):
+    def _start(self, f, before, now, why=()):
         self.burst, self.burst_t, self.said_t, self.said_n = Tally(), now, now, 0
         self.bursts += 1
         text = ['illegal %s 0x%x, code at %s (DOSBox %s, seen %s%s)' % (
@@ -325,6 +332,8 @@ class IllegalWatch:
             text.append('at that moment: %s' % l)
         for l in before or ():
             text.append('DOSBox said before: %s' % l)
+        for l in why:
+            text.append(l)
         for l in text:
             self.log(PREFIX + l)
         self.copy = None

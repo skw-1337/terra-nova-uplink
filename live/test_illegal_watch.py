@@ -5,7 +5,8 @@
 # off, a full disk or a second burst; the old files removed; the switches; the scan of a whole file; a slice of the
 # real log of 14/12/2026; the known end-of-mission reads of the click zones (the three real bursts of 14/12 and
 # 17/12/2026, live/testdata/illegal_end_of_mission.txt): one line, no file, not a fault, and a fault again in the
-# middle of a mission, with a write or other code in it, on the other exe, or with no end_of_mission.
+# middle of a mission, with a write or other code in it, on the other exe, with no end_of_mission, or once the
+# file's reads reach DOSBox's limit of 1000 (the end-of-mission freeze's signature: a fault, with its memory file).
 #   python live/test_illegal_watch.py
 import contextlib, io, os, subprocess, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -408,13 +409,52 @@ try:
     check('... and the same reads 0x1F0 further (its routine at 0x2F268C): known', said == [
         KNOWN + '30 reads, code at 180:2f26b6 x10, 180:2f26bb x10, 180:2f26c5 x10, DOSBox 2026-12-14 14:20:59.424 to 14:20:59.424)'] and files('') == [], said)
 
-    # DOSBox's limit reached by the known reads; the bridge ending in one
+    # DOSBox's limit reached by the known reads: a FAULT with its memory file (the end-of-mission freeze TN+ guards
+    # against begins the same way; the three real bursts were about 540 reads); one read short of it: still known
+    CAPPED = iw.CAPPED_TEXT
+    more = lambda n: b''.join(line('r', 0x7000f4f0, 0x2f24c6, '2026-12-14 16:22:19.111') for k in range(n))
     wipe(); put(b'', 'wb')
     r = Rig(end_of_mission=ending); r.step()
-    put(b''.join(REP['2026-12-14_16-22-18']) + b''.join(line('r', 0x7000f4f0, 0x2f24c6, '2026-12-14 16:22:19.111') for k in range(458)))
+    put(b''.join(REP['2026-12-14_16-22-18']) + more(457))
     said = r.step() + r.step(2) + r.step(2)
-    check('the known reads up to DOSBox\'s limit: one line, it says no more reads will be written', len(said) == 1 and said[0].startswith(KNOWN + '1000 reads, ')
-          and said[0].endswith('; DOSBox writes no more illegal reads until the game starts again)') and files('') == [], said)
+    check('the known reads one short of DOSBox\'s limit (999): still one known line, no file', len(said) == 1 and
+          said[0].startswith(KNOWN + '999 reads, ') and files('') == [] and r.w.known_n == 1 and r.ram_asked == 0, said)
+    wipe(); put(b'', 'wb')
+    r = Rig(end_of_mission=ending); r.step()
+    put(b''.join(REP['2026-12-14_16-22-18']) + more(458))
+    said = r.step() + r.step(2) + r.step(2)
+    check('the known reads up to DOSBox\'s limit (1000) in one look: a fault from the first access, saying why',
+          said[0].startswith('game memory fault: illegal read from 0x53525252, code at 180:2f24c6 (DOSBox 2026-12-14 16:22:18.969, seen ')
+          and ('game memory fault: ' + CAPPED) in said and not any(l.startswith('game memory: known') for l in said)
+          and r.w.known_n == 0 and r.w.bursts == 1 and r.w.total == 1000, said)
+    check('... with the memory file and DOSBox\'s lines, and the limit in its summary', r.ram_asked == 1 and r.ctx_asked == 1 and
+          len(files(iw.RAM_NAME, '.ram')) == 1 and len(files(iw.COPY_NAME, '.txt')) == 1 and
+          any(CAPPED in l for l in open(os.path.join(LOGS, files(iw.RAM_NAME, '.txt')[0]), encoding='utf-8')) and
+          said[-1].startswith('game memory fault: burst over, ') and '1000 illegal accesses (1000 reads, 0 writes)' in said[-1]
+          and said[-1].endswith('DOSBox stops writing after 1000 reads: there were probably more'), (files(''), said[-1:]))
+    wipe(); put(b'', 'wb')
+    r = Rig(end_of_mission=ending); r.step()
+    put(b''.join(REP['2026-12-14_16-22-18']))
+    s1 = r.step()
+    put(more(458))
+    s2 = r.step() + r.step(2) + r.step(2)
+    check('the known reads, then the limit reached in a later look: nothing said first, then the fault from its first access',
+          s1 == [] and s2[0].startswith('game memory fault: illegal read from 0x53525252, code at 180:2f24c6') and
+          ('game memory fault: ' + CAPPED) in s2 and r.ram_asked == 1 and r.w.known_n == 0 and
+          '1000 illegal accesses (1000 reads, 0 writes)' in s2[-1], (s1, s2))
+    wipe(); put(b'', 'wb')
+    r = Rig(end_of_mission=ending); r.step()
+    state['end'] = False                                       # (an earlier burst in the middle of a mission: a fault)
+    put(more(470)); r.step(); r.step(2); r.step(2)
+    state['end'] = True
+    r.w.bursts, r.ram_asked = 0, 0
+    put(b''.join(REP['2026-12-14_20-26-20']))
+    said = r.step() + r.step(2) + r.step(2)
+    check('the known burst that takes the file\'s reads past the limit (470 + 540): a fault, DOSBox may have hidden more',
+          said and said[0].startswith('game memory fault: illegal read from 0x2b2a2b2a') and ('game memory fault: ' + CAPPED) in said
+          and r.w.known_n == 0, said)
+
+    # the bridge ending in the known burst
     wipe(); put(b'', 'wb')
     r = Rig(end_of_mission=ending); r.step()
     put(b''.join(REP['2026-12-14_20-26-20']))

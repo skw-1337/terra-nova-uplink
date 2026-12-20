@@ -9409,7 +9409,7 @@ static partial class Uplink
         if (ext == ".cue")
         {
             MatchCollection ms = Regex.Matches(File.ReadAllText(file), "(?im)^\\s*FILE\\s+\"?([^\"\\r\\n]+?)\"?\\s+\\w+\\s*$");
-            if (ms.Count != 1) { why = "That image has several files: mount it as a drive, or use the disc"; return null; }
+            if (ms.Count != 1) { why = "Several files: mount the image as a drive, or use the disc"; return null; }
             string f = Path.Combine(dir, ms[0].Groups[1].Value.Trim());
             if (!File.Exists(f)) { why = "The file this .cue names isn't next to it: " + Path.GetFileName(f); return null; }
             return f;
@@ -9433,7 +9433,7 @@ static partial class Uplink
         if (raw == 0)
         {
             s.Dispose();
-            why = "Uplink can't read this kind of image: mount it as a drive, or use the disc";
+            why = "Can't read this image: mount it as a drive, or use the disc";
             return null;
         }
         return new CdSrc { S = s, Raw = raw, Off = off, Sectors = s.Length / raw };
@@ -9806,7 +9806,11 @@ static partial class Uplink
         return i > 0 && CdSkip(rel.Substring(0, i), dosbox);
     }
 
-    static string CdGb(long b) { return (b / 1073741824.0).ToString(b < 10L * 1073741824 ? "0.0" : "0", CultureInfo.InvariantCulture) + " GB"; }
+    static string CdGb(long b)
+    {
+        if (b < 1000L << 20) return (b <= 0 ? 0 : Math.Max(1, (b + (1 << 20) - 1) >> 20)) + " MB";
+        return (b / 1073741824.0).ToString(b < 10L * 1073741824 ? "0.0" : "0", CultureInfo.InvariantCulture) + " GB";
+    }
 
     // the folder picker / the file picker (filter null: a folder). (Tests replace this one function)
     static string CdAsk(string key, string title, string filter, IWin32Window owner)
@@ -9981,7 +9985,7 @@ static partial class Uplink
         }
 
         // the exe the copy will run: the install's own, else the CD's ("" until the CD is picked)
-        string Kind() { return diskExe != null ? exeKind : cdOk ? cdExeKind : ""; }
+        string Kind() { return diskExe != null ? exeKind : cdOk && mix == null ? cdExeKind : ""; }
         byte[] KindExe() { return diskExe ?? cdExe; }
 
         void SetPatch(string p)
@@ -10145,6 +10149,8 @@ static partial class Uplink
             bPatchPage.Visible = bPatch.Visible = needPatch;
             bool all = d[0] && d[1] && d[2] && d[3] && d[4];
             bPrepare.Enabled = all && !working;
+            bPrepare.Fill = bPrepare.Line = bPrepare.Enabled ? COrange : Mix(COrange, CBack, 0.72f);   // (dimmed until every step is done)
+            bPrepare.Invalidate();
             foreach (Btn b in new[] { bFolder, bPatch, bDos, bDrive, bImage, bTarget }) b.Enabled = !working;
             bClose.Text = working ? "Cancel" : "Close";
             if (!working)

@@ -249,7 +249,7 @@ try:
     ccd = put('cd/game.ccd', '[CloneCD]\r\nVersion=3\r\n', 'w')
     check('.ccd: the .img next to it', os.path.normcase(os.path.normpath(run('datafile', ccd))) == os.path.normcase(os.path.normpath(p2352)))
     multi = put('cd/multi.cue', 'FILE "a.bin" BINARY\r\n TRACK 01 MODE1/2352\r\nFILE "b.bin" BINARY\r\n TRACK 02 AUDIO\r\n', 'w')
-    check('.cue with several files: mount it', 'several files' in run('datafile', multi))
+    check('.cue with several files: mount it', run('datafile', multi) == 'null Several files: mount the image as a drive, or use the disc')
 
     # ---- exes and the patch
     EN = 1856641

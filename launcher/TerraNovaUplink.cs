@@ -9308,7 +9308,7 @@ static partial class Uplink
         foreach (Match m in Regex.Matches(text, "(?m)^[ \\t]*\"([^\"]*)\"[ \\t]*,[ \\t]*\"([^\"]*)\"[ \\t]*,[ \\t]*\"([^\"]*)\"[ \\t]*,[ \\t]*\"([^\"]*)\"[ \\t]*,[ \\t]*(\\d+)[ \\t]*,[ \\t]*(\\d+)"))
         {
             string src = m.Groups[1].Value.Trim().Trim('\\'), name = m.Groups[2].Value.Trim(), dest = m.Groups[3].Value.Trim().Trim('\\'), ren = m.Groups[4].Value.Trim();
-            if (m.Groups[5].Value != "0" || name == "" || name.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || ren.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || dest.Contains("..")) continue;
+            if (m.Groups[5].Value != "0" || name == "" || name.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || ren.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || dest.Contains("..") || dest.IndexOfAny(new[] { '/', ':' }) >= 0) continue;
             l.Add(new[] { ((src == "" ? "" : src + "/") + name).Replace('\\', '/').ToUpperInvariant(),
                 ((dest == "" ? "" : dest + "\\") + (ren != "" ? ren : name)).ToUpperInvariant(), m.Groups[6].Value });
         }
@@ -9849,7 +9849,7 @@ static partial class Uplink
         PathText[] sub = new PathText[5];
         Btn bFolder, bPatchPage, bPatch, bDosPage, bDos, bDrive, bImage, bTarget, bPrepare, bClose;
         LedLine prog;
-        string tnova, exeKind = "", why0, why1, why2, why3;
+        string tnova, mineDir, exeKind = "", why0, why1, why2, why3;   // (mineDir: the player's own folder, never written in)
         long tnovaBytes;
         int level = -1;                                       // (TN.CFG's install_level: 0 Minimal, 1 Normal, 2 Large)
         byte[] diskExe, cdExe, cdResmiss, cdResgame;          // (diskExe null: the install runs the CD's exe)
@@ -9950,6 +9950,7 @@ static partial class Uplink
         {
             note = null;
             tnova = CdInstallIn(p); exeKind = ""; why0 = null; tnovaBytes = 0; level = -1; diskExe = null;
+            mineDir = tnova == null ? null : string.Equals(Path.GetFullPath(p).TrimEnd('\\'), tnova.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ? tnova : Path.GetDirectoryName(tnova);
             if (tnova == null) why0 = "No Terra Nova install in that folder";
             else if (CanStart(Path.GetDirectoryName(tnova)))
             { why0 = "That one is already ready for Uplink (Steam or GOG)"; }
@@ -10093,7 +10094,8 @@ static partial class Uplink
             {
                 string full = Path.GetFullPath(target);
                 if (Directory.Exists(full) && Directory.EnumerateFileSystemEntries(full).GetEnumerator().MoveNext()) why = "That folder isn't empty: pick another";
-                else if (tnova != null && full.StartsWith(Path.GetDirectoryName(tnova).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) why = "Pick a folder outside your game's folder";
+                else if (mineDir != null && full.StartsWith(Path.GetFullPath(mineDir).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) why = "Pick a folder outside your game's folder";
+                else if (dosExe != null && full.StartsWith(Path.GetDirectoryName(dosExe).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) why = "Pick a folder outside DOSBox's folder";
                 else if (Free() >= 0 && Need() > 0 && Free() < Need() + (64L << 20)) why = "Not enough space: needs about " + CdGb(Need()) + ", " + CdGb(Free()) + " free";
             }
             catch (Exception e) { why = "That place can't be used (" + e.Message.TrimEnd('.') + ")"; }

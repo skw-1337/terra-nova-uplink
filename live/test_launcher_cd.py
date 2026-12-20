@@ -148,7 +148,7 @@ try:
            '"\\instdata\\", "realtn.bat", "", "tn.bat", 0, 0\r\n"\\data\\", "resmiss.res", "\\data", "", 0, 0\r\n'
            '"\\data\\", "resgame.res", "\\data", "", 0, 0\r\n"\\data\\", "resbase.res", "\\data", "", 0, 1\r\n'
            '"\\speech\\", "resbrk01.res", "\\speech", "", 0, 2\r\n"\\sound", "x.res ", "\\sound", "", 0, 0\r\n'
-           '"..\\", "evil.res", "\\..\\..", "", 0, 0\r\n')
+           '"..\\", "evil.res", "\\..\\..", "", 0, 0\r\n"\\data\\", "abs.res", "c:\\windows", "", 0, 0\r\n')
 
     def make_iso(tn=True):
         files = {'__FF.EXE': bytes((i * 31 + 7) & 0xFF for i in range(3000)), 'DATA/RESMISS.RES': b'LG Res File v2' + bytes(100),

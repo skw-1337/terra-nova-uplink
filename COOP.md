@@ -11,7 +11,7 @@ It's a prototype: expect bugs. Help, bugs, or looking for someone to play with: 
 - Windows, and Steam running and logged in on both PCs.
 - Each other in your Steam friends, and neither of you set to **Invisible** in Steam: an invisible friend doesn't show up in Uplink's lists.
 - Your own Terra Nova (GOG or Steam). On GOG, use its Beta branch: [see the README](README.md#quick-start).
-- The host needs the English or the French game (Steam's is English; GOG has English and French). A copy in another language can join, not host (if you also have the English one, **HOST A GAME** switches to it by itself).
+- The host needs the English or the French game (Steam's is English, and so is GOG's Beta branch). A copy in another language can join, not host (if you also have the English one, **HOST A GAME** switches to it by itself).
 - **[Terra Nova Uplink.exe](https://github.com/skw-1337/terra-nova-uplink/releases/latest)** on both PCs: put it in an empty folder and run it. It downloads everything else and keeps it up to date. Windows may warn about an unknown app (not signed): More info, then Run anyway.
 - The same Uplink version on both PCs: both on the normal one, or both with **Beta updates** on (Settings).
 - For the host, an upload of about 0.5 Mbit/s, up to 1 Mbit/s for a second when the guest joins or in a big fight: his PC sends the whole mission to the guest. Between 0.5 and 1 Mbit/s it works, with fewer views a second for the guest while the link is full. With less, the one with the faster upload should host. A speed test tells you yours; pause what uploads in the background (cloud backups, streaming).

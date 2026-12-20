@@ -3632,10 +3632,10 @@ static partial class Uplink
     {
         if (kind == "nodosbox")
             return Fail(kind, "This copy has no DOSBox from Steam or GOG",
-                "Uplink starts the game in the DOSBox Staging that comes with the Steam edition and GOG's Beta channel (the _DOSBOX folder). More in the README.");
+                "Uplink starts the game in the DOSBox Staging of the Steam edition and GOG's Beta channel. Installed from your own CD? Set up a CD copy makes one that works.");
         if (kind == "noexe")
             return Fail(kind, "This game's exe isn't one Uplink can use",
-                "Terra Nova Plus doesn't know this TNOVA\\__FF.EXE, so it can't give it the HD Uplink needs.");
+                "Terra Nova Plus doesn't know this TNOVA\\__FF.EXE, so it can't give it the HD Uplink needs. A CD install? Set up a CD copy puts in the right one.");
         return Fail("noaddr", "Uplink doesn't know this version of the game",
             "Uplink can't follow the game with this TNOVA\\__FF.EXE." + (closed ? " The game was closed." : ""));
     }
@@ -3843,14 +3843,17 @@ static partial class Uplink
         string g = Game();
         if (g != null && !l.Exists(x => string.Equals(x, g, StringComparison.OrdinalIgnoreCase))) l.Insert(0, g);
         l.Add("");
+        l.Add(CD_ITEM);                                       // (a copy made from the player's own CD: CdHelpOpen)
         Popup(line, S(MW - 36), l, l.FindIndex(x => string.Equals(x, g, StringComparison.OrdinalIgnoreCase)), 26, 12, DrawGame, delegate(int i) {
             if (l[i] == "") { PickGame(); return; }
+            if (l[i] == CD_ITEM) { CdHelpOpen(); return; }
             if (string.Equals(l[i], Cfg("game_dir"), StringComparison.OrdinalIgnoreCase) && gameLine.Dir != null) return;
             Set("game_dir", l[i]); SaveCfg(); FillMissions(); ShowGame(); RefreshUi();
             Log("game: " + l[i]);
         });
     }
 
+    const string CD_ITEM = "|cd";
     // an install: GOG / STEAM on green, then its folder
     static void DrawGame(object s, DrawItemEventArgs e)
     {
@@ -3859,7 +3862,7 @@ static partial class Uplink
         if (e.Index < 0) return;
         string d = (string)((ListBox)s).Items[e.Index];
         int x = e.Bounds.X + S(7);
-        if (d != "")
+        if (d != "" && d != CD_ITEM)
         {
             GraphicsState st = e.Graphics.Save();             // (the badge is drawn as on the pages: sizes as at 100 %)
             e.Graphics.ScaleTransform(K, K);
@@ -3871,8 +3874,8 @@ static partial class Uplink
         // one run past the list's edge at 150 %)
         Rectangle r = new Rectangle(x, e.Bounds.Y, e.Bounds.Right - x - S(8), e.Bounds.Height);
         TextFormatFlags tf = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix;
-        TextRenderer.DrawText(e.Graphics, d == "" ? "Another folder… (the one that contains TNOVA)" : FitPath(e.Graphics, d, FBody, r.Width, tf), FBody,
-            r, d == "" ? CSoft : sel ? Color.White : CText, tf | TextFormatFlags.EndEllipsis);
+        TextRenderer.DrawText(e.Graphics, d == "" ? "Another folder… (the one that contains TNOVA)" : d == CD_ITEM ? "Set up a copy from your own CD…" : FitPath(e.Graphics, d, FBody, r.Width, tf), FBody,
+            r, d == "" || d == CD_ITEM ? CSoft : sel ? Color.White : CText, tf | TextFormatFlags.EndEllipsis);
     }
 
     static string FitPath(IDeviceContext g, string path, Font f, int width, TextFormatFlags tf)
@@ -4229,7 +4232,7 @@ static partial class Uplink
     class FailInfo { public string Kind, Title, Cause; }
     static Surface failCard;
     static Link failX;
-    static Btn failRetry, failLog, failReport, failRepair, failReadme;
+    static Btn failRetry, failLog, failReport, failRepair, failReadme, failCd;
     static string failTitle = "", failCause = "";
     static Mode? failMode;                                    // what Retry starts again (null: no Retry)
     static bool fromStart;                                    // (set by Start just before its Background)
@@ -4363,6 +4366,8 @@ static partial class Uplink
         failRepair.Click += delegate { Repair(); };
         failReadme = Key(failCard, 16, 68, 88, 26, "README");
         failReadme.Click += delegate { Open("https://github.com/" + UPLINK_REPO + "#quick-start"); };
+        failCd = Key(failCard, 16, 68, 150, 26, "Set up a CD copy...");   // (the game's copy: one made from the player's own CD)
+        failCd.Click += delegate { CdHelpOpen(); };
     }
 
     // the buttons this failure needs, side by side from the left
@@ -4370,8 +4375,8 @@ static partial class Uplink
     {
         bool repair = f.Kind == "antivirus" || f.Kind == "missing" || f.Kind == "build" || f.Kind == "python";
         bool copy = f.Kind == "nodosbox" || f.Kind == "noexe";   // (the game's copy: nothing to report, the README says more)
-        Btn[] all = { failRetry, failLog, failReport, failRepair, failReadme };
-        bool[] on = { failMode != null, true, !copy, repair, copy };  // (not read back from Visible: false while the card is hidden)
+        Btn[] all = { failRetry, failLog, failReport, failRepair, failReadme, failCd };
+        bool[] on = { failMode != null, true, !copy, repair, copy, copy };  // (not read back from Visible: false while the card is hidden)
         bool crash = f.Kind == "crash" || f.Kind == "crashstart" || f.Kind == "uplinkcrash" || f.Kind == "viewercrash";
         failRetry.Text = !crash ? "Retry" : failMode == Mode.Play ? "Play again" : failMode == Mode.Host ? "Host again" : "Start again";
         int x = 16;
@@ -9239,6 +9244,884 @@ static partial class Uplink
                 Directory.CreateDirectory(Path.GetDirectoryName(to));
                 e.ExtractToFile(to, true);
             }
+    }
+}
+
+// ====================================================================================================================
+// A COPY FROM THE PLAYER'S OWN CD ("Set up a CD copy": the nodosbox / noexe cards, and Change). Uplink runs the game
+// the way the Steam edition lays it out (TNOVA, _ISO\TNF108.ISO, _DOSBOX with DOSBox Staging and its two conf files:
+// TN+'s IsInstall). A CD install has none of that. This makes a PREPARED COPY in a new folder from the player's own
+// files: his TNOVA, the 1.09 exe from the official patch he downloaded (1.08 installs), an ISO made from his CD (a
+// drive, or an image file of 2048 or 2352-byte sectors, read by content), the CD's MOVIE folder, and his own DOSBox
+// Staging with conf files written here. Nothing is shipped or downloaded; his folder, CD and DOSBox are only read.
+// The pure parts are checked by live/test_launcher_cd.py
+// ====================================================================================================================
+static partial class Uplink
+{
+    const string CD_PATCH_PAGE = "https://www.patches-scrolls.de/patch/4169/7/";
+    const string CD_DOSBOX_PAGE = "https://www.dosbox-staging.org/download/windows/";
+    const string SHA_EN109 = "b762c54509f1716282c4d357a72013b8d84ba25f17b0483b733678ff81e63dd1";   // English 1.09 (the official patch, Steam, GOG)
+    const string SHA_EN108 = "edcd680b2d3464c3a3971595b044fbd6f33f6bd714b20a04cc70e1f6a233278a";   // English CD 1.08
+    const string SHA_FR109 = "5d93d29df03b9365ee7264690c3557945f92f4414057b91f6e3bda9066513c48";   // French CD (1.09)
+    const string SHA_PATCH = "5dbc73e3e038554d75ffdf41d1cd924368aeca671f03fe6f1447d551f59981a7";   // tnv109.zip, the official 1.09 patch
+    const string SHA_CD_EN = "c26bc5a566d0ee734e944402a35f2f3c4574f7c731b35bc40234a3a0813d3bf7";   // the English CD as a 2048-byte ISO
+    const string CD_COPY_NOTE = "UPLINK_CD_COPY.txt";
+
+    // ---- the game's exe: en109, fr109 (the copy can use it as it is), en108 (needs the 1.09 exe), other
+    static string CdExeKind(byte[] exe)
+    {
+        string h = ShaOf(exe);
+        return h == SHA_EN109 ? "en109" : h == SHA_FR109 ? "fr109" : h == SHA_EN108 ? "en108" : "other";
+    }
+
+    // the 1.09 exe from what the player picked: the official patch's zip (tnv109.zip) or its __FF.EXE, known by the
+    // exe's SHA-256 (the zip's own is only logged). Null: not it, why says so
+    static byte[] CdPatchExe(string file, out string why)
+    {
+        why = null;
+        try
+        {
+            if (new FileInfo(file).Length > 32 * 1024 * 1024) { why = "That file isn't the official 1.09 patch"; return null; }
+            byte[] b = File.ReadAllBytes(file);
+            if (b.Length > 4 && b[0] == 'P' && b[1] == 'K')
+            {
+                using (ZipArchive z = new ZipArchive(new MemoryStream(b), ZipArchiveMode.Read))
+                    foreach (ZipArchiveEntry e in z.Entries)
+                        if (e.Name.Equals("__FF.EXE", StringComparison.OrdinalIgnoreCase) && e.Length == EN_EXE)
+                            using (Stream s = e.Open())
+                            using (MemoryStream m = new MemoryStream())
+                            {
+                                s.CopyTo(m);
+                                byte[] x = m.ToArray();
+                                if (ShaOf(x) != SHA_EN109) continue;
+                                Log("CD copy: the patch " + file + (ShaOf(b) == SHA_PATCH ? " is the official tnv109.zip" : " holds the official 1.09 exe (another zip)"));
+                                return x;
+                            }
+                why = "That zip has no 1.09 exe: it isn't the official patch";
+                return null;
+            }
+            if (b.Length == EN_EXE && ShaOf(b) == SHA_EN109) return b;
+            why = "That file isn't the official 1.09 patch";
+        }
+        catch (Exception e) { why = "That file can't be read (" + e.Message.TrimEnd('.') + ")"; }
+        return null;
+    }
+
+    // ---- a CD: its 2048-byte data sectors, from an image file (2048, or 2352 with the data at Off) or a drive
+    class CdSrc : IDisposable
+    {
+        public Stream S;
+        public int Raw = 2048, Off;
+        public long Sectors;                                  // in the file (an image), or the volume's (a drive)
+        byte[] one = new byte[2352];
+        public void Read(long lba, byte[] buf, int at)
+        {
+            if (Raw == 2048) { S.Position = lba * 2048; CdFill(S, buf, at, 2048); return; }
+            S.Position = lba * Raw;
+            CdFill(S, one, 0, Raw);
+            Array.Copy(one, Off, buf, at, 2048);
+        }
+        public void Dispose() { if (S != null) S.Dispose(); S = null; }
+    }
+
+    static void CdFill(Stream s, byte[] b, int at, int n)
+    {
+        while (n > 0) { int r = s.Read(b, at, n); if (r <= 0) throw new EndOfStreamException("the CD ends early"); at += r; n -= r; }
+    }
+
+    // the sector layout of an image, by its content (never its name): 2048 (an ISO 9660 image), 2352 with the data at
+    // 16 (raw MODE1) or 24 (raw MODE2 form 1). 0: none of these (compressed, proprietary, audio...)
+    static int CdLayout(Stream s, out int off)
+    {
+        off = 0;
+        byte[] b = new byte[40];
+        if (s.Length >= 17L * 2048)
+        {
+            s.Position = 16L * 2048; CdFill(s, b, 0, 6);
+            if (b[0] == 1 && Encoding.ASCII.GetString(b, 1, 5) == "CD001") return 2048;
+        }
+        if (s.Length >= 17L * 2352)
+        {
+            s.Position = 16L * 2352; CdFill(s, b, 0, 40);
+            bool sync = b[0] == 0 && b[11] == 0;
+            for (int i = 1; i < 11; i++) sync &= b[i] == 0xFF;
+            int o = !sync ? 0 : b[15] == 1 ? 16 : b[15] == 2 ? 24 : 0;
+            if (o > 0 && b[o] == 1 && Encoding.ASCII.GetString(b, o + 1, 5) == "CD001") { off = o; return 2352; }
+        }
+        return 0;
+    }
+
+    // the file holding the sectors: a .cue names it, a .ccd / .mds has it next to it under the same name. Null: why
+    static string CdDataFile(string file, out string why)
+    {
+        why = null;
+        string ext = Path.GetExtension(file).ToLowerInvariant(), dir = Path.GetDirectoryName(file);
+        if (ext == ".cue")
+        {
+            MatchCollection ms = Regex.Matches(File.ReadAllText(file), "(?im)^\\s*FILE\\s+\"?([^\"\\r\\n]+?)\"?\\s+\\w+\\s*$");
+            if (ms.Count != 1) { why = "That image has several files: mount it as a drive, or use the disc"; return null; }
+            string f = Path.Combine(dir, ms[0].Groups[1].Value.Trim());
+            if (!File.Exists(f)) { why = "The file this .cue names isn't next to it: " + Path.GetFileName(f); return null; }
+            return f;
+        }
+        if (ext == ".ccd" || ext == ".mds")
+            foreach (string e in ext == ".ccd" ? new[] { ".img", ".bin" } : new[] { ".mdf" })
+            {
+                string f = Path.ChangeExtension(file, e);
+                if (File.Exists(f)) return f;
+            }
+        return file;
+    }
+
+    static CdSrc CdOpenFile(string file, out string why)
+    {
+        why = null;
+        string f = CdDataFile(file, out why);
+        if (f == null) return null;
+        FileStream s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20);
+        int off, raw = CdLayout(s, out off);
+        if (raw == 0)
+        {
+            s.Dispose();
+            why = "Uplink can't read this kind of image: mount it as a drive, or use the disc";
+            return null;
+        }
+        return new CdSrc { S = s, Raw = raw, Off = off, Sectors = s.Length / raw };
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+
+    // a drive's CD (a disc, or an image Windows mounted), read as a volume: 2048-byte sectors
+    static CdSrc CdOpenDrive(string letter, out string why)
+    {
+        why = null;
+        Microsoft.Win32.SafeHandles.SafeFileHandle h = CreateFile("\\\\.\\" + letter.TrimEnd('\\', ':') + ":", 0x80000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+        if (h.IsInvalid)
+        {
+            why = "Windows didn't let Uplink read drive " + letter.TrimEnd('\\', ':') + ": (error " + Marshal.GetLastWin32Error() + ")";
+            return null;
+        }
+        CdSrc c = new CdSrc { S = new FileStream(h, FileAccess.Read, 1) };
+        try { c.Sectors = IsoBlocks(c); }
+        catch (Exception e) { c.Dispose(); why = "Drive " + letter.TrimEnd('\\', ':') + ": can't be read (" + e.Message.TrimEnd('.') + ")"; return null; }
+        return c;
+    }
+
+    // ---- ISO 9660: the directories of the CD
+    class IsoEntry { public string Name; public long Lba, Size; public bool Dir; }
+
+    static byte[] IsoPvd(CdSrc c)
+    {
+        byte[] p = new byte[2048];
+        c.Read(16, p, 0);
+        if (p[0] != 1 || Encoding.ASCII.GetString(p, 1, 5) != "CD001") throw new InvalidDataException("no ISO 9660 volume");
+        return p;
+    }
+
+    static long IsoBlocks(CdSrc c)
+    {
+        byte[] p = IsoPvd(c);
+        if (BitConverter.ToUInt16(p, 128) != 2048) throw new InvalidDataException("not 2048-byte blocks");
+        return BitConverter.ToUInt32(p, 80);
+    }
+
+    static List<IsoEntry> IsoList(CdSrc c, IsoEntry dir)
+    {
+        List<IsoEntry> l = new List<IsoEntry>();
+        long size = Math.Min(dir.Size, 1 << 20);
+        int n = (int)((size + 2047) / 2048);
+        byte[] d = new byte[n * 2048];
+        for (int i = 0; i < n; i++) c.Read(dir.Lba + i, d, i * 2048);
+        int p = 0;
+        while (p < size)
+        {
+            int len = d[p];
+            if (len == 0) { p = (p / 2048 + 1) * 2048; continue; }
+            if (len < 34 || p + len > d.Length) break;
+            int nl = d[p + 32];
+            if (!(nl == 1 && d[p + 33] <= 1) && p + 33 + nl <= d.Length)
+            {
+                string name = Encoding.ASCII.GetString(d, p + 33, nl);
+                int semi = name.IndexOf(';');
+                if (semi >= 0) name = name.Substring(0, semi);
+                l.Add(new IsoEntry { Name = name.TrimEnd('.').ToUpperInvariant(), Lba = BitConverter.ToUInt32(d, p + 2),
+                    Size = BitConverter.ToUInt32(d, p + 10), Dir = (d[p + 25] & 2) != 0 });
+            }
+            p += len;
+        }
+        return l;
+    }
+
+    // a file or folder by its path ("MOVIE", "DATA/RESMISS.RES"); null: not there
+    static IsoEntry IsoFind(CdSrc c, string path)
+    {
+        byte[] p = IsoPvd(c);
+        IsoEntry e = new IsoEntry { Name = "", Dir = true, Lba = BitConverter.ToUInt32(p, 158), Size = BitConverter.ToUInt32(p, 166) };
+        foreach (string part in path.Split('/'))
+        {
+            if (e == null || !e.Dir) return null;
+            e = IsoList(c, e).Find(x => x.Name == part.ToUpperInvariant());
+        }
+        return e;
+    }
+
+    // null when the CD has what the game reads from it (the English and French discs alike): __FF.EXE, DATA\RESMISS.RES
+    // and the folders MAPS, MOVIE, SOUND, SPEECH
+    static string CdNotTn(CdSrc c)
+    {
+        try
+        {
+            foreach (string d in new[] { "MAPS", "MOVIE", "SOUND", "SPEECH" })
+            {
+                IsoEntry e = IsoFind(c, d);
+                if (e == null || !e.Dir) return "This isn't the Terra Nova CD (no " + d + " folder)";
+            }
+            foreach (string f in new[] { "__FF.EXE", "DATA/RESMISS.RES" })
+            {
+                IsoEntry e = IsoFind(c, f);
+                if (e == null || e.Dir) return "This isn't the Terra Nova CD (no " + f.Replace('/', '\\') + ")";
+            }
+            return null;
+        }
+        catch (Exception e) { return "This isn't a CD Uplink can read (" + e.Message.TrimEnd('.') + ")"; }
+    }
+
+    static long IsoDirBytes(CdSrc c, string path)
+    {
+        IsoEntry d = IsoFind(c, path);
+        long n = 0;
+        if (d != null && d.Dir) foreach (IsoEntry e in IsoList(c, d)) if (!e.Dir) n += e.Size;
+        return n;
+    }
+
+    // the CD's sectors 0..n-1 into an ISO file (2048 bytes each). go: sectors done so far, false = stop (null back).
+    // Back: the ISO's SHA-256
+    static string CdWriteIso(CdSrc c, long n, string to, Func<long, bool> go)
+    {
+        using (FileStream o = new FileStream(to, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20))
+        using (System.Security.Cryptography.SHA256 h = System.Security.Cryptography.SHA256.Create())
+        {
+            const int BLK = 64;
+            byte[] b = new byte[2048 * BLK];
+            for (long i = 0; i < n; i += BLK)
+            {
+                int k = (int)Math.Min(BLK, n - i);
+                for (int j = 0; j < k; j++) c.Read(i + j, b, j * 2048);
+                o.Write(b, 0, k * 2048);
+                h.TransformBlock(b, 0, k * 2048, null, 0);
+                if (go != null && !go(i + k)) return null;
+            }
+            h.TransformFinalBlock(new byte[0], 0, 0);
+            return Hex(h.Hash);
+        }
+    }
+
+    // the files of a CD folder into a folder (those already there are kept). Back: false = stopped
+    static bool CdCopyDir(CdSrc c, string path, string to, Func<long, bool> go)
+    {
+        IsoEntry d = IsoFind(c, path);
+        if (d == null || !d.Dir) throw new IOException("the CD has no " + path + " folder");
+        Directory.CreateDirectory(to);
+        byte[] b = new byte[2048 * 64];
+        long done = 0;
+        foreach (IsoEntry e in IsoList(c, d))
+        {
+            if (e.Dir) continue;
+            string f = Path.Combine(to, e.Name);
+            if (File.Exists(f)) { done += e.Size; continue; }
+            using (FileStream o = new FileStream(f + ".part", FileMode.Create, FileAccess.Write))
+                for (long left = e.Size, s = e.Lba; left > 0; )
+                {
+                    int k = (int)Math.Min(64, (left + 2047) / 2048);
+                    for (int j = 0; j < k; j++) c.Read(s + j, b, j * 2048);
+                    int w = (int)Math.Min(left, k * 2048L);
+                    o.Write(b, 0, w);
+                    left -= w; s += k; done += w;
+                    if (go != null && !go(done)) return false;
+                }
+            File.Move(f + ".part", f);
+        }
+        return true;
+    }
+
+    // ---- DOSBox Staging: the exe in the folder the player picked (dosbox.exe in the official builds, dosbox-staging.exe
+    // in the editions' copy), or in the one folder inside it (an unzipped zip's own folder)
+    static string CdDosboxExe(string dir)
+    {
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+        foreach (string n in new[] { "dosbox.exe", "dosbox-staging.exe" })
+            if (File.Exists(Path.Combine(dir, n))) return Path.Combine(dir, n);
+        string[] subs = Directory.GetDirectories(dir);
+        return subs.Length == 1 ? CdDosboxExe2(subs[0]) : null;
+    }
+    static string CdDosboxExe2(string dir)
+    {
+        foreach (string n in new[] { "dosbox.exe", "dosbox-staging.exe" })
+            if (File.Exists(Path.Combine(dir, n))) return Path.Combine(dir, n);
+        return null;
+    }
+
+    // its version, from the exe's own version block (nothing started); without one, "--version" in a hidden process.
+    // Null: not DOSBox Staging
+    static Version CdDosboxVer(string exe)
+    {
+        try
+        {
+            FileVersionInfo v = FileVersionInfo.GetVersionInfo(exe);
+            if (((v.ProductName ?? "") + " " + (v.FileDescription ?? "")).IndexOf("DOSBox Staging", StringComparison.OrdinalIgnoreCase) >= 0 && v.FileMajorPart + v.FileMinorPart > 0)
+                return new Version(v.FileMajorPart, v.FileMinorPart, Math.Max(0, v.FileBuildPart));
+            ProcessStartInfo psi = new ProcessStartInfo(exe, "--version") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true,
+                RedirectStandardError = true, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Path.GetDirectoryName(exe) };
+            using (Process p = Process.Start(psi))
+            {
+                string o = p.StandardOutput.ReadToEnd();
+                if (!p.WaitForExit(8000)) { try { p.Kill(); } catch { } }
+                Match m = Regex.Match(o, @"(?i)dosbox staging[^\d]{0,20}(\d+)\.(\d+)(?:\.(\d+))?");
+                if (m.Success) return new Version(int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value), m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0);
+            }
+        }
+        catch { }
+        return null;
+    }
+
+    static readonly Version CD_DOSBOX_MIN = new Version(0, 82, 0);   // (cpu_cycles, which TN+ sets, came with 0.82)
+
+    // ---- the DOSBox conf files of the copy (our own text; what TN+ and the launcher read in them: TN+ starts DOSBox
+    // from _DOSBOX with "-conf dosbox_terranova_windows.conf -conf <its launch conf>", made from the launch file below;
+    // the launcher reads its imgmount line for the mission editor's play)
+    static string CdConfMain()
+    {
+        return "# Terra Nova on DOSBox Staging, for a copy made from the player's own CD by Terra Nova Uplink (Set up a CD copy).\r\n" +
+            "# Terra Nova Plus starts DOSBox with this file, then its own launch file (made from dosbox_terranova_windows_launch.conf).\r\n" +
+            "[sdl]\r\nfullscreen = true\r\nfullresolution = desktop\r\n" +
+            "[dosbox]\r\nmachine = svga_s3\r\nmemsize = 32\r\n" +
+            "[render]\r\naspect = auto\r\n" +
+            "[cpu]\r\ncore = auto\r\ncputype = auto\r\ncpu_cycles = 120000\r\ncpu_cycles_protected = auto\r\n" +
+            "[mixer]\r\nrate = 48000\r\n" +
+            "[sblaster]\r\nsbtype = sb16\r\nsbbase = 220\r\nirq = 7\r\ndma = 1\r\nhdma = 5\r\n" +
+            "[midi]\r\nmididevice = auto\r\nmpu401 = intelligent\r\n" +
+            "[mouse]\r\nmouse_capture = onclick\r\n" +
+            "[dos]\r\nxms = true\r\nems = true\r\numb = true\r\n";
+    }
+
+    // C: = the copy's root (so C:\TNOVA, where TN.CFG and _TN.BAT look), D: = the CD
+    static string CdConfLaunch()
+    {
+        return "# Terra Nova's drives and start, for a copy made from the player's own CD by Terra Nova Uplink.\r\n" +
+            "[autoexec]\r\nmount C \"..\"\r\nimgmount D \"..\\_ISO\\TNF108.ISO\" -t iso -fs iso\r\nC:\r\nCD \\TNOVA\r\nCLS\r\nCALL TN.BAT\r\nEXIT\r\n";
+    }
+
+    // next to the exe it makes DOSBox Staging portable: it reads this one, not the player's own settings
+    // (%LOCALAPPDATA%\DOSBox\dosbox-staging.conf)
+    static string CdConfPortable()
+    {
+        return "# Empty on purpose: next to dosbox-staging.exe it keeps this DOSBox to the copy's own settings\r\n" +
+            "# (Terra Nova Uplink, Set up a CD copy).\r\n";
+    }
+
+    // TN.CFG for the copy's drives: C:\TNOVA and the CD as D:. An install made elsewhere (C:\GAMES\TNOVA, a CD drive
+    // E:) names other places in its paths: those are changed, nothing else (no change: the same text back)
+    static string CdFixCfg(string text)
+    {
+        Match t = Regex.Match(text, @"(?im)^[ \t]*targ_dir[ \t]+([^\s+]+)"), d = Regex.Match(text, @"(?im)^[ \t]*cd_dir[ \t]+([A-Za-z]:)");
+        string targ = t.Success ? t.Groups[1].Value.TrimEnd('\\') : null, cd = d.Success ? d.Groups[1].Value : null;
+        bool moveT = targ != null && !targ.Equals(@"c:\tnova", StringComparison.OrdinalIgnoreCase);
+        bool moveD = cd != null && !cd.Equals("D:", StringComparison.OrdinalIgnoreCase);
+        if (!moveT && !moveD) return text;
+        string[] lines = text.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
+        {
+            Match k = Regex.Match(lines[i], @"^[ \t]*(\w+)");
+            if (!k.Success) continue;
+            string key = k.Groups[1].Value.ToLowerInvariant();
+            if (!(key.EndsWith("_path") || key == "targ_dir" || key == "cd_dir")) continue;
+            string l = lines[i];
+            if (moveT) l = Regex.Replace(l, "(?i)(?<=[\\s+])" + Regex.Escape(targ) + "(?=[\\\\+\\s]|$)", @"c:\tnova".Replace("$", "$$"));
+            if (moveD) l = Regex.Replace(l, "(?i)(?<=[\\s+])" + Regex.Escape(cd) + "(?=[\\\\+\\s]|$)", "D:");
+            lines[i] = l;
+        }
+        return string.Join("\n", lines);
+    }
+
+    // the player's install: the folder holding TN.CFG and the game's exe (TNOVA), the one picked or its TNOVA
+    static string CdInstallIn(string dir)
+    {
+        if (string.IsNullOrEmpty(dir)) return null;
+        foreach (string d in new[] { Path.Combine(dir, "TNOVA"), dir })
+            if (Directory.Exists(d) && File.Exists(Path.Combine(d, "TN.CFG")) && (File.Exists(Path.Combine(d, "__FF.EXE")) || File.Exists(Path.Combine(d, "__FF.EXE.tnplus-original"))))
+                return d;
+        return null;
+    }
+
+    static string CdGameExe(string tnova)
+    {
+        string o = Path.Combine(tnova, "__FF.EXE.tnplus-original");
+        return File.Exists(o) ? o : Path.Combine(tnova, "__FF.EXE");
+    }
+
+    // what is copied from the player's folders: everything but UNIVBE.DRV in TNOVA (the game would use that VESA driver;
+    // DOSBox has its own, as in the Steam edition); in DOSBox's folder not its uninstaller, its own settings and logs,
+    // captures, nor conf files of the editions
+    static bool CdSkip(string rel, bool dosbox)
+    {
+        string n = Path.GetFileName(rel).ToLowerInvariant();
+        bool top = rel.IndexOf('\\') < 0;
+        if (!dosbox) return top && n == "univbe.drv";
+        if (n.StartsWith("unins")) return true;
+        if (top && (n == "dosbox-staging.conf" || n == "stderr.txt" || n == "stdout.txt" || n == "capture" || n.StartsWith("dosbox_terranova")
+            || n == "dosbox.exe" || n == "dosbox-staging.exe")) return true;
+        return false;
+    }
+
+    static long CdTreeBytes(string dir, bool dosbox)
+    {
+        long n = 0;
+        foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+            if (!CdSkip(f.Substring(dir.Length).TrimStart('\\'), dosbox)) n += new FileInfo(f).Length;
+        return n;
+    }
+
+    static bool CdCopyTree(string from, string to, bool dosbox, ref long done, Func<long, bool> go)
+    {
+        Directory.CreateDirectory(to);
+        foreach (string d in Directory.GetDirectories(from, "*", SearchOption.AllDirectories))
+        {
+            string rel = d.Substring(from.Length).TrimStart('\\');
+            if (!CdSkip(rel, dosbox) && !CdSkipUnder(rel, dosbox)) Directory.CreateDirectory(Path.Combine(to, rel));
+        }
+        foreach (string f in Directory.GetFiles(from, "*", SearchOption.AllDirectories))
+        {
+            string rel = f.Substring(from.Length).TrimStart('\\');
+            if (CdSkip(rel, dosbox) || CdSkipUnder(rel, dosbox)) continue;
+            File.Copy(f, Path.Combine(to, rel), false);
+            done += new FileInfo(f).Length;
+            if (go != null && !go(done)) return false;
+        }
+        return true;
+    }
+
+    static bool CdSkipUnder(string rel, bool dosbox)
+    {   // (a file in a skipped folder: DOSBox's capture folder)
+        int i = rel.IndexOf('\\');
+        return i > 0 && CdSkip(rel.Substring(0, i), dosbox);
+    }
+
+    static string CdGb(long b) { return (b / 1073741824.0).ToString(b < 10L * 1073741824 ? "0.0" : "0", CultureInfo.InvariantCulture) + " GB"; }
+
+    // the folder picker / the file picker (filter null: a folder). (Tests replace this one function)
+    static string CdAsk(string key, string title, string filter, IWin32Window owner)
+    {
+        if (filter == null)
+            using (FolderBrowserDialog d = new FolderBrowserDialog { Description = title, ShowNewFolderButton = key == "target" })
+                return d.ShowDialog(owner) == DialogResult.OK ? d.SelectedPath : null;
+        using (OpenFileDialog d = new OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true })
+            return d.ShowDialog(owner) == DialogResult.OK ? d.FileName : null;
+    }
+
+    static void CdHelpOpen()
+    {
+        if (busy) { Status("Stop the game first, then set up the CD copy.", CAmber); return; }
+        using (CdHelp h = new CdHelp()) h.ShowDialog(form);
+    }
+
+    // a path, dimmed, shortened in its middle when long (not a sentence: never cut at its end)
+    class PathText : Drawn
+    {
+        public Color Ink = CDim;
+        public PathText() : base(false) { F = F11; }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = Begin(e);
+            StrIn(g, Text, F, Ink, new RectangleF(0, 0, W, H), TFPath);
+        }
+    }
+
+    // ---- the window: five steps (each a line of state, with what to do), then Prepare
+    class CdHelp : Form
+    {
+        const int WW = 640, HH = 508, RX = 16, Y0 = 82, RH = 64;
+        Surface root;
+        LedLine[] st = new LedLine[5];
+        PathText[] sub = new PathText[5];
+        Btn bFolder, bPatchPage, bPatch, bDosPage, bDos, bDrive, bImage, bTarget, bPrepare, bClose;
+        LedLine prog;
+        string tnova, exeKind = "", why0, why1, why2, why3;
+        long tnovaBytes;
+        byte[] patch;
+        string patchFile;
+        string dosExe;
+        Version dosVer;
+        long dosBytes;
+        string cdFile, cdDrive;
+        long cdSectors, cdMovie;
+        bool cdOk;
+        string target;
+        volatile bool cancel;
+        volatile bool working;
+        string note;                                          // (what the last Prepare said, until something is picked again)
+        Color noteInk;
+
+        public CdHelp()
+        {
+            Text = "Set up a CD copy";
+            FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent; BackColor = CBack; Font = form.Font;
+            try { Icon = form.Icon; } catch { }
+            root = new Surface { Location = Point.Empty, Size = new Size(WW, HH) };
+            root.Look = delegate(Graphics g) {
+                Spaced(g, "SET UP A CD COPY", F10b, CAmber, RX, 14, 1.2f);
+                using (Pen l = new Pen(CLine))
+                    for (int i = 0; i <= 5; i++) g.DrawLine(l, RX, Y0 - 8 + i * RH, WW - RX, Y0 - 8 + i * RH);
+            };
+            Controls.Add(root);
+            Line("For a game installed from your own CD. Uplink builds a ready copy in a new folder,", 34);
+            Line("from your files only: nothing is downloaded, your folder and CD are not changed.", 52);
+            string[] heads = { "1   Your Terra Nova folder", "2   Game version", "3   DOSBox Staging", "4   Your CD", "5   Where the copy goes" };
+            for (int i = 0; i < 5; i++)
+            {
+                int y = Y0 + i * RH;
+                root.Controls.Add(new Txt { Text = heads[i], F = F12s, Ink = Color.White, Location = new Point(RX, y), Size = new Size(380, 18) });
+                st[i] = new LedLine { F = F12, Location = new Point(RX, y + 20), Size = new Size(388, 18) };
+                root.Controls.Add(st[i]);
+                sub[i] = new PathText { Location = new Point(RX + 17, y + 39), Size = new Size(WW - 2 * RX - 17, 16) };
+                root.Controls.Add(sub[i]);
+            }
+            bFolder = Key(root, WW - RX - 120, Y0 + 12, 120, 26, "Browse...");
+            bPatchPage = Key(root, WW - RX - 120 - 8 - 112, Y0 + RH + 12, 112, 26, "Patch page");
+            bPatch = Key(root, WW - RX - 120, Y0 + RH + 12, 120, 26, "Pick the zip...");
+            bDosPage = Key(root, WW - RX - 120 - 8 - 112, Y0 + 2 * RH + 12, 112, 26, "Download page");
+            bDos = Key(root, WW - RX - 120, Y0 + 2 * RH + 12, 120, 26, "Pick its folder...");
+            bDrive = Key(root, WW - RX - 120 - 8 - 112, Y0 + 3 * RH + 12, 112, 26, "Drive...");
+            bImage = Key(root, WW - RX - 120, Y0 + 3 * RH + 12, 120, 26, "Image file...");
+            bTarget = Key(root, WW - RX - 120, Y0 + 4 * RH + 12, 120, 26, "Change...");
+            prog = new LedLine { F = F12, Location = new Point(RX, Y0 + 5 * RH + 6), Size = new Size(WW - 2 * RX, 20) };
+            root.Controls.Add(prog);
+            bPrepare = Key(root, WW - RX - 110 - 10 - 140, HH - 16 - 34, 140, 34, "Prepare");
+            bPrepare.Fill = COrange; bPrepare.Line = COrange; bPrepare.Ink = Color.FromArgb(30, 14, 0); bPrepare.F = F12s;
+            bClose = Key(root, WW - RX - 110, HH - 16 - 34, 110, 34, "Close");
+
+            bFolder.Click += delegate { string p = CdAsk("folder", "Pick the folder you installed Terra Nova in from your CD (TNOVA, or the folder that holds it)", null, this); if (p != null) SetFolder(p); };
+            bPatchPage.Click += delegate { Log("CD copy: patch page opened"); Open(CD_PATCH_PAGE); };
+            bPatch.Click += delegate { string p = CdAsk("patch", "Pick the 1.09 patch you downloaded (tnv109.zip)", "The 1.09 patch (tnv109.zip)|*.zip;*.exe|All files|*.*", this); if (p != null) SetPatch(p); };
+            bDosPage.Click += delegate { Log("CD copy: DOSBox Staging page opened"); Open(CD_DOSBOX_PAGE); };
+            bDos.Click += delegate { string p = CdAsk("dosbox", "Pick your DOSBox Staging folder (the one with dosbox.exe)", null, this); if (p != null) SetDosbox(p); };
+            bDrive.Click += delegate { DriveMenu(); };
+            bImage.Click += delegate {
+                string p = CdAsk("image", "Pick the image file of your CD", "CD images|*.iso;*.img;*.bin;*.cue;*.ccd;*.mdf;*.mds;*.nrg;*.cdi;*.chd|All files|*.*", this);
+                if (p != null) SetImage(p);
+            };
+            bTarget.Click += delegate {
+                string p = CdAsk("target", "Pick where the copy goes (a new or empty folder)", null, this);
+                if (p == null) return;
+                if (Directory.Exists(p) && Directory.EnumerateFileSystemEntries(p).GetEnumerator().MoveNext()) p = Path.Combine(p, "Terra Nova (CD copy)");
+                target = p; ShowAll();
+            };
+            bPrepare.Click += delegate { if (!working) Prepare(); };
+            bClose.Click += delegate { if (working) { cancel = true; Progress("Cancelling...", CAmber); } else Close(); };
+            FormClosing += delegate(object s, FormClosingEventArgs e) { if (working) { cancel = true; e.Cancel = true; } };
+
+            target = Path.Combine(Root, "Terra Nova (CD copy)");
+            for (int n = 2; Directory.Exists(target) && Directory.EnumerateFileSystemEntries(target).GetEnumerator().MoveNext(); n++)
+                target = Path.Combine(Root, "Terra Nova (CD copy " + n + ")");
+            ClientSize = new Size(S(WW), S(HH));
+            ScaleTree(root);
+            root.Size = ClientSize;
+            DarkBar(this);
+            string gd = Game();                               // (the folder in use, when it is a CD install: taken as step 1)
+            if (gd != null && !CanStart(gd) && CdInstallIn(gd) != null) SetFolder(gd);
+            else ShowAll();
+        }
+
+        void Line(string s, int y) { root.Controls.Add(new Txt { Text = s, F = F12, Ink = CSoft, Location = new Point(RX, y), Size = new Size(WW - 2 * RX, 18) }); }
+
+        void SetFolder(string p)
+        {
+            note = null;
+            tnova = CdInstallIn(p); exeKind = ""; why0 = null; tnovaBytes = 0;
+            if (tnova == null) why0 = "No Terra Nova install in that folder";
+            else if (CanStart(Path.GetDirectoryName(tnova)))
+            { why0 = "That one is already ready for Uplink (Steam or GOG)"; }
+            else if (!File.Exists(Path.Combine(tnova, "DATA", "RESMISS.RES")))
+                why0 = "This install keeps its data on the CD";
+            else
+                try
+                {
+                    exeKind = CdExeKind(File.ReadAllBytes(CdGameExe(tnova)));
+                    tnovaBytes = CdTreeBytes(tnova, false);
+                }
+                catch (Exception e) { why0 = "That folder can't be read (" + e.Message.TrimEnd('.') + ")"; }
+            Log("CD copy: folder " + p + " -> " + (tnova ?? "none") + ", exe " + exeKind + (why0 != null ? ", " + why0 : ""));
+            ShowAll();
+        }
+
+        void SetPatch(string p)
+        {
+            note = null;
+            string why;
+            patch = CdPatchExe(p, out why); patchFile = p; why1 = why;
+            Log("CD copy: patch " + p + (patch != null ? " ok" : ": " + why));
+            ShowAll();
+        }
+
+        void SetDosbox(string p)
+        {
+            note = null;
+            dosExe = CdDosboxExe(p); dosVer = null; why2 = null; dosBytes = 0;
+            if (dosExe == null) why2 = "No DOSBox Staging in that folder";
+            else
+            {
+                dosVer = CdDosboxVer(dosExe);
+                if (dosVer == null) why2 = "That isn't DOSBox Staging";
+                else if (dosVer < CD_DOSBOX_MIN) why2 = "DOSBox Staging " + dosVer.ToString(3) + " is too old: 0.82 or later";
+                else try { dosBytes = CdTreeBytes(Path.GetDirectoryName(dosExe), true) + new FileInfo(dosExe).Length; } catch (Exception e) { why2 = "That folder can't be read (" + e.Message.TrimEnd('.') + ")"; }
+            }
+            Log("CD copy: DOSBox " + p + " -> " + (dosExe ?? "none") + " " + (dosVer != null ? dosVer.ToString(3) : "") + (why2 != null ? ", " + why2 : ""));
+            ShowAll();
+        }
+
+        // the drives holding the Terra Nova CD (a disc, or an image Windows mounted), and the CD drives without it
+        void DriveMenu()
+        {
+            ContextMenuStrip m = new ContextMenuStrip { Renderer = new ToolStripProfessionalRenderer(new DarkColors()), ForeColor = CText, Font = FBody };
+            foreach (DriveInfo d in DriveInfo.GetDrives())
+            {
+                string l = d.Name.Substring(0, 2);
+                bool ready = false, tn = false;
+                string label = "";
+                try { ready = d.IsReady; if (ready) { label = d.VolumeLabel; tn = File.Exists(Path.Combine(d.Name, "__FF.EXE")) && Directory.Exists(Path.Combine(d.Name, "MOVIE")) && Directory.Exists(Path.Combine(d.Name, "DATA")); } }
+                catch { }
+                if (tn) m.Items.Add(l + "   Terra Nova CD" + (label != "" ? " (" + label + ")" : ""), null, delegate { SetDrive(l); });
+                else if (d.DriveType == DriveType.CDRom) m.Items.Add(l + "   " + (ready ? "not the Terra Nova CD" : "no disc")).Enabled = false;
+            }
+            if (m.Items.Count == 0) m.Items.Add("No drive holds the Terra Nova CD").Enabled = false;
+            m.Show(bDrive, new Point(0, bDrive.Height));
+        }
+
+        void SetDrive(string l)
+        {
+            note = null;
+            cdDrive = l; cdFile = null;
+            string why;
+            using (CdSrc c = CdOpenDrive(l, out why)) CheckCd(c, why, "drive " + l);
+        }
+
+        void SetImage(string p)
+        {
+            note = null;
+            cdFile = p; cdDrive = null;
+            string why;
+            CdSrc c = null;
+            try { c = CdOpenFile(p, out why); }
+            catch (Exception e) { why = "That file can't be read (" + e.Message.TrimEnd('.') + ")"; }
+            using (c) CheckCd(c, why, p);
+        }
+
+        void CheckCd(CdSrc c, string why, string what)
+        {
+            cdOk = false; cdSectors = cdMovie = 0;
+            if (c != null) why = CdNotTn(c);
+            if (c != null && why == null)
+                try
+                {
+                    cdSectors = c.Sectors;
+                    cdMovie = IsoDirBytes(c, "MOVIE");
+                    cdOk = true;
+                }
+                catch (Exception e) { why = "That CD can't be read (" + e.Message.TrimEnd('.') + ")"; }
+            why3 = why;
+            Log("CD copy: CD " + what + (c != null ? " (" + c.Raw + "-byte sectors" + (c.Raw == 2352 ? ", data at " + c.Off : "") + ", " + cdSectors + " sectors)" : "") + (cdOk ? " ok" : ": " + why));
+            ShowAll();
+        }
+
+        long Need() { return tnovaBytes + cdSectors * 2048 + cdMovie + dosBytes; }
+
+        long Free()
+        {
+            try { return new DriveInfo(Path.GetPathRoot(Path.GetFullPath(target))).AvailableFreeSpace; } catch { return -1; }
+        }
+
+        bool TargetOk(out string why)
+        {
+            why = null;
+            try
+            {
+                string full = Path.GetFullPath(target);
+                if (Directory.Exists(full) && Directory.EnumerateFileSystemEntries(full).GetEnumerator().MoveNext()) why = "That folder isn't empty: pick another";
+                else if (tnova != null && full.StartsWith(Path.GetDirectoryName(tnova).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) why = "Pick a folder outside your game's folder";
+                else if (Free() >= 0 && Need() > 0 && Free() < Need() + (64L << 20)) why = "Not enough space: needs about " + CdGb(Need()) + ", " + CdGb(Free()) + " free";
+            }
+            catch (Exception e) { why = "That place can't be used (" + e.Message.TrimEnd('.') + ")"; }
+            return why == null;
+        }
+
+        bool[] Done()
+        {
+            string w;
+            bool f = tnova != null && why0 == null;
+            bool v = f && (exeKind == "en109" || exeKind == "fr109" || (exeKind == "en108" && patch != null));
+            return new[] { f, v, dosExe != null && why2 == null, cdOk, TargetOk(out w) };
+        }
+
+        void Row(int i, bool ok, string state, string more)
+        {
+            st[i].Text = state; st[i].On = ok ? CGreen : CAmber; st[i].Invalidate();
+            sub[i].Text = more ?? ""; sub[i].Invalidate();
+        }
+
+        void ShowAll()
+        {
+            bool[] d = Done();
+            // 1 the folder
+            if (tnova == null && why0 == null) Row(0, false, "Pick the folder you installed the game in", "Its TNOVA folder, or the folder that holds it");
+            else if (why0 != null) Row(0, false, why0, why0.StartsWith("This install keeps") ? "Install it again from your CD with the largest install, then pick it" :
+                why0.StartsWith("That one is already") ? "Pick it with Change on the Play page" : "It needs TNOVA with TN.CFG, __FF.EXE and DATA");
+            else Row(0, true, "Your CD install: found", tnova);
+            // 2 the exe
+            bool needPatch = d[0] && exeKind == "en108";
+            if (!d[0]) Row(1, false, "Checked once your folder is picked", "");
+            else if (exeKind == "en109") Row(1, true, "English 1.09: ready", "");
+            else if (exeKind == "fr109") Row(1, true, "French 1.09: ready", "");
+            else if (exeKind == "en108" && patch != null) Row(1, true, "English 1.08: the copy gets the official 1.09", patchFile);
+            else if (exeKind == "en108") Row(1, false, why1 ?? "English 1.08: it needs the official 1.09 patch",
+                "Patch page: download tnv109.zip there, then Pick the zip");
+            else Row(1, false, "Uplink doesn't know this version of the game", "It knows 1.08 and 1.09 in English, 1.09 in French");
+            // 3 DOSBox
+            if (dosExe == null && why2 == null) Row(2, false, "Install DOSBox Staging 0.82 or later", "Download page: get it there, then Pick its folder (installed or unzipped)");
+            else if (why2 != null) Row(2, false, why2, dosExe ?? "Pick the folder that has dosbox.exe");
+            else Row(2, true, "DOSBox Staging " + dosVer.ToString(3) + ": ready", Path.GetDirectoryName(dosExe));
+            // 4 the CD
+            if (cdFile == null && cdDrive == null) Row(3, false, "Pick the drive with your CD, or an image file", "A disc, or an image Windows mounted, is a drive");
+            else if (!cdOk) Row(3, false, why3 ?? "That CD can't be used", cdDrive != null ? "Drive " + cdDrive : cdFile);
+            else Row(3, true, cdDrive != null ? "Drive " + cdDrive + ": the Terra Nova CD" : "Image file: the Terra Nova CD", cdDrive != null ? "Read once into _ISO\\TNF108.ISO" : cdFile);
+            // 5 where
+            string tw;
+            bool tok = TargetOk(out tw);
+            long fr = Free();
+            Row(4, tok, tw ?? (Need() > 0 ? "Needs about " + CdGb(Need()) + (fr >= 0 ? ", " + CdGb(fr) + " free" : "") : "A new folder"), target);
+            bPatchPage.Visible = bPatch.Visible = needPatch || (d[0] && exeKind == "en108");
+            bool all = d[0] && d[1] && d[2] && d[3] && d[4];
+            bPrepare.Enabled = all && !working;
+            foreach (Btn b in new[] { bFolder, bPatch, bDos, bDrive, bImage, bTarget }) b.Enabled = !working;
+            bClose.Text = working ? "Cancel" : "Close";
+            if (!working)
+            {
+                List<string> todo = new List<string>();
+                for (int i = 0; i < 5; i++) if (!d[i]) todo.Add((i + 1).ToString());
+                if (note != null) Progress(note, noteInk);
+                else Progress(all ? "Ready: Prepare makes the copy (about " + CdGb(Need()) + ")" :
+                    "To do: step" + (todo.Count > 1 ? "s " : " ") + string.Join(", ", todo.ToArray()), all ? CGreen : CLedOff);
+            }
+            root.Dirty();
+        }
+
+        void Progress(string s, Color c)
+        {
+            prog.Text = s; prog.On = c; prog.Invalidate();
+        }
+
+        void Prepare()
+        {
+            working = true; cancel = false;
+            ShowAll();
+            string final = Path.GetFullPath(target), part = final + ".preparing";
+            string tn = tnova, kind = exeKind, dexe = dosExe, file = cdFile, drive = cdDrive;
+            byte[] exe = kind == "en108" ? patch : null;
+            long total = Need();
+            Log("CD copy: preparing " + final + " (about " + CdGb(total) + ")");
+            new Thread(delegate() {
+                string step = "starting", fail = null;
+                long base0 = 0;
+                int said = Environment.TickCount - 1000;
+                Func<string, int, int, Func<long, bool>> go = delegate(string what, int n, int of) {
+                    step = what;
+                    long b0 = base0;
+                    return delegate(long done) {
+                        if (Environment.TickCount - said < 150) return !cancel;
+                        said = Environment.TickCount;
+                        int pct = total > 0 ? (int)Math.Min(99, (b0 + done) * 100 / total) : 0;
+                        string s = "Step " + n + " of " + of + ": " + what + " (" + pct + " %)...";
+                        BeginInvoke((Action)delegate { if (working && !cancel) Progress(s, CAmber); });
+                        return !cancel;
+                    };
+                };
+                try
+                {
+                    if (Directory.Exists(part))
+                    {
+                        if (!File.Exists(Path.Combine(part, CD_COPY_NOTE))) throw new IOException(part + " is in the way");
+                        Directory.Delete(part, true);
+                    }
+                    Directory.CreateDirectory(part);
+                    File.WriteAllText(Path.Combine(part, CD_COPY_NOTE), "Terra Nova, prepared by Terra Nova Uplink (Set up a CD copy) from the player's own CD, " +
+                        DateTime.Now.ToString("yyyy-MM-dd HH:mm") + ".\r\nThe game's folder: " + tn + "\r\nThe CD: " + (drive != null ? "drive " + drive : file) +
+                        "\r\nDOSBox Staging: " + dexe + "\r\n");
+                    long done = 0;
+                    if (!CdCopyTree(tn, Path.Combine(part, "TNOVA"), false, ref done, go("copying your TNOVA folder", 1, 5))) throw new OperationCanceledException();
+                    base0 += done;
+                    step = "putting the 1.09 exe in";
+                    if (exe != null) File.WriteAllBytes(Path.Combine(part, "TNOVA", "__FF.EXE"), exe);
+                    string cfg = Path.Combine(part, "TNOVA", "TN.CFG"), t0 = File.ReadAllText(cfg), t1 = CdFixCfg(t0);
+                    if (t1 != t0) { File.WriteAllText(cfg, t1); Log("CD copy: TN.CFG's paths set to C:\\TNOVA and D: in the copy"); }
+                    Directory.CreateDirectory(Path.Combine(part, "_ISO"));
+                    string iso = Path.Combine(part, "_ISO", "TNF108.ISO"), sha;
+                    string why;
+                    using (CdSrc c = drive != null ? CdOpenDrive(drive, out why) : CdOpenFile(file, out why))
+                    {
+                        if (c == null) throw new IOException(why);
+                        sha = CdWriteIso(c, c.Sectors, iso, go("writing _ISO\\TNF108.ISO from your CD", 2, 5));
+                        if (sha == null) throw new OperationCanceledException();
+                        base0 += c.Sectors * 2048;
+                    }
+                    Log("CD copy: _ISO\\TNF108.ISO written, SHA-256 " + sha + (sha == SHA_CD_EN ? " (the English CD as known)" : " (another pressing or language)"));
+                    using (CdSrc c = new CdSrc { S = new FileStream(iso, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20) })
+                    {
+                        c.Sectors = c.S.Length / 2048;
+                        string bad = CdNotTn(c);
+                        if (bad != null) throw new IOException("the ISO made from your CD is not right: " + bad);
+                        if (!CdCopyDir(c, "MOVIE", Path.Combine(part, "TNOVA", "MOVIE"), go("copying the CD's MOVIE folder", 3, 5))) throw new OperationCanceledException();
+                        base0 += IsoDirBytes(c, "MOVIE");
+                    }
+                    string db = Path.Combine(part, "_DOSBOX");
+                    done = 0;
+                    if (!CdCopyTree(Path.GetDirectoryName(dexe), db, true, ref done, go("copying your DOSBox Staging", 4, 5))) throw new OperationCanceledException();
+                    step = "copying your DOSBox Staging";
+                    File.Copy(dexe, Path.Combine(db, "dosbox-staging.exe"), false);
+                    step = "writing the DOSBox settings";
+                    go("writing the DOSBox settings", 5, 5)(done);
+                    File.WriteAllText(Path.Combine(db, "dosbox_terranova_windows.conf"), CdConfMain());
+                    File.WriteAllText(Path.Combine(db, "dosbox_terranova_windows_launch.conf"), CdConfLaunch());
+                    File.WriteAllText(Path.Combine(db, "dosbox-staging.conf"), CdConfPortable());
+                    step = "finishing";
+                    if (cancel) throw new OperationCanceledException();
+                    if (Directory.Exists(final)) Directory.Delete(final);   // (an empty folder picked: TargetOk)
+                    Directory.Move(part, final);
+                }
+                catch (OperationCanceledException) { fail = ""; }
+                catch (Exception e) { fail = Sentence("Stopped while " + step + ": " + e.Message.TrimEnd('.')); Log("CD copy: " + e); }
+                if (fail != null)
+                    try { if (Directory.Exists(part)) Directory.Delete(part, true); }
+                    catch (Exception e) { Log("CD copy: " + part + " not removed: " + e.Message); }
+                Log("CD copy: " + (fail == null ? "ready in " + final : fail == "" ? "cancelled, nothing kept" : fail));
+                BeginInvoke((Action)delegate {
+                    working = false;
+                    if (fail == null)
+                    {
+                        if (!Installs().Exists(x => string.Equals(x, final, StringComparison.OrdinalIgnoreCase)))
+                            Set("game_dirs", (Cfg("game_dirs") + "|" + final).Trim('|'));
+                        Set("game_dir", final); SaveCfg(); ShowGame(); FillMissions(); RefreshUi();
+                        FailHide();
+                        ShowPage(0);
+                        Status("Your CD copy is ready: click PLAY.", CGreen);
+                        DialogResult = DialogResult.OK;
+                        Close();
+                        return;
+                    }
+                    note = fail == "" ? "Cancelled: nothing was kept" : fail; noteInk = fail == "" ? CAmber : CRed;
+                    ShowAll();
+                });
+            }) { IsBackground = true }.Start();
+        }
     }
 }
 

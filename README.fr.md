@@ -81,7 +81,7 @@ Windows peut prévenir d'une application inconnue (non signée) : Informations c
 
 **GOG :** Galaxy installe par défaut l'ancienne version 1.08 du jeu, et Uplink a besoin de la plus récente (la même que sur Steam), que GOG propose en bêta : dans GOG Galaxy, sur la page du jeu, cliquer sur **Plus** (le bouton à curseurs à côté de **Jouer**) > **Gérer l'installation** > **Configurer...** > **Canaux bêta**, choisir **Beta** et laisser la mise à jour se faire. Les sauvegardes de l'ancienne version sont dans `cloud_saves\TN` : copier ensuite les fichiers `SAVE*.RES` dans `TNOVA`.
 
-**Autres copies :** PLAY et HOST A GAME lancent le jeu dans le DOSBox Staging fourni avec l'édition Steam et la branche Beta de GOG (le dossier `_DOSBOX`). Une copie sans lui ne peut pas servir pour ça.
+**Une copie depuis votre CD :** PLAY et HOST A GAME ont besoin de la disposition de l'édition Steam (avec DOSBox Staging dans `_DOSBOX`). Pour un jeu installé depuis votre propre CD, **Set up a CD copy** (sur la carte qu'affiche PLAY, ou dans **Change**) en fabrique une dans un nouveau dossier à partir de vos fichiers : votre dossier, votre CD (un lecteur ou un fichier image), [DOSBox Staging](https://www.dosbox-staging.org/download/windows/) 0.82 ou plus récent, et pour une installation en 1.08 le [patch officiel 1.09](https://www.patches-scrolls.de/patch/4169/7/). Rien n'est téléchargé et aucun de vos fichiers n'est modifié.
 
 ## Mode Live
 

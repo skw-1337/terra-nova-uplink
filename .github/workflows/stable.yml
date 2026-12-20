@@ -73,6 +73,9 @@ jobs:
       - name: Launcher exe rule (csc)
         shell: bash
         run: python live/test_launcher_exe.py
+      - name: Launcher CD copy (csc)
+        shell: bash
+        run: python live/test_launcher_cd.py
       - name: Launchers build
         shell: cmd
         run: |

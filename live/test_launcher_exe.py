@@ -1,6 +1,6 @@
 # Checks of the launcher's TnpKnowsExe rule (TerraNovaUplink.cs TnpKnows): does the TN+ about to start the game know
 # TNOVA\__FF.EXE? Its own code, taken from TerraNovaUplink.cs and built with the .NET Framework's csc into a folder
-# under TEMP; hashes only, no game, no window.
+# under TEMP; hashes only, no game, no window (run through live/silent_exe.py: nothing can show on a screen).
 #   python live/test_launcher_exe.py
 # Always: made-up exes and made-up TN+ files (the French byte rule, English sizes kept, the exe's bytes untouched).
 # With real files (never in the repository), when both are set, else skipped:
@@ -10,6 +10,7 @@
 #   UPLINK_TNPLUS    = one or more TNPlus.exe, separated by ';'
 # (exit 0 = all passed or skipped; no csc = skipped)
 import hashlib, os, re, shutil, subprocess, sys, tempfile
+import silent_exe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 L = os.path.join(HERE, '..', 'launcher')
@@ -61,18 +62,29 @@ main = '''
 '''
 tmp = tempfile.mkdtemp(prefix='uplink_test_exe_')
 try:
-    cs = os.path.join(tmp, 't.cs')
-    open(cs, 'w', encoding='utf-8').write('using System;\nusing System.IO;\nusing System.Text;\nstatic class Uplink\n{\n' +
-                                           '\n'.join(consts) + '\n' + '\n'.join(code) + main + '}\n')
-    exe = os.path.join(tmp, 't.exe')
-    r = subprocess.run([CSC, '/nologo', '/out:' + exe, cs], capture_output=True, text=True)
-    check('the rule builds on its own (csc)', r.returncode == 0)
-    if r.returncode:
-        print(r.stdout[-2000:])
+    builds = []
+
+    def build():
+        d = os.path.join(tmp, 'b%d' % len(builds)); os.makedirs(d)
+        cs = os.path.join(d, 't.cs')
+        open(cs, 'w', encoding='utf-8').write('using System;\nusing System.IO;\nusing System.Text;\nstatic class Uplink\n{\n' +
+                                               '\n'.join(consts) + '\n' + '\n'.join(code) + main + '}\n')
+        exe = os.path.join(d, 't.exe')
+        r = subprocess.run([CSC, '/nologo', '/out:' + exe, cs], capture_output=True, text=True, timeout=300, creationflags=silent_exe.CREATE_NO_WINDOW)
+        builds.append(r.returncode)
+        if r.returncode:
+            print(r.stdout[-2000:])
+        return exe if r.returncode == 0 and os.path.exists(exe) else None
+    run = silent_exe.Runner(build)
+    check('the rule builds on its own (csc)', run.exe is not None)
+    if not run.exe:
         sys.exit(1)
+    silent_exe.check_prove(check, run.exe)
+    open(os.path.join(tmp, 'tn_empty'), 'wb').write(b'MZ')
+    silent_exe.check_retry(check, run, [os.path.join(tmp, 'tn_empty')])
 
     def knows(tnp, exes):
-        return subprocess.run([exe, tnp] + exes, capture_output=True, text=True, timeout=120).stdout.splitlines()
+        return run([tnp] + exes, timeout=120).stdout.splitlines()
 
     def put(name, data):
         p = os.path.join(tmp, name)

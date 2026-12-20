@@ -2662,10 +2662,11 @@ static partial class Uplink
         public static float Badge(Graphics g, string dir, float x, float cy)
         {
             string t = dir == null ? "NONE" : Edition(dir);
+            bool cd = dir != null && !CanStart(dir);              // (amber: TN+ can't start the game there, see CanStart)
             float w = Spaced(g, t, F10b, Color.Empty, 0, 0, 0.6f) + 16;
             using (GraphicsPath p = Round(new RectangleF(x, cy - 9, w, 18), 3))
-            using (Brush b = new SolidBrush(dir == null ? Color.FromArgb(70, 24, 20) : Color.FromArgb(18, 58, 34))) g.FillPath(b, p);
-            Spaced(g, t, F10b, dir == null ? CRed : Color.FromArgb(95, 220, 134), x + 8, cy - 7, 0.6f);
+            using (Brush b = new SolidBrush(dir == null ? Color.FromArgb(70, 24, 20) : cd ? Color.FromArgb(66, 46, 12) : Color.FromArgb(18, 58, 34))) g.FillPath(b, p);
+            Spaced(g, t, F10b, dir == null ? CRed : cd ? CAmber : Color.FromArgb(95, 220, 134), x + 8, cy - 7, 0.6f);
             return x + w;
         }
     }
@@ -3567,6 +3568,78 @@ static partial class Uplink
     static bool IsGame(string d) { return !string.IsNullOrEmpty(d) && File.Exists(Path.Combine(d, "TNOVA", "DATA", "RESMISS.RES")); }
     static bool IsSteam(string d) { return d.IndexOf("steamapps", StringComparison.OrdinalIgnoreCase) >= 0; }
 
+    // A folder TN+ can start the game in: the same test as its IsInstall (TNPlus.cs, both lines: _DOSBOX\dosbox-staging.exe
+    // and the dosbox_terranova_windows.conf it starts it with), the DOSBox Staging of Steam's edition and GOG's Beta
+    // channel. A copy installed from a CD has its own DOSBox: TN+ refuses it, so PLAY and HOST say so and start nothing
+    static bool CanStart(string d)
+    {
+        return !string.IsNullOrEmpty(d) && File.Exists(Path.Combine(d, "_DOSBOX", "dosbox-staging.exe"))
+            && File.Exists(Path.Combine(d, "_DOSBOX", "dosbox_terranova_windows.conf"));
+    }
+
+    // TN+ gives HD (which Uplink needs) only to an exe whose SHA-256 it knows (TNPlus.cs HdAvailable: TNOVA\__FF.EXE's
+    // hash among its own, written in it as text). So that list is read in the TN+ about to start the game, never copied
+    // here. False only when sure: no exe, or one that TN+ does not name. Anything unreadable: true, as before
+    static bool TnpKnowsExe(string d, string tnp)
+    {
+        try
+        {
+            string exe = Path.Combine(d, "TNOVA", "__FF.EXE");
+            return File.Exists(exe) && TnpKnows(File.ReadAllBytes(tnp), File.ReadAllBytes(exe));
+        }
+        catch { return true; }
+    }
+
+    // TN+'s French hashes were taken from a copy of the French CD exe with one byte changed (0xC3 at FR_ODD_BYTE, 0x53 on
+    // the CD). The TN+ builds that take the CD exe (both lines, ExeSha in TNPlus.cs) hash a French exe found with 0x53
+    // there as if it had 0xC3, so the untouched CD exe and the one they prepared are known too. The same rule here, on a
+    // copy in memory (the player's file is never written): only when the exe's own hash is not named, only at the French
+    // exe's size (English exes keep their own hash, as in ExeSha), and the hash it gives must be named in that TN+. The
+    // hash list still comes from the TN+ itself; with a TN+ that lacks the rule, such an exe goes on to a game without
+    // HD, as it did before this check (tests: live/test_launcher_exe.py)
+    const int FR_ODD_BYTE = 0xE093C;
+    static bool TnpKnows(byte[] tnp, byte[] exe)
+    {
+        if (HasUtf16(tnp, ShaOf(exe))) return true;
+        if (exe.Length != FR_EXE || exe[FR_ODD_BYTE] != 0x53) return false;
+        byte[] c = (byte[])exe.Clone();
+        c[FR_ODD_BYTE] = 0xC3;
+        return HasUtf16(tnp, ShaOf(c));
+    }
+
+    static string ShaOf(byte[] b)
+    {
+        using (System.Security.Cryptography.SHA256 h = System.Security.Cryptography.SHA256.Create()) return Hex(h.ComputeHash(b));
+    }
+
+    // s written in b as UTF-16 text (how .NET keeps a program's string constants)
+    static bool HasUtf16(byte[] b, string s)
+    {
+        byte[] h = Encoding.Unicode.GetBytes(s);
+        for (int i = 0; i + h.Length <= b.Length; i++)
+            if (b[i] == h[0])
+            {
+                int k = 1;
+                while (k < h.Length && b[i + k] == h[k]) k++;
+                if (k == h.Length) return true;
+            }
+        return false;
+    }
+
+    // why PLAY or HOST stopped on this copy: nodosbox (no Steam / GOG DOSBox), noexe (TN+ doesn't know the exe),
+    // noaddr (the bridge has no addresses for it, exit code 7; closed: the game it started was closed)
+    static FailInfo NoStartInfo(string kind, bool closed = false)
+    {
+        if (kind == "nodosbox")
+            return Fail(kind, "This copy has no DOSBox from Steam or GOG",
+                "Uplink starts the game in the DOSBox Staging that comes with the Steam edition and GOG's Beta channel (the _DOSBOX folder). More in the README.");
+        if (kind == "noexe")
+            return Fail(kind, "This game's exe isn't one Uplink can use",
+                "Terra Nova Plus doesn't know this TNOVA\\__FF.EXE, so it can't give it the HD Uplink needs.");
+        return Fail("noaddr", "Uplink doesn't know this version of the game",
+            "Uplink can't follow the game with this TNOVA\\__FF.EXE." + (closed ? " The game was closed." : ""));
+    }
+
     // GOG Galaxy's default build (its "1.08", 2019) keeps the game in TN\ and runs it in DOSBox 0.74. Uplink needs the
     // build Steam ships (TNOVA\, DOSBox Staging in _DOSBOX\), which GOG offers as its Beta branch: say so instead of
     // "not found" (the same test as TN+ 1.2.4's)
@@ -4156,7 +4229,7 @@ static partial class Uplink
     class FailInfo { public string Kind, Title, Cause; }
     static Surface failCard;
     static Link failX;
-    static Btn failRetry, failLog, failReport, failRepair;
+    static Btn failRetry, failLog, failReport, failRepair, failReadme;
     static string failTitle = "", failCause = "";
     static Mode? failMode;                                    // what Retry starts again (null: no Retry)
     static bool fromStart;                                    // (set by Start just before its Background)
@@ -4288,14 +4361,17 @@ static partial class Uplink
         failReport.Click += delegate { ReportAsk(); };
         failRepair = Key(failCard, 16, 68, 88, 26, "Repair...");
         failRepair.Click += delegate { Repair(); };
+        failReadme = Key(failCard, 16, 68, 88, 26, "README");
+        failReadme.Click += delegate { Open("https://github.com/" + UPLINK_REPO + "#quick-start"); };
     }
 
     // the buttons this failure needs, side by side from the left
     static void LayFail(FailInfo f)
     {
         bool repair = f.Kind == "antivirus" || f.Kind == "missing" || f.Kind == "build" || f.Kind == "python";
-        Btn[] all = { failRetry, failLog, failReport, failRepair };
-        bool[] on = { failMode != null, true, true, repair };  // (not read back from Visible: false while the card is hidden)
+        bool copy = f.Kind == "nodosbox" || f.Kind == "noexe";   // (the game's copy: nothing to report, the README says more)
+        Btn[] all = { failRetry, failLog, failReport, failRepair, failReadme };
+        bool[] on = { failMode != null, true, !copy, repair, copy };  // (not read back from Visible: false while the card is hidden)
         bool crash = f.Kind == "crash" || f.Kind == "crashstart" || f.Kind == "uplinkcrash" || f.Kind == "viewercrash";
         failRetry.Text = !crash ? "Retry" : failMode == Mode.Play ? "Play again" : failMode == Mode.Host ? "Host again" : "Start again";
         int x = 16;
@@ -4421,7 +4497,7 @@ static partial class Uplink
         if (gameLine.Dir == null) { FillMissions(); ShowGame(); RefreshUi(); }   // (found meanwhile: GOG switched to Beta)
         if (m == Mode.Host && !CanHost(Game()) && !FrenchMayHost(Game()))
         {   // a game the co-op code does not know (see CanHost): another install of the PC that it knows
-            string en = Installs().Find(CanHost);
+            string en = Installs().Find(d => CanHost(d) && CanStart(d));   // (only a copy PLAY / HOST can start: CanStart)
             if (en == null)
             {
                 string old = OldGog(), fr = FrenchHostHow(Game());
@@ -4450,6 +4526,12 @@ static partial class Uplink
     static void Live(bool host, int playMission, string sandbox = null)
     {
         gameCrashed = uplinkCrashed = false;                  // (the map viewer's plays: each its own)
+        if (!CanStart(Game()))
+        {   // (before anything is fetched or started: TN+ would refuse this folder)
+            Log((host ? "HOST" : "PLAY") + ": not started, no _DOSBOX\\dosbox-staging.exe in " + Game());
+            FailShow(NoStartInfo("nodosbox"), Uplink.running, false);
+            return;
+        }
         Status("Getting things ready...", CAmber);
         Install(host ? Mode.Host : Mode.Play);
         if (host && !CanHost(Game()))
@@ -4505,6 +4587,12 @@ static partial class Uplink
         DateTime gameFrom = DateTime.Now;                     // (DOSBox's stderr.txt: only one written since then counts)
         if (!running)
         {
+            if (!TnpKnowsExe(Game(), exe))
+            {   // (TN+ would start the game without HD: Uplink could not draw it)
+                Log((host ? "HOST" : "PLAY") + ": not started, " + Path.Combine(Game(), "TNOVA", "__FF.EXE") + " is not one " + exe + " knows");
+                FailShow(NoStartInfo("noexe"), Uplink.running, false);
+                return;
+            }
             WriteTnpIni(dir, Game());
             if (host) SyncKeys();
             string conf = null;
@@ -4558,6 +4646,12 @@ static partial class Uplink
             DateTime b0 = DateTime.Now;
             while (!stopping && !bridge.HasExited && (DateTime.Now - b0).TotalSeconds < 12) Thread.Sleep(250);
             if (!bridge.HasExited) break;
+            if (bridge.ExitCode == 7)
+            {   // (live_bridge.py: a game exe it has no addresses for, trying again changes nothing)
+                bool closed = tnp != null && CloseOurGame();
+                FailShow(NoStartInfo("noaddr", closed), Uplink.running, false);
+                Session("No session.", CDim); return;
+            }
             Log("bridge not ready yet (" + bridge.ExitCode + "), trying again");
         }
         if (stopping && bridge != null && !bridge.HasExited)

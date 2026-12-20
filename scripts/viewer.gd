@@ -8550,11 +8550,7 @@ func _live_update() -> void:
 		elif q.size() >= 6 and q.slice(0, 4).get_string_from_ascii() == "PART" and q.size() == 6 + 14 * q.decode_u16(4):
 			_live_parts(q)                                  # the shots' dust, particle by particle (live_bridge.py poussieres)
 		elif q.size() >= 6 and q.slice(0, 4).get_string_from_ascii() == "DEBR" and q.size() == 6 + 22 * q.decode_u16(4):
-			shards.clear()                                  # a blown-up building's pieces (live_bridge.py debris)
-			for k in q.decode_u16(4):
-				var o := 6 + 22 * k
-				shards[q.decode_s32(o)] = [q.decode_s32(o + 4), q.decode_float(o + 8), q.decode_float(o + 12),
-						q.decode_u16(o + 16), q.decode_u16(o + 18), q.decode_u16(o + 20)]
+			_live_debr(q)                                   # a blown-up building's pieces (live_bridge.py debris)
 		elif q.size() >= 6 and q.slice(0, 4).get_string_from_ascii() == "BEAM" and q.size() == 6 + 29 * q.decode_u16(4):
 			beams.clear()                                   # the game's beams, their two ends (live_bridge.py rayons)
 			beam_mode = true
@@ -8662,6 +8658,7 @@ func _live_update() -> void:
 		# its entities once black, so a third of the way is soon enough, and a short dim (a flash) stops nothing)
 	elif pk.size() >= 32 and not current.is_empty():
 		_live_units(pk)
+		_shards_prune(_ticks())                         # (a lost closing 'DEBR': shard_seen)
 		_own_body_capture()                             # (an eased camera: his own body with it)
 		_smooth_capture()
 		if guest_win and _coop_motion() != null:
@@ -10941,6 +10938,7 @@ func _live_fx(idx: int, e) -> void:
 		_live_debris(idx, e)
 		return
 	if cls == 6 and typ == 32:
+		shard_seen[idx] = _ticks()                      # (its entity is still there: _shards_prune)
 		if shards.has(idx):
 			_live_shard(idx, e, shards[idx])            # a piece of a blown-up building
 		elif live_fx.has(idx):
@@ -11451,8 +11449,33 @@ var beams := {}                                 # 6/28 entity -> [from, to, colo
 # (+0x1F) is sent but the game never uses it. Before: the default of an effect Uplink did not know, an orange ball
 # (the yellow circles of ticket #12).
 var shards := {}                                # 6/32 entity -> [texture, half width, b, heading, pitch, (unused)]
+# The bridge sends the pieces in every frame that has some, then ONE empty 'DEBR' when the last is gone. Lost (the
+# co-op guest's window: an online link drops one-shot packets; seen once even on one PC, the guest kept three entries
+# 56 s after a walker's wreck, MISS31, 20/12/2026), the old entries stayed, ready to dress a later piece of the same
+# number with a dead one's texture and size. An entry is now dropped once neither a 'DEBR' nor its entity has come for
+# SHARD_GONE ms (the entities come with every view, and online a gone entity is told as such).
+var shard_seen := {}                            # 6/32 entity -> _ticks() its entry or its entity last came
+const SHARD_GONE := 500
 var shard_mesh: QuadMesh
 var shard_mats := {}
+
+
+func _live_debr(q: PackedByteArray) -> void:
+	shards.clear()
+	shard_seen.clear()
+	var now := _ticks()
+	for k in q.decode_u16(4):
+		var o := 6 + 22 * k
+		shards[q.decode_s32(o)] = [q.decode_s32(o + 4), q.decode_float(o + 8), q.decode_float(o + 12),
+				q.decode_u16(o + 16), q.decode_u16(o + 18), q.decode_u16(o + 20)]
+		shard_seen[q.decode_s32(o)] = now
+
+
+func _shards_prune(now: int) -> void:
+	for k in shard_seen.keys():
+		if now - int(shard_seen[k]) > SHARD_GONE:
+			shard_seen.erase(k)
+			shards.erase(k)
 
 
 func _shard_mat(tex_index: int, ka: int, kb: int) -> StandardMaterial3D:

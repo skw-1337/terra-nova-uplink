@@ -611,6 +611,11 @@ func _run() -> void:
 	check(host.peer_ok and count(views, t_back + 0.3) > 0, "guest comes back: peer_ok and views again", "%.2f s" % (now() - t_back))
 	# "Join game" in his Steam friends list on the host: Steam sends the host's rich presence "connect" string
 	# (join_game_requested), not a lobby request
+	# (and he loads a map just before he leaves, 'LDS': that load is the last link's, not the next one's)
+	var lds_was := host.guest_load_t
+	guest.load_told()
+	await until(func(): return host.guest_load_t != lds_was, 1.0)
+	var lds_old := host.guest_load_t
 	gs.leaveLobby(host.lobby_id)
 	await until(func(): return host.peer == 0, 2.0)
 	var t_jg := now()
@@ -618,6 +623,9 @@ func _run() -> void:
 	await until(func(): return host.peer_ok and count(views, t_jg + 0.3) > 0, 5.0)
 	check(host.peer_ok and guest.lobby_id == host.lobby_id and count(views, t_jg + 0.3) > 0,
 		"Join game from the friends list (rich presence +connect_lobby): joined, views again", "%.2f s" % (now() - t_jg))
+	check(lds_old != lds_was and host.guest_load_t != lds_old,
+		"... the map load he said on his last link is forgotten (no 12 s load grace carried over)",
+		"LDS %.2f, now %.2f" % [lds_old, host.guest_load_t])
 	check(CoopNet.lobby_in(PackedStringArray(["+connect_lobby", "109775240000000123"])) == 109775240000000123
 		and CoopNet.lobby_in(PackedStringArray(["--connect-lobby", "5"])) == 5 and CoopNet.lobby_in(PackedStringArray(["+connect"])) == 0,
 		"the lobby read from a +connect_lobby string")
@@ -625,6 +633,10 @@ func _run() -> void:
 	# --- the guest goes silent without leaving the lobby (his window frozen, his network cut): after guest_drop_s
 	# the host lets him go (his keys, the jets and both Shifts released, 'X') and says so; his HELLO takes him back
 	host.guest_drop_s = 1.5
+	# (his last LDS, "I load a map", from the rejoin above: 1 s of it behind, or the host rightly adds LOAD_GRACE_S)
+	var t_lds := now()
+	await until(func(): return host.clock - host.guest_load_t > 1.2, 3.0)
+	var lds_wait := now() - t_lds
 	var t_frz := now()
 	guest.set_process(false)
 	await until(func(): return host.guest_gone, 6.0)
@@ -635,7 +647,7 @@ func _run() -> void:
 		if e[0] >= t_frz and ip.size() >= 4 and ip[0] == 0x4B and ip[3] == 0:
 			rel[ip[1]] = true
 	check(host.guest_gone and not host.peer_ok and count(lefts, t_frz) == 1, "a silent guest is let go ('X' to the bridge)",
-		"%.1f s" % (now() - t_frz))
+		"%.1f s (waited %.2f s for an LDS to age)" % [now() - t_frz, lds_wait])
 	check(rel.has(0x11) and rel.has(0x39) and rel.has(0x2A) and rel.has(0x36), "... his keys, the jets (Space) and both Shifts released",
 		str(rel.keys()))
 	check(host.label.text.contains("NOT ANSWERING") and host.toast.visible and host.toast.text.contains("not answering"),

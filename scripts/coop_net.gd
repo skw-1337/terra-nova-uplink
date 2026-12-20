@@ -1649,6 +1649,7 @@ func _link_reset() -> void:
 	rx_t = -100.0
 	link_err = ""
 	guest_gone = false
+	guest_load_t = -100.0                              # (an LDS of the last link is not this one's)
 	link_was_lost = false
 	peer_name = steam.getFriendPersonaName(peer) if steam and peer else ""
 	if not host_mode:

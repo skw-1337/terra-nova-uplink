@@ -9226,7 +9226,7 @@ func _mech_pad_lift(node: Node3D, p: Array, m: Dictionary) -> Vector2:
 # time, hidden two-window runs of 20/12/2026; a walker the game never drew: its rest model). Such a pose, on a walker
 # that moves, is now taken as none, and after MECH_STALE without one of the game's own the walker takes its own steps,
 # measured on the game's walking walkers (MISS22, MISS30, MISS31): a foot planted while the other swings, each step
-# MECH_STEP of the walker's way (the planted ankle from 0.30 ahead of the hips to 0.30 behind), the swinging foot
+# as long as the game's at that speed (MECH_LEN; the planted ankle from half a step ahead of the hips to half behind), the swinging foot
 # MECH_LIFT up mid-step, the body MECH_BOB higher with the feet side by side; knees from both bones (_mech_knees).
 # Its steps start where the game's pose left its feet and it goes back to the game's poses once they have come for
 # MECH_BACK, POSE_FADE each way. Stopped, its swinging foot comes down (MECH_SETTLE) and nothing moves.
@@ -9250,6 +9250,12 @@ const MECH_SNAP := 0.12                        # an ankle this far from the pose
 const MECH_TURN := 0.2                         # units of a step's way a radian turned
 const MECH_REACH := 0.45                       # the planted ankle this far from its standing place: a step at once
 const MECH_GAP := 0.06                         # the swinging ankle at least this far out from the middle (no crossing)
+# its step's length by its speed, and where its feet come down sideways: the game's walking walkers, from their drawn
+# ankles alone (its memory, walkers it draws, 25 hidden runs of 19-20/12/2026): 0.27 u a step at 0.15-0.6 u/s, 0.47 at
+# 0.6-1.2, 0.54 at 1.2-2; the ankles 0.35 to 0.38 apart sideways. (With MECH_STEP at every speed and the standing
+# width, the first model's feet were 0.53 to 0.61 apart, the game's 0.40 to 0.48: legs spread wide on a slow walker.)
+const MECH_LEN := Vector3(0.11, 0.4, 0.25)     # a step: x + y * its speed (u/s), at least z, at most MECH_STEP - 0.04
+const MECH_TRACK := 0.18                       # a foot this far out from the middle when it comes down
 
 
 # whether a pose of the bridge is the game's own walk (drawn) and the walker back on it
@@ -9281,8 +9287,8 @@ func _mech_game_pose(node: Node3D, j: Array) -> bool:
 
 # every frame: its speed over the ground, and its own steps while the game poses it not. The planted foot is held
 # where it was put down IN THE WORLD (whatever the walker does: straight on, sideways, turning), and the other swings
-# from where it lifted to MECH_STEP / 2 beyond its standing place along the way the walker goes; a step is done once
-# the walker has gone MECH_STEP (turning counts MECH_TURN a radian), or sooner if the planted foot is left MECH_REACH
+# from where it lifted to half a step beyond its standing place along the way the walker goes; a step is done once
+# the walker has gone its length (MECH_LEN; turning counts MECH_TURN a radian), or sooner if the planted foot is left MECH_REACH
 # from its standing place. (The first model put its feet along the facing only: measured on the rig, hidden run of
 # 20/12/2026, MISS30, its planted foot slid with the walker's sideways way and its turns, p50 0.07, p90 0.32 a step.)
 func _mech_steps(node: Node3D, now: int, dt: float, m: Dictionary) -> void:
@@ -9319,6 +9325,7 @@ func _mech_steps(node: Node3D, now: int, dt: float, m: Dictionary) -> void:
 		var o0: Vector3 = sh[3 - s0]
 		st.append(_mech_world(node, sh[2 + s0]))       # [3] the planted ankle in the world
 		st.append(Vector2(o0.x, o0.z))                 # [4] where the swinging ankle lifted (right, forward)
+		st.append(_mech_len(spd))                      # [5] this step's length
 		if node.has_meta("mech_shown"):
 			node.set_meta("mech_fade", [node.get_meta("mech_shown"), now])
 		node.remove_meta("mech_pose")               # (no longer eased toward the game's: _smooth_capture)
@@ -9330,18 +9337,21 @@ func _mech_steps(node: Node3D, now: int, dt: float, m: Dictionary) -> void:
 		st[3] = _mech_world(node, r[2 + s])
 		st[4] = Vector2((r[3 - s] as Vector3).x, (r[3 - s] as Vector3).z)
 		st[1] = 0.0
+		st[5] = _mech_len(spd)
 	else:
 		var s := int(st[0])
 		var d := float(st[1]) + mv.length() + MECH_TURN * turn
 		var pl := _mech_local(node, st[3])
 		var off := Vector2(pl.x - (r[2 + s] as Vector3).x, pl.z - (r[2 + s] as Vector3).z)
-		if d >= MECH_STEP or off.length() > MECH_REACH:
+		var ln := float(st[5])
+		if d >= ln or off.length() > MECH_REACH:
 			# (the swinging foot down where it aimed, or where it is when the planted one is left too far behind)
-			var land := _mech_swing(r, s, (st[4] as Vector2), minf(d / MECH_STEP, 1.0), dir)
+			var land := _mech_swing(r, s, (st[4] as Vector2), minf(d / ln, 1.0), dir, ln)
 			st[3] = _mech_world(node, Vector3(land.x, (r[3 - s] as Vector3).y, land.y))
 			st[4] = Vector2(pl.x, pl.z)
 			st[0] = 1 - s
-			d = fmod(d, MECH_STEP) if d >= MECH_STEP else 0.0
+			d = fmod(d, ln) if d >= ln else 0.0
+			st[5] = _mech_len(spd)
 		st[1] = d
 	st[2] = move_toward(float(st[2]), 1.0 if spd > MECH_MOVING else 0.0, dt / MECH_SETTLE)
 	node.set_meta("mech_steps", st)
@@ -9374,12 +9384,17 @@ func _mech_local(node: Node3D, w: Vector3) -> Vector3:
 	return Vector3(l.z, l.y, l.x)
 
 
-# the swinging ankle (right, forward) at u (0 lifted, 1 down) of its step: from where it lifted to MECH_STEP / 2 beyond
-# its standing place along the way it goes, never across the other leg
-func _mech_swing(r: Array, s: int, from: Vector2, u: float, dir: Vector2) -> Vector2:
+# a step's length at its speed (MECH_LEN)
+func _mech_len(spd: float) -> float:
+	return clampf(MECH_LEN.x + MECH_LEN.y * spd, MECH_LEN.z, MECH_STEP - 0.04)
+
+
+# the swinging ankle (right, forward) at u (0 lifted, 1 down) of its step of `ln`: from where it lifted to ln / 2 beyond
+# its standing place, MECH_TRACK out from the middle, along the way it goes, never across the other leg
+func _mech_swing(r: Array, s: int, from: Vector2, u: float, dir: Vector2, ln: float) -> Vector2:
 	var o := 1 - s
 	var ra: Vector3 = r[2 + o]
-	var aim := Vector2(ra.x, ra.z) + dir * (MECH_STEP / 2.0)
+	var aim := Vector2(signf(ra.x) * MECH_TRACK, ra.z) + dir * (ln / 2.0)
 	aim.x = minf(aim.x, -MECH_GAP) if ra.x < 0.0 else maxf(aim.x, MECH_GAP)
 	return from.lerp(aim, u * u * (3.0 - 2.0 * u))
 
@@ -9389,12 +9404,13 @@ func _mech_swing(r: Array, s: int, from: Vector2, u: float, dir: Vector2) -> Vec
 func _mech_world_pose(node: Node3D, r: Array, st: Array, dir: Vector2) -> Array:
 	var s := int(st[0])
 	var o := 1 - s
-	var u := clampf(float(st[1]) / MECH_STEP, 0.0, 1.0)
+	var ln := float(st[5])
+	var u := clampf(float(st[1]) / ln, 0.0, 1.0)
 	var k := float(st[2])
 	var pl := _mech_local(node, st[3])
-	var sw := _mech_swing(r, s, st[4], u, dir)
+	var sw := _mech_swing(r, s, st[4], u, dir, ln)
 	var p := r.duplicate()
-	var w := clampf((pl.z - (r[2 + s] as Vector3).z) / (MECH_STEP / 2.0), -1.0, 1.0)
+	var w := clampf((pl.z - (r[2 + s] as Vector3).z) / (ln / 2.0), -1.0, 1.0)
 	var bob := Vector3(0.0, (MECH_BOB.x - MECH_BOB.y * w * w) * k, 0.0)
 	var dp := Vector3(pl.x - (r[2 + s] as Vector3).x, 0.0, pl.z - (r[2 + s] as Vector3).z)
 	var ds := Vector3(sw.x - (r[2 + o] as Vector3).x, MECH_LIFT * sin(PI * u) * k, sw.y - (r[2 + o] as Vector3).z)

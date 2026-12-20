@@ -1,5 +1,130 @@
 TERRA NOVA UPLINK - WHAT'S NEW
 
+2.8 beta 5
+
+[ CO-OP ]
+- Fixed the host's game closing when the guest's name was on a squadmate's
+  suit.
+- The guest can crouch, stop and back up. His turn, step and Bound keys
+  work like the host's, by their place on any keyboard.
+- The guest starts his specialist task with K, once the host gives it
+  (COMM > SPECIAL). A box in the game's style says what to do.
+- The guest's suit speaks: fuel, systems and weapons hit.
+- A debriefing for the guest at the end of a mission.
+- Outfit Complete waits for the guest's READY. Click it again within 3
+  seconds to start without him.
+- A video is skipped when both players press SPACE. The host can still
+  skip alone (SPACE again, or hold Esc).
+- Every shot of the guest is heard, his laser leaves from his gun, and his
+  hits knock the target back.
+- Enemies fighting the guest aim where he is.
+- A guest without a suit sees the host's screen: panels, crosshair,
+  target, full view and map. The host's drone and side views are drawn in
+  3D, and his lock box shows the target's real health.
+- The host no longer hears the radio lines of the squadmate his friend
+  plays.
+- Counter-Strike key layouts for the guest, one for each keyboard. Ctrl,
+  Shift or Alt alone can carry a command.
+- The guest sees the mouse arrow when F frees the mouse, and the host's
+  red cursor no longer sticks on his dashboard.
+- The guest's jets keep their sound while Space is held, and no longer cut
+  a hit or weapon sound.
+- Mech Bipeds no longer slide with stiff legs in the guest's view, or far
+  away in any view.
+- Suits in the air no longer seem to step in the host's view: they hold
+  one pose until they land.
+- Fixed building pieces staying in the guest's view after they were gone.
+- The French GOG edition can host.
+- The guest gets the right map once at a mission start, with a fresh
+  cockpit. "This mission isn't in your game files" when the host plays a
+  mission his game doesn't have.
+- The guest's briefing text sits in a small box at the top left, F1 folds
+  it.
+- The guest's cockpit clock runs, and his map notes are in his own
+  language.
+- The guest's banner and debriefing use the host's mission name.
+- A one-man mission no longer offers the guest a column.
+- The host's laser leaves from his gun when he jets or jumps.
+
+[ SQUAD ]
+- Strict orders no longer need the order wheel: the squad keeps your last
+  COMM order until you give another (Squad page, on by default).
+- With strict orders on, squadmates far behind catch up faster and go at
+  once where they are told.
+- Squadmates walk through trees and bushes, and soldiers no longer end up
+  standing on them (not while a co-op guest is in).
+
+[ BENCHMARK, DEMOS AND CLIPS ]
+- Added a benchmark: a fly-over of an assault on a pirate outpost, played
+  by Uplink alone. It starts in seconds (Settings, or Uplink's Esc menu).
+- Progress, frame rate and the curve on screen while it runs. Every result
+  is kept: pin one to compare two runs.
+- Record a mission and play it back in the game (Settings > More... >
+  Demos and benchmark).
+- Watch a demo in Uplink with a time line, pause, rewind and speed.
+- Record a clip with H and watch it later in Uplink.
+- Added a Recordings window: a picture of each one, watch, play in the
+  game, delete (to the Recycle Bin).
+- A missing or damaged benchmark film greys its button and says Repair
+  puts it back. A film that can't start says why.
+- The benchmark button of the Esc menu says that the game closes while
+  Uplink plays the film.
+
+[ GAME ]
+- The game's own boxes (Alt+X, Ctrl+Esc, mission failed) now show in a
+  mission, and Enter no longer answers Yes to them.
+- The game's pause keeps Uplink's view, with a small Paused note.
+- Fixed the view turning by itself while side-stepping.
+- Fixed a stutter when units and buildings blow up.
+- Fixed crackling sound and an uneven music tempo.
+- Fixed errors in the next mission after the game's Options screen was
+  opened in a mission.
+- No more bare map for a moment after Abort Mission, and game screens no
+  longer stay black.
+- Skip the intro videos also skips the French game's opening film.
+
+[ HUD ]
+- Uplink draws the lock box, its bar, the label and the brackets itself:
+  no more shaking or torn text under fire.
+- A steadier target camera.
+
+[ GRAPHICS ]
+- Killed soldiers leave a body in big fights too.
+- Far soldiers walk instead of gliding (solo and host).
+- Far buildings and vehicles fade into the haze with the distance.
+- Dropships no longer sink into slopes and crests.
+- The clouds glide between the game's steps, and stop when the game is
+  paused.
+- Plants and blasts face the camera when you look straight down.
+- With the camera rolled, the sky's haze and the water follow the horizon.
+- Fixed plain sides on the barrel, the earth mover and the pulse cannon.
+- Photo mode: far soldiers fully posed, camera kept above the ground.
+
+[ LAUNCHER ]
+- Ready-made key layouts on the Controls page, and in Uplink's Esc menu
+  with an Apply button that works in the running game.
+- No more Terra Nova Plus key settings: every key is on the Controls page.
+- PLAY says INSTALL, UPDATE + PLAY or PREPARING. Install progress shows
+  on the Play page, and downloads resume and retry.
+- A failed start says what failed and what to do. When the game closes by
+  itself the launcher says so, with a What happened? box for bug reports.
+- When START AT has no free save slot, the saves open so you can free one.
+- Works when Steam runs as administrator, and says when the game runs as
+  administrator.
+- Alt+Tab reaches the launcher from a full screen game.
+- Dark title bars.
+- Repair no longer removes anything when GitHub can't be reached.
+- The bug report zip now takes the game's fault files.
+
+[ TERRA NOVA PLUS ]
+- Updated to Terra Nova Plus 1.2.11 and its co-op build 1.2.3-coop10: the
+  DOSBox speed fixes now also cover 848x480, the mode Uplink uses.
+
+[ KNOWN ISSUES ]
+- Known issue: in Operation Sparkplug (mission 29 in START AT), two enemy
+  Mech Bipeds can get stuck at the lake's edge, against the cliff.
+- Not in 2.8: the new mission editor (it is planned for 2.9).
+
 2.8 beta 4
 
 [ STABILITY ]

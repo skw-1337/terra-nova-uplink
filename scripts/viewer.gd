@@ -9230,7 +9230,12 @@ func _mech_pad_lift(node: Node3D, p: Array, m: Dictionary) -> Vector2:
 # MECH_LIFT up mid-step, the body MECH_BOB higher with the feet side by side; knees from both bones (_mech_knees).
 # Its steps start where the game's pose left its feet and it goes back to the game's poses once they have come for
 # MECH_BACK, POSE_FADE each way. Stopped, its swinging foot comes down (MECH_SETTLE) and nothing moves.
-# TN_MECH_STEPS=0: as before.
+# ON BY DEFAULT, in every window (the host's, solo, the co-op guest's). This is a decision to put to the owner, not
+# the rule for new behaviour (off by default): it mends a fault he reported as a guest ("les mechas, ils glissent"),
+# and at those moments the game draws no walker at all, so there is no game picture to keep to. What the game does
+# not have: its steps where the game's memory holds the standing pose, and for 0.5 to 0.8 s after the host turns back
+# to a walking walker (the game slides both feet back from that pose 0.2 to 0.55 s before its first step: seen in its
+# memory). TN_MECH_STEPS=0 restores the old drawing (the standing pose drawn on the moving walker).
 var mech_steps := OS.get_environment("TN_MECH_STEPS") != "0"
 const MECH_STALE := 200                        # ms without a pose of the game's own: its own steps
 const MECH_BACK := 300                         # ms of the game's poses again before they are drawn

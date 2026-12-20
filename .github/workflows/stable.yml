@@ -59,6 +59,8 @@ jobs:
         run: timeout 120 python3 live/test_mission_play.py
       - name: Bridge exit 7 (unknown exe)
         run: python3 live/test_bridge_exit7.py
+      - name: Lock box ticks (offline)
+        run: python3 live/test_gm_tick_cols.py
       - name: Python compiles
         run: python3 -m compileall -q live tools
 

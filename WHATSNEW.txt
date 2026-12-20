@@ -115,6 +115,9 @@ TERRA NOVA UPLINK - WHAT'S NEW
 - Dark title bars.
 - Repair no longer removes anything when GitHub can't be reached.
 - The bug report zip now takes the game's fault files.
+- New: Set up a CD copy (Change, or the card PLAY shows) prepares a copy
+  of a game installed from your own CD, with your CD or its image and
+  DOSBox Staging 0.82 or later.
 
 [ TERRA NOVA PLUS ]
 - Updated to Terra Nova Plus 1.2.11 and its co-op build 1.2.3-coop10: the

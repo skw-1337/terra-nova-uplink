@@ -81,6 +81,13 @@ print('vue finale : cap %s, tangage %s ; camera de mort %s, vitesse %s' % tuple(
 # exe francais (GOG francise) ou anglais (Steam / GOG anglais) : memes routines, donnees decalees de 0xB0 (pas
 # toutes : game_addr.py)
 FR = A_MASTER == 0x3C32F0
+# Only those two exes: the addresses are known for them alone. Another one (the English 1.08 of a CD, a build not seen
+# yet) has the same routines with its data elsewhere, and the English addresses would be written into the wrong places.
+# The bridge stops and says so; exit code 7 tells the launcher not to try again
+if A_MASTER not in (0x3C3240, 0x3C32F0):
+    print("this version of the game is not one Uplink knows (entity table at %#x): Uplink needs the game of the Steam "
+          "edition or GOG's Beta channel. The bridge stops." % A_MASTER, flush=True)
+    sys.exit(7)
 # the co-op modules (all imported after this line) take their addresses for this exe from game_addr.py
 import game_addr
 game_addr.use_french(FR)

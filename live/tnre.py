@@ -95,22 +95,28 @@ u32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
 # ---------------------------------------------------------------- processus
 def dosbox_pid():
     """TNRE_PID (env) = ce DOSBox-la, sans repli ; sinon le seul DOSBox ouvert, ou la session de test
-    (perf_pid.txt) quand il y en a plusieurs."""
+    (perf_pid.txt) quand il y en a plusieurs.
+    Without TNRE_PID only a DOSBox Staging named as Steam's and GOG's (dosbox-staging.exe) is taken: any other DOSBox
+    (a CD copy's DOSBox 0.74, DOSBox-X, another DOS game) runs other code, and the bridge would write into it. The
+    launcher always names the game it started (TNRE_PID), and the test rigs name their renamed copies the same way."""
     import psutil
     want = os.environ.get('TNRE_PID')
     if want:
         if psutil.pid_exists(int(want)):
             return int(want)
-        raise SystemExit('DOSBox Staging ne tourne pas (pid %s)' % want)
-    pids = [p.pid for p in psutil.process_iter(['name']) if 'dosbox' in (p.info['name'] or '').lower()]
+        raise SystemExit('DOSBox Staging is not running (pid %s)' % want)
+    names = [((p.info['name'] or '').lower(), p.pid) for p in psutil.process_iter(['name'])]
+    pids = [pid for n, pid in names if n == 'dosbox-staging.exe']
     if not pids:
-        raise SystemExit('DOSBox Staging ne tourne pas')
+        other = sorted(set(n for n, pid in names if 'dosbox' in n))
+        raise SystemExit('DOSBox Staging is not running' + (' (only %s, which Uplink does not read: it needs the DOSBox Staging '
+                         'of the Steam edition or GOG\'s Beta channel)' % ', '.join(other) if other else ''))
     if len(pids) > 1:
         f = os.path.join(HERE, 'perf_pid.txt')
         mine = int(open(f).read().strip() or 0) if os.path.exists(f) else 0
         if mine in pids:
             return mine
-        raise SystemExit('plusieurs DOSBox ouverts : definir TNRE_PID')
+        raise SystemExit('several DOSBox Staging are open: set TNRE_PID')
     return pids[0]
 
 
@@ -121,7 +127,7 @@ class Guest:
         self.pid = dosbox_pid()
         self.h = k32.OpenProcess(0x0010 | 0x0020 | 0x0008 | 0x0400, False, self.pid)
         if not self.h:
-            raise SystemExit('OpenProcess a echoue (%d)' % ctypes.get_last_error())
+            raise SystemExit('OpenProcess failed (%d)' % ctypes.get_last_error())
         self.base = self._cached_base() or self._find_base()
         self.size = self._size()
         self.last_write = None                          # (address, bytes, when: said if the game then closes)
@@ -167,7 +173,7 @@ class Guest:
                             return base
                         i = buf.find(b'01/01/92', i + 1)
             addr = m.BaseAddress + m.RegionSize
-        raise SystemExit('RAM emulee introuvable')
+        raise SystemExit("the game's memory was not found in DOSBox")
 
     def read(self, lin, n):
         r = self._raw_read(self.base + lin, n)
@@ -230,7 +236,7 @@ class Guest:
         self.last_write = (lin, len(data), time.time())
         ok = k32.WriteProcessMemory(self.h, self.base + lin, buf, len(data), ctypes.byref(got))
         if not ok:
-            raise SystemExit('WriteProcessMemory a echoue (%d)' % ctypes.get_last_error())
+            raise SystemExit('WriteProcessMemory failed (%d)' % ctypes.get_last_error())
 
     def snapshot(self):
         taille = MEMSIZE
@@ -266,7 +272,7 @@ def dosbox_window():
 
     u32.EnumWindows(cb, 0)
     if not found:
-        raise SystemExit('fenetre DOSBox introuvable')
+        raise SystemExit("DOSBox's window was not found")
     return found[0]
 
 

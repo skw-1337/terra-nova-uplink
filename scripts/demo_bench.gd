@@ -535,7 +535,7 @@ func _show(ser: Array, gser: Array) -> void:
 		("   ·   DLSS " + str(result["dlss"])) if str(result["dlss"]) != "" else ""]
 	_lab(col, sys, 13, DIM)
 	if film:
-		_lab(col, "The frame limit and the screen's sync were lifted for the run. With the game running, a mission is a little lower:\na demo of yours measures that (launcher: More…, Demos and benchmark). Saved for the launcher: Settings, Results.", 13, DIM)
+		_lab(col, "The frame limit and the screen's sync were lifted for the run. With the game running, a mission is a little lower:\na demo of yours measures that (launcher: Settings, More…, Demos and benchmark). Saved for the launcher: Settings, Results.", 13, DIM)
 	else:
 		_lab(col, "The frame limit and the screen's sync were lifted for the run. You have the controls again. Saved for the launcher: Settings, Results.", 13, DIM)
 	var b := Button.new()

@@ -3393,7 +3393,7 @@ static partial class Uplink
         padBox.Checked = Cfg("gamepad") == "1";                               // (off unless asked for; up to 2.7 it was on unless turned off)
         int mi;
         string start = Cfg("start_at") != "" ? Cfg("start_at") : Cfg("lab_mission");   // (1.x: the lab's selector)
-        missionBox.Selected = int.TryParse(start, out mi) && mi >= 0 && mi < missionBox.Items.Count ? mi : 0;
+        missionBox.Selected = int.TryParse(start, out mi) && mi >= 0 && mi < missionBox.Items.Count && (mi == 0 || OwnSave(Game())) ? mi : 0;
         ReadSharp();
     }
 
@@ -6768,8 +6768,28 @@ static partial class Uplink
         bool was = loading;
         loading = true;
         missionBox.Items = l;
-        missionBox.Selected = keep < l.Count ? keep : 0;
+        missionBox.Selected = keep < l.Count && (keep == 0 || OwnSave(g)) ? keep : 0;   // (no save of his: from the menus, see MakeSave)
         loading = was;
+    }
+
+    // a save of the player's own in the game's folder (not one START AT made): what START AT needs (MakeSave)
+    static bool OwnSave(string game)
+    {
+        if (game == null) return false;
+        for (int slot = 1; slot <= 9; slot++)
+        {
+            string f = Path.Combine(game, "TNOVA", "SAVE" + slot.ToString("00") + ".RES");
+            if (!File.Exists(f)) continue;
+            try
+            {
+                Res r = Res.Load(f);
+                string name = Encoding.ASCII.GetString(r.Data(1775)).TrimEnd('\0');
+                if (Array.Exists(OUR_SAVES, s => name.StartsWith(s))) continue;
+                if (BitConverter.ToInt32(r.Data(1776), 0) == 0x06EF0018) return true;
+            }
+            catch { }
+        }
+        return false;
     }
 
     // Cheats (off unless asked for, the Play page's switch): START AT lists every mission of the campaign instead of

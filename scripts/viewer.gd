@@ -13484,6 +13484,7 @@ var gm_want := OS.get_environment("TN_HUD_DRAWN") != "0"
 var gm_dbg := OS.get_environment("TN_GM_DEBUG")
 var gm_dbg_t0 := 0
 var gm_dbg_shots := 0
+var gm_still := [0, Transform3D(), Vector3(), 0, 0]   # (_gm_learn: unit, view, its place, since, last picture)
 
 
 func _gm_setup(layer: CanvasLayer) -> void:
@@ -13570,7 +13571,7 @@ func _mark_parts(n: Node3D) -> Array:
 
 # where Uplink draws unit e now, as the game's point for its marks (its model's middle, up a soldier's chest), in the
 # game's 320 x 400 units; that point on the model is taken again every half second and eased (limbs: no wobble)
-func _gm_anchor(e: int, cls: int, k: Vector2) -> Vector2:
+func _gm_anchor(e: int, cls: int, k: Vector2, lock := false) -> Vector2:
 	var n := _live_node(e)
 	if n == null or not is_instance_valid(n) or not n.is_visible_in_tree():
 		return GM_NONE
@@ -13591,10 +13592,37 @@ func _gm_anchor(e: int, cls: int, k: Vector2) -> Vector2:
 			loc = (n.get_meta("gm_mid") as Vector3).lerp(loc, 0.5)
 		n.set_meta("gm_mid", loc)
 		n.set_meta("gm_mid_t", now)
+		n.set_meta("gm_h", ab.size.y if not first else 1.0)
 	var p := n.to_global(n.get_meta("gm_mid"))
+	if lock:
+		p.y += float(n.get_meta("gm_up", 0.0))
 	if camera.is_position_behind(p):
 		return GM_NONE
 	return _order_pixel(p) / k
+
+
+# the game's point of its lock is not its model's middle on every model (a Centauri transport: 16.6 rows higher at
+# 30 m, a light tank 5 lower, 20/12/2026): while the view and the unit hold still, the height is taken from the
+# game's point P (the bridge finds it in the game's picture), eased, kept on the unit
+func _gm_learn(e: int, c: Vector2, k: Vector2) -> void:
+	var n := _live_node(e)
+	var t := camera.global_transform
+	var now := Time.get_ticks_msec()
+	if gm_still[0] != e or t.origin.distance_to(gm_still[1].origin) > 0.02 or t.basis.z.dot(gm_still[1].basis.z) < 0.99999 \
+			or n.global_position.distance_to(gm_still[2]) > 0.02:
+		gm_still = [e, t, n.global_position, now, gm_t]
+		return
+	if now - int(gm_still[3]) < 250 or gm_t == int(gm_still[4]) or now - gm_t > 150 or gm["p"].x <= -32768.0:
+		return
+	gm_still[4] = gm_t
+	var up := float(n.get_meta("gm_up", 0.0))
+	var p := n.to_global(n.get_meta("gm_mid")) + Vector3(0, up, 0)
+	var s := (_order_pixel(p + Vector3.UP) / k).y - c.y      # (game rows a unit up)
+	var err: float = gm["p"].y - c.y
+	if absf(s) < 0.5 or absf(err) > 40.0:
+		return
+	var lim := 0.6 * float(n.get_meta("gm_h", 1.0))
+	n.set_meta("gm_up", clampf(up + 0.3 * err / s, -lim, lim))
 
 
 func _gm_text(rid: int, i: int) -> String:
@@ -13643,11 +13671,13 @@ func _gm_draw() -> void:
 	var lab: int = gm["label"]
 	if lab == 0:
 		return
-	var cl: Vector2 = _gm_anchor(lab, gm["cls"], k)
+	var cl: Vector2 = _gm_anchor(lab, gm["cls"], k, gm["ticks"])
 	if cl == GM_NONE:
 		if _live_node(lab) != null:
 			return                                      # (behind the eye)
 		cl = gm["p"] if gm["p"].x > -32768.0 else gm["box"].get_center()   # (not drawn by Uplink: the game's point)
+	elif gm["ticks"]:
+		_gm_learn(lab, cl, k)
 	cl = (cl / px).round() * px
 	if not Rect2(hud_win).has_point(cl):
 		return                                          # (out of the window: the game drops its label there too)

@@ -3104,6 +3104,9 @@ func _gait_update(dt: float) -> void:
 	var m: Dictionary = current["map"]
 	var now := _ticks()
 	for node in live_nodes + live_extra.values():
+		if node != null and is_instance_valid(node) and node.visible and node.has_meta("mech"):
+			_mech_steps(node, now, dt, m)                # (the walker's own steps when the game poses it not)
+			continue
 		if node == null or not is_instance_valid(node) or not node.visible or not node.has_meta("soldier"):
 			continue
 		if not _gait_wanted(node, now):
@@ -3721,6 +3724,7 @@ func _add_mech(holder: Node3D) -> float:
 			feet_pts[int(sg[1])] = fp
 	holder.set_meta("mech", parts)
 	holder.set_meta("mech_bones", Vector2(thigh_i / 65536.0, shin_i / 65536.0))   # (its knees: _mech_knees)
+	holder.set_meta("mech_rest", p.duplicate())      # (its own steps start from it: _mech_own_pose)
 	if not (feet_pts[0] as PackedVector3Array).is_empty() and not (feet_pts[1] as PackedVector3Array).is_empty():
 		holder.set_meta("pad_pts", feet_pts)
 	return _pose_mech(holder, p) + 0.1
@@ -3790,6 +3794,18 @@ func _mech_knees(holder: Node3D, p: Array) -> Array:
 # joints every frame in live mode (it walks like the suits). Returns the highest joint.
 func _pose_mech(holder: Node3D, p: Array) -> float:
 	p = _mech_knees(holder, p)
+	if holder.has_meta("mech_fade"):                 # (from the game's pose to its own steps and back: _mech_steps)
+		var fd: Array = holder.get_meta("mech_fade")
+		var k := float(_ticks() - int(fd[1])) / POSE_FADE
+		if k >= 1.0 or k < 0.0:
+			holder.remove_meta("mech_fade")
+		else:
+			k = k * k * (3.0 - 2.0 * k)
+			var q := p.duplicate()
+			for j in mini(10, mini(q.size(), (fd[0] as Array).size())):
+				q[j] = (fd[0][j] as Vector3).lerp(p[j], k)
+			p = q
+	holder.set_meta("mech_shown", p)                 # (the pose drawn, its knees put back: a fade starts from it)
 	var lift: Vector2 = holder.get_meta("pad_lift", Vector2.ZERO)
 	if lift != Vector2.ZERO:                         # (its feet on Uplink's ground: _mech_pad_lift)
 		p = p.duplicate()
@@ -9169,7 +9185,7 @@ func _live_units(pk: PackedByteArray) -> void:
 				node.position.y = feet[idx]              # on its lowest foot (the entity minus GAME_Z left suits
 				# ~0.06 above the game's, seen up close)
 				node.set_meta("feet_off", feet[idx] - float(node.get_meta("ez", feet[idx])))
-		elif node != null and node.visible and node.has_meta("mech"):
+		elif node != null and node.visible and node.has_meta("mech") and _mech_game_pose(node, joints[idx]):
 			var mp := _mech_knees(node, joints[idx])  # (its knees as drawn: eased from one pose to the next as they are)
 			node.position.y = feet[idx]              # on its feet: the walker's entity is 0.23 to 0.39 above them
 			# as it walks (a suit's: 0.15), so GAME_Z left it floating
@@ -9203,6 +9219,129 @@ func _mech_pad_lift(node: Node3D, p: Array, m: Dictionary) -> Vector2:
 			lift = maxf(lift, TNData.height_at(m, w.x, w.z) - w.y)
 		out[s] = minf(lift, MECH_PAD_LIFT)
 	return out
+
+
+# The walker's own steps. The game poses a walker only while it draws it; the rest of the time (behind the host's eye,
+# beyond its range, or not drawn since the mission began) it holds its joints in the standing pose (ankles 0.396 apart,
+# both under the hips, knees half way), and when it draws it again it starts from that pose, both feet sliding back
+# until its first step (0.2 to 0.55 s). Uplink drew that pose on the moving walker: straight, still legs gliding over
+# the ground, in every window, each time the host looked away (the co-op guest: 50 to 90 % of a near walker's moving
+# time, hidden two-window runs of 20/12/2026; a walker the game never drew: its rest model). Such a pose, on a walker
+# that moves, is now taken as none, and after MECH_STALE without one of the game's own the walker takes its own steps,
+# measured on the game's walking walkers (MISS22, MISS30, MISS31): a foot planted while the other swings, each step
+# MECH_STEP of the walker's way (the planted ankle from 0.30 ahead of the hips to 0.30 behind), the swinging foot
+# MECH_LIFT up mid-step, the body MECH_BOB higher with the feet side by side; knees from both bones (_mech_knees).
+# Its steps start where the game's pose left its feet and it goes back to the game's poses once they have come for
+# MECH_BACK, POSE_FADE each way. Stopped, its swinging foot comes down (MECH_SETTLE) and nothing moves.
+# TN_MECH_STEPS=0: as before.
+var mech_steps := OS.get_environment("TN_MECH_STEPS") != "0"
+const MECH_STALE := 200                        # ms without a pose of the game's own: its own steps
+const MECH_BACK := 300                         # ms of the game's poses again before they are drawn
+const MECH_MOVING := 0.15                      # units a second: moving
+const MECH_SAME := Vector2(0.02, 0.03)         # both ankles this close ahead / up: not one of its steps
+const MECH_STEP := 0.6                         # units of its way a step
+const MECH_LIFT := 0.10                        # the swinging ankle's lift mid-step
+const MECH_BOB := Vector2(0.003, 0.017)        # the body above its standing height, feet side by side; less, apart
+const MECH_SETTLE := 0.3                       # s: the swinging foot down, stopped (and up again, walking)
+const MECH_JUMP := 1.0                         # units in a frame: put elsewhere, no step
+const MECH_SNAP := 0.12                        # an ankle this far from the pose drawn: the new one faded in
+
+
+# whether a pose of the bridge is the game's own walk (drawn) and the walker back on it
+func _mech_game_pose(node: Node3D, j: Array) -> bool:
+	if not mech_steps or j.size() < 10:
+		return true
+	var now := _ticks()
+	var a0: Vector3 = j[2]
+	var a1: Vector3 = j[3]
+	if float(node.get_meta("mech_spd", 0.0)) > MECH_MOVING and absf(a0.z - a1.z) < MECH_SAME.x \
+			and absf(a0.y - a1.y) < MECH_SAME.y:
+		return false                                 # (its standing pose on the move: not drawn, or sliding from it)
+	if now - int(node.get_meta("mech_jt", -100000)) > MECH_STALE:
+		node.set_meta("mech_jt0", now)
+	node.set_meta("mech_jt", now)
+	var snap := false
+	if node.has_meta("mech_steps"):
+		if now - int(node.get_meta("mech_jt0", now)) < MECH_BACK:
+			return false
+		node.remove_meta("mech_steps")
+		snap = true
+	elif node.has_meta("mech_shown") and not node.has_meta("mech_fade"):
+		var sh: Array = node.get_meta("mech_shown")      # (a stopped walker the game no longer draws: its standing
+		snap = (sh[2] as Vector3).distance_to(a0) > MECH_SNAP or (sh[3] as Vector3).distance_to(a1) > MECH_SNAP
+	if snap and node.has_meta("mech_shown"):         # pose at once, from mid-step; and back)
+		node.set_meta("mech_fade", [node.get_meta("mech_shown"), now])
+	return true
+
+
+# every frame: its speed along its facing, and its own steps while the game poses it not
+func _mech_steps(node: Node3D, now: int, dt: float, m: Dictionary) -> void:
+	if not mech_steps or node.has_meta("corpse") or not node.has_meta("mech_rest"):
+		return
+	var pos := Vector2(node.position.x, node.position.z)
+	var fx := node.global_transform.basis.x               # (node axes: forward = +X)
+	var fw := Vector2(fx.x, fx.z)
+	fw = fw.normalized() if fw.length() > 0.0001 else Vector2.RIGHT
+	var was: Vector2 = node.get_meta("mech_at", pos)
+	node.set_meta("mech_at", pos)
+	var along := (pos - was).dot(fw) if pos.distance_to(was) < MECH_JUMP else 0.0
+	var spd := lerpf(float(node.get_meta("mech_spd", 0.0)), absf(along) / dt, 1.0 - exp(-dt / 0.15))
+	node.set_meta("mech_spd", spd)
+	if not node.has_meta("mech_steps") and now - int(node.get_meta("mech_jt", -100000)) <= MECH_STALE:
+		return                                       # (the game's pose)
+	var st: Array = node.get_meta("mech_steps", [])
+	if st.is_empty():
+		st = _mech_phase(node.get_meta("mech_shown", node.get_meta("mech_rest")))
+		if node.has_meta("mech_shown"):
+			node.set_meta("mech_fade", [node.get_meta("mech_shown"), now])
+		node.remove_meta("mech_pose")               # (no longer eased toward the game's: _smooth_capture)
+		node.remove_meta("feet_off")                 # (on its entity, as the game's standing pose puts it)
+	else:
+		var d := float(st[1]) + along
+		while d >= MECH_STEP:
+			d -= MECH_STEP
+			st[0] = 1 - int(st[0])
+		while d < 0.0:
+			d += MECH_STEP
+			st[0] = 1 - int(st[0])
+		st[1] = d
+	st[2] = move_toward(float(st[2]), 1.0 if spd > MECH_MOVING else 0.0, dt / MECH_SETTLE)
+	node.set_meta("mech_steps", st)
+	var p := _mech_own_pose(node.get_meta("mech_rest"), int(st[0]), float(st[1]), float(st[2]))
+	node.set_meta("pad_lift", _mech_pad_lift(node, p, m))
+	_pose_mech(node, p)
+
+
+# [planted foot, its way into the step, lift] from a pose: the lower ankle planted (level: the one ahead, just down),
+# into its step by how far it is behind MECH_STEP / 2 ahead
+func _mech_phase(p: Array) -> Array:
+	var a0: Vector3 = p[2]
+	var a1: Vector3 = p[3]
+	var side := 0
+	if absf(a0.y - a1.y) < 0.01:
+		side = 0 if a0.z >= a1.z else 1
+	elif a1.y < a0.y:
+		side = 1
+	var d := clampf(MECH_STEP / 2.0 - (p[2 + side] as Vector3).z, 0.0, MECH_STEP)
+	return [side, d, 1.0 if absf(a0.y - a1.y) >= 0.01 else 0.0]
+
+
+# its own pose (right, up, forward; the ground under its planted foot at 0) from its standing pose (_add_mech)
+func _mech_own_pose(r: Array, side: int, d: float, k: float) -> Array:
+	var p := r.duplicate()
+	var half := MECH_STEP / 2.0
+	var w := (half - d) / half                       # the planted ankle: 1 ahead, -1 behind
+	var bob := Vector3(0.0, (MECH_BOB.x - MECH_BOB.y * w * w) * k, 0.0)
+	for s in 2:
+		var ahead := half - d if s == side else d - half
+		var up := 0.0 if s == side else MECH_LIFT * sin(PI * d / MECH_STEP) * k
+		p[s] = (r[s] as Vector3) + Vector3(0.0, up, ahead)
+		p[2 + s] = (r[2 + s] as Vector3) + Vector3(0.0, up, ahead)
+		p[6 + s] = (r[6 + s] as Vector3) + bob
+		p[4 + s] = p[6 + s]                           # (put back from both bones, bent back: _mech_knees)
+	p[8] = (r[8] as Vector3) + bob
+	p[9] = (r[9] as Vector3) + bob
+	return p
 
 
 # The co-op guest's window: a pose of the game whose legs no longer change while the suit walks is one the game no

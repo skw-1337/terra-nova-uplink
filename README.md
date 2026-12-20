@@ -22,7 +22,7 @@ Windows may warn about an unknown app (not signed): More info, then Run anyway.
 
 **GOG:** Galaxy installs the game's old 1.08 build by default, and Uplink needs the newer one (the same as Steam's), which GOG offers as a beta: in GOG Galaxy, on the game's page, click **More** (the sliders button next to **Play**) > **Manage installation** > **Configure...** > **Beta channels**, pick **Beta** and let it update. Saves from the old build are in `cloud_saves\TN`: copy the `SAVE*.RES` files into `TNOVA` afterwards.
 
-**Other copies:** PLAY and HOST A GAME start the game in the DOSBox Staging that comes with the Steam edition and GOG's Beta channel (the `_DOSBOX` folder), with their `TNOVA\__FF.EXE`. A copy installed from your own CD has its own DOSBox and exe, so for now it can't be used for those.
+**Other copies:** PLAY and HOST A GAME start the game in the DOSBox Staging that comes with the Steam edition and GOG's Beta channel (the `_DOSBOX` folder). A copy without it can't be used for those.
 
 ## Live mode
 

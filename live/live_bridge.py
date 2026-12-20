@@ -2514,7 +2514,10 @@ hud_me = 0
 
 def _gm_lock_p(win, rect, box):
     """the game's point P of its lock (never in memory) from its armour bar: white 0x1D at P.x -/+ 7 on row P.y + 12,
-    green 0x84 then red 0x44 between, P in the unit's box (+-1). (px, py, green length), or None"""
+    green 0x84 then red 0x44 between, P in the unit's box (+-1). (px, py, green length), or None. Up to 4 pixels of
+    another colour may lie on the bar: the cockpit's aiming cross crosses it when the lock is under it (the bar was
+    then never found, a building's mostly red bar drawn full and green, 20/12/2026); the green length is then taken
+    in the middle of what the cross hides"""
     import numpy as np
     fx0, fy0, fw, fh = rect
     x0, y0, x1, y1 = box
@@ -2528,10 +2531,10 @@ def _gm_lock_p(win, rect, box):
         if xx + 14 >= sub.shape[1] or sub[yy, xx + 14] != 0x1D:
             continue
         seg = sub[yy, xx + 1:xx + 14]
-        nz = seg != 0x84
-        gr = int(np.argmax(nz)) if nz.any() else 13
-        if gr < 1 or not (seg[gr:] == 0x44).all():
+        gn, rd = np.nonzero(seg == 0x84)[0], np.nonzero(seg == 0x44)[0]
+        if not len(gn) or len(gn) + len(rd) < 9 or (len(rd) and gn[-1] > rd[0]):
             continue
+        gr = (int(gn[-1]) + 1 + (int(rd[0]) if len(rd) else 13)) // 2
         px, py = xa + fx0 + xx + 7, ya + fy0 + yy - 12
         if x0 - 1 <= px <= x1 + 1 and y0 - 1 <= py <= y1 + 1:
             return px, py, min(gr, 12)

@@ -9,7 +9,7 @@ C'est un prototype : attends-toi à des bugs. Aide, bugs, ou quelqu'un avec qui 
 ## Ce qu'il faut
 
 - Windows, et Steam lancé et connecté sur les deux PC.
-- Être amis sur Steam, et aucun des deux en mode **Invisible** dans Steam : un ami invisible n'apparaît pas dans les listes d'Uplink.
+- Être amis sur Steam, et aucun des deux en mode **Invisible** dans Steam : un ami invisible n'apparaît pas dans les listes d'Uplink. Un compte Steam qui n'a jamais rien acheté ne peut pas envoyer de demande d'ami : c'est l'autre qui l'ajoute.
 - Ta propre copie de Terra Nova (GOG ou Steam). Sur GOG, prendre sa branche Beta : [voir le README](README.fr.md#démarrage-rapide).
 - L'hôte doit avoir le jeu en anglais ou en français (celui de Steam est en anglais, comme la branche Beta de GOG). Une copie dans une autre langue peut rejoindre, mais pas héberger (si tu as aussi la version anglaise, le lanceur la prend tout seul pour **HOST A GAME**).
 - **[Terra Nova Uplink.exe](https://github.com/skw-1337/terra-nova-uplink/releases/latest)** sur les deux PC : le mettre dans un dossier vide et le lancer. Il télécharge le reste et le garde à jour. Windows peut prévenir d'une application inconnue (non signée) : Informations complémentaires, puis Exécuter quand même.

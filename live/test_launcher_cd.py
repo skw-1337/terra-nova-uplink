@@ -2,7 +2,8 @@
 # and no window, taken from TerraNovaUplink.cs and built with the .NET Framework's csc into a folder under TEMP.
 #   python live/test_launcher_cd.py
 # Always: made-up files only (a small ISO 9660 image written here, as 2048-byte sectors, raw 2352 MODE1 and MODE2,
-# and garbage; made-up exes and zips; TN.CFG texts; the conf files).
+# and garbage; made-up exes and zips; TN.CFG texts; the conf files; folder trees shaped like the official DOSBox Staging
+# zip, GOG's 1.08 and Steam's editions). The test program runs through live/silent_exe.py: nothing can show on a screen.
 # With real files (never in the repository), each when set, else skipped:
 #   UPLINK_CD_IMG    = the English CD as a raw .img (2352): converted, its ISO must be SHA-256 c26bc5a5...
 #   UPLINK_CD_PATCH  = tnv109.zip (the official 1.09 patch): its exe must come out
@@ -13,6 +14,7 @@
 #   UPLINK_DOSBOX    = a DOSBox Staging exe: its version must read 0.82 or later
 # (exit 0 = all passed or skipped; no csc = skipped)
 import hashlib, io, os, re, shutil, struct, subprocess, sys, tempfile, zipfile
+import silent_exe
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 L = os.path.join(HERE, '..', 'launcher')
@@ -35,12 +37,23 @@ a = src.index('// A COPY FROM THE PLAYER\'S OWN CD')
 region = src[a:src.index('// RELEASE CHANNELS (since 2.7.1)')]
 pure = region[region.index('static partial class Uplink\n{\n') + len('static partial class Uplink\n{\n'):region.index('    // the folder picker / the file picker')]
 urls = sorted(set(re.findall(r'https?://[^\s"]+', region)))
-check('only the two pages are linked (the patch page, DOSBox Staging\'s)', urls == ['https://www.dosbox-staging.org/download/windows/',
+urls = [u for u in urls if u != 'https://github.com/']                  # (the launcher's own README: "https://github.com/" + UPLINK_REPO)
+check('only the two pages are linked (the patch page, DOSBox Staging\'s), and the README', urls == ['https://www.dosbox-staging.org/download/windows/',
                                                                                      'https://www.patches-scrolls.de/patch/4169/7/'])
+check('the README link is the launcher\'s own', region.count('"https://github.com/"') == region.count('"https://github.com/" + UPLINK_REPO + "#quick-start"'))
 check('nothing downloaded from the CD code (no WebClient / Download)', 'WebClient' not in region and 'Download(' not in region and 'UFetch' not in region)
 check('the owner\'s byte is nowhere in the CD code', 'FR_ODD_BYTE' not in region and '0XC3' not in region.upper() and 'E093C' not in region.upper())
 check('no "abandon" word', 'abandon' not in region.lower())
-check('the cards offer the helper', 'failCd' in src and 'bool[] on = { failMode != null, true, !copy, repair, copy, copy };' in src)
+check('the cards offer the helper, never for a Steam or GOG copy', 'failCd' in src and 'bool cd = copy && CdStore(Game()) == null;' in src
+      and 'bool[] on = { failMode != null, true, !copy, repair, copy, cd };' in src)
+ns = src[src.index('static FailInfo NoStartInfo('):src.index('static FailInfo NoStartInfo(') + 1200]
+check('the cards promise nothing never tried ("can prepare a copy from your own CD", only for copies not from Steam or GOG)',
+      'makes one that works' not in src and 'puts in the right one' not in src and 'Set up a CD copy can prepare a copy from your own CD.' in ns
+      and 'CdStore(Game()) == null ?' in ns)
+check('the patch step says where to click and where the zip is', 'click \\"patch 1.09\\", then Download; then Pick the zip in your Downloads' in region)
+for doc in ('COOP.md', 'COOP.fr.md'):
+    d = open(os.path.join(HERE, '..', doc), encoding='utf-8').read()
+    check('%s promises no co-op with a CD copy (never tried)' % doc, 'plays co-op too' not in d and 'joue aussi en coop' not in d)
 check('Change offers the helper', 'if (l[i] == CD_ITEM) { CdHelpOpen(); return; }' in src)
 check('the screen says "your CD"', '"4   Your CD"' in region and 'image Windows mounted' in region)
 
@@ -49,8 +62,10 @@ if not os.path.exists(CSC):
     sys.exit(1 if fails else 0)
 
 helpers = [re.search(r'(?m)^    const long EN_EXE = \d+;.*$', src).group(0), re.search(r'(?m)^    const long FR_EXE = \d+;.*$', src).group(0),
-           re.search(r'(?m)^    const int FR_ODD_BYTE = .*$', src).group(0), re.search(r'(?m)^    static string Hex\(byte\[\] b\).*$', src).group(0)]
-for sig in ('    static string ShaOf(byte[] b)', '    static bool TnpKnows(byte[] tnp, byte[] exe)', '    static bool HasUtf16(byte[] b, string s)'):
+           re.search(r'(?m)^    const int FR_ODD_BYTE = .*$', src).group(0), re.search(r'(?m)^    static string Hex\(byte\[\] b\).*$', src).group(0),
+           re.search(r'(?m)^    static bool IsGame\(string d\).*$', src).group(0), re.search(r'(?m)^    static bool IsSteam\(string d\).*$', src).group(0)]
+for sig in ('    static string ShaOf(byte[] b)', '    static bool TnpKnows(byte[] tnp, byte[] exe)', '    static bool HasUtf16(byte[] b, string s)',
+            '    static bool CanStart(string d)', '    static bool IsOldGog(string d)'):
     i = src.index(sig)
     helpers.append(src[i:src.index('\n    }\n', i) + 6])
 main = r'''
@@ -107,24 +122,42 @@ main = r'''
             case "dosexe": Console.WriteLine(CdDosboxExe(a[1]) ?? "none"); break;
             case "install": Console.WriteLine(CdInstallIn(a[1]) ?? "none"); break;
             case "tree": { long d = 0; Console.WriteLine(CdCopyTree(a[1], a[2], a[3] == "1", ref d, null) + " " + d + " " + CdTreeBytes(a[1], a[3] == "1")); break; }
+            case "store": Console.WriteLine(CdStore(a[1]) ?? "none"); break;
+            case "short": using (CdSrc c = CdOpenFile(a[1], out why)) Console.WriteLine(c == null ? "null " + why : CdNotTn(c) ?? CdShort(c) ?? "whole"); break;
+            case "cfgbytes": File.WriteAllBytes(a[2], CdCfgBytes(File.ReadAllBytes(a[1]))); break;
+            case "dosboxcopy": { long d = 0; Console.WriteLine(CdCopyDosbox(CdDosboxExe(a[1]), a[2], ref d, null)); break; }
         }
     }
 '''
 tmp = tempfile.mkdtemp(prefix='uplink_test_cd_')
 try:
-    cs = os.path.join(tmp, 't.cs')
-    open(cs, 'w', encoding='utf-8').write('using System;\nusing System.Collections.Generic;\nusing System.Diagnostics;\nusing System.Globalization;\n'
-                                           'using System.IO;\nusing System.IO.Compression;\nusing System.Runtime.InteropServices;\nusing System.Text;\n'
-                                           'using System.Text.RegularExpressions;\nstatic class Uplink\n{\n' + '\n'.join(helpers) + '\n' + pure + main + '}\n')
-    exe = os.path.join(tmp, 't.exe')
-    r = subprocess.run([CSC, '/nologo', '/r:System.IO.Compression.dll', '/out:' + exe, cs], capture_output=True, text=True)
-    check('the CD code builds on its own (csc)', r.returncode == 0)
-    if r.returncode:
-        print(r.stdout[-3000:])
+    builds = []
+
+    def build():
+        d = os.path.join(tmp, 'b%d' % len(builds)); os.makedirs(d)
+        cs = os.path.join(d, 't.cs')
+        open(cs, 'w', encoding='utf-8').write('using System;\nusing System.Collections.Generic;\nusing System.Diagnostics;\nusing System.Globalization;\n'
+                                               'using System.IO;\nusing System.IO.Compression;\nusing System.Runtime.InteropServices;\nusing System.Text;\n'
+                                               'using System.Text.RegularExpressions;\nstatic class Uplink\n{\n' + '\n'.join(helpers) + '\n' + pure + main + '}\n')
+        exe = os.path.join(d, 't.exe')
+        r = subprocess.run([CSC, '/nologo', '/r:System.IO.Compression.dll', '/out:' + exe, cs], capture_output=True, text=True, timeout=300,
+                           creationflags=silent_exe.CREATE_NO_WINDOW)
+        builds.append(r.returncode)
+        if r.returncode:
+            print(r.stdout[-3000:])
+        return exe if r.returncode == 0 and os.path.exists(exe) else None
+    prog = silent_exe.Runner(build)
+    check('the CD code builds on its own (csc)', prog.exe is not None)
+    if not prog.exe:
         sys.exit(1)
+    silent_exe.check_prove(check, prog.exe)
+    silent_exe.check_retry(check, prog, ['tnbat'])
 
     def run(*args):
-        return subprocess.run([exe] + list(args), capture_output=True, text=True, timeout=600).stdout.strip()
+        return prog(list(args)).stdout.strip()
+
+    def runb(*args):
+        return prog(list(args), text=False).stdout
 
     def put(name, data, mode='wb'):
         p = os.path.join(tmp, name)
@@ -290,11 +323,11 @@ try:
     check('Minimal: nothing left to add after that', run('missing', p2048, mini) == '')
     check('nothing written outside TNOVA (a path out of it in the list is ignored)', not os.path.exists(os.path.join(tmp, 'evil.res')) and
           not any(f.lower() == 'evil.res' for r, _, fs in os.walk(tmp) for f in fs))
-    lv = subprocess.run([exe, 'level2', os.path.join(mini, 'TN.CFG')], capture_output=True).stdout
+    lv = runb('level2', os.path.join(mini, 'TN.CFG'))
     check('TN.CFG: install_level 0 -> 2, nothing else', lv == b'sound_path c:\\tnova\\sound+D:\\sound\r\ntarg_dir c:\\tnova\r\ncd_dir D:\r\ninstall_level 2\r\n')
-    lv = subprocess.run([exe, 'level2', put('cfg/nolevel.cfg', b'cd_dir D:\r\n')], capture_output=True).stdout
+    lv = runb('level2', put('cfg/nolevel.cfg', b'cd_dir D:\r\n'))
     check('TN.CFG without install_level: install_level 2 added', lv == b'cd_dir D:\r\ninstall_level 2\r\n')
-    check('_TN.BAT: the copy\'s own exe', subprocess.run([exe, 'tnbat'], capture_output=True).stdout == b'@echo off\r\nc:\\tnova\\__ff.exe %1 %2 %3 %4 %5 %6\r\n')
+    check('_TN.BAT: the copy\'s own exe', runb('tnbat') == b'@echo off\r\nc:\\tnova\\__ff.exe %1 %2 %3 %4 %5 %6\r\n')
     check('the CD\'s exe read from the image', run('isobytes', p2352, '__FF.EXE') == '3000 ' + sha(files['__FF.EXE']))
     en_m, fr_m = put('mix/en.res', bytes(8312)), put('mix/fr.res', b'f' * 8336)
     check('same DATA file: they match', run('mix', en_m, en_m) == 'match')
@@ -304,13 +337,13 @@ try:
 
     # ---- TN.CFG
     steam = 'digi_num 3\r\nmidi_num 3\r\nsound_path c:\\tnova\\sound+D:\\sound\r\ntarg_dir c:\\tnova\r\ncd_dir D:\r\ninstall_level 2\r\n'
-    got = subprocess.run([exe, 'cfg', put('cfg/a.cfg', steam.encode(), 'wb')], capture_output=True).stdout
+    got = runb('cfg', put('cfg/a.cfg', steam.encode(), 'wb'))
     check('TN.CFG already C:\\TNOVA and D: is left as it is', got == steam.encode())
     other_cfg = ('digi_num 3\r\nsound_path C:\\GAMES\\TNOVA\\sound+E:\\sound\r\nmovie_path c:\\games\\tnova\\movie+E:\\movie\r\ntarg_dir C:\\GAMES\\TNOVA\r\n'
                  'maps_path c:\\games\\tnova\\maps+E:\\maps\r\ncd_dir E:\r\ninstall_level 2\r\njoystick 3\r\nmidi_io 544\r\n')
     want = ('digi_num 3\r\nsound_path c:\\tnova\\sound+D:\\sound\r\nmovie_path c:\\tnova\\movie+D:\\movie\r\ntarg_dir c:\\tnova\r\n'
             'maps_path c:\\tnova\\maps+D:\\maps\r\ncd_dir D:\r\ninstall_level 2\r\njoystick 3\r\nmidi_io 544\r\n')
-    got = subprocess.run([exe, 'cfg', put('cfg/b.cfg', other_cfg.encode(), 'wb')], capture_output=True).stdout
+    got = runb('cfg', put('cfg/b.cfg', other_cfg.encode(), 'wb'))
     check('TN.CFG of C:\\GAMES\\TNOVA with the CD on E: -> C:\\TNOVA and D:, nothing else', got == want.encode())
 
     # ---- the conf files (TN+ reads cpu_cycles in the main one; the launcher the imgmount line of the launch one)
@@ -348,6 +381,82 @@ try:
     check('DOSBox copied without its exe (written as dosbox-staging.exe apart), uninstaller, own conf, captures, logs',
           got == ['SDL2.dll', 'resources/drives/y.conf'])
     check('a made-up exe has no DOSBox version', run('dosver', fake) == 'none')
+
+    # ---- the official DOSBox Staging zip, unzipped (one root folder dosbox-staging-v0.83.1: dosbox.exe and
+    # dosbox_with_debugger.exe, DLLs, resources\, plugins\, doc\, no conf): picked as that folder or the one above it
+    off = os.path.join(tmp, 'Downloads', 'dosbox-staging-windows-x64-v0.83.1')
+    inner = os.path.join(off, 'dosbox-staging-v0.83.1')
+    for f, d in (('dosbox.exe', b'MZ the exe'), ('dosbox_with_debugger.exe', b'MZ debugger'), ('SDL2.dll', b'sdl'), ('libfluidsynth-3.dll', b'fs'),
+                 ('resources/freedos-cpi/ega.cpx', b'cpi'), ('plugins/readme.txt', b'pl'), ('doc/manual.txt', b'doc'), ('LICENSE.txt', b'gpl')):
+        put(os.path.relpath(os.path.join(inner, f), tmp), d)
+    os.makedirs(os.path.join(off, 'empty folder'), exist_ok=True)
+    put(os.path.relpath(os.path.join(off, 'notes.txt'), tmp), b'n')
+    check('official zip: its exe found from the folder it was unzipped into', run('dosexe', off) == os.path.join(inner, 'dosbox.exe'))
+    check('official zip: ... and from its own folder (never dosbox_with_debugger.exe)', run('dosexe', inner) == os.path.join(inner, 'dosbox.exe'))
+    two = os.path.join(tmp, 'two')
+    put('two/a/dosbox.exe', b'MZ'); put('two/b/dosbox.exe', b'MZ')
+    check('two DOSBox folders inside: none taken (the player picks one)', run('dosexe', two) == 'none')
+    db = os.path.join(tmp, 'copy2', '_DOSBOX')
+    check('official zip -> the copy\'s _DOSBOX: done', run('dosboxcopy', off, db) == 'True')
+    got = sorted(os.path.relpath(os.path.join(r, f), db).replace('\\', '/') for r, _, fs in os.walk(db) for f in fs)
+    check('... the whole folder (DLLs, resources, plugins), its exe as dosbox-staging.exe, our three conf files',
+          got == ['LICENSE.txt', 'SDL2.dll', 'doc/manual.txt', 'dosbox-staging.conf', 'dosbox-staging.exe', 'dosbox_terranova_windows.conf',
+                  'dosbox_terranova_windows_launch.conf', 'dosbox_with_debugger.exe', 'libfluidsynth-3.dll', 'plugins/readme.txt',
+                  'resources/freedos-cpi/ega.cpx'])
+    check('... dosbox-staging.exe is the player\'s dosbox.exe, byte for byte', open(os.path.join(db, 'dosbox-staging.exe'), 'rb').read() == b'MZ the exe')
+    check('... its own dosbox-staging.conf next to the exe (portable: the player\'s settings are not read), comments only',
+          all(l.startswith('#') for l in open(os.path.join(db, 'dosbox-staging.conf')).read().splitlines() if l.strip()))
+    check('... the player\'s DOSBox folder untouched', sorted(os.listdir(inner)) == ['LICENSE.txt', 'SDL2.dll', 'doc', 'dosbox.exe', 'dosbox_with_debugger.exe',
+                                                                                  'libfluidsynth-3.dll', 'plugins', 'resources'])
+    # its version, read from the version block only (a DLL named dosbox.exe: never started)
+    for ver, want in (('0.83.1.0', '0.83.1 ok'), ('0.81.2.0', '0.81.2 old')):
+        vd = os.path.join(tmp, 'ver_' + ver); os.makedirs(vd)
+        vcs = os.path.join(vd, 'v.cs')
+        open(vcs, 'w').write('using System.Reflection;\n[assembly: AssemblyProduct("DOSBox Staging")]\n[assembly: AssemblyTitle("DOSBox Staging DOS Emulator")]\n'
+                             '[assembly: AssemblyCompany("DOSBox Staging")]\n[assembly: AssemblyFileVersion("%s")]\nclass V { }\n' % ver)
+        r = subprocess.run([CSC, '/nologo', '/target:library', '/out:' + os.path.join(vd, 'dosbox.exe'), vcs], capture_output=True, text=True, timeout=300,
+                           creationflags=silent_exe.CREATE_NO_WINDOW)
+        if r.returncode == 0 and os.path.exists(os.path.join(vd, 'dosbox.exe')):
+            check('DOSBox Staging %s: version read from its version block: %s' % (ver, want), run('dosver', os.path.join(vd, 'dosbox.exe')) == want)
+        else:
+            check('a version block made for DOSBox Staging %s (csc)' % ver, False)
+
+    # ---- Steam and GOG copies are never a CD install (GOG's 1.08: its Beta branch is the advice)
+    def tree(root, files):
+        for f in files:
+            put(os.path.join(root, f), b'x')
+        return os.path.join(tmp, root)
+    gog108 = tree('gog108', ['dosboxTerraNova.conf', 'goggame-1434984562.info', 'DOSBOX/dosbox.exe', 'TN/TN.CFG', 'TN/DATA/RESMISS.RES', 'TN/__FF.EXE',
+                             'CD/TNF108.ISO'])
+    gogbeta = tree('gogbeta', ['goggame-1434984562.info', 'TNOVA/TN.CFG', 'TNOVA/DATA/RESMISS.RES', '_DOSBOX/dosbox-staging.exe',
+                               '_DOSBOX/dosbox_terranova_windows.conf'])
+    steamc = tree('steamapps/common/Terra Nova Strike Force Centauri', ['TNOVA/TN.CFG', 'TNOVA/DATA/RESMISS.RES', '_DOSBOX/dosbox-staging.exe'])
+    steamnodos = tree('steamapps/common/TN2', ['TNOVA/TN.CFG', 'TNOVA/DATA/RESMISS.RES'])
+    cdinst = tree('cdinst/GAMES', ['TNOVA/TN.CFG', 'TNOVA/DATA/RESMISS.RES', 'TNOVA/__FF.EXE'])
+    check('GOG\'s 1.08 build: "gog108" (the Beta branch advice)', run('store', gog108) == 'gog108')
+    check('GOG\'s Beta branch: a store copy', run('store', gogbeta) == 'store')
+    check('Steam: a store copy', run('store', steamc) == 'store')
+    check('Steam without its DOSBox: still a store copy', run('store', steamnodos) == 'store')
+    check('a CD install: none of these', run('store', cdinst) == 'none' and run('store', os.path.join(cdinst, 'TNOVA')) == 'none')
+
+    # ---- an image cut short is refused when it is picked (the disc's own size, in its volume descriptor)
+    check('a whole image: whole', run('short', p2048) == 'whole' and run('short', p2352) == 'whole')
+    cut = put('cd/cut.iso', iso[:len(iso) - 2048])
+    check('an image cut short (2048): refused, with the sizes', run('short', cut).startswith('This image is incomplete: '))
+    cutraw = put('cd/cut.img', raw(iso, 1)[:-2352 * 2])
+    check('an image cut short (raw 2352): refused', run('short', cutraw).startswith('This image is incomplete: '))
+
+    # ---- TN.CFG byte for byte: only the lines changed differ, whatever other bytes it holds (no encoding change)
+    odd = (b'digi_num 3\r\nplayer_name Ren\xe9 \xff\xfe\x80 \xc3\r\nsound_path C:\\GAMES\\TNOVA\\sound+E:\\sound\r\ntarg_dir C:\\GAMES\\TNOVA\r\n'
+           b'cd_dir E:\r\ninstall_level 1\r\nlast \xe9\xe8')
+    want = (b'digi_num 3\r\nplayer_name Ren\xe9 \xff\xfe\x80 \xc3\r\nsound_path c:\\tnova\\sound+D:\\sound\r\ntarg_dir c:\\tnova\r\n'
+            b'cd_dir D:\r\ninstall_level 2\r\nlast \xe9\xe8')
+    runb('cfgbytes', put('cfg/odd.cfg', odd), os.path.join(tmp, 'cfg', 'odd.out'))
+    check('TN.CFG with bytes that are not text: kept byte for byte, only its paths and install_level changed',
+          open(os.path.join(tmp, 'cfg', 'odd.out'), 'rb').read() == want)
+    same = b'targ_dir c:\\tnova\r\ncd_dir D:\r\ninstall_level 2\r\nname \xff\xe9\r\n'
+    runb('cfgbytes', put('cfg/same.cfg', same), os.path.join(tmp, 'cfg', 'same.out'))
+    check('TN.CFG with nothing to change: the same bytes', open(os.path.join(tmp, 'cfg', 'same.out'), 'rb').read() == same)
 
     # ---- real files
     img = os.environ.get('UPLINK_CD_IMG')

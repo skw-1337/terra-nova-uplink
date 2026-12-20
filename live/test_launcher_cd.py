@@ -126,6 +126,9 @@ main = r'''
             case "short": using (CdSrc c = CdOpenFile(a[1], out why)) Console.WriteLine(c == null ? "null " + why : CdNotTn(c) ?? CdShort(c) ?? "whole"); break;
             case "cfgbytes": File.WriteAllBytes(a[2], CdCfgBytes(File.ReadAllBytes(a[1]))); break;
             case "dosboxcopy": { long d = 0; Console.WriteLine(CdCopyDosbox(CdDosboxExe(a[1]), a[2], ref d, null)); break; }
+            case "cdinstall": Console.WriteLine(CdInstall(a[1]) ? "cd" : "no"); break;
+            case "place": Console.WriteLine(CdPlaceBad(a[1], a[2] == "-" ? null : a[2], a[3] == "-" ? null : a[3]) ?? "ok"); break;
+            case "target": Console.WriteLine(CdDefaultTarget(a[1], d => a[2] == "1", t => CdPlaceBad(t, a[3] == "-" ? null : a[3], null))); break;
         }
     }
 '''
@@ -425,7 +428,7 @@ try:
     def tree(root, files):
         for f in files:
             put(os.path.join(root, f), b'x')
-        return os.path.join(tmp, root)
+        return os.path.normpath(os.path.join(tmp, root))
     gog108 = tree('gog108', ['dosboxTerraNova.conf', 'goggame-1434984562.info', 'DOSBOX/dosbox.exe', 'TN/TN.CFG', 'TN/DATA/RESMISS.RES', 'TN/__FF.EXE',
                              'CD/TNF108.ISO'])
     gogbeta = tree('gogbeta', ['goggame-1434984562.info', 'TNOVA/TN.CFG', 'TNOVA/DATA/RESMISS.RES', '_DOSBOX/dosbox-staging.exe',
@@ -438,6 +441,45 @@ try:
     check('Steam: a store copy', run('store', steamc) == 'store')
     check('Steam without its DOSBox: still a store copy', run('store', steamnodos) == 'store')
     check('a CD install: none of these', run('store', cdinst) == 'none' and run('store', os.path.join(cdinst, 'TNOVA')) == 'none')
+
+    # ---- a game installed from a CD (Change > Another folder opens the helper on it; its card shows at once)
+    check('a CD install is one; Steam, GOG\'s Beta and 1.08, a folder without TN.CFG are not',
+          run('cdinstall', cdinst) == 'cd' and run('cdinstall', steamc) == 'no' and run('cdinstall', steamnodos) == 'no'
+          and run('cdinstall', gogbeta) == 'no' and run('cdinstall', gog108) == 'no' and run('cdinstall', tree('notn', ['TNOVA/DATA/RESMISS.RES'])) == 'no')
+    cdready = tree('cdready', ['TNOVA/TN.CFG', 'TNOVA/DATA/RESMISS.RES', '_DOSBOX/dosbox-staging.exe', '_DOSBOX/dosbox_terranova_windows.conf'])
+    check('a CD copy already prepared (PLAY starts it): not one', run('cdinstall', cdready) == 'no')
+
+    # ---- where the copy may go: never in his game, his DOSBox, a Steam or GOG game; the default next to the launcher
+    dosd = tree('dosb/DOSBox Staging', ['dosbox.exe'])
+    check('place: inside his game refused, the game itself too', run('place', os.path.join(cdinst, 'TNOVA', 'x'), cdinst, '-') == 'Pick a folder outside your game\'s folder'
+          and run('place', cdinst, cdinst, '-') == 'Pick a folder outside your game\'s folder')
+    check('place: next to his game is fine (a name that only starts the same too)', run('place', os.path.join(tmp, 'cdinst', 'GAMES2'), cdinst, dosd) == 'ok')
+    check('place: inside DOSBox\'s folder refused', run('place', os.path.join(dosd, 'copy'), cdinst, dosd) == 'Pick a folder outside DOSBox\'s folder')
+    check('place: inside a Steam or GOG game refused', run('place', os.path.join(steamc, 'copy'), '-', '-') == 'Pick a folder outside the Steam or GOG game'
+          and run('place', os.path.join(gogbeta, 'a', 'b'), '-', '-') == 'Pick a folder outside the Steam or GOG game'
+          and run('place', os.path.join(gog108, 'copy'), '-', '-') == 'Pick a folder outside the Steam or GOG game')
+    lroot = tree('apps/Terra Nova Uplink', ['Terra Nova Uplink.exe'])
+    sib = os.path.join(tmp, 'apps', 'Terra Nova (CD copy)')
+    check('default place: next to the launcher\'s folder', run('target', lroot, '1', '-') == sib)
+    check('default place: inside it when its parent takes no folder', run('target', lroot, '0', '-') == os.path.join(lroot, 'Terra Nova (CD copy)'))
+    put(os.path.join(sib, 'x'), b'x')
+    check('default place: the next free name when one is in use', run('target', lroot, '1', '-') == os.path.join(tmp, 'apps', 'Terra Nova (CD copy 2)'))
+    check('default place: not in his game (his game is the launcher\'s parent): inside the launcher\'s folder... also his, so the first one shown',
+          run('target', lroot, '1', os.path.join(tmp, 'apps')) == os.path.join(tmp, 'apps', 'Terra Nova (CD copy 2)'))
+    os.makedirs(os.path.join(tmp, 'apps2', 'TNOVA'))
+    lroot2 = tree('apps2/Uplink', ['Terra Nova Uplink.exe'])
+    check('default place: not next to the launcher when that is inside his game folder... the launcher\'s own folder is too: first shown',
+          run('target', lroot2, '1', os.path.join(tmp, 'apps2')) == os.path.join(tmp, 'apps2', 'Terra Nova (CD copy)'))
+    lst = tree('steamapps/common/Terra Nova Strike Force Centauri/Uplink', ['Terra Nova Uplink.exe'])
+    check('default place: a launcher kept in a Steam game folder: the first place, refused on screen (never written there)',
+          run('target', lst, '1', '-') == os.path.join(steamc, 'Terra Nova (CD copy)') and run('place', os.path.join(steamc, 'Terra Nova (CD copy)'), '-', '-') != 'ok')
+    check('the default place goes through CdPlaceBad, and so does the place the player picks', "CdDefaultTarget(Root, CanWrite, t => CdPlaceBad(t, mineDir, dd))" in src
+          and "(why = CdPlaceBad(full, mineDir, dosExe != null ? Path.GetDirectoryName(dosExe) : null)) != null" in src)
+    check('Change > Another folder on a CD install opens the helper; the card shows at once (quiet)', 'if (!CdInstall(Game())) return false;' in src
+          and 'if (!loading) CdCard();' in src and 'FailShow(NoStartInfo("nodosbox"), Mode.Play, false, true)' in src)
+    check('the ISO log line guesses nothing; the progress line counts bytes while the ISO is written',
+          'another pressing' not in src and 'sha = CdWriteIso(c, c.Sectors, iso, s => g2(s * 2048));' in src)
+    check('no "Drive E::"', '" + cdDrive + ": the Terra Nova CD"' not in src)
 
     # ---- an image cut short is refused when it is picked (the disc's own size, in its volume descriptor)
     check('a whole image: whole', run('short', p2048) == 'whole' and run('short', p2352) == 'whole')

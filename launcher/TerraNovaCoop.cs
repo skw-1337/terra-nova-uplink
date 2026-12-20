@@ -483,6 +483,7 @@ static partial class Uplink
         loading = false;
         ShowPage(PageAtStart());
         Fit();
+        CdCard();                                             // (after the scaling: the card is placed in scaled pixels)
         // a new Uplink since the last look at What's new: said once
         if (Cfg("uplink_sha") != "" && Cfg("news_seen") != Cfg("uplink_sha") && File.Exists(NewsFile))
             form.Shown += delegate { const string upd = "Updated: see What's new, bottom left."; Remember(upd, CGreen); toast.Say(upd, CGreen); };
@@ -3663,7 +3664,7 @@ static partial class Uplink
         string old = OldGog();
         if (old != null && MessageBox.Show(form, "GOG Galaxy's default build of Terra Nova (1.08) is in " + old + ". " + OLD_GOG_WHY + "\r\n\r\n" + OLD_GOG_HOW +
                 "\r\n\r\n" + "Pick another Terra Nova folder now?", TITLE, MessageBoxButtons.YesNo) != DialogResult.Yes) return false;
-        PickGame();
+        if (PickGame()) return false;                         // (a game installed from a CD: Set up a CD copy was opened)
         return Game() != null;
     }
 
@@ -3833,6 +3834,7 @@ static partial class Uplink
         gameLine.Invalidate(); gameLine2.Invalidate();
         if (!loading) MusicUi();                              // (a ROM dump kept in that game's folder)
         LegacyUi();                                           // (an earlier beta's editor changed that game: Maps page)
+        if (!loading) CdCard();                               // (a game installed from a CD: its card at once)
     }
 
     // Change (and a click on the folder's line): every Terra Nova found on the PC, looked for again each time, the
@@ -3893,24 +3895,29 @@ static partial class Uplink
         return path;                                              // (then cut at its end: EndEllipsis)
     }
 
-    static void PickGame()
+    // (true: the folder is a game installed from a CD, and Set up a CD copy was opened on it)
+    static bool PickGame()
     {
         using (FolderBrowserDialog d = new FolderBrowserDialog())
         {
             d.Description = "Pick the Terra Nova folder (the one that contains TNOVA)";
-            if (d.ShowDialog(form) != DialogResult.OK) return;
+            if (d.ShowDialog(form) != DialogResult.OK) return false;
             string p = d.SelectedPath;
             if (!IsGame(p) && IsGame(Path.GetDirectoryName(p) ?? "")) p = Path.GetDirectoryName(p);
             if (!IsGame(p))
             {
                 bool old = IsOldGog(p) || IsOldGog(Path.GetDirectoryName(p) ?? "");
                 MessageBox.Show(form, old ? OLD_GOG : "That folder has no TNOVA\\DATA\\RESMISS.RES: pick the folder that contains TNOVA.", TITLE);
-                return;
+                return false;
             }
             if (!Installs().Exists(x => string.Equals(x, p, StringComparison.OrdinalIgnoreCase)))
                 Set("game_dirs", (Cfg("game_dirs") + "|" + p).Trim('|'));          // kept in the list
             Set("game_dir", p); SaveCfg(); ShowGame(); FillMissions(); RefreshUi();
         }
+        if (!CdInstall(Game())) return false;
+        Log("game: installed from a CD, Set up a CD copy opened");
+        CdHelpOpen();                                         // (step 1 taken from it)
+        return true;
     }
 
     // the first HOST A GAME / JOIN A FRIEND of this install: what to expect of the co-op, once (coop_warned)
@@ -4393,16 +4400,20 @@ static partial class Uplink
 
     // said: in the log, as the last red line (statusRed), to the map viewer's mission line; then the card, on the page
     // of what failed. A toast only when another page is shown (on that page the card says it)
-    static void FailShow(FailInfo f, Mode? m, bool again)
+    static void FailShow(FailInfo f, Mode? m, bool again, bool quiet = false)
     {
         string line = f.Title + ". " + f.Cause;
-        statusRed = true;
-        Log("== " + line);
-        Remember(line, CRed);
-        int pm = playing;
-        if (pm > 0) PlayStatus(pm, line, CRed);
+        if (!quiet)
+        {
+            statusRed = true;
+            Log("== " + line);
+            Remember(line, CRed);
+            int pm = playing;
+            if (pm > 0) PlayStatus(pm, line, CRed);
+        }
         Ui(delegate {
             if (failCard == null) return;
+            cdCard = quiet;
             failTitle = f.Title; failCause = f.Cause;
             failMode = again ? m : null;
             Surface pg = pages[PageOf(m)];
@@ -4417,11 +4428,21 @@ static partial class Uplink
             failOn = true;
             failCard.Visible = true;
             failCard.BringToFront();
-            if (toast != null) { if (pageNow != PageOf(m)) toast.Say(line, CRed); else toast.Drop(); }
+            if (toast != null && !quiet) { if (pageNow != PageOf(m)) toast.Say(line, CRed); else toast.Drop(); }
         });
     }
 
     static void FailHide() { Ui(delegate { if (failCard != null) { failOn = false; failCard.Visible = false; } }); }
+
+    // a game installed from a CD, picked as the game: its card on the Play page at once (quiet: not a failure, no toast),
+    // not only once PLAY has refused it. Another game picked: that card goes (a failure's card stays)
+    static bool cdCard;
+    static void CdCard()
+    {
+        string g = Game();
+        if (!busy && CdInstall(g)) { if (!cdCard || !failOn) { Log("game: installed from a CD, no DOSBox from Steam or GOG: " + g); FailShow(NoStartInfo("nodosbox"), Mode.Play, false, true); } }
+        else if (cdCard) { cdCard = false; FailHide(); }
+    }
 
     // ---- the game or Uplink closed by itself: said only on evidence, never guessed. The bridge's lines when the game
     // went (live\tnre.py: DOSBox's own "ABORT" line, or its exit code 0x3 / 0xc0000409 / 0xc0000005: an error of the

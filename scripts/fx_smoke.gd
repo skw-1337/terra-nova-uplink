@@ -12,9 +12,10 @@ const TNData = preload("res://scripts/tn_data.gd")
 const MAX := 224
 const PER_CLOUD := 44
 const FULL := 190.0            # particles of the game's fresh cloud
-const GONE_MS := 600           # a cloud the game no longer sends: no new billows
-const FADE := 1.2              # ... and its billows fade out in that many seconds: the game's cloud is gone (a guest's
-                               # grenade cloud the game ended in 0.6 s stood 7 s in both windows, 20/12/2026)
+const GONE_MS := 600           # a cloud the game no longer sends (no packet at all for that long): no new billows
+const FADE := 1.0              # ... and its billows fade out in that many seconds: the game's cloud is gone (a guest's
+                               # grenade cloud the game ended in 0.6 s stood 7 s in both windows, 20/12/2026). A cloud
+                               # left out of a packet is gone at once (sent()): billows end within ~1.1 s of the game's.
 var v: Node                    # the viewer
 var node: MultiMeshInstance3D
 var mat: ShaderMaterial
@@ -84,6 +85,18 @@ func cloud(idx: int, centre: Vector3, n: int) -> void:
 	c[1] = n
 	c[2] = v._ticks()
 	c[5] = -1.0
+
+
+# after each smoke packet (viewer.gd _live_smoke): its clouds are every cloud the game has now (the bridge's and the
+# guest's packets list them all, an empty one when the last is over), so one left out ended in the game: its
+# billows start fading now, not GONE_MS later (the host's cloud ended at +6.2 s and its billows went at +8.1 s)
+func sent(ids: Dictionary) -> void:
+	var now: float = v._ticks() / 1000.0
+	for idx in clouds:
+		var c: Array = clouds[idx]
+		if int(idx) != 999999 and not ids.has(idx) and float(c[5]) < 0.0:
+			c[2] = 0
+			c[5] = now
 
 
 # is this point inside a cloud drawn here (the game's own discs there are left out)

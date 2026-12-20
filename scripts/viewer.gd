@@ -12278,6 +12278,8 @@ func _live_smoke(q: PackedByteArray) -> void:
 				fx_smoke.cloud(q.decode_s32(at), Vector3(q.decode_float(at + 4), q.decode_float(at + 12),
 						q.decode_float(at + 8)), q.decode_u16(at + 16))
 			at += 18 + 14 * q.decode_u16(at + 16)
+		if fx_smoke != null:                            # (every packet lists all the game's clouds: one left out is gone)
+			fx_smoke.sent(smoke_clouds)
 		return
 	var o := 5
 	for _c in q[4]:

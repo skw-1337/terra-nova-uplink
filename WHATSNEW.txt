@@ -1,6 +1,6 @@
 TERRA NOVA UPLINK - WHAT'S NEW
 
-2.8 beta 5
+2.8
 
 [ CO-OP ]
 - Fixed the host's game closing when the guest's name was on a squadmate's
@@ -281,11 +281,6 @@ TERRA NOVA UPLINK - WHAT'S NEW
   the target's text any more)
 - Accessibility: Enemy triangles, a switch of its own (off by default):
   a small triangle over hostile units in the colour-blind modes
-- Mission editor (experimental): it edits a copy, never your game, and puts
-  back the files an earlier beta changed (see the Maps page). Alt frees the
-  mouse
-- Mission editor: Play this mission while the game runs starts it again
-  with your changes. STOP waits for your answer about unsaved changes
 - Updates: when an update is ready, Update now shows bottom left, its files
   already downloaded
 - Terra Nova Plus 1.2.8 (beta): its own notes are on its page
@@ -342,6 +337,27 @@ TERRA NOVA UPLINK - WHAT'S NEW
   while the game runs.
 - Co-op: two players on different versions are told who runs what ("Your
   friend is on Uplink 2.8 beta") instead of a session that breaks.
+
+2.7.2
+- The game no longer closes by itself in the middle of a mission. It came
+  from Terra Nova Plus (every version since 1.2.0). Uplink now installs
+  Terra Nova Plus 1.2.10 for PLAY, and a co-op build with the same fix for
+  HOST A GAME.
+- PLAY: the game starts directly, without the edition's DOS menu ("Press a
+  number key"), and the turrets fire again: most of them turned toward you
+  but never fired.
+
+2.7.1
+- Updates are checked before they replace anything, and nothing is replaced
+  while the game runs. Offline, Uplink simply plays the version you have.
+- Beta versions, if you want them: Settings > Beta updates (off unless you
+  switch it on). When a beta is out the launcher tells you once, then a small
+  badge stays at the bottom of the side bar.
+- Tools > Roll back to previous version.
+- Co-op: when your friend runs another version, the launcher says which.
+- If the launcher keeps asking to restart without updating (a folder name
+  with accents, such as é), open "Terra Nova Uplink.new.exe" in its folder
+  once.
 
 2.7
 - New launcher: Play, Co-op, Maps, In game and Settings each have their page.

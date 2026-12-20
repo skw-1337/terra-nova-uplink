@@ -577,10 +577,13 @@ func _run() -> void:
 	check(back > cut, "the link back to normal: the rate goes up again", "%d -> %d" % [cut, back])
 
 	# --- the guest leaves (window closed) and comes back; the host is in a mission (his bridge's 'HST': state 9)
+	# (as host_state.py sends it: no video playing, frame 0xFFFF at 16; a frame 0 there is a video held on its first
+	# frame, and the host's lobby controls hide over it since 7a03de1)
 	var hst := func(st: int) -> void:
 		var h := "HST".to_ascii_buffer()
 		h.append_array(PackedByteArray([1, st, 30, 0]))
 		h.resize(18)
+		h.encode_u16(16, 0xFFFF)
 		fx_out.put_packet(h)
 	hst.call(9)
 	await until(func(): return host.host_game == 9, 1.0)

@@ -42,9 +42,37 @@ if '--cam' in sys.argv:
 SIG = re.compile(re.escape(bytes.fromhex('8b15')) + b'(....)' + re.escape(bytes.fromhex('c1fa108d04d50000000001d0c1e00201d005')) +
                  b'(....)' + re.escape(bytes.fromhex('668b15')) + b'(....)' + re.escape(bytes.fromhex('668b401b01d066a3')) +
                  b'(....)' + re.escape(bytes.fromhex('66a1')) + b'(....)' + re.escape(bytes.fromhex('66a3')) + b'(....)', re.S)
-code = g.read(0x200000, 0x140000)
-caps = [([struct.unpack('<I', m.group(i))[0] for i in range(1, 7)], m.end()) for m in SIG.finditer(code)]
-caps = [c for c in caps if all(0x300000 <= v < 0x500000 for v in c[0])]   # le code reloge (pas une copie brute)
+KNOWN_MASTERS = (0x3C3240, 0x3C32F0)    # entity table of the English (Steam / GOG) and the French exe
+
+
+def read_camera():
+    code = g.read(0x200000, 0x140000)
+    caps = [([struct.unpack('<I', m.group(i))[0] for i in range(1, 7)], m.end()) for m in SIG.finditer(code)]
+    return code, [c for c in caps if all(0x300000 <= v < 0x500000 for v in c[0])]   # le code reloge (pas une copie brute)
+
+
+# An unknown entity table closes the player's game (exit 7 below): one wrong read while the game loads must not do it.
+# The same unknown value has to come back on `hold` reads in a row (2 s); a known one, or no signature, is used at once.
+# Still changing after `tries` reads: 'unsteady' (exit 1, the launcher tries again, as for a game not ready).
+def settle_camera(read, known=KNOWN_MASTERS, hold=5, gap=0.5, tries=12, sleep=time.sleep):
+    run, last = 0, None
+    for n in range(tries):
+        if n:
+            sleep(gap)
+        code, caps = read()
+        if not caps or caps[0][0][1] in known:
+            return code, caps, None
+        run = run + 1 if caps[0][0][1] == last else 1
+        last = caps[0][0][1]
+        if run >= hold:
+            return code, caps, 'unknown'
+    return code, caps, 'unsteady'
+
+
+code, caps, _settle = settle_camera(read_camera)
+if _settle == 'unsteady':
+    print('the game is still loading (entity table not steady): not ready yet', flush=True)
+    sys.exit(1)
 assert caps, 'signature camera introuvable'
 cap = caps[0][0]
 A_PID, A_MASTER, A_HEADYAW, A_CAMHEAD, A_PITCH, A_CAMPITCH = cap
@@ -84,7 +112,7 @@ FR = A_MASTER == 0x3C32F0
 # Only those two exes: the addresses are known for them alone. Another one (the English 1.08 of a CD, a build not seen
 # yet) has the same routines with its data elsewhere, and the English addresses would be written into the wrong places.
 # The bridge stops and says so; exit code 7 tells the launcher not to try again
-if A_MASTER not in (0x3C3240, 0x3C32F0):
+if A_MASTER not in KNOWN_MASTERS:            # (the same unknown value on 5 reads over 2 s: settle_camera)
     print("this version of the game is not one Uplink knows (entity table at %#x): Uplink needs the game of the Steam "
           "edition or GOG's Beta channel. The bridge stops." % A_MASTER, flush=True)
     sys.exit(7)

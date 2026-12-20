@@ -2538,6 +2538,22 @@ def _gm_lock_p(win, rect, box):
     return None
 
 
+def _gm_tick_cols(at, px, py):
+    """the colours of the game's four ticks round its point P (top, left, bottom, right, as objdmg_status_str gives
+    them), each the most common armour colour along its whole line: the cockpit's aiming cross lies over their
+    middles when the lock is under it, and one pixel there gave a building's red ticks green (20/12/2026)"""
+    out = []
+    for pts in ([(x, py - 10) for x in range(px - 3, px + 4)], [(px - 6, y) for y in range(py - 7, py + 7)],
+                [(x, py + 9) for x in range(px - 3, px + 4)], [(px + 6, y) for y in range(py - 7, py + 7)]):
+        n = {}
+        for x, y in pts:
+            v = at(x, y)
+            if v in (0x84, 0x4E, 0x44):
+                n[v] = n.get(v, 0) + 1
+        out.append(max(n, key=lambda v: (n[v], v != 0x84)) if n else 0x84)
+    return tuple(out)
+
+
 def _gmk(flags, lk, who, lab, P, iff):
     return (b'GMK' + struct.pack('<BBHHBBBBB4BHhhB', 1, flags, lk, who, lab['cls'], lab['typ'], lab['kind'],
                                  lab['arg'], lab['bar'], *lab['cols'], lab['metres'],
@@ -2612,7 +2628,7 @@ def hud_drawn_marks(scr, alpha, rect, lock, targs, carte):
                     px, py, ln = q
                     P = (px, py)
                     arm = (0x84, 0x4E, 0x44)
-                    cols = tuple(v if v in arm else 0x84 for v in (at(px, py - 10), at(px - 6, py), at(px, py + 9), at(px + 6, py)))
+                    cols = _gm_tick_cols(at, px, py)
                     held = dict(off=(px - mid[0], py - mid[1]), bar=ln, cols=cols,
                                 aim=at(px - 5, py) in arm and at(px, py - 9) in arm, t=now)
                     st['held'] = {who: held}

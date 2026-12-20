@@ -9323,6 +9323,13 @@ func _mech_steps(node: Node3D, now: int, dt: float, m: Dictionary) -> void:
 			node.set_meta("mech_fade", [node.get_meta("mech_shown"), now])
 		node.remove_meta("mech_pose")               # (no longer eased toward the game's: _smooth_capture)
 		node.remove_meta("feet_off")                 # (on its entity, as the game's standing pose puts it)
+	elif pos.distance_to(was) >= MECH_JUMP:
+		# (put elsewhere in one frame: a teleport, a big correction after lost packets. Its planted point is left where
+		# it was, metres away: both feet re-seated under the body, standing, and the step starts again from there)
+		var s := int(st[0])
+		st[3] = _mech_world(node, r[2 + s])
+		st[4] = Vector2((r[3 - s] as Vector3).x, (r[3 - s] as Vector3).z)
+		st[1] = 0.0
 	else:
 		var s := int(st[0])
 		var d := float(st[1]) + mv.length() + MECH_TURN * turn

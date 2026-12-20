@@ -123,7 +123,6 @@ TERRA NOVA UPLINK - WHAT'S NEW
 [ KNOWN ISSUES ]
 - Known issue: in Operation Sparkplug (mission 29 in START AT), two enemy
   Mech Bipeds can get stuck at the lake's edge, against the cliff.
-- Not in 2.8: the new mission editor (it is planned for 2.9).
 
 2.8 beta 4
 

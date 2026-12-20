@@ -13,13 +13,15 @@ const MAX := 224
 const PER_CLOUD := 44
 const FULL := 190.0            # particles of the game's fresh cloud
 const GONE_MS := 600           # a cloud the game no longer sends: no new billows
+const FADE := 1.2              # ... and its billows fade out in that many seconds: the game's cloud is gone (a guest's
+                               # grenade cloud the game ended in 0.6 s stood 7 s in both windows, 20/12/2026)
 var v: Node                    # the viewer
 var node: MultiMeshInstance3D
 var mat: ShaderMaterial
 var veil: MeshInstance3D
 var veil_mat: StandardMaterial3D
 var bil := []                  # [pos, vel, born (s), life, size0, size1, seed, turn, opacity, cloud or -1]
-var clouds := {}               # game entity -> [centre, particles, msec last sent, billows owed, alive count]
+var clouds := {}               # game entity -> [centre, particles, msec last sent, billows owed, alive count, gone (s) or -1]
 var rng := RandomNumberGenerator.new()
 var buf := PackedFloat32Array()
 var last := 0.0
@@ -77,10 +79,11 @@ func clear() -> void:
 func cloud(idx: int, centre: Vector3, n: int) -> void:
 	var c = clouds.get(idx)
 	if c == null or (c[0] as Vector3).distance_to(centre) > 1.0:
-		c = [centre, n, 0, 10.0, 0]                     # a new one: a first burst of billows
+		c = [centre, n, 0, 10.0, 0, -1.0]               # a new one: a first burst of billows
 		clouds[idx] = c
 	c[1] = n
 	c[2] = v._ticks()
+	c[5] = -1.0
 
 
 # is this point inside a cloud drawn here (the game's own discs there are left out)
@@ -135,6 +138,8 @@ func _process(_dt: float) -> void:
 		if ms - int(c[2]) > GONE_MS:
 			if int(c[4]) <= 0:
 				clouds.erase(idx)
+			elif float(c[5]) < 0.0:
+				c[5] = now
 			continue
 		var thick := sqrt(clampf(float(c[1]) / FULL, 0.0, 1.0))
 		c[3] = minf(float(c[3]) + PER_CLOUD * thick / 7.5 * dt, 12.0)   # (so many alive at once: a billow lasts ~7.5 s)
@@ -155,7 +160,10 @@ func _process(_dt: float) -> void:
 	for b in bil:
 		var age: float = now - float(b[2])
 		var life: float = b[3]
-		if age >= life:
+		var fade := 1.0
+		if int(b[9]) >= 0 and clouds.has(b[9]) and float(clouds[b[9]][5]) >= 0.0:
+			fade = 1.0 - smoothstep(0.0, FADE, now - float(clouds[b[9]][5]))
+		if age >= life or fade <= 0.0:
 			if int(b[9]) >= 0 and clouds.has(b[9]):
 				clouds[b[9]][4] -= 1
 			continue
@@ -167,7 +175,7 @@ func _process(_dt: float) -> void:
 		var k := (1.0 - exp(-0.45 * age)) / 0.45
 		var pos: Vector3 = (b[0] as Vector3) + (b[1] as Vector3) * k + wind * age
 		var size: float = lerpf(b[4], b[5], 1.0 - (1.0 - u) * (1.0 - u))
-		var op: float = float(b[8]) * smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.55, 1.0, u))
+		var op: float = float(b[8]) * smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.55, 1.0, u)) * fade
 		var d := pos.distance_to(eye)
 		inside += op * (1.0 - smoothstep(0.3 * size, 0.95 * size, d))
 		order.append([(pos - eye).dot(fwd), pos, size, op, b[6], age, b[7], 0.74 + 0.26 * smoothstep(0.0, 0.5, u)])

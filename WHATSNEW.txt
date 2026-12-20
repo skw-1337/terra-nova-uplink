@@ -34,7 +34,7 @@ TERRA NOVA UPLINK - WHAT'S NEW
 - Suits in the air no longer seem to step in the host's view: they hold
   one pose until they land.
 - Fixed building pieces staying in the guest's view after they were gone.
-- The French GOG edition can host.
+- The French game can host.
 - The guest gets the right map once at a mission start, with a fresh
   cockpit. "This mission isn't in your game files" when the host plays a
   mission his game doesn't have.

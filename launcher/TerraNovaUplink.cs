@@ -8884,6 +8884,10 @@ static partial class Uplink
         if (NoUpdate) { Status("Updates are off in this folder (no_update.txt): nothing to repair from.", CRed); return; }
         if (!Ask("Download and install everything again? (your settings and keys are kept)")) return;
         Background(delegate {
+            // (everything is removed before it comes again: offline, nothing would be left to play. 404: no
+            // release.json yet, the branches' heads as before)
+            if (!RelLoad() && relCode != 404)
+            { Status("Repair needs the internet: GitHub can't be reached. Nothing was removed.", CRed); return; }   // (why: the log)
             StopAll();
             stopping = false;
             foreach (string d in new[] { "uplink", "godot", "python", "tnplus_src", "tnplus_coop_src", "tmp" })

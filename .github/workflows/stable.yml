@@ -45,6 +45,8 @@ jobs:
           timeout 120 "$RUNNER_TEMP/godot" --headless --audio-driver Dummy --path . --script res://live/test_mech_steps.gd
           timeout 120 "$RUNNER_TEMP/godot" --headless --audio-driver Dummy --path . --script res://live/test_air_pose.gd
           timeout 120 "$RUNNER_TEMP/godot" --headless --audio-driver Dummy --path . --script res://live/test_shards.gd
+      - name: Blast smoke fade (offline)
+        run: timeout 120 "$RUNNER_TEMP/godot" --headless --audio-driver Dummy --path . --script res://live/test_blast_smoke.gd
       - name: Co-op view
         run: GODOT="$RUNNER_TEMP/godot" timeout 600 python3 live/test_coop_view.py
       - name: Co-op guest motion (replay)
@@ -55,6 +57,8 @@ jobs:
         run: python3 live/test_coop_name.py
       - name: Mission saves
         run: timeout 120 python3 live/test_mission_play.py
+      - name: Bridge exit 7 (unknown exe)
+        run: python3 live/test_bridge_exit7.py
       - name: Python compiles
         run: python3 -m compileall -q live tools
 
@@ -66,6 +70,9 @@ jobs:
       - name: TerraNovaCoop.cs is a copy of TerraNovaUplink.cs
         shell: bash
         run: cmp launcher/TerraNovaUplink.cs launcher/TerraNovaCoop.cs
+      - name: Launcher exe rule (csc)
+        shell: bash
+        run: python live/test_launcher_exe.py
       - name: Launchers build
         shell: cmd
         run: |

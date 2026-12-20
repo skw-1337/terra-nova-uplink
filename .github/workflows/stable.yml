@@ -60,7 +60,9 @@ jobs:
       - name: Bridge exit 7 (unknown exe)
         run: python3 live/test_bridge_exit7.py
       - name: Lock box ticks (offline)
-        run: python3 live/test_gm_tick_cols.py
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-numpy
+          python3 live/test_gm_tick_cols.py
       - name: Python compiles
         run: python3 -m compileall -q live tools
 

@@ -132,7 +132,7 @@ main = r'''
         }
     }
 '''
-tmp = tempfile.mkdtemp(prefix='uplink_test_cd_')
+tmp = os.path.realpath(tempfile.mkdtemp(prefix='uplink_test_cd_'))  # long names: GitHub's TEMP is C:\Users\RUNNER~1\..., and .NET's GetFullPath expands it
 try:
     builds = []
 

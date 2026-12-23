@@ -246,7 +246,10 @@ class GameWindow:
                 self.go('watch', 'right with it (%.2f), slow in an earlier game: not written down any more' % r)
         elif self.phase == 'try' and len(last) >= 2:
             self.good = min(last[-2:])
-            if self.good < GOOD and (self.good - self.slow < (1 - self.slow) / 2 or max(last[-2:]) - self.good > EVEN):
+            better, even = self.good - self.slow >= (1 - self.slow) / 2, max(last[-2:]) - self.good <= EVEN
+            if self.good < GOOD and better and not even and len(last) < 4:
+                return                                       # (much better, but for a stumble of the PC: a second or two more)
+            if self.good < GOOD and not (better and even):
                 self.misses += 1                             # (no better, or only by and by: something else has ended)
                 self.rest = now + REST * 2 ** (self.misses - 1)
                 self.again('no faster without its window (%.2f): the window is not why' % self.good)

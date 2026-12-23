@@ -214,6 +214,20 @@ for secs, tries in ((12, 1), (6, 2)):
     check('slow %d s in 20 only: believed after %.0f s, %d tries (%s)' % (secs, d, s5.gw.tries, s5.log[-1:]),
           s5.gw.phase == 'sure' and s5.gw.tries == tries and game_window.known('Fights %d' % secs))
 
+# cured, but for a stumble of the PC in the very seconds that are measured: looked at for a second or two more
+for rates, chip in (((0.9,), 'Stumble 1'), ((1.0, 0.92), 'Stumble 2')):
+    gone = []
+
+    def stumbles(away, t, rates=rates, gone=gone):
+        if not away: return 0.67
+        if not gone: gone.append(t + game_window.SETTLE)     # (its first second without the window, its second one...)
+        return (rates + (1.0,) * 9)[min(8, max(0, int(t - gone[0])))]
+    s5 = Play(stumbles, chip=chip); d = s5.go(60, lambda s: s.gw.phase == 'sure')
+    check('right without its window but for a second at %.2f: believed in %.1f s, %d try' % (min(rates), d, s5.gw.tries),
+          d < 12 and s5.gw.tries == 1 and game_window.known(chip))
+s5 = Play(lambda away, t: 0.67 if not away else 1.0 if int(t * 2) % 4 < 2 else 0.88, chip='Never Even'); d = s5.go(20, lambda s: s.gw.misses)
+check('one that never gets even: given back %.1f s after it went away, nothing written' % s5.away_s, 3.5 < s5.away_s < 5.5 and not game_window.known('Never Even'))
+
 # what brings it back
 for what, set_, unset in (('a page, a box, a pause', lambda s: setattr(s, 'live', False), lambda s: setattr(s, 'live', True)),
                           ('Uplink out of sight or behind', lambda s: setattr(s.w, 'seen', False), lambda s: setattr(s.w, 'seen', True)),

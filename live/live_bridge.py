@@ -5,7 +5,9 @@
 #   --launch : retrouve la mission en cours (nom MISSnn.RES en memoire), lance Uplink dessus en mode
 #   --live et le pilote jusqu'a sa fermeture.   (TNRE_PID = DOSBox du jeu s'il y en a plusieurs)
 import math, os, re, select, socket, struct, sys, threading, time, zlib
+import said
 import tnre
+said.keep_going()                        # (the launcher's window may be closed while the game is played)
 
 # Windows gives a process waits of 15.6 ms unless it asks for finer ones: the loop below asks for 1 ms at a time and got
 # 15.6, 65 turns a second against a game at 100 pictures (the laptop of 13/12/2026: everything on screen in steps, host

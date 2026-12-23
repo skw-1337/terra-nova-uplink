@@ -37,6 +37,7 @@ import time
 
 import game_addr
 import lgres
+import said
 
 CAMPAIGN = [37, 38, 1, 2, 3, 4, 5, 6, 7, 8, 9, 32, 33, 10, 11, 12, 13, 34, 29, 15, 17, 16, 36,
             14, 20, 39, 21, 35, 22, 23, 19, 24, 27, 25, 26, 30, 31]
@@ -429,4 +430,5 @@ def main(argv):
 
 
 if __name__ == '__main__':
+    said.keep_going()
     sys.exit(main(sys.argv[1:]))

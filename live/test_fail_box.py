@@ -484,7 +484,8 @@ ms_env = dict(struct=struct, time=time, sys=sys, os=os, re=re, fail_box=fail_box
               d32=lambda a: copies[0], COPIES=0, photo_tient=lambda now: False, curseur={'menu': 0, 'mission': 0, 'own': 0},
               cur_lock=threading.Lock(), cursor_restore=lambda: None, SKIP_INTRO=False, fichier_mission=lambda: '',
               A_PAUSE=PAUSE, PAL=PAL, FAIL_BOX=adr, BOX_DIALOG=DLG, CARTE_VUE=None, en_mission_jeu=lambda: True,
-              print=lambda *a, **k: said_b.append(' '.join(str(x) for x in a)), pal_ref=None, zlib=__import__('zlib'), cursor_hide=lambda ech, tx, now: None)
+              print=lambda *a, **k: said_b.append(' '.join(str(x) for x in a)), pal_ref=None, zlib=__import__('zlib'), cursor_hide=lambda ech, tx, now: None,
+              gw=None, devant_hw=0x100)
 
 
 class Tx:
@@ -551,6 +552,37 @@ ms_env['en_mission_jeu'] = lambda: True
 frame = (640, 480)
 check('menu_step: a menu\'s mouse frame: at once', (stop_for(0.3) or 9) < 0.11)
 frame = (320, 400)
+stop_for(0.1)
+check('menu_step: the 3D back: mode 0', st_[2] == 0)
+
+
+# menu_step and the game's window out of sight (game_window.py): "the 3D runs" said only while it does, taken back 0.3 s
+# after its last picture (before anything is photographed), at once for a menu's mouse frame and in the photo mode; the
+# photos asked of it
+class Gw:
+    def __init__(self): self.said, self.shots, self.order = [], 0, []
+    def turn(self, live, up): self.said.append((round(clock[0], 2), live, up)); self.order.append(live)
+    def photo(self, grab_): self.shots += 1; self.order.append('photo'); return grab_()
+
+
+ms_env['gw'] = gw_ = Gw()
+for k in range(6):
+    clock[0] += 0.05; copies[0] += 1; st_ = ms(grab, Tx(), *st_)
+check('menu_step, the game\'s window: out of sight while the 3D runs', all(l and up == 0x100 for _, l, up in gw_.said) and not gw_.shots)
+gm2[0x449] = 0x69; t0_ = clock[0]; gw_.said.clear(); gw_.order.clear()
+stop_for(1.0)
+back_ = next((t - t0_ for t, l, _ in gw_.said if not l), None)
+check('menu_step, the game\'s window: back %.2f s after the 3D has stopped, before the first photo' % (back_ or 9),
+      back_ is not None and back_ < 0.42 and gw_.shots and gw_.order.index(False) < gw_.order.index('photo'))
+gm2[0x449] = 0x8A; gw_.said.clear()
+frame = (640, 480); clock[0] += 0.05; copies[0] += 1; st_ = ms(grab, Tx(), *st_)
+check('menu_step, the game\'s window: back at once for a menu', gw_.said and not gw_.said[0][1])
+frame = (320, 400); stop_for(0.1); gw_.said.clear()
+ms_env['photo_tient'] = lambda now: True
+clock[0] += 0.05; copies[0] += 1; st_ = ms(grab, Tx(), *st_)
+check('menu_step, the game\'s window: back for the photo mode', gw_.said and not gw_.said[0][1])
+ms_env['photo_tient'] = lambda now: False
+ms_env['gw'] = None
 stop_for(0.1)
 check('menu_step: the 3D back: mode 0', st_[2] == 0)
 

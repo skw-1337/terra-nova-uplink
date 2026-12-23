@@ -7529,6 +7529,19 @@ func _photo_shot() -> void:
 	photo_busy = false
 
 
+# The graphics chip this window is drawn with and the window's size, said to the bridge every 5 s (it may start later than
+# this window): where showing the game's own window slows the game down, that window is kept out of sight, and a PC
+# remembers it by both (live\game_window.py; a laptop has two chips, and a smaller window leaves them more time)
+var chip_said := -100000
+
+
+func _chip_say() -> void:
+	chip_said = Time.get_ticks_msec()
+	if OS.get_environment("TN_HIDE_WINDOW") != "0":
+		var size := DisplayServer.window_get_size()
+		_play_send(("GPUN%s, %dx%d" % [RenderingServer.get_video_adapter_name(), size.x, size.y]).to_utf8_buffer())
+
+
 func _play_send(bytes: PackedByteArray) -> void:
 	if not bytes.is_empty() and bytes[0] in [0x4B, 0x42, 0x43]:
 		view_drift.input(_ticks())                     # (a key, a button: view_drift.gd)
@@ -8477,6 +8490,8 @@ func _live_update() -> void:
 	_smoke_linger()
 	if play and not guest_win and look_dn != null:
 		_look_dn_send()
+	if play and not guest_win and Time.get_ticks_msec() - chip_said > 5000:
+		_chip_say()
 	if guest_win and sub_last > 0 and _ticks() - sub_last > 300:
 		sub_last = 0                                       # (co-op guest: the host's side views stopped coming, he
 		_sub_views(PackedByteArray([0x53, 0x55, 0x42, 0x56, 0, 0, 0]))   # has a suit again: off, _sub_views)

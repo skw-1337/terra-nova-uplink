@@ -3535,7 +3535,10 @@ class Guest:
         if hz < self.view_hz:
             self.hz_low_t = time.time()
 
+    no_view = False                      # (a moment without a view: his clock starts afresh, game_window.py guest_waits)
+
     def send(self, view):
+        if self.no_view: return
         if not self.remote:
             if self.view_delay > 0 or self.held_views or self.test_hz:   # (tests: TN_COOP_TEST_CTL delay)
                 now = time.time()

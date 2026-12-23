@@ -73,6 +73,8 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq python3-numpy
           python3 live/test_gm_tick_cols.py
+      - name: The game's window out of sight on a small graphics chip (offline)
+        run: python3 live/test_game_window.py
       - name: Python compiles
         run: python3 -m compileall -q live tools
 
@@ -95,6 +97,7 @@ jobs:
         run: |
           python -m pip install -q numpy
           python live/test_fail_box.py
+          python live/test_game_window.py
           python live/test_options_clean.py
       - name: Launchers build
         shell: cmd

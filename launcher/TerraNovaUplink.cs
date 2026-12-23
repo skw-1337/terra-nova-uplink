@@ -210,7 +210,22 @@ static partial class Uplink
                 at.Start();
             };
         form.FormClosing += delegate { AdoptNow(); loading = false; SaveOptions(); stopping = true; quitting = true; UpdPrepStop(); };
-        Application.Run(form);
+        using (Mutex open = MarkOpen()) Application.Run(form);
+    }
+
+    // What every open launcher holds, under a name made from its folder: the bridge looks for it once Uplink's window is
+    // closed (live\game_window.py, launcher_open). Nobody holds it: this launcher was closed during the game, and none
+    // opened since: the bridge closes the game itself
+    static string MarkName()
+    {
+        string s = "Terra Nova Uplink, " + Root.ToLowerInvariant().Replace('\\', '/');
+        return s.Substring(Math.Max(0, s.Length - 200));
+    }
+
+    static Mutex MarkOpen()
+    {
+        try { return new Mutex(false, MarkName()); }
+        catch (Exception e) { Log("its mark: " + e.Message); return null; }
     }
 
     // A Terra Nova Coop folder that updated itself into this launcher: its settings and its TN+ (the co-op build)
@@ -6222,6 +6237,12 @@ static partial class Uplink
         env["TN_ORDER_WHEEL"] = Cfg("order_wheel") == "1" ? "1" : "0";
         env["TN_STRICT_ORDERS"] = Cfg("strict_orders") == "0" ? "0" : "1";
         env["TN_ROUTES"] = Cfg("squad_routes") == "0" ? "0" : "1";
+        // the game's own window out of sight while Uplink draws the mission (live\game_window.py): by itself, where showing
+        // it slows the game down (a small graphics chip); hide_window = 1 in this launcher's ini: always, 0: never. Never
+        // the window of a game the player started himself
+        env["TN_HIDE_WINDOW"] = attachPid > 0 || Cfg("hide_window") == "0" ? "0" : Cfg("hide_window") == "1" ? "1" : "auto";
+        // (this launcher closed during a game, then Uplink's window: the bridge closes the game, as Live does here)
+        env["TN_LAUNCHER"] = attachPid > 0 ? "" : MarkName();
         // Cheats: the bridge's noclip (live\noclip.py; a solo mission only), on TN+'s noclip key, flown with the player's
         // own keys for Forward, Back and the two Sidesteps
         env["TN_CHEATS"] = Cheats() ? "1" : "0";

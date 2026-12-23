@@ -1343,6 +1343,8 @@ if PLAY:
     rx.setblocking(False)
     u32w = ctypes.windll.user32
     win = tnre.dosbox_window()
+    import game_window
+    game_window.left_behind(win, log=lambda m: print(m, flush=True))   # (first of all: a game heard and not seen)
     code2 = g.read(0x2f0000, 0x20000)
     m_lect, m_fil = [struct.unpack('<I', v)[0] for v in re.search(rb'\x0f\xbf\x35(....)\xc1\xe6\x04\x8d\xb6(....)', code2, re.S).groups()]
     m_taille = struct.unpack('<I', re.search(rb'\x0f\xbf\x3d(....)\xa1(....)\x47\xc1\xf8\x10', code2, re.S).group(2))[0] + 2
@@ -2198,6 +2200,8 @@ def handle_input():
             quitter()
         elif pk[:4] == b'GMKV' and len(pk) == 5:          # the viewer draws the game's marks itself (game_marks.gd)
             gm_viewer['t'], gm_viewer['v'] = time.time(), pk[4]
+        elif pk[:4] == b'GPUN':                           # the graphics chip the viewer draws with (viewer.gd _chip_say)
+            if gw is not None: gw.chip_is(pk[4:].decode('utf-8', 'replace'))
         elif pk == b'KINI':                               # Uplink's menu, Controls, Apply: the game's keys now (tnp_keys.py)
             import tnp_keys
             try:
@@ -3310,6 +3314,11 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
         if os.environ.get('TN_DEBUG') and mode != getattr(menu_step, 'dbg', None):
             menu_step.dbg = mode
             print('menus : mode %d (3D arretee %.1f s, cadre %d x %d)' % (mode, now - last_t, fw, fh), file=sys.stderr, flush=True)
+        # the game's window is out of sight only while its 3D runs (game_window.py): back before the first photo below,
+        # and as soon as the 3D stops, whatever follows
+        if gw is not None:
+            try: gw.turn(mode == 0 and now - last_t < 0.3 and fw < 640 and not photo_tient(now), devant_hw)
+            except Exception as ex: gw_off(ex)
         # the game's pause alone (P, no Yes / No box: fail_box.plain_pause): Uplink keeps its 3D view with a "Paused"
         # note, told by the 'MOD' (its byte after the arrow's: 1 = the game's pause; an older viewer reads 13 bytes)
         pause = bool(mode == 1 and PLAY and A_PAUSE and fail_box.plain_pause(
@@ -3384,7 +3393,7 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
         if box is not None:
             tw, th, ech = 320, 400, box
         else:
-            im = grab()
+            im = grab() if gw is None else gw.photo(grab)    # (never one of a window out of sight, nor its old picture)
             if im is None:
                 time.sleep(0.1); return last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw, fh
             H, W = im.shape[:2]
@@ -3952,6 +3961,30 @@ atexit.register(lambda: coop_guard.release(g, 'bridge exit'))   # the cave is)
 if viewer is not None:                    # le jeu ferme (lecture ratee) ou le pont arrete : le visualiseur aussi
     atexit.register(lambda: viewer.poll() is None and viewer.terminate())
 atexit.register(tnre.quiet)               # (last: runs first; a game gone, the handlers above read None as they expect)
+# The game's window out of sight while Uplink draws the mission (game_window.py: on a small graphics chip, showing it
+# slows the whole game down). TN_HIDE_WINDOW = auto (only where that is measured), 1 (always), 0 (never: the launcher
+# says so for a game it did not start). Not without Uplink's own window in front of it. launcher_mark: the name of what
+# each open launcher of that folder holds ('': not a game of its); all of them closed before Uplink's window, none is there
+# to close the game with it: see the end of the loop
+gw, launcher_mark = None, ''
+if PLAY and viewer is not None and os.environ.get('TN_HIDE_WINDOW', 'auto') != '0':
+    launcher_mark = os.environ.get('TN_LAUNCHER', '')
+    try:
+        gw = game_window.GameWindow(win, g.pid, '1' if os.environ.get('TN_HIDE_WINDOW') == '1' else 'auto',
+                                    log=lambda m: print(m, flush=True), quiet=bool(DEMO), after=lambda: (launcher_mark, viewer.pid))
+        atexit.register(gw.close)
+    except Exception as ex:
+        print('game window: off: %r' % (ex,), flush=True)
+
+
+def gw_off(ex):
+    """a fault in it: the window given back, and left alone for the rest of this game"""
+    global gw
+    w, gw = gw, None
+    print('game window: off: %r' % (ex,), flush=True)
+    if w is not None: threading.Thread(target=w.close, args=(60.0,), daemon=True).start()
+
+
 if PLAY:
     cursor_repare()
 menu_beat = time.time()
@@ -4137,6 +4170,9 @@ while True:
     stamp = (pic[0], pic[1], clk)             # ('GTIM')
     if clk != clk_vu:
         clk_vu, clk_vu_t = clk, time.time()   # (the game's clock last moved: SKYO's still byte)
+    if gw is not None:                        # (does the game run in slow motion? game_window.py)
+        try: gw.clock(clk)
+        except Exception as ex: gw_off(ex)
     eye = oeil(e, z)
     # cap de la vue principale = cap du joueur + tete, comme le jeu le calcule : la variable cap camera sert aussi aux
     # vues laterales (triple camera, cockpit) et la lire au mauvais moment faisait sauter la vue de 52 deg
@@ -4558,6 +4594,7 @@ while True:
              struct.pack('<i', len(arts)) + b''.join(arts) + struct.pack('<i', vue if sonde else pid) +
              struct.pack('<i', alarm) + struct.pack('<i', len(refs)) + b''.join(refs) + (regard_cam or b''), ('127.0.0.1', 47821))
     perf_s = time.perf_counter()
+    if guest: guest.no_view = gw is not None and gw.guest_waits()          # (the game just out of slow motion: game_window.py)
     if guest: guest.step(body, joints, arts, cam if sonde or CAM else cam_jeu, vue if sonde else pid, alarm, clk_tab)   # (cam: what he sees with no
                                               # suit; clk_tab: the game's clock of tab, his view's stamp)
     if guest: perf.step(time.perf_counter() - perf_s, guest.state == 0 and getattr(guest, 'walking', False))
@@ -4739,6 +4776,12 @@ while True:
         perf.loop(time.perf_counter() - perf_t)
         perf.tick(d32(COPIES), clk)
     if viewer is not None and viewer.poll() is not None:
+        # (closed by the player, and no launcher of that folder is open: nobody else would close the game, left running
+        # with its sound. Not after a crash of Uplink's: the launcher's next PLAY takes that game again)
+        if launcher_mark and viewer.returncode == 0 and not game_window.launcher_open(launcher_mark):
+            print('Uplink closed, its launcher before it', flush=True)
+            if gw is not None: gw.close()
+            quitter()
         break
     # (4 times a second while the game shows one of its boxes or its pause: its 320 x 400 screen sent, menu_step)
     if viewer is not None and time.time() - devant_t > (0.25 if getattr(menu_step, 'box_dit', False) else 0.5):

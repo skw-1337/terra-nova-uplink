@@ -4781,6 +4781,7 @@ while True:
         if launcher_mark and viewer.returncode == 0 and not game_window.launcher_open(launcher_mark):
             print('Uplink closed, its launcher before it', flush=True)
             if gw is not None: gw.close()
+            clip_stop(pack=False)                 # (as its menu's Quit, handle_input: the end below runs no atexit)
             quitter()
         break
     # (4 times a second while the game shows one of its boxes or its pause: its 320 x 400 screen sent, menu_step)

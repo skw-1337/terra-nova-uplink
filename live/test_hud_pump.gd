@@ -47,11 +47,11 @@ func _made(threaded: bool) -> Node:
 
 
 # the window's side: how many pages came whole, whether each one's parts came in their order
-func _watch(threaded: bool) -> Array:
+func _watch(threaded: bool, gap := 8) -> Array:
 	var pump := _made(threaded)
 	var got := {}
 	var bridge := Thread.new()
-	bridge.start(_send.bind(pump.sock.get_local_port(), PAGES, 8, 60))
+	bridge.start(_send.bind(pump.sock.get_local_port(), PAGES, gap, 60))
 	var last := false
 	while not last:
 		last = not bridge.is_alive()
@@ -71,7 +71,7 @@ func _initialize() -> void:
 		return
 	await process_frame                                   # (before: the root is not in the tree, nor what is put in it)
 	if OS.get_name() == "Windows":                        # (the others keep more than 64 KB of what comes)
-		var before := _watch(false)
+		var before := _watch(false, 0)                    # (at once: on a busy PC 8 ms last longer, and some would come whole)
 		check(before[0] <= 2, "read once a picture, at 20 a second: the pages are lost", "%d whole of %d" % [before[0], PAGES])
 	var now := _watch(true)
 	check(now[0] >= PAGES - 2, "taken by the thread: they come whole", "%d whole of %d" % [now[0], PAGES])

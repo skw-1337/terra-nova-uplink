@@ -6935,8 +6935,8 @@ static partial class Uplink
             Status("To start at a mission, the game needs at least one save of yours (play the first mission and save).", CRed);
             return null;
         }
-        string mine = ours.Find(f => AsMade(f, his)), was = null;   // our own slot again, else a free one: never a save of yours
-        string path = mine ?? (free > 0 ? Path.Combine(dir, "SAVE" + free.ToString("00") + ".RES") : null);
+        string path = ours.Find(f => AsMade(f, his)), was = null;   // our own slot again, else a free one: never a save of yours
+        if (path == null && free > 0) path = Path.Combine(dir, "SAVE" + free.ToString("00") + ".RES");
         if (path == null)
         {
             if (SlotFreed()) return MakeSave(game, index, prefix);
@@ -6948,9 +6948,13 @@ static partial class Uplink
         try
         {   // (beside it first: a full disk, a folder that can't be written leave the slot as it was)
             File.WriteAllBytes(path + ".new", made);
-            if (mine != null) was = Sha256File(mine);
             for (int i = 0; ; i++)
-                try { if (mine != null) UDelFile(mine); File.Move(path + ".new", path); break; }
+                try
+                {
+                    if (File.Exists(path) && AsMade(path, his)) { was = Sha256File(path); UDelFile(path); }   // (asked again: the game may be saving there)
+                    File.Move(path + ".new", path);           // (refused when there is a file)
+                    break;
+                }
                 catch { if (i == 20) throw; Thread.Sleep(50); }   // (an antivirus looking at it)
         }
         catch (Exception e)

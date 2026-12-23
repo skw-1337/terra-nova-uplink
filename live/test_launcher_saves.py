@@ -5,7 +5,7 @@
 # questions, its search for the games of this PC and its STOP are stand-ins: nothing shows, no real save can be reached
 # (run through live/silent_exe.py).
 #   python live/test_launcher_saves.py [SOURCE.cs]     (exit 0 = all passed; no csc = skipped; SOURCE.cs: another version's)
-import hashlib, os, random, re, shutil, stat, struct, subprocess, sys, tempfile
+import hashlib, os, random, re, shutil, stat, struct, subprocess, sys, tempfile, threading, time
 import silent_exe
 import lgres
 import mission_play as MP
@@ -270,6 +270,23 @@ try:
     a = said('play', 6)[-1]
     os.rmdir(os.path.join(folders()[0], 'SAVE02.RES.new'))
     check("the game's folder can't be written: the same", a == 'none' and files() == was, a)
+    save('game', 3, 'UPLINK Mission 05', 5, 88)                 # (what the game writes in that slot while START AT waits for it)
+    his = open(os.path.join(folders()[0], 'SAVE03.RES'), 'rb').read()
+    os.remove(os.path.join(folders()[0], 'SAVE03.RES'))
+    ours = os.path.join(folders()[0], 'SAVE02.RES')
+    held = open(ours, 'rb')
+
+    def saving():
+        time.sleep(0.7)
+        with open(ours, 'r+b') as game:
+            game.truncate()
+            game.write(his)
+        held.close()
+    other = threading.Thread(target=saving)
+    other.start()
+    a = said('play', 6)
+    other.join()
+    check('the game saves in that slot at that very moment: kept', open(ours, 'rb').read() == his, a)
     whole = open(os.path.join(folders()[0], 'SAVE01.RES'), 'rb').read()
     world({1: ('SKW', 12)})
     for n, size in (2, 100), (3, len(whole) - 20):

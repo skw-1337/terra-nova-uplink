@@ -51,7 +51,7 @@ static partial class Uplink
     static readonly int[] CAMPAIGN = { 37, 38, 1, 2, 3, 4, 5, 6, 7, 8, 9, 32, 33, 10, 11, 12, 13, 34, 29, 15, 17, 16, 36,
         14, 20, 39, 21, 35, 22, 23, 19, 24, 27, 25, 26, 30, 31 };
     const string PLAY_SAVE = "UPLINK Mission ", COOP_SAVE = "COOP Mission ";
-    static readonly string[] OUR_SAVES = { PLAY_SAVE, COOP_SAVE, "LAB Mission " };   // ours: never taken as the player's
+    static readonly string[] OUR_SAVES = { PLAY_SAVE, COOP_SAVE, "LAB Mission " };   // (a name alone does not make it ours: see Ours)
 
     // Terra Nova's cockpit: dark green-black, teal panels, amber, green lights, the outfitting screen's orange
     static readonly Color CBack = Color.FromArgb(8, 17, 16), CPanel = Color.FromArgb(13, 26, 24), CLine = Color.FromArgb(29, 53, 49);
@@ -6806,8 +6806,7 @@ static partial class Uplink
             try
             {
                 Res r = Res.Load(f);
-                string name = Encoding.ASCII.GetString(r.Data(1775)).TrimEnd('\0');
-                if (Array.Exists(OUR_SAVES, s => name.StartsWith(s))) continue;
+                if (Ours(r)) continue;
                 if (BitConverter.ToInt32(r.Data(1776), 0) == 0x06EF0018) return true;
             }
             catch { }
@@ -6833,8 +6832,7 @@ static partial class Uplink
             try
             {
                 Res r = Res.Load(f);
-                string name = Encoding.ASCII.GetString(r.Data(1775)).TrimEnd('\0');
-                if (Array.Exists(OUR_SAVES, s => name.StartsWith(s))) continue;
+                if (Ours(r)) continue;
                 byte[] h = r.Data(1776);
                 if (BitConverter.ToInt32(h, 0) == 0x06EF0018) best = Math.Max(best, BitConverter.ToInt32(h, 8) - 2);
             }
@@ -6859,11 +6857,52 @@ static partial class Uplink
         catch { return null; }
     }
 
+    // A save as START AT makes them (PLAY's, HOST's, 1.x's lab's): the name that it gives to a save at that mission. The
+    // game proposes a save's own name again: one with such a name, but at another mission, is the player's (he played on)
+    static bool Ours(Res r)
+    {
+        string name = Encoding.ASCII.GetString(r.Data(1775)).TrimEnd('\0'), p = Array.Find(OUR_SAVES, s => name.StartsWith(s));
+        byte[] h = r.Data(1776);
+        int miss = BitConverter.ToInt32(h, 4);                // (not in the campaign: "new 18", "MISS46", from the mission editor of 2.8's betas)
+        return p != null && (name == p + (BitConverter.ToInt32(h, 8) - 2).ToString("00") || name == p + "new " + miss || name == p + "MISS" + miss);
+    }
+
+    // The slot START AT writes again: its own save, while it is byte for byte what START AT wrote. At the same mission
+    // too, one with its name can be the player's: saved there once he had picked his squad and its equipment. Known by
+    // the sums of what was written (components\start_at.txt). 2.8.0 kept none: made again here from one of his saves
+    // beside it, it has to come out the same (there is nothing in it then that he does not have)
+    static string MadeFile { get { return Path.Combine(Comp, "start_at.txt"); } }
+    static bool AsMade(string f, List<string> his)
+    {
+        try
+        {
+            string sum = Sha256File(f);
+            if (URead(MadeFile).Contains(sum)) return true;
+            Res r = Res.Load(f);
+            string name = Encoding.ASCII.GetString(r.Data(1775)).TrimEnd('\0');
+            int index = BitConverter.ToInt32(r.Data(1776), 8) - 3;
+            return his.Exists(o => ShaOf(Made(o, index, name)) == sum);
+        }
+        catch (Exception e) { Log(Path.GetFileName(f) + ": " + e.Message); return false; }   // (not known: left alone)
+    }
+
+    // what START AT makes of one of his saves: the same, at that mission, under that name
+    static byte[] Made(string save, int index, string label)
+    {
+        Res r = Res.Load(save);
+        byte[] head = (byte[])r.Data(1776).Clone();
+        Array.Copy(BitConverter.GetBytes(CAMPAIGN[index]), 0, head, 4, 4);
+        Array.Copy(BitConverter.GetBytes(index + 3), 0, head, 8, 4);
+        r.Set(1775, Encoding.ASCII.GetBytes(label + "\0"));
+        r.Set(1776, head);
+        return r.Bytes();
+    }
+
     static string MakeSave(string game, int index, string prefix)
     {
-        string dir = Path.Combine(game, "TNOVA");
-        Res best = null;
-        int bestPos = -1, ourSlot = -1, free = -1;
+        string dir = Path.Combine(game, "TNOVA"), best = null;
+        List<string> his = new List<string>(), ours = new List<string>();
+        int bestPos = -1, free = -1;
         for (int slot = 1; slot <= 9; slot++)
         {
             string f = Path.Combine(dir, "SAVE" + slot.ToString("00") + ".RES");
@@ -6872,12 +6911,16 @@ static partial class Uplink
             {
                 Res r = Res.Load(f);
                 string name = Encoding.ASCII.GetString(r.Data(1775)).TrimEnd('\0');
-                if (name.StartsWith(prefix) || (prefix == PLAY_SAVE && name.StartsWith("LAB Mission ")))   // (1.x: the lab's)
-                { if (ourSlot < 0) ourSlot = slot; continue; }
-                if (Array.Exists(OUR_SAVES, s => name.StartsWith(s))) continue;
+                if (Ours(r))
+                {
+                    if (name.StartsWith(prefix) || (prefix == PLAY_SAVE && name.StartsWith("LAB Mission "))) ours.Add(f);   // (1.x: the lab's)
+                    continue;
+                }
                 byte[] h = r.Data(1776);
                 int pos = BitConverter.ToInt32(h, 8);
-                if (BitConverter.ToInt32(h, 0) == 0x06EF0018 && pos > bestPos) { bestPos = pos; best = r; }
+                if (BitConverter.ToInt32(h, 0) != 0x06EF0018) continue;
+                his.Add(f);
+                if (pos > bestPos) { bestPos = pos; best = f; }
             }
             catch (Exception e) { Log("SAVE" + slot.ToString("00") + ": " + e.Message); }
         }
@@ -6886,21 +6929,40 @@ static partial class Uplink
             Status("To start at a mission, the game needs at least one save of yours (play the first mission and save).", CRed);
             return null;
         }
-        int target = ourSlot > 0 ? ourSlot : free;          // our own slot again, else a free one: never a save of yours
-        if (target < 0)
+        string mine = ours.Find(f => AsMade(f, his)), was = null;   // our own slot again, else a free one: never a save of yours
+        string path = mine ?? (free > 0 ? Path.Combine(dir, "SAVE" + free.ToString("00") + ".RES") : null);
+        if (path == null)
         {
             if (SlotFreed()) return MakeSave(game, index, prefix);
             Status("Not started: the 9 save slots are all used. Free one with Saves, next to START AT on the Play page.", CRed);
             return null;
         }
         string label = prefix + (index + 1).ToString("00");
-        byte[] head = (byte[])best.Data(1776).Clone();
-        Array.Copy(BitConverter.GetBytes(CAMPAIGN[index]), 0, head, 4, 4);
-        Array.Copy(BitConverter.GetBytes(index + 3), 0, head, 8, 4);
-        best.Set(1775, Encoding.ASCII.GetBytes(label + "\0"));
-        best.Set(1776, head);
-        string path = Path.Combine(dir, "SAVE" + target.ToString("00") + ".RES");
-        best.Save(path);
+        byte[] made = Made(best, index, label);
+        try
+        {   // (beside it first: a full disk, a folder that can't be written leave the slot as it was)
+            File.WriteAllBytes(path + ".new", made);
+            if (mine != null) was = Sha256File(mine);
+            for (int i = 0; ; i++)
+                try { if (mine != null) UDelFile(mine); File.Move(path + ".new", path); break; }
+                catch { if (i == 20) throw; Thread.Sleep(50); }   // (an antivirus looking at it)
+        }
+        catch (Exception e)
+        {
+            Log("START AT, " + path + ": " + e.Message);
+            try { File.Delete(path + ".new"); } catch { }
+            Status("Not started: START AT can't write its save in the game's folder" + (DiskFull(e) ? " (the drive is full)" : "") + ". Your saves are as they were.", CRed);
+            return null;
+        }
+        try
+        {   // the newest first, without the one just written over: many starts of PLAY do not drive HOST's out
+            List<string> sums = new List<string>(URead(MadeFile).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries));
+            sums.Remove(was);
+            sums.Insert(0, ShaOf(made));
+            if (sums.Count > 18) sums.RemoveRange(18, sums.Count - 18);
+            File.WriteAllLines(MadeFile, sums.ToArray());
+        }
+        catch (Exception e) { Log("start_at.txt: " + e.Message); }   // (the next start takes another slot)
         Log("mission " + (index + 1) + " (MISS" + CAMPAIGN[index] + ".RES) -> " + Path.GetFileName(path) + ", from the save at campaign position " + bestPos);
         return label;
     }
@@ -6944,7 +7006,7 @@ static partial class Uplink
                         Res r = Res.Load(f);
                         what = Encoding.ASCII.GetString(r.Data(1775)).TrimEnd('\0');
                         byte[] h = r.Data(1776);
-                        if (BitConverter.ToInt32(h, 0) == 0x06EF0018 && !Array.Exists(OUR_SAVES, s => what.StartsWith(s)))
+                        if (BitConverter.ToInt32(h, 0) == 0x06EF0018 && !Ours(r))
                             what += "  (mission " + (BitConverter.ToInt32(h, 8) - 2).ToString("00") + ")";
                     }
                     catch { what = "(unreadable)"; }
@@ -7025,7 +7087,9 @@ static partial class Uplink
             data[id] = d;
         }
 
-        public void Save(string path)
+        public void Save(string path) { File.WriteAllBytes(path, Bytes()); }
+
+        public byte[] Bytes()
         {
             using (MemoryStream m = new MemoryStream())
             {
@@ -7046,7 +7110,7 @@ static partial class Uplink
                 }
                 byte[] o = m.ToArray();
                 Array.Copy(BitConverter.GetBytes(diro), 0, o, 0x7C, 4);
-                File.WriteAllBytes(path, o);
+                return o;
             }
         }
 

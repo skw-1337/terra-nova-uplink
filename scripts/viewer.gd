@@ -7643,8 +7643,53 @@ func _set_menu_mode(on: bool) -> void:
 		_menu_cursor_apply()
 	else:
 		Input.set_custom_mouse_cursor(null)
-		if play_started:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		if play_started or not guest_win:              # (a co-op guest still in his lobby: his next click takes it)
+			_mouse_take()
+
+
+# The mouse taken by the game, with no click of the player's (a mission starts, the game's big map closes): only while
+# Uplink's window is in front. Windows locks the cursor into the window that takes it, whatever window he is in: gone
+# to another one while the mission loaded, his mouse was stuck in the place of a window he did not see. Owed then, and
+# taken once he is back: by itself (Alt+Tab), or with the click he comes back with, which only takes the mouse (_input).
+# Uplink's own menu open as the mission starts: its closing takes it.
+const MOUSE_BACK_MS := 150        # in front for that long: the click that brought the window there has been seen
+var mouse_owed := false
+var mouse_owed_t := 0             # ms (real clock): the last time it could not be taken yet
+
+
+func _mouse_take() -> void:
+	mouse_owed = false
+	if uplink_menu != null and uplink_menu.is_open():
+		uplink_menu.was_captured = true
+		return
+	mouse_owed = not _window_front()
+	mouse_owed_t = Time.get_ticks_msec()
+	play_started = not mouse_owed                      # (owed: as after an Alt+Tab, a click takes it and fires nothing)
+	if mouse_owed:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	else:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+# every frame: the mouse still owed, taken now that the player is back
+func _mouse_back() -> void:
+	if not mouse_owed:
+		return
+	if menu_mode or play_started:                       # (one of the game's screens again, or his click took it)
+		mouse_owed = false
+	elif not _window_front() or _mouse_held():          # (a button held: he may be moving or sizing the window)
+		mouse_owed_t = Time.get_ticks_msec()
+	elif Time.get_ticks_msec() - mouse_owed_t >= MOUSE_BACK_MS:
+		_mouse_take()
+
+
+# Uplink's window has the keyboard. One that can never have it (the hidden tests' windows) counts as in front.
+func _window_front() -> bool:
+	return DisplayServer.window_is_focused() or DisplayServer.window_get_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS)
+
+
+func _mouse_held() -> bool:
+	return DisplayServer.mouse_get_button_state() != 0
 
 
 # On the game's screens: its arrow (sent by the bridge, which hides the game's own) as the mouse cursor, stretched
@@ -8474,6 +8519,7 @@ func _live_update() -> void:
 		r.encode_s16(3, clampi(mv.y, -32000, 32000))
 		_play_send(r)
 	if play and not photo_on:
+		_mouse_back()
 		_play_cursor()
 		_bind_taps()
 		_order_update()
@@ -9718,7 +9764,7 @@ func _map_cursor(on: bool) -> void:
 	elif not on and map_freed:
 		map_freed = false
 		if play_started and not menu_mode and Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+			_mouse_take()
 
 
 # The objects' articulated parts (the dropship's door, turrets): after the joints, a count then for each object its

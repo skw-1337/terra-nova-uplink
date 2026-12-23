@@ -3166,18 +3166,24 @@ def pal_fade(pal):
 
 
 def hud_loop():
-    t = 0.0
+    # a picture that fails is said once and left out: the thread used to end there, and the window stayed without a
+    # cockpit until Uplink was started again
+    t, said = 0.0, set()
     while True:
-        if not send_hud():
+        try:
+            if send_hud():
+                continue
             if time.time() - t > 0.015:
                 t = time.time()
                 pal_fade(g.read(PAL, 768))
-            time.sleep(0.0005)
-
-
-if HUD:
-    import threading
-    threading.Thread(target=hud_loop, daemon=True).start()
+        except Exception as ex:
+            import traceback
+            k = (type(ex).__name__, traceback.extract_tb(ex.__traceback__)[-1].lineno)
+            if k not in said and len(said) < 8:
+                said.add(k)
+                print('cockpit: a picture left out:', traceback.format_exc(), file=sys.stderr, flush=True)
+            time.sleep(0.05)
+        time.sleep(0.0005)
 
 
 # Ecrans du jeu hors de sa 3D (menus, ecran de mort, briefing, video, pause) : le compteur d'images 3D (COPIES) ne
@@ -3859,6 +3865,10 @@ if '--guest' in sys.argv or '--guest-remote' in sys.argv:   # coop (TN+ Coop bui
                              eye_fixed='--eye' in sys.argv, oeil=OEIL)   # (his suit's eye: the game's, as the host's)
     guest.hud_src, guest.post_key, guest.fov_rest = (lambda: hud_last), (post_key if PLAY else None), fov_rest
     guest.game_key = cle_invite               # (his "Call dropship": the host's own key, coop_keys.py)
+# (here and no sooner: it reads guest and curseur. Started above them, it ended on its first picture when Uplink was
+# started on a game already in a mission, on a busy PC: no cockpit at all, 22/12/2026)
+if HUD:
+    threading.Thread(target=hud_loop, daemon=True).start()
 atexit.register(cursor_restore)
 atexit.register(maj_lacher)               # (a Shift still down when the bridge stops: the player would bound on)
 atexit.register(courir_fin)               # (the run: the suit's own pace and the Bound back)

@@ -189,6 +189,19 @@ try:
     t = run(c, t, 1)
     check('... then at rest: cleaned', g.writes == [(IDX, 0x10000)])
 
+    # ---- the screen opened again just as its table is read
+    g = Game(); took = []
+
+    def meanwhile(a, n):
+        d = g.read(a, n)
+        if n == 0x10000 and not took: took.append(n); g.top(OPT_TOP)
+        return d
+    c = oc.OptionsClean(g.code(), BASE, meanwhile, g.write, lambda: g.mission, g.said.append); t = run(c, 550.0, 5)
+    g.top(OPT_TOP); g.dirty(); t = run(c, t, 5); g.top(FULL); t = run(c, t, 2)
+    check('opened again between the look and the write: nothing written over it', took == [0x10000] and g.writes == [] and c.armed, (took, g.writes))
+    t = run(c, t, 20); g.top(FULL); t = run(c, t, 2)
+    check('... cleaned once it is closed for good', g.writes == [(IDX, 0x10000)], g.writes)
+
     # ---- the table already clean
     g = Game(); c = g.cleaner(); t = run(c, 600.0, 5)
     g.top(OPT_TOP); t = run(c, t, 5); g.top(FULL); t = run(c, t, 5)

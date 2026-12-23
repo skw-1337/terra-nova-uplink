@@ -169,6 +169,9 @@ func _initialize() -> void:
 	check("a co-op guest still in his lobby: left alone", _mode() == VISIBLE and not v.mouse_owed)
 	# the window's own test: a headless one is not in front by itself, but the call works
 	check("the real window test runs", v._real_window_front() in [true, false])
+	# (_mouse_back is called by this test above; in the window _live_update calls it at each picture, read here)
+	var each := FileAccess.get_file_as_string("res://scripts/viewer.gd").replace("\r\n", "\n").get_slice("\nfunc _live_update() -> void:\n", 1).get_slice("\nfunc ", 0)
+	check("the window looks at each picture whether the mouse is owed", each.contains("\n\tif play and not photo_on:\n\t\t_mouse_back()\n"))
 	v.queue_free()
 	print("MOUSE TAKE: %d checks, %d failed" % [checks, fails])
 	quit(1 if fails else 0)

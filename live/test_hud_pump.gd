@@ -47,7 +47,7 @@ func _made(threaded: bool) -> Node:
 
 
 # the window's side: how many pages came whole, whether each one's parts came in their order
-func _watch(threaded: bool, gap := 8) -> Array:
+func _watch(threaded: bool, gap := 8, picture := 50) -> Array:
 	var pump := _made(threaded)
 	var got := {}
 	var bridge := Thread.new()
@@ -55,7 +55,7 @@ func _watch(threaded: bool, gap := 8) -> Array:
 	var last := false
 	while not last:
 		last = not bridge.is_alive()
-		OS.delay_msec(50)                                 # (a picture that takes that long)
+		OS.delay_msec(picture)                            # (a picture that takes that long)
 		for pk: PackedByteArray in pump.take():
 			got[int(pk[0])] = got.get(int(pk[0]), []) + [int(pk[1])]
 	bridge.wait_to_finish()
@@ -77,6 +77,8 @@ func _initialize() -> void:
 	check(now[0] >= PAGES - 2, "taken by the thread: they come whole", "%d whole of %d" % [now[0], PAGES])
 	check(now[1], "each page's parts in their order")
 	check(now[2], "the thread ends with its node")
+	var slow := _watch(true, 8, 200)
+	check(slow[0] >= PAGES - 2 and slow[1], "at 5 pictures a second too: two pages wait at once", "%d whole of %d" % [slow[0], PAGES])
 	# the window busy for seconds (a map loading): what waits stays under the socket's 4 MB, or Godot would complain in the
 	# log of each packet it throws away; then all goes on as before
 	var pump := _made(true)

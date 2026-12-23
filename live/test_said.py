@@ -68,6 +68,24 @@ same, sys.stdout, sys.stderr = sys.stdout is one and one.encoding == was[0].enco
 check(same, 'asked twice: wrapped once, the rest of the stream as it was')
 
 
+class Cut:
+    """a pipe nobody reads any more, which says so at each call (the child above only sees its lines fail)"""
+
+    def write(self, s):
+        raise OSError(22, 'cut')
+
+    def flush(self):
+        raise BrokenPipeError(32, 'cut')
+
+
+w = said.Lines(Cut())
+try:
+    ok = w.write('a line') == 6 and w.flush() is None
+except OSError:
+    ok = False
+check(ok, 'a cut pipe: neither the line nor its flush stops the program')
+
+
 def where(name):
     """in this program: the lines of said.keep_going() and of the first print that is not inside a function"""
     tree = ast.parse(open(os.path.join(HERE, name), encoding='utf-8').read())

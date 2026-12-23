@@ -1,10 +1,13 @@
 # A thread of the bridge is started once every name its functions read at module level is there. The cockpit's was
 # started 650 lines above `guest = None`: on a game already in a mission it could end on its first picture (NameError),
-# and the window stayed without a cockpit until Uplink was started again (22/12/2026). Read from the source, nothing run.
+# and the window stayed without a cockpit until Uplink was started again (22/12/2026). Read from the source.
+# And a picture that fails is left out, the next one is sent: that loop alone is run, with pictures of the test's.
 #   python live/test_bridge_threads.py
 import ast
+import io
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -81,8 +84,43 @@ n, bad = too_late('import threading\ndef f():\n    return x\ndef g():\n    f()\n
 assert (n, [b[:3] for b in bad]) == (1, [('g', 6, 'x')]), (n, bad)
 assert too_late('import threading\ndef f():\n    return x\nx = 1\nthreading.Thread(target=f).start()\n') == (1, [])
 
-n, bad = too_late(open(os.path.join(HERE, 'live_bridge.py'), encoding='utf-8').read())
+SRC = open(os.path.join(HERE, 'live_bridge.py'), encoding='utf-8').read()
+n, bad = too_late(SRC)
 for f, line, name, there, by in bad:
     print('FAIL: %s, started at line %d, reads %s (%s), there from line %d only' % (f, line, name, ', '.join(by), there))
 print('test_bridge_threads: %d threads, %d names read before they are there' % (n, len(bad)))
-sys.exit(1 if bad or n < 3 else 0)
+
+
+class End(BaseException):
+    """the test's own way out of a loop that never ends"""
+
+
+def pictures(what):
+    """hud_loop itself, with a send_hud that does as told, picture after picture: (pictures asked for, what it said)"""
+    asked = []
+
+    def send_hud():
+        asked.append(1)
+        if len(asked) > len(what):
+            raise End
+        if what[len(asked) - 1]:
+            raise what[len(asked) - 1]
+        return True
+    fn = next(x for x in ast.walk(ast.parse(SRC)) if isinstance(x, ast.FunctionDef) and x.name == 'hud_loop')
+    env = {'send_hud': send_hud, 'time': time, 'sys': sys}
+    exec(compile(ast.Module([fn], []), 'live_bridge.py', 'exec'), env)
+    was, sys.stderr = sys.stderr, io.StringIO()
+    try:
+        env['hud_loop']()
+    except (End, Exception):                                 # (an Exception: the loop let it out, its thread is over)
+        pass
+    finally:
+        told, sys.stderr = sys.stderr.getvalue(), was
+    return len(asked), told
+
+
+asked, told = pictures([None, NameError('a name not there yet'), ValueError('a picture cut short'), None, ValueError('again'), None])
+going = asked == 7 and told.count('cockpit: a picture left out') == 2
+print('%s: a picture that fails is left out and said once, the next ones are sent (%d of 6 asked for, %d said)' % (
+    'ok' if going else 'FAIL', min(asked, 6), told.count('cockpit: a picture left out')))
+sys.exit(1 if bad or n < 3 or not going else 0)

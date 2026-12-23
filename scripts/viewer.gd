@@ -130,6 +130,9 @@ var mats := {}
 # --live: the camera follows the running game (sent by live/live_bridge.py over UDP, port 47821:
 # x, y, z in game units, camera heading and pitch in radians, horizontal field of view in degrees)
 var LIVE_PORT := 47821                         # --live-port N (coop: the guest's window)
+const LIVE_RING := 1 << 22     # what the bridge says while a picture lasts (a mission's start, a full PC). With the engine's
+                               # own 64 KB it got full: each packet dropped is a warning in the log, slower than the next
+                               # ones come, and the first picture lasted over a minute (23/12/2026)
 const MINE_TYPE := 47          # class 4: the mine, pitched with the ground as a vehicle (0x29b3ac)
 # half the length of each vehicle type's model (RESTNOBJ 1372 headers), when a node has no model to read it from
 const VEHICLE_HALF := [1.1730, 0.9594, 1.0267, 1.7062, 0.7459, 1.1133, 1.1266, 2.7452, 1.2472, 4.6339, 0.9448, 0.7686]
@@ -493,7 +496,7 @@ func _ready() -> void:
 		if ppi >= 0 and ppi + 1 < args.size():
 			PLAY_PORT = int(args[ppi + 1])
 		udp = PacketPeerUDP.new()
-		udp.bind(LIVE_PORT, "127.0.0.1")
+		udp.bind(LIVE_PORT, "127.0.0.1", LIVE_RING)
 		var ls := args.find("--shot")
 		if ls >= 0 and ls + 1 < args.size():
 			live_shot = args[ls + 1]

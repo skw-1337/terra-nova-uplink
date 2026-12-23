@@ -51,6 +51,8 @@ jobs:
         run: timeout 120 "$RUNNER_TEMP/godot" --headless --audio-driver Dummy --path . --script res://live/test_hud_pump.gd
       - name: The mouse at a mission's start (offline)
         run: timeout 120 "$RUNNER_TEMP/godot" --headless --audio-driver Dummy --path . --script res://live/test_mouse_take.gd
+      - name: What the bridge says while the window is busy (offline)
+        run: timeout 120 "$RUNNER_TEMP/godot" --headless --audio-driver Dummy --path . --script res://live/test_live_ring.gd
       - name: Co-op view
         run: GODOT="$RUNNER_TEMP/godot" timeout 600 python3 live/test_coop_view.py
       - name: Co-op guest motion (replay)

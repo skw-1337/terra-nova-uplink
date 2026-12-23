@@ -344,6 +344,7 @@ try:
     def installed(his=True):
         world({1: ('SKW', 7)}, {3: ('WITH ANNA', 9)} if his else {})
         for f in ['components/uplink/project.godot', 'components/tnplus/TNPlus.exe', 'components/tnplus_coop/TNPlus.exe', 'components/logs/launcher.log',
+                  'components/python/Lib/numpy.pyd', 'components/python/python.exe',
                   'components/tnplus_coop/coop_overlay/TNOVA/TN.CFG', 'components/start_at.txt', 'components/editor_sandbox/gog/TNOVA/DATA/MISS16.RES',
                   'TerraNovaUplink.ini'] + ['components/save backups/SAVE01 2026-12-23 10-00-00.RES'] * his:
             os.makedirs(os.path.dirname(at(f)), exist_ok=True)
@@ -382,6 +383,12 @@ try:
           os.path.exists(at('TerraNovaUplink.ini')) and all(tree(at('components')).get(f) == b for f, b in his.items()), out)
     out = said('uninstall')
     check('... again, and it is done', len(out) == 2 and out[1].startswith('BOX Done. ') and tree(at('components')) == his, out)
+    installed()
+    with open(at('components', 'python', 'Lib', 'numpy.pyd')):
+        out = said('uninstall')
+    check("... what is left then doesn't pass for an installation: PLAY brings everything again", out[-1] == 'STILL OPEN' and
+          'uplink_sha = \n' in open(at('TerraNovaUplink.ini')).read() and not any(os.path.exists(at('components', *f.split('/')))
+          for f in ('uplink/project.godot', 'python/python.exe', 'tnplus/TNPlus.exe', 'tnplus_coop/TNPlus.exe')), out)
     installed()
     far = os.path.join(work, 'elsewhere')
     os.makedirs(far)

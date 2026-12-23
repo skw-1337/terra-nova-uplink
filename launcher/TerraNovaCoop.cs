@@ -9167,11 +9167,15 @@ static partial class Uplink
                  (legacyEdits ? "Your game is not touched: what an earlier beta's editor changed in it stays (to put its files back first, see the Maps page)."
                               : "Your game is not touched."))) return;
         StopAll();
+        UpdPrepStop();                                        // (an update that was coming in the background)
         string[] his = HisSaves();                            // (a co-op game open until now may have saved since)
         try { if (Directory.Exists(Comp)) DeleteTree(Comp, his); }
         catch (Exception e)                                   // (a file held: said, never "Done" with half of it still there)
         {
             Log(e.Message);
+            // (half of it is gone: if he plays after all, PLAY installs everything again instead of starting what is left)
+            foreach (string f in new[] { Path.Combine(UplinkDir, "project.godot"), PythonExe, TnpExe, TnpCoopExe }) try { UDelFile(f); } catch { }
+            Set("uplink_sha", ""); Set("tnplus_sha", ""); Set("tnplus_coop_sha", ""); SaveCfg();
             MessageBox.Show(form, "Not everything could be removed: a file is still in use (an antivirus scan can hold one). Wait a moment, then click Uninstall again.", TITLE);
             return;
         }
@@ -11276,6 +11280,7 @@ static partial class Uplink
                     UDel(pu);
                     URen(done, UplinkDir, pu);
                 }
+                else UDel(UplinkDir);                         // (what an Uninstall cut by a held file left of it)
                 URen(done, tree, UplinkDir);
             }
             foreach (KeyValuePair<string, string> kv in built)

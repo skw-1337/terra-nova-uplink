@@ -168,6 +168,9 @@ check('the next game: its first second measured with the window there, out of si
       1.4 < d < 1.8 and s2.gw.phase == 'sure' and s2.gw.tries == 0)
 s2.live = False; s2.go(2); s2.live = True; d = s2.go(5, lambda s: s.w.region)
 check('... %.2f s after each page from then on' % d, d < 0.7)
+s2 = Play(lambda away, t: 1.0 if away or t < 101.6 else 0.67); d = s2.go(12, lambda s: s.w.region)
+check('... a start that runs well for 1.6 s, the view still opening (the laptop, 23/12: a good second): away after %.2f s all the same, still written' % d,
+      d < 3 and s2.gw.phase == 'sure' and game_window.known('Small Chip'))
 s3 = Play(small, chip='Big Chip'); s3.go(2.5)
 check('the same PC with its other chip: not', not s3.w.region and s3.w.calls == 0)
 s4 = Play(small, chip=None); s4.go(2)

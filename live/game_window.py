@@ -19,8 +19,8 @@
 # Shown again, is it slow again? (Where it comes and goes, in a fight: the next slow moment, does it last with the window
 # there, and end as the window goes?) Then: away for the rest of this game, and written down for the next ones on that
 # graphics chip and at that size of Uplink's window (FILE). A PC that was only busy for a few seconds keeps its window, and
-# nothing is written. What is written is a head start, no more: the first second of 3D of each game is measured again with
-# the window there. Slow: away at once. Right: the line goes out of the file.
+# nothing is written. What is written is a head start, no more: the first seconds of 3D of each game are measured again
+# with the window there. A slow one: away at once. Three right ones in a row: the line goes out of the file.
 #
 # The region stays on the window when the program that put it there dies, and the game is then heard and not seen. So the
 # window only goes away while a second process sleeps beside the bridge (guard): it wakes when the bridge ends, however it
@@ -241,7 +241,7 @@ class GameWindow:
                 self.once = False                            # (such a moment ends by itself too)
         elif self.phase == 'first':                          # (slow in an earlier game: and in this one?)
             if r < SLOW: self.go('sure', 'slow with it, as in an earlier game (%.2f): out of sight during the missions' % r)
-            else:
+            elif len(last) >= ROW:                           # (not on one: a mission runs right while its view still opens)
                 forget(self.chip, self.path)
                 self.go('watch', 'right with it (%.2f), slow in an earlier game: not written down any more' % r)
         elif self.phase == 'try' and len(last) >= 2:

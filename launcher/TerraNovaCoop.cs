@@ -9146,13 +9146,15 @@ static partial class Uplink
         });
     }
 
-    // the player's own saves in components: his co-op games' (HOST's game keeps them there) and those that Saves put away.
-    // Uninstall leaves them, and an Uplink installed in this folder again finds them
+    // the player's own saves in components: his co-op games' (HOST's game keeps them there) and those that Saves put away
+    // (any file there: he may have given one a name of his own). Uninstall leaves them, and an Uplink installed in this
+    // folder again finds them
     static string[] HisSaves()
     {
-        return Array.FindAll(new[] { Path.Combine(TnpCoopDir, "coop_overlay"), Path.Combine(Comp, "save backups") }, delegate(string d)
+        string kept = Path.Combine(Comp, "save backups");
+        return Array.FindAll(new[] { Path.Combine(TnpCoopDir, "coop_overlay"), kept }, delegate(string d)
         {
-            try { return Directory.Exists(d) && Directory.GetFiles(d, "SAVE*.RES", SearchOption.AllDirectories).Length > 0; }
+            try { return Directory.Exists(d) && Directory.GetFiles(d, d == kept ? "*" : "SAVE*.RES", SearchOption.AllDirectories).Length > 0; }
             catch { return true; }                            // (it can't be looked into: it stays)
         });
     }

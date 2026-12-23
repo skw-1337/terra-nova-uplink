@@ -69,11 +69,37 @@ def settle_camera(read, known=KNOWN_MASTERS, hold=5, gap=0.5, tries=12, sleep=ti
     return code, caps, 'unsteady'
 
 
+# The game's program (0x244000 to 0x354FFF) is loaded whole, then the addresses in it are put right, 0x355000 added to
+# each, page after page from the bottom up: the camera's routine (0x2695A0) has its own well before the rest. A read at
+# that moment was kept for the whole session (23/12/2026, one start in eight on a full PC): no armour on a broken suit, no
+# touched plants, no lamps, no photo mode, smoke and weather read at wrong places, and the game's own "Abort
+# Mission?" box, not found, taken for a freeze. In both exes each page up to 0x340000 but one (0x2A9000) holds an address
+# of the game's data, and none does before that: read again until they all do. No page more in `still` reads (3 s): taken
+# as it is, as before.
+_DATA = re.compile(rb'(?:[\xa1\xa3]|[\x89\x8b][\x05\x0d\x15\x1d\x2d\x35\x3d])..[\x35-\x47]\x00', re.S)   # mov, one of them
+
+
+def whole_code(read, code, caps, known=KNOWN_MASTERS, gap=0.25, still=12, first=0x44000, page=0x1000, sleep=time.sleep):
+    def to_come(c):
+        return len(range(first, len(c), page)) - len({m.start() // page for m in _DATA.finditer(c, first)})
+    left, n = to_come(code), 0
+    while left > 1 and n < still and caps and caps[0][0][1] in known:
+        sleep(gap)
+        code, again = read()
+        caps, now = again or caps, to_come(code)
+        n = 0 if now < left else n + 1
+        left = now
+    return code, caps
+
+
 code, caps, _settle = settle_camera(read_camera)
 if _settle == 'unsteady':
     print('the game is still loading (entity table not steady): not ready yet', flush=True)
     sys.exit(1)
 assert caps, 'signature camera introuvable'
+_t0 = time.time()
+code, caps = whole_code(read_camera, code, caps)
+if time.time() - _t0 > 0.2: print('the game was still being loaded: %.1f s more until its code was ready' % (time.time() - _t0), flush=True)
 cap = caps[0][0]
 A_PID, A_MASTER, A_HEADYAW, A_CAMHEAD, A_PITCH, A_CAMPITCH = cap
 print('camera : id %#x, objets %#x, cap camera %#x, tangage tete %#x, tangage camera %#x' % (A_PID, A_MASTER, A_CAMHEAD, A_PITCH, A_CAMPITCH))

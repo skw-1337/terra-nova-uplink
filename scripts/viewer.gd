@@ -215,6 +215,8 @@ const PLANET_LOOK := {
 }
 var hud := false
 var hud_udp: PacketPeerUDP
+const HudPump = preload("res://scripts/hud_pump.gd")
+var hud_pump: Node                              # what comes on it, taken between two pictures too
 var hud_img: Image
 var hud_tex: ImageTexture
 var hud_pal_img: Image
@@ -4426,6 +4428,9 @@ func _hud_setup() -> void:
 	var err := hud_udp.bind(HUD_PORT, "127.0.0.1", 1 << 22)   # ~256 KB of screen per frame
 	if err != OK:
 		push_warning("HUD port %d: error %d" % [HUD_PORT, err])
+	hud_pump = HudPump.new()
+	add_child(hud_pump)
+	hud_pump.start(hud_udp)
 	hud_img = Image.create(320, 400, false, Image.FORMAT_RG8)
 	hud_tex = ImageTexture.create_from_image(hud_img)
 	hud_pal_img = Image.create(256, 1, false, Image.FORMAT_RGB8)
@@ -4746,8 +4751,7 @@ func _compass_update() -> void:
 func _hud_update() -> void:
 	var last_pal := PackedByteArray()
 	var last_huz := PackedByteArray()
-	while hud_udp.get_available_packet_count() > 0:
-		var pk := hud_udp.get_packet()
+	for pk: PackedByteArray in (hud_pump.take() if hud_pump != null else HudPump.all_of(hud_udp)):   # (none: a view the tests made)
 		if pk.size() < 9:
 			continue
 		var tag := pk.slice(0, 3).get_string_from_ascii()

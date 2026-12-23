@@ -93,6 +93,7 @@ jobs:
         run: |
           python -m pip install -q numpy
           python live/test_fail_box.py
+          python live/test_options_clean.py
       - name: Launchers build
         shell: cmd
         run: |

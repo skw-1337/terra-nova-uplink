@@ -4087,8 +4087,8 @@ try:
     atexit.register(faute.close)               # (a burst still going as the bridge ends: summed up; no read of the game)
 except Exception as ex:
     print('illegal watch: %r' % (ex,), flush=True)
-# The 3D's index table cleaned once the game's Options screen, opened in a mission, has been drawn over it and left
-# (options_clean.py: the next mission's first frames read its pixels as vertex numbers). TN_OPTIONS_CLEAN=0: none of it.
+# The 3D's index table cleaned once the game's Options screen has been drawn over it and left, in a mission or before
+# one (options_clean.py: a mission's first frames read its pixels as vertex numbers). TN_OPTIONS_CLEAN=0: none of it.
 opt_clean = None
 try:
     import options_clean

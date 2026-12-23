@@ -18,6 +18,12 @@
 #     drawn: the tables are the 3D's own) or at or below the table's start (the memory is free: between two
 #     pictures, or the mission was left from the Options screen), the table is read and, if anything is in it,
 #     zeros are written over it: what a table never drawn over holds. Once per screen left.
+# The same screen opened before a mission (23/12/2026: O at the first outfitting, where the start screen says that the
+# difficulty is; some 500 illegal accesses in the first pictures of the first mission, most of them writes). The menus
+# hold nothing in that allocator, not one byte (measured from the main menu to the mission's first picture): a picture
+# of 640 x 480 at its very bottom for four looks is a screen's, and the memory is clean again before the mission asks
+# for it. Before a first mission the tables' pointers are zero, they have no place yet: then all that the picture
+# covered is written over, only while nobody holds any of it.
 # Zeros in the middle of a frame: a polygon whose vertex was written before and read after takes point 0 for that
 # one picture (a point of the game's own table: no wild address); the terrain writes its indexes anew each frame.
 # The size written: the set-up code's own size, read from the game as it runs (TN+ changes it), never past the
@@ -29,6 +35,7 @@ import os, re, struct
 ON = os.environ.get('TN_OPTIONS_CLEAN', '1') != '0'
 PERIOD = 0.05
 HELD = 4                             # looks in a row with the same top on the tables: a screen, not a passing block
+PICTURE = 640 * 480                  # what a game screen takes there, a byte for each of its pixels
 MAX_SIZE = 0x40000                   # (an index table larger than this is not believed)
 _SETUP = re.compile(b'\xb8(....)\xe8(....)\xa3(....)' * 3 + b'\xe9', re.S)
 _ALLOC = re.compile(b'\x53\x51\x52\x89\xc2\x80\x3d....\x00\x74\x0c\xb8(....)\xe8', re.S)
@@ -72,7 +79,8 @@ class OptionsClean:
         return struct.unpack('<%dI' % n, d)
 
     def _state(self):
-        """(top, table start, bytes of the table, end of the three tables), or None when anything is out of range"""
+        """(top, table start, bytes of the table, end of the three tables, the memory's bottom), or None when anything
+        is out of range. The tables without a place (no mission yet): all that a screen's picture covers"""
         A = self.adr
         ar, idx, pts, poly = self._u32(A['arena'], 3), self._u32(A['idx']), self._u32(A['pts']), self._u32(A['poly'])
         code = self.read(A['setup'], 0x23)                      # (the sizes as the game has them now: TN+ sets its own)
@@ -81,13 +89,14 @@ class OptionsClean:
         n, n_pts, n_poly = (struct.unpack('<I', code[i:i + 4])[0] for i in (1, 0x10, 0x1F))
         (lo, size, top), idx, pts, poly = ar, idx[0], pts[0], poly[0]
         if not (lo and 0 < size <= 0x1000000 and lo <= top <= lo + size): return None
+        if not (idx or pts or poly): return (top, lo, PICTURE, lo + size + 1, lo) if PICTURE <= size else None
         if not (0 < n <= MAX_SIZE and n % 4 == 0): return None
         if pts > idx: n = min(n, (pts - idx) & ~3)              # (never into the table that follows)
         if not (n and idx and lo <= idx and idx + n <= lo + size): return None
         end = idx + n
         for p, s in ((pts, n_pts), (poly, n_poly)):             # (the tables' end: the furthest of the three)
             if 0 < s <= 0x100000 and lo <= p and p + s <= lo + size: end = max(end, p + s)
-        return top, idx, n, end
+        return top, idx, n, end, lo
 
     def step(self, now):
         """to call often; looks 20 times a second. True when a table was cleaned."""
@@ -97,15 +106,15 @@ class OptionsClean:
         if st is None:
             self.over, self.last_top = 0, None
             return False
-        top, idx, n, end = st
+        top, idx, n, end, lo = st
         if idx < top < end:                                      # something else on the tables' memory
             self.over, self.over_top = (self.over + 1 if top == self.over_top else 1), top
-            if self.over >= HELD and not self.armed and self.in_mission(): self.armed = True
+            if self.over >= HELD and not self.armed and (top == lo + PICTURE or self.in_mission()): self.armed = True
             self.last_top = None
             return False
         self.over = 0
         same, self.last_top = top == self.last_top, top
-        if not (self.armed and same): return False
+        if not (self.armed and same and (top <= idx or self.in_mission())): return False
         self.armed = False
         d = self.read(idx, n)
         if not d or len(d) != n: return False
@@ -117,5 +126,6 @@ class OptionsClean:
             return False
         self.write(idx, bytes(n))
         self.cleans += 1
-        self.say('options screen left: 3D index table cleaned (%d non-zero entries)' % k)
+        self.say('options screen left%s (%d non-zero entries)' % (
+            ': 3D index table cleaned' if idx != lo else ' before a first mission: its picture cleaned off the 3D\'s memory', k))
         return True

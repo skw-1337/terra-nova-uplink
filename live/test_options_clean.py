@@ -1,7 +1,8 @@
 # Test of options_clean.py (the 3D's index table cleaned after the game's Options screen was drawn over it), with no
 # game: a fake memory built like the game's (the set-up code and the allocator's routine, byte for byte, English
 # and French addresses; the allocator's record; the three tables) and a clock of the test's. Cleaned once when the
-# Options screen closes in a mission; the mission left from the Options screen; not outside a mission; not while
+# Options screen closes in a mission; the mission left from the Options screen; opened before a mission, the first one
+# or a later one; not another block outside a mission; not while
 # the screen is open; not on one look; pointers out of range; the size bounded; the switch; the French game; a game
 # with no such code; the bridge's call.   python live/test_options_clean.py
 import os, struct, sys
@@ -113,6 +114,55 @@ try:
     g = Game(); c = g.cleaner(); g.mission = False; t = run(c, 300.0, 5)
     g.top(OPT_TOP); g.dirty(); t = run(c, t, 20); g.top(0x46BC40); t = run(c, t, 20); g.top(FULL); t = run(c, t, 20)
     check('a screen on that memory outside a mission: nothing written', g.writes == [] and g.said == [] and not c.armed)
+
+    # ---- the Options screen opened before a mission: the menus hold nothing there, its picture is at the very bottom
+    def menus(A=EN, first=True):
+        """the outfitting of a first mission (the tables' pointers still zero), or of a later one"""
+        g = Game(A); g.mission = False; g.top(LO)
+        if first: g.set(A['idx'], 0); g.set(A['pts'], 0); g.set(A['poly'], 0)
+        return g, g.cleaner()
+
+    def opened(g, c, t, n=20):
+        g.top(LO + 0x4B000); g.dirty(LO, 0x4B000 + 0x100)       # (0x100 more: somebody else's, to see it untouched)
+        return run(c, t, n)
+
+    for name, A in (('English', EN), ('French', FR)):
+        g, c = menus(A); t = opened(g, c, run(c, 350.0, 20))
+        check('%s game, the options opened at the first outfitting: nothing written while they are open' % name, g.writes == [] and g.said == [])
+        g.top(LO); t = run(c, t, 1)
+        check('... closed: not on the first look', g.writes == [])
+        t = run(c, t, 1)
+        check('... at the second its whole picture is gone, in one write', g.writes == [(LO, 0x4B000)] and g.read(LO, 0x4B000) == bytes(0x4B000), g.writes)
+        check('... what follows it untouched', g.read(LO + 0x4B000, 0x100) == b'\xf9' * 0x100)
+        check('... one line', g.said == ['options screen left before a first mission: its picture cleaned off the 3D\'s memory (76800 non-zero entries)'], g.said)
+        t = run(c, t, 40)
+        check('... once', len(g.writes) == 1)
+        t = opened(g, c, t); g.top(LO); t = run(c, t, 3)
+        check('... opened again (the level looked at): cleaned again', g.writes == [(LO, 0x4B000)] * 2, g.writes)
+        g.mission = True; g.set(A['idx'], IDX); g.set(A['pts'], PTS); g.set(A['poly'], POLY)
+        for top in (0x46BC40, FULL, FULL, 0x46BC40, 0x46BC40, FULL): g.top(top); t = run(c, t, 1)
+        check('... the mission begins on a clean table, nothing more written', g.read(IDX, 0x10000) == bytes(0x10000) and len(g.writes) == 2, g.writes)
+    g, c = menus(first=False); t = opened(g, c, run(c, 360.0, 5)); g.top(LO); t = run(c, t, 5)
+    check('at a later outfitting: the table alone, its place is known', g.writes == [(IDX, 0x10000)] and
+          g.said == ['options screen left: 3D index table cleaned (16384 non-zero entries)'], (g.writes, g.said))
+    g, c = menus(); t = opened(g, c, run(c, 370.0, 5))           # (a busy PC: no look between the options and the mission)
+    g.mission = True; g.set(EN['idx'], IDX); g.set(EN['pts'], PTS); g.set(EN['poly'], POLY); g.top(FULL); t = run(c, t, 2)
+    check('not seen closed before the mission: the table cleaned in its first pictures', g.writes == [(IDX, 0x10000)], g.writes)
+    g, c = menus(); t = opened(g, c, run(c, 375.0, 5)); g.mission = True; g.top(LO + 0x60000); t = run(c, t, 20)
+    check('... something else taking that memory before the tables have a place: never written over', g.writes == [] and c.armed)
+    g, c = menus(); co = 0x46D024; g.set(EN['arena'], co, SIZE, co); t = run(c, 377.0, 5)       # (co-op: its code just below)
+    g.m[0x46B024:co] = b'\xc3' * (co - 0x46B024); g.m[co:co + 0x4B100] = b'\xf9' * 0x4B100
+    g.top(co + 0x4B000); t = run(c, t, 20); g.top(co); t = run(c, t, 5)
+    check('Terra Nova Plus for co-op, its code under that memory: untouched, the picture above it gone', g.writes == [(co, 0x4B000)] and
+          g.read(0x46B024, co - 0x46B024) == b'\xc3' * (co - 0x46B024), g.writes)
+    for top in (0x100, 0x4AFFF, 0x4B001, 0x96000, SIZE):
+        g, c = menus(); t = run(c, 380.0, 5); g.top(LO + top); g.dirty(LO, 0x4B000); t = run(c, t, 20); g.top(LO); t = run(c, t, 5)
+        if g.writes or c.armed: break
+    check('a block of any other size in the menus: not a screen, nothing written', g.writes == [] and not c.armed, hex(top))
+    g, c = menus(first=False); t = opened(g, c, run(c, 390.0, 5)); g.top(FULL); t = run(c, t, 20)
+    check('the options closed, something past the tables outside a mission: not the 3D\'s, wait', g.writes == [] and c.armed)
+    g.top(LO); t = run(c, t, 2)
+    check('... cleaned once it is free', g.writes == [(IDX, 0x10000)], g.writes)
 
     # ---- the game's own passing blocks (0x46C9C0 between two pictures, measured: 2 looks in 100)
     g = Game(); c = g.cleaner(); t = run(c, 400.0, 5)

@@ -3232,6 +3232,22 @@ def menu_loop():
             print('menus :', repr(ex), file=sys.stderr, flush=True); time.sleep(0.2)
 
 
+# The game stopped for a moment (a busy PC, a disk that wakes up) is not one of its screens: half a second without a new
+# 3D picture was enough for Uplink to go black, show the game's own picture and fade back in (22/12/2026, on a PC at its
+# limit; made again by stopping the game for 2.4 s). A box or a pause sets the game's pause flag, its pages have another
+# video mode: with neither, STALL_S before it counts as a screen.
+STALL_S = 3.0
+
+
+def game_stalls(frame):
+    """the 3D stopped, and nothing else: the mission's own video mode and mouse frame, no pause, the mission still played"""
+    try:
+        return bool(PLAY and A_PAUSE) and tuple(frame) == (320, 400) and g.read(A_PAUSE, 1) == b'\x00' \
+            and g.read(0x449, 1) == bytes([fail_box.MISSION_MODE]) and en_mission_jeu()
+    except Exception:
+        return False
+
+
 def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw, fh):
     global pal_ref
     import collections, os
@@ -3243,7 +3259,8 @@ def menu_step(grab, tx, last_c, last_t, mode, n, img_n, prev, sent_t, mod_t, fw,
         # un ecran du jeu : sa 3D arretee, ou sa souris dans un cadre de menu (640 x 480 ; la 3D de TN+ tourne encore
         # au debut de certains ecrans, comme la base : leur image passait alors par le HUD, assombrie)
         fw, fh = struct.unpack('<hh', g.read(m_frame, 4)) if PLAY else (0, 0)   # sans --play : la 3D arretee seulement
-        menu = now - last_t > 0.5 or fw >= 640
+        stop = now - last_t
+        menu = fw >= 640 or stop > STALL_S or (stop > 0.5 and not (mode == 0 and game_stalls((fw, fh))))
         if mode == 0 and menu:
             mode = 1
             with cur_lock:

@@ -492,7 +492,8 @@ class Tx:
 
 
 copies = [0]
-bridge({'menu_step'}, ms_env)
+ms_env['STALL_S'] = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'STALL_S')
+bridge({'menu_step', 'game_stalls'}, ms_env)
 ms = ms_env['menu_step']
 gm2[fail_box.SB:fail_box.SB + 4] = struct.pack('<i', sb)
 gm2[PAUSE], gm2[0x449] = 1, 0x8A
@@ -516,6 +517,42 @@ for k in range(3):                                  # the 3D runs again (its cou
 check('menu_step: the 3D back: mode 0', st_[2] == 0)
 check('menu_step: the 3D back: "closed" said and the flag cleared (D2)', not ms.box_dit and
       any(x.startswith('game box: closed') for x in said_b))
+
+
+# menu_step and the game that stops for a moment (22/12/2026): no screen of the game's, Uplink's view stays (it went to
+# black after 0.5 s); one of its pages (another video mode), a box (its pause flag), a mission over: after 0.5 s as before
+def stop_for(secs):
+    """the 3D's counter still for so many seconds, then moving again: when the mode became 1 (None: never)"""
+    global st_
+    t0, at = clock[0], None
+    while clock[0] - t0 < secs:
+        clock[0] += 0.05
+        st_ = ms(grab, Tx(), *st_)
+        if at is None and st_[2] == 1: at = round(clock[0] - t0, 2)
+    for k in range(3):
+        clock[0] += 0.05
+        copies[0] += 1
+        st_ = ms(grab, Tx(), *st_)
+    return at
+
+
+gm2[PAUSE], gm2[0x449] = 0, 0x8A
+for secs in (0.4, 0.7, 1.5, 2.8):
+    check('menu_step: the game stopped for %.1f s: its 3D still' % secs, stop_for(secs) is None and st_[2] == 0)
+check('menu_step: stopped for good: its screen after 3 s', abs((stop_for(4.0) or 0) - 3.0) < 0.11 and st_[2] == 0)
+gm2[0x449] = 0x69
+check('menu_step: one of its pages: after half a second', abs((stop_for(1.5) or 0) - 0.5) < 0.11 and st_[2] == 0)
+gm2[PAUSE], gm2[0x449] = 1, 0x8A
+check('menu_step: a box or its pause: after half a second', abs((stop_for(1.5) or 0) - 0.5) < 0.11 and st_[2] == 0)
+gm2[PAUSE] = 0
+ms_env['en_mission_jeu'] = lambda: False
+check('menu_step: the mission over: after half a second', abs((stop_for(1.5) or 0) - 0.5) < 0.11 and st_[2] == 0)
+ms_env['en_mission_jeu'] = lambda: True
+frame = (640, 480)
+check('menu_step: a menu\'s mouse frame: at once', (stop_for(0.3) or 9) < 0.11)
+frame = (320, 400)
+stop_for(0.1)
+check('menu_step: the 3D back: mode 0', st_[2] == 0)
 
 
 # menu_step and the pause alone (P, 13/12/2026): no game screen sent, the 'MOD' says the pause (its byte 13); a box

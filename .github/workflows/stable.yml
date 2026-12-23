@@ -82,6 +82,11 @@ jobs:
       - name: Launcher CD copy (csc)
         shell: bash
         run: python live/test_launcher_cd.py
+      - name: The game's boxes, pause and short stops (the bridge's rules)
+        shell: bash
+        run: |
+          python -m pip install -q numpy
+          python live/test_fail_box.py
       - name: Launchers build
         shell: cmd
         run: |

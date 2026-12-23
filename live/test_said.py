@@ -100,5 +100,13 @@ for f in ('live_bridge.py', 'mission_play.py'):
     keep, first = where(f)
     check(len(keep) == 1 and keep[0] < first, '%s asks for it before its first line' % f)
 
+# the launcher watches the bridge for its first 12 seconds: its window closed then (stopping, as STOP, and quitting) must
+# not close that bridge, or its Uplink stays on a still picture
+cs = open(os.path.join(HERE, '..', 'launcher', 'TerraNovaUplink.cs'), encoding='utf-8').read()
+at = cs.index('closing the bridge started during STOP')
+rule = cs[cs.rindex('\n        if (', 0, at) + 1:at].split('\n')[0]
+closing = cs[cs.index('form.FormClosing += delegate'):].split('\n')[0]
+check('!quitting' in rule and 'quitting = true;' in closing, 'the launcher closed in the first seconds of the bridge: left alone too')
+
 print('%d failed' % fails)
 sys.exit(1 if fails else 0)

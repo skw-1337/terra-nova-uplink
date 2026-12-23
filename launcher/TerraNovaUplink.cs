@@ -4682,8 +4682,10 @@ static partial class Uplink
             }
             Log("bridge not ready yet (" + bridge.ExitCode + "), trying again");
         }
-        if (stopping && bridge != null && !bridge.HasExited)
-        {   // STOP while the bridge was being started: STOP may have closed what it knew before this one came
+        if (stopping && !quitting && bridge != null && !bridge.HasExited)
+        {   // STOP while the bridge was being started: STOP may have closed what it knew before this one came. (Not when
+            // the launcher's window is closed in those seconds: the game goes on without it, live\said.py, and its
+            // Uplink with no bridge would stay on a still picture)
             try { Log("closing the bridge started during STOP (" + bridge.Id + ")"); bridge.Kill(); bridge.WaitForExit(3000); } catch { }
         }
         if (stopping || bridge == null) return;

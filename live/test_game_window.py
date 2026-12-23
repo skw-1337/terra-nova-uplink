@@ -237,6 +237,10 @@ check('... guards that never stay: %d started, the window left in sight' % s.gw.
 s = Play(small, mode='1', chip='Third Chip'); s.go(1)
 check('hide_window = 1: at once, and nothing written', s.w.region and not game_window.known('Third Chip'))
 s.gw.close(); check('the bridge ends: whole again', not s.w.region)
+s.w.region = True; asked = []; s.w.answers = lambda h, ms: asked.append(ms); t = time.perf_counter(); s.gw.close(0.6)
+check('a game that hangs, tried for 0.6 s (a fault in it): asked %d times, no loop at full speed' % len(asked), 3 < len(asked) < 15 and 0.5 < time.perf_counter() - t < 1.0)
+s.w.answers = lambda h, ms: True; s.w.put = lambda h, away: asked.append(0) and False; t = time.perf_counter(); s.gw.close(0.3)
+check('a window that Windows does not give back: not tried for ever', time.perf_counter() - t < 0.8)
 
 # what must not be believed
 b = Play(lambda away, t: 0.5 if 101 < t < 105.7 else 1.0, chip='Busy PC')
@@ -288,6 +292,9 @@ if np is not None:
         t = time.perf_counter(); im = s.gw.photo(photo_at(after)); d = time.perf_counter() - t
         check('a photo of a window out of sight, its page %d ms later: the new page after %d ms' % (after * 1000, d * 1000),
               im is new and after <= d < after + 0.06)
+    s.w.put = lambda h, away: (time.sleep(1.1), put(h, away))[1]; s.w.region = True; grab = photo_at(0.06); im = s.gw.photo(grab)
+    while im is None: im = s.gw.photo(grab)
+    check('a game busy for 1.1 s as its window is given back: the new page still, not the old picture', im is new); s.w.put = put
     s.w.region = True; t = time.perf_counter(); grab = photo_at(9); im = s.gw.photo(grab)
     check('a game that shows nothing new: no photo for now', im is None and time.perf_counter() - t < 0.4)
     while im is None: im = s.gw.photo(grab)

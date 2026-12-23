@@ -313,7 +313,9 @@ class GameWindow:
 
     def back(self, now):
         """whole again, with the mark on its old picture"""
+        t = time.perf_counter()
         self.w.put(self.h, False)
+        now += time.perf_counter() - t                       # (it waits for the game: a busy one, for longer than NEW_MAX)
         self.out, self.moved = False, now
         self.new_t = now if self.w.mark(self.h) else now - NEW_MAX + 0.1        # (no mark: a tenth of a second instead)
 
@@ -366,8 +368,9 @@ class GameWindow:
         end = time.perf_counter() + secs
         try:
             while self.was and self.w.away(self.h):
-                if self.w.answers(self.h, 300): self.w.put(self.h, False)
-                elif time.perf_counter() >= end: return
+                if self.w.answers(self.h, 300) and self.w.put(self.h, False): return
+                if time.perf_counter() >= end: return
+                time.sleep(0.05)                             # (a game hung for 5 s: Windows says so at once, no 300 ms)
         except Exception:
             pass
 

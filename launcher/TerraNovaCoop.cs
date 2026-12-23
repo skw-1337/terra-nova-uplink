@@ -5186,13 +5186,19 @@ static partial class Uplink
         catch (Exception e) { Log("could not delete " + dir + ": " + e.Message); return false; }
     }
 
-    static void DeleteTree(string dir)
+    // but: the folders in it that stay
+    static void DeleteTree(string dir, params string[] but)
     {
+        File.SetAttributes(dir, FileAttributes.Normal);       // (a read-only folder can't be deleted)
+        if ((File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+            try { Directory.Delete(dir); return; }            // (a link: itself only)
+            catch (IOException e) { if ((e.HResult & 0xFFFF) != 0x91) throw; }   // (not empty: no link, OneDrive marks its folders so too)
+        bool stay = false;
         foreach (string d in Directory.GetDirectories(dir))
-            if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) Directory.Delete(d);    // (a link: itself only)
-            else DeleteTree(d);
+            if (Array.Exists(but, b => string.Equals(b, d, StringComparison.OrdinalIgnoreCase))) stay = true;
+            else { DeleteTree(d, but); stay |= Directory.Exists(d); }
         foreach (string f in Directory.GetFiles(dir)) { File.SetAttributes(f, FileAttributes.Normal); File.Delete(f); }
-        Directory.Delete(dir);
+        if (!stay) Directory.Delete(dir);
     }
 
     static bool SameBytes(string a, string b)
@@ -9136,16 +9142,36 @@ static partial class Uplink
         });
     }
 
+    // the player's own saves in components: his co-op games' (HOST's game keeps them there) and those that Saves put away.
+    // Uninstall leaves them, and an Uplink installed in this folder again finds them
+    static string[] HisSaves()
+    {
+        return Array.FindAll(new[] { Path.Combine(TnpCoopDir, "coop_overlay"), Path.Combine(Comp, "save backups") }, delegate(string d)
+        {
+            try { return Directory.Exists(d) && Directory.GetFiles(d, "SAVE*.RES", SearchOption.AllDirectories).Length > 0; }
+            catch { return true; }                            // (it can't be looked into: it stays)
+        });
+    }
+
     static void Uninstall()
     {
         if (busy) return;
         if (!Ask("Remove everything Terra Nova Uplink installed in this folder (about 300 MB)? The missions made in the mission editor are removed too. " +
+                 (HisSaves().Length > 0 ? "Your co-op saves and the saves you deleted here stay, in the components folder. " : "") +
                  (legacyEdits ? "Your game is not touched: what an earlier beta's editor changed in it stays (to put its files back first, see the Maps page)."
                               : "Your game is not touched."))) return;
         StopAll();
-        try { Directory.Delete(Comp, true); } catch (Exception e) { Log(e.Message); }
+        string[] his = HisSaves();                            // (a co-op game open until now may have saved since)
+        try { if (Directory.Exists(Comp)) DeleteTree(Comp, his); }
+        catch (Exception e)                                   // (a file held: said, never "Done" with half of it still there)
+        {
+            Log(e.Message);
+            MessageBox.Show(form, "Not everything could be removed: a file is still in use (an antivirus scan can hold one). Wait a moment, then click Uninstall again.", TITLE);
+            return;
+        }
         try { File.Delete(Ini); } catch { }
-        MessageBox.Show(form, "Done. You can now delete " + Path.GetFileName(Application.ExecutablePath) + ".", TITLE);
+        MessageBox.Show(form, "Done. " + (his.Length > 0 ? "Your co-op saves and the saves you deleted here are still in the components folder. " : "") +
+                              "You can now delete " + Path.GetFileName(Application.ExecutablePath) + ".", TITLE);
         Environment.Exit(0);
     }
 

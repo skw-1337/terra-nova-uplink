@@ -7047,7 +7047,7 @@ static partial class Uplink
                 string bk = Path.Combine(Comp, "save backups");
                 Directory.CreateDirectory(bk);
                 string to = Path.Combine(bk, "SAVE" + slot.ToString("00") + " " + DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss") + ".RES");
-                File.Move(f, to);
+                MoveSave(f, to);
                 Log("save " + slot + " deleted (copy: " + to + ")");
                 Status("Save " + slot + " deleted: the slot is free.", CGreen);
                 freed = true;
@@ -7295,6 +7295,19 @@ static partial class Uplink
         catch { if (ours) try { File.Delete(part); } catch { } throw; }
     }
 
+    // A save out of its slot into the copies, or back. They can be on another drive than the game: Windows then copies the
+    // file and deletes it, and a power cut in the next seconds could leave neither of them whole. 8 (write through): the
+    // copy is on the disk before the other one goes. (2: to another drive too, as File.Move)
+    static void MoveSave(string from, string to)
+    {
+        if (MoveFileEx(from, to, 2 | 8)) return;
+        int e = Marshal.GetLastWin32Error();
+        string why = new System.ComponentModel.Win32Exception(e).Message;
+        if (e == 5) throw new UnauthorizedAccessException(why);
+        throw new IOException(why, unchecked((int)0x80070000) | e);
+    }
+    [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool MoveFileEx(string from, string to, int how);
+
     class SaveCopy
     {
         public string At, Place, Other;                       // (its file; what its line ends with; the folder of its game, when that is not the one in use)
@@ -7449,7 +7462,7 @@ static partial class Uplink
                     if (!File.Exists(at(slot))) return;
                     string to;
                     NewestCopy(CopyDir(Path.GetFullPath(dir), c.Coop ? COPY_COOP : null), slot, out to);
-                    File.Move(at(slot), to);
+                    MoveSave(at(slot), to);
                     away = to;
                 });
             }
@@ -7464,7 +7477,7 @@ static partial class Uplink
         {
             Log("copy " + c.At + " not put back: " + e.Message);
             if (away != null && !File.Exists(at(slot)))       // (the one that was there: back where it was)
-                try { File.Move(away, at(slot)); }
+                try { MoveSave(away, at(slot)); }
                 catch { return "Not put back (" + CopyWhy(e) + "). The save that was in slot " + slot + " is in the copies now."; }
             return "Not put back (" + CopyWhy(e) + "). Your saves are as they were.";
         }

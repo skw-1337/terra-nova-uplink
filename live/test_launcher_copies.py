@@ -25,6 +25,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -89,6 +90,13 @@ static partial class Uplink
 #endif
     }
 
+#if MOVES
+    static bool MoveFileEx(string from, string to, int how)
+    {
+        Console.WriteLine("MOVE " + how + " " + Path.GetFileName(from) + " > " + Regex.Replace(Path.GetFileName(to), " .*", ""));
+        return MoveFileExReal(from, to, how);
+    }
+#endif
 #if COPIES
     static int slow;
     static byte[] ReadSave(string f, ref int wait, out DateTime date) { Thread.Sleep(slow); return ReadSaveReal(f, ref wait, out date); }
@@ -150,14 +158,15 @@ try:
             sys.exit(1)
         src = src.replace(head, head.replace('(', 'Real(', 1))
     src = src.replace('Process.Start("explorer.exe"', 'Explorer("explorer.exe"').replace('static byte[] ReadSave(', 'static byte[] ReadSaveReal(')
-    copies = 'ReadSaveReal(' in src
+    src = src.replace('static extern bool MoveFileEx(', 'static extern bool MoveFileExReal(')
+    copies, moves = 'ReadSaveReal(' in src, 'MoveFileExReal(' in src
 
     def build():
         d = tempfile.mkdtemp(dir=work)
         cs, launcher, exe = os.path.join(d, 'test.cs'), os.path.join(d, 'launcher.cs'), os.path.join(d, 'uplink_test.exe')
         open(cs, 'w', encoding='utf-8').write(TEST)
         open(launcher, 'w', encoding='utf-8', newline='').write(src)
-        r = subprocess.run([CSC, '/nologo', '/target:exe', '/platform:anycpu', '/main:CopiesTest', '/out:' + exe] + ['/define:COPIES'] * copies +
+        r = subprocess.run([CSC, '/nologo', '/target:exe', '/platform:anycpu', '/main:CopiesTest', '/out:' + exe] + ['/define:COPIES'] * copies + ['/define:MOVES'] * moves +
                            ['/r:%s.dll' % n for n in ('System.Windows.Forms', 'System.Drawing', 'System.IO.Compression', 'System.IO.Compression.FileSystem', 'System.Management')] +
                            [launcher, cs], capture_output=True, text=True, creationflags=silent_exe.CREATE_NO_WINDOW)
         if r.returncode:
@@ -486,6 +495,7 @@ try:
     rows, out = window(pick)
     check('... Yes: it is there, the one that was there is in the copies, the eight others as they were', data(os.path.join(GAME, 'SAVE03.RES')) == lost and nine[3] in kept('GOG').values() and
           all(data(os.path.join(GAME, 'SAVE%02d.RES' % n)) == nine[n] for n in nine if n != 3) and says(out) == 'Put back in slot 3: LOST.', out)
+    check('... that one is on the disk in the copies before it leaves its slot (they can be on another drive than the game)', 'MOVE 10 SAVE03.RES > SAVE03' in out, out)
     if kept('GOG'):
         os.rename(at(*KEPT, pick), at(*KEPT, 'GOG', 'my best one.RES'))
     nine[3] = save(GAME, 3, 'SAVE 3 AGAIN', 3, 12)
@@ -552,6 +562,9 @@ try:
     check("PLAY and HOST: before the update and before START AT's save; again after the game", 0 < live.find('KeepCopies(Game()') < live.find('Install(host') < live.find('MakeSave(') < live.rfind('KeepCopies('), live.find('KeepCopies('))
     check('the first start of a version: before the window is made', 0 < first.find('KeepCopies(') < first.find('        Build();'))
     check('going back to an older version: before anything changes place', 0 < back.find('KeepCopies(') < back.find('URen('))
+    away = body('static bool SaveAway(' if 'static bool SaveAway(' in src else 'static bool Saves(string why')
+    check('a save deleted, or back in its slot when the other one could not be written: on the disk first too', 'MoveSave(f, to)' in away and 'File.Move(' not in away and
+          body('static string PutBack(').count('MoveSave(') == 2 and 'File.Move(' not in body('static string PutBack('))
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

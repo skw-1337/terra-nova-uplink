@@ -95,6 +95,9 @@ jobs:
       - name: The player's saves, START AT and Uninstall (csc)
         shell: bash
         run: python live/test_launcher_saves.py
+      - name: The copies of the player's saves (csc)
+        shell: bash
+        run: python live/test_launcher_copies.py
       - name: The game's boxes, pause and short stops (the bridge's rules)
         shell: bash
         run: |

@@ -7355,11 +7355,11 @@ static partial class Uplink
             Font = form.Font, ShowInTaskbar = false, KeyPreview = true };
         d.Controls.Add(new Label { Text = "Uplink copies your saves before an update is installed, each time you press PLAY or HOST A GAME, and when the game closes. " +
             "Pick one and click Put back: it goes into an empty slot.", Location = new Point(12, 12), Size = new Size(616, 54), ForeColor = CText });
-        ListBox list = new ListBox { Location = new Point(12, 72), Size = new Size(616, 258), BackColor = CPanel, ForeColor = CText, BorderStyle = BorderStyle.None,
+        ListBox list = new ListBox { Location = new Point(12, 72), Size = new Size(616, 246), BackColor = CPanel, ForeColor = CText, BorderStyle = BorderStyle.None,
             Font = Pt(new[] { "Consolas" }, 10f, FontStyle.Regular), DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false };
         d.Controls.Add(list);
         try { SetWindowTheme(list.Handle, "DarkMode_Explorer", null); } catch { }   // (its scrollbar: dark, not Windows' white one)
-        int[] col = { 6, 28, 276, 360, 490, 598 };             // (slot, name, mission, when it was saved, which place)
+        int[] col = { 6, 24, 252, 340, 476, 598 };             // (slot, name, mission, when it was saved, which place)
         list.DrawItem += delegate(object o, DrawItemEventArgs e) {
             e.DrawBackground();
             if (e.Index < 0) return;
@@ -7371,7 +7371,7 @@ static partial class Uplink
                     TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             e.DrawFocusRectangle();
         };
-        Label said = new Label { Location = new Point(12, 338), Size = new Size(616, 38), ForeColor = CDim, UseMnemonic = false };
+        Label said = new Label { Location = new Point(12, 326), Size = new Size(616, 50), ForeColor = CDim, UseMnemonic = false };
         d.Controls.Add(said);
         Tile back = new Tile("Put back", null, CTeal, CLine, CText) { Location = new Point(12, 384), Size = new Size(120, 34), Small = true, Enabled = false };
         d.Controls.Add(back);

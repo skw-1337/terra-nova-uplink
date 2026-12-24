@@ -509,11 +509,13 @@ try:
     coop = save(COOP, 2, 'COOP Mission 03', 3, 9)
     pick = ('Co-op\\' + names('Co-op', 2)[0]) if names('Co-op', 2) else 'none'
     game = {k: v for k, v in tree().items() if k.startswith('GOG')}
+    f, mark = os.path.join(COOP, 'SAVE03.RES'), os.path.join(COOP, 'DBOVERLAY_DEL_SAVE03.RES')
+    open(mark, 'w').close()                                     # (a save deleted there in a co-op game)
     rows, out = window(pick)
-    f = os.path.join(COOP, 'SAVE03.RES')
     check("a co-op copy goes back to the co-op games, in a slot that is empty there and in the game, never into the game's folder", os.path.exists(f) and
           data(f) == kept().get(pick.replace('\\', '/')) and data(os.path.join(COOP, 'SAVE02.RES')) == coop and {k: v for k, v in tree().items() if k.startswith('GOG')} == game and
           says(out) == 'Put back in slot 3 of your co-op games: WITH ANNA.', out)
+    check('... the mark of a save deleted there in a co-op game would hide it: it goes', not os.path.exists(mark))
     another(steam)
     plays(steam)
     pick = ('GOG\\' + names('GOG', 1)[0]) if names('GOG', 1) else 'none'

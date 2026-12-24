@@ -7453,6 +7453,9 @@ static partial class Uplink
                     away = to;
                 });
             }
+            // (DOSBox's mark of a save deleted in a co-op game would hide this one)
+            string mark = Path.Combine(dir, "DBOVERLAY_DEL_" + Path.GetFileName(at(slot)));
+            if (c.Coop && File.Exists(mark)) try { File.Delete(mark); } catch (Exception e) { Log(e.Message); }
             Log("copy " + c.At + " put back: " + at(slot));
             how = CGreen;
             return "Put back in slot " + slot + coop + ": " + c.Name + "." + (GameOpen() ? " The game is open: start it again to see it there." : "");

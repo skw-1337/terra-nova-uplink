@@ -351,7 +351,7 @@ try:
             open(at(f), 'w').write(f)
         return tree(at('components')), tree(at('game'))
 
-    STAYS = 'Your co-op saves and the saves you deleted here stay, in the components folder.'
+    STAYS = 'Your co-op saves and the copies of your saves stay, in the components folder.'
     comp, game = installed()
     his = {f: b for f, b in comp.items() if 'coop_overlay' in f or f.startswith('save backups')}
     out = said('uninstall')

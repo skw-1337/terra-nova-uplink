@@ -93,7 +93,12 @@ static partial class Uplink
     static void Main()
     {
         if (Environment.GetCommandLineArgs().Length > 1 && Environment.GetCommandLineArgs()[1] == "--selftest")
-        { Console.WriteLine(TITLE + " " + VERSION); return; }   // (a launcher just built by an update: it starts, says its version)
+        {   // (a launcher just built by an update: it starts, says its version)
+            Console.WriteLine(TITLE + " " + VERSION);
+            Console.Out.Flush();
+            CopiesAtUpdate();
+            return;
+        }
         Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
         Comp = Path.Combine(Root, "components");
         Ini = Path.Combine(Root, "TerraNovaUplink.ini");
@@ -200,6 +205,7 @@ static partial class Uplink
                     Math.Round(13 * K * 1.2) + "), font " + f13.Name + " " + f13.SizeInPoints.ToString("0.##", CultureInfo.InvariantCulture) + " pt");
             Environment.Exit(0);
         }
+        if (Cfg("copies_for") != VERSION && KeepCopies(Cfg("game_dir"), 5000, "first start of " + VERSION)) Set("copies_for", VERSION);
         Build();
         form.Shown += delegate { RefreshUi(); new Thread(delegate() { LauncherRebuild(); CheckUpdates(); }) { IsBackground = true }.Start(); };
         string auto = Environment.GetEnvironmentVariable("TN_DEMO_AUTO") ?? "";
@@ -4072,6 +4078,7 @@ static partial class Uplink
         bool show = !(failOn && failCard.Parent == pages[0]) &&            // (the card says it then)
             !(panelOn && installPanel.Parent == pages[0]);                  // (and the install panel, right above it)
         if (playLineOn != show) { playLineOn = show; playLine.Visible = show; }
+        CopiesTick();
     }
 
     // ---- the install panel: which step, its size and time left, the steps of the mode ticked as they are done.
@@ -4576,6 +4583,7 @@ static partial class Uplink
             return;
         }
         Status("Getting things ready...", CAmber);
+        KeepCopies(Game(), 5000, host ? "HOST" : "PLAY");     // (before an update goes in, and START AT's save)
         Install(host ? Mode.Host : Mode.Play);
         if (host && !CanHost(Game()))
         {   // (the French game, and the co-op build just put in place by the updates does not know it)
@@ -4771,6 +4779,7 @@ static partial class Uplink
             Session("No session.", CDim);
             if (bench) pendingBench = true;
         }
+        if (!quitting) KeepCopies(Cfg("game_dir"), 3000, "after the game");
         ClipsFinish();
     }
 
@@ -5180,6 +5189,7 @@ static partial class Uplink
             if (!ok) { Log("not deleted, not the mission editor's folder: " + full); return false; }
             if (!Directory.Exists(full)) return true;
             if ((File.GetAttributes(full) & FileAttributes.ReparsePoint) != 0) { Log("not deleted, a link: " + full); return false; }
+            if (full.EndsWith("\\editor_play", StringComparison.OrdinalIgnoreCase)) KeepCopies(null, 3000, "before components\\editor_play is emptied");
             DeleteTree(full);
             return !Directory.Exists(full);
         }
@@ -7048,6 +7058,12 @@ static partial class Uplink
             del.Enabled = false;                              // (the list filled again has no save selected)
         };
         d.Controls.Add(del);
+        if (why == null)
+        {
+            Tile copies = new Tile("Copies...", null, CButton, CButtonLine, CText) { Location = new Point(170, 250), Size = new Size(120, 34), Small = true };
+            copies.Click += delegate { Copies(d, g); fill(); del.Enabled = false; };
+            d.Controls.Add(copies);
+        }
         Tile close = new Tile(why != null ? "Cancel" : "Close", null, CButton, CButtonLine, CText) { Location = new Point(328, 250 + top), Size = new Size(120, 34), Small = true };
         close.Click += delegate { d.Close(); };
         d.Controls.Add(close);
@@ -7057,6 +7073,395 @@ static partial class Uplink
         return freed;
     }
 
+    // ------------------------------------------------------------------ copies of the player's saves
+    // A save is hours of play, and nothing brings back one that was written over. SAVE01 to SAVE09.RES of the game's
+    // folder, of the co-op games (HOST's game keeps them in its overlay) and of the mission editor's plays (their overlay
+    // is emptied by the next one) are copied into components\save backups, in a folder for each: "Steam", "GOG" or "Game",
+    // "Co-op", "Mission editor". Only what is new. When: as an update tries the new launcher (CopiesAtUpdate), at the
+    // first start of a version, at PLAY and HOST A GAME, after the game, before going back to an older version. The saves
+    // are only read here, no copy is ever deleted, and one that can't be made stops nothing: it is said, and tried again
+    static string CopiesDir { get { return Path.Combine(Comp, "save backups"); } }
+    static string CoopSaves { get { return Path.Combine(TnpCoopDir, "coop_overlay", "TNOVA"); } }
+    const string COPY_COOP = "Co-op", COPY_EDITOR = "Mission editor", COPY_TIME = "yyyy-MM-dd HH-mm-ss";
+    static Thread copier;
+    static volatile string copiesLog = "", copiesSay;         // (what the last round did; what the window still has to say of them: CopiesTick)
+    static volatile bool copiesBad;
+
+    // One round, waited for ms at most: a drive that doesn't answer holds up neither PLAY nor an update, the round goes on
+    // behind and no second one is sent after it. True: every save has its copy
+    static bool KeepCopies(string game, int ms, string when)
+    {
+        if (copier != null && copier.IsAlive) { Log("copies of the saves (" + when + "): the round before is not over"); return false; }
+        string why = null;
+        copier = new Thread(delegate() {
+            int saves = 0, made = 0;
+            try { why = CopySaves(game, ref saves, ref made); }
+            catch (Exception e) { why = CopyWhy(e); Log("copies of the saves: " + e.Message); }
+            copiesLog = "copies of the saves (" + when + "): " + saves + (saves == 1 ? " save, " : " saves, ") + made + " new" + (why != null ? ", not all (" + why + ")" : "");
+            Log(copiesLog);
+            if (why != null) { copiesBad = true; copiesSay = CopiesMissed(why); }
+            else if (!string.IsNullOrEmpty(game))
+            {
+                copiesBad = false;
+                copiesSay = saves == 0 || Cfg("copies_said") == "1" ? null : (saves == 1 ? "Your save is" : "Your " + saves + " saves are") +
+                    " now copied to components\\save backups. Saves > Copies puts one back.";
+            }
+        }) { IsBackground = true };
+        copier.Start();
+        if (copier.Join(ms)) return why == null;
+        Log("copies of the saves (" + when + "): no answer after " + ms / 1000 + " s, not waited for");
+        copiesBad = true;
+        copiesSay = CopiesMissed("the drive doesn't answer");
+        return false;
+    }
+
+    static string CopiesMissed(string why) { return "Some saves could not be copied (" + why + "). Uplink tries again at the next PLAY."; }
+
+    static string CopyWhy(Exception e)
+    {
+        int h = e.HResult & 0xFFFF;
+        return DiskFull(e) ? "the drive is full" : h == 0x20 || h == 0x21 ? "another program holds one" : e is UnauthorizedAccessException ? "Windows refuses access" : "see the log";
+    }
+
+    // (from UxTick) said once nothing else is, and nothing runs: the first time, how many and where; or what went wrong
+    static void CopiesTick()
+    {
+        string s = copiesSay;
+        if (s == null || busy || toast == null || toast.Now != "" || form.WindowState == FormWindowState.Minimized) return;
+        copiesSay = null;
+        if (!copiesBad) { Set("copies_said", "1"); SaveCfg(); }
+        Status(s, copiesBad ? CAmber : CText);
+    }
+
+    // A launcher that an update has just built and tries (--selftest, in components\updates\launcher of an installation).
+    // 2.7.1 and later do that before they ask to restart: the saves are copied by then, also for who answers No and goes
+    // on with a version whose START AT writes over some of them (up to 2.8.0). Nothing else is written here
+    static void CopiesAtUpdate()
+    {
+        try
+        {
+            string up = Path.GetDirectoryName(AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\')), comp = Path.GetDirectoryName(up);
+            if (!string.Equals(Path.GetFileName(up), "updates", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetFileName(comp), "components", StringComparison.OrdinalIgnoreCase)) return;
+            Comp = comp;
+            Root = Path.GetDirectoryName(comp);
+            Dictionary<string, string> ini = UReadIni(Path.Combine(Root, "TerraNovaUplink.ini"));
+            string game;
+            if (ini == null) return;
+            ini.TryGetValue("game_dir", out game);
+            KeepCopies(game, 8000, "update to " + VERSION);
+            Console.WriteLine(copiesLog != "" ? copiesLog : "copies of the saves: no answer in time");
+        }
+        catch { }
+    }
+
+    // every save of the three places. What went wrong first, in a few words (null: each has its copy)
+    static string CopySaves(string game, ref int saves, ref int made)
+    {
+        // (the sums of what START AT and Play this mission wrote themselves: nothing of the player's is in it)
+        string why = null, start = URead(MadeFile) + " " + SumOf(Path.Combine(EditorPlayDir, "UPLINK_START.RES"));
+        int wait = 20;                                        // (tenths of a second in all, for saves held or being written)
+        foreach (string[] p in new[] { new[] { game, null }, new[] { Path.GetDirectoryName(CoopSaves), COPY_COOP }, new[] { EditorPlayDir, COPY_EDITOR } })
+        {
+            string from = null, to = null;
+            try { from = Path.GetFullPath(Path.Combine(p[0], "TNOVA")); } catch { }
+            if (string.IsNullOrEmpty(p[0]) || from == null || !Directory.Exists(from)) continue;
+            for (int slot = 1; slot <= 9; slot++)
+                try
+                {
+                    string f = Path.Combine(from, "SAVE0" + slot + ".RES");
+                    if (!File.Exists(f)) continue;
+                    DateTime date;
+                    byte[] save = ReadSave(f, ref wait, out date);
+                    if (save.Length == 0 || start.Contains(ShaOf(save))) continue;
+                    if (to == null) to = CopyDir(from, p[1]);
+                    if (CopySave(save, date, to, slot)) made++;
+                    saves++;
+                }
+                catch (Exception e) { Log("SAVE0" + slot + ".RES of " + from + " not copied: " + e.Message); why = why ?? CopyWhy(e); }
+        }
+        return why;
+    }
+
+    // A save's bytes, read without being in the way of the game or of another program. One that the game is writing right
+    // now lacks its end, where the list of what is in it is: read again for a moment, then taken as it is
+    static byte[] ReadSave(string f, ref int wait, out DateTime date)
+    {
+        while (true)
+        {
+            byte[] b = null;
+            date = File.GetLastWriteTimeUtc(f);
+            try
+            {
+                using (FileStream s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (MemoryStream m = new MemoryStream()) { s.CopyTo(m); b = m.ToArray(); }
+            }
+            catch (IOException) { if (wait <= 0) throw; }
+            if (b != null && (wait <= 0 || Whole(b) || (DateTime.UtcNow - date).TotalSeconds > 10)) return b;
+            wait--;
+            Thread.Sleep(100);
+        }
+    }
+
+    static bool Whole(byte[] save)
+    {
+        try { Res r = Res.Load(save); return r.Data(1775).Length > 0 && r.Data(1776).Length >= 12; }
+        catch { return false; }
+    }
+
+    static string SumOf(string f) { try { return File.Exists(f) ? ShaOf(File.ReadAllBytes(f)) : ""; } catch { return ""; } }
+
+    // The folder for the copies of the saves of from (kind: its name, null for a game's). Its README.txt says on its first
+    // line where they come from: a player with two copies of the game has a folder for each ("GOG", "GOG 2"), and never
+    // takes a save of one for the other's
+    static string CopyDir(string from, string kind)
+    {
+        string ed = kind != null ? null : Edition(Path.GetDirectoryName(from)), name = kind ?? (ed == "STEAM" ? "Steam" : ed == "GOG" ? "GOG" : "Game");
+        for (int n = 1; ; n++)
+        {
+            string dir = Path.Combine(CopiesDir, n == 1 ? name : name + " " + n), readme = Path.Combine(dir, "README.txt"), of = CopiesOf(dir);
+            if (of != null && kind == null && !string.Equals(of, from, StringComparison.OrdinalIgnoreCase)) continue;
+            Directory.CreateDirectory(dir);
+            try { if (!File.Exists(readme)) WriteSave(Encoding.UTF8.GetBytes("\uFEFF" + from + COPIES_README), DateTime.UtcNow, Beside(dir), readme); }
+            catch { if (!File.Exists(readme)) throw; }        // (another launcher has just written it)
+            return dir;
+        }
+    }
+    const string COPIES_README = "\r\n\r\n" +
+        "Copies of the saves in that folder, made by Terra Nova Uplink. \"SAVE03 2026-12-24 03-10-22.RES\" is slot 3 as it\r\n" +
+        "was at that moment. Uplink never deletes one.\r\n\r\n" +
+        "To put one back: Saves > Copies in Uplink's launcher (Saves is next to START AT). By hand: copy it into the game's\r\n" +
+        "TNOVA folder, under the name of a slot that is not used (SAVE01.RES to SAVE09.RES).\r\n";
+
+    static string CopiesOf(string dir)
+    {
+        try { string l = File.ReadAllLines(Path.Combine(dir, "README.txt"))[0].Trim(); return l != "" ? l : null; }
+        catch { return null; }                                // (none)
+    }
+
+    // the slot and the moment that a copy's name says: "SAVE03 2026-12-24 03-10-22.RES" (slot 0: another name)
+    static int CopySlot(string name, out DateTime at)
+    {
+        at = DateTime.MinValue;
+        Match m = Regex.Match(name, @"^SAVE0([1-9]) (.{19})\.RES$", RegexOptions.IgnoreCase);
+        return m.Success && DateTime.TryParseExact(m.Groups[2].Value, COPY_TIME, CultureInfo.InvariantCulture, DateTimeStyles.None, out at) ? int.Parse(m.Groups[1].Value) : 0;
+    }
+
+    // the newest copy of a slot (null: none), and the name of the next one: always a later moment, also with the clock
+    // set back, so that their names stay in order
+    static string NewestCopy(string dir, int slot, out string next)
+    {
+        string newest = null;
+        DateTime last = DateTime.MinValue, at, now = DateTime.Now;
+        foreach (string f in Directory.GetFiles(dir, "SAVE0" + slot + " *.RES"))
+            if (CopySlot(Path.GetFileName(f), out at) == slot && at > last) { last = at; newest = f; }
+        if (newest != null && last.AddSeconds(1) > now) now = last.AddSeconds(1);
+        next = Path.Combine(dir, "SAVE0" + slot + " " + now.ToString(COPY_TIME, CultureInfo.InvariantCulture) + ".RES");
+        return newest;
+    }
+
+    // False: the newest copy of that slot is the same already
+    static bool CopySave(byte[] save, DateTime date, string dir, int slot)
+    {
+        while (true)
+        {
+            string to, newest = NewestCopy(dir, slot, out to);
+            if (newest != null && SumOf(newest) == ShaOf(save)) return false;
+            try { WriteSave(save, date, Beside(dir), to); return true; }
+            catch { if (!File.Exists(to)) throw; }            // (another launcher has just taken that name)
+        }
+    }
+
+    static string Beside(string dir) { return Path.Combine(dir, "copying " + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp"); }
+
+    // A file written beside its place and on the disk before it takes its name: a power cut or a full drive never leaves
+    // half of one. It never takes the place of a file that is there: clear puts that one away, right before
+    static void WriteSave(byte[] save, DateTime date, string part, string to, Action clear = null)
+    {
+        bool ours = false;
+        try
+        {
+            using (FileStream s = new FileStream(part, FileMode.Create, FileAccess.Write, FileShare.None))
+            { ours = true; s.Write(save, 0, save.Length); s.Flush(true); }
+            try { File.SetLastWriteTimeUtc(part, date); } catch { }   // (the day it was saved, not today)
+            for (int i = 0; ; i++)
+                try { if (clear != null) clear(); File.Move(part, to); return; }
+                catch { if (i == 20 || (clear == null && File.Exists(to))) throw; Thread.Sleep(50); }   // (an antivirus looking at it)
+        }
+        catch { if (ours) try { File.Delete(part); } catch { } throw; }
+    }
+
+    class SaveCopy
+    {
+        public string At, Place, Other;                       // (its file; what its line ends with; the folder of its game, when that is not the one in use)
+        public int Slot;                                      // (0: a file with a name of the player's own)
+        public DateTime Date;
+        public bool Coop;
+        public string Name, Mission = "";
+        bool ok;
+        public bool Read()                                    // (its file, once its line shows: a list of hundreds opens at once)
+        {
+            if (Name == null)
+                try
+                {
+                    Res r = Res.Load(At);
+                    byte[] n = r.Data(1775), h = r.Data(1776);
+                    int z = Array.IndexOf(n, (byte)0);
+                    string name = Regex.Replace(Encoding.GetEncoding(850).GetString(n, 0, z < 0 ? n.Length : z), @"\p{C}", " ").Trim();
+                    if (BitConverter.ToInt32(h, 0) == 0x06EF0018) Mission = "mission " + (BitConverter.ToInt32(h, 8) - 2).ToString("00");
+                    Name = name != "" ? name : "(no name)";
+                    ok = true;
+                }
+                catch { Name = "(unreadable)"; }
+            return ok;
+        }
+        public override string ToString() { return Path.GetFileName(At); }
+    }
+
+    // every copy there is, the last saved first. game: the one in use
+    static List<SaveCopy> AllCopies(string game)
+    {
+        List<SaveCopy> l = new List<SaveCopy>();
+        string now = Path.GetFullPath(Path.Combine(game, "TNOVA"));
+        List<string> dirs = new List<string>();
+        if (Directory.Exists(CopiesDir)) { dirs.Add(CopiesDir); dirs.AddRange(Directory.GetDirectories(CopiesDir)); }
+        foreach (string dir in dirs)
+            try
+            {
+                string n = Path.GetFileName(dir), of = CopiesOf(dir);
+                bool coop = string.Equals(n, COPY_COOP, StringComparison.OrdinalIgnoreCase), edit = string.Equals(n, COPY_EDITOR, StringComparison.OrdinalIgnoreCase);
+                bool here = string.Equals(of, now, StringComparison.OrdinalIgnoreCase);
+                foreach (FileInfo f in new DirectoryInfo(dir).GetFiles("*.RES"))
+                {
+                    DateTime at;
+                    l.Add(new SaveCopy { At = f.FullName, Slot = CopySlot(f.Name, out at), Date = f.LastWriteTime, Coop = coop, Other = coop || edit || here ? null : of,
+                        Place = dir == CopiesDir ? "deleted" : here ? "" : coop || edit ? n.ToLowerInvariant() : n });   // (deleted: with Delete, in Saves)
+                }
+            }
+            catch (Exception e) { Log(dir + ": " + e.Message); }
+        l.Sort((a, b) => b.Date != a.Date ? b.Date.CompareTo(a.Date) : string.CompareOrdinal(b.At, a.At));
+        return l;
+    }
+
+    // Saves > Copies
+    static void Copies(Form over, string game)
+    {
+        Form d = new Form { Text = "Copies of your saves", ClientSize = new Size(640, 430), FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent, BackColor = CBack, ForeColor = CText,
+            Font = form.Font, ShowInTaskbar = false, KeyPreview = true };
+        d.Controls.Add(new Label { Text = "Uplink copies your saves before an update is installed, each time you press PLAY or HOST A GAME, and when the game closes. " +
+            "Pick one and click Put back: it goes into an empty slot.", Location = new Point(12, 12), Size = new Size(616, 54), ForeColor = CText });
+        ListBox list = new ListBox { Location = new Point(12, 72), Size = new Size(616, 258), BackColor = CPanel, ForeColor = CText, BorderStyle = BorderStyle.None,
+            Font = Pt(new[] { "Consolas" }, 10f, FontStyle.Regular), DrawMode = DrawMode.OwnerDrawFixed, IntegralHeight = false };
+        d.Controls.Add(list);
+        try { SetWindowTheme(list.Handle, "DarkMode_Explorer", null); } catch { }   // (its scrollbar: dark, not Windows' white one)
+        int[] col = { 6, 28, 276, 360, 490, 598 };             // (slot, name, mission, when it was saved, which place)
+        list.DrawItem += delegate(object o, DrawItemEventArgs e) {
+            e.DrawBackground();
+            if (e.Index < 0) return;
+            SaveCopy c = (SaveCopy)list.Items[e.Index];
+            Color ink = !c.Read() ? CDim : (e.State & DrawItemState.Selected) != 0 ? SystemColors.HighlightText : CText;
+            string[] says = { c.Slot > 0 ? c.Slot.ToString() : "-", c.Name, c.Mission, c.Date.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), c.Place };
+            for (int i = 0; i < says.Length; i++)
+                TextRenderer.DrawText(e.Graphics, says[i], list.Font, new Rectangle(e.Bounds.X + S(col[i]), e.Bounds.Y, S(col[i + 1] - col[i] - 6), e.Bounds.Height), ink,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            e.DrawFocusRectangle();
+        };
+        Label said = new Label { Location = new Point(12, 338), Size = new Size(616, 38), ForeColor = CDim, UseMnemonic = false };
+        d.Controls.Add(said);
+        Tile back = new Tile("Put back", null, CTeal, CLine, CText) { Location = new Point(12, 384), Size = new Size(120, 34), Small = true, Enabled = false };
+        d.Controls.Add(back);
+        Tile show = new Tile("Open the folder", null, CButton, CButtonLine, CText) { Location = new Point(144, 384), Size = new Size(140, 34), Small = true };
+        d.Controls.Add(show);
+        Tile close = new Tile("Close", null, CButton, CButtonLine, CText) { Location = new Point(508, 384), Size = new Size(120, 34), Small = true };
+        d.Controls.Add(close);
+        Action<string> fill = delegate(string pick) {
+            list.BeginUpdate();
+            list.Items.Clear();
+            try
+            {
+                list.Items.AddRange(AllCopies(game).ToArray());
+                if (list.Items.Count == 0) said.Text = "No copies yet.";
+            }
+            catch (Exception e) { Log("copies of the saves: " + e.Message); said.Text = "The copies can't be read (" + CopyWhy(e) + ")."; }
+            for (int i = 0; pick != null && i < list.Items.Count; i++) if (((SaveCopy)list.Items[i]).At == pick) list.SelectedIndex = i;
+            list.EndUpdate();
+            show.Enabled = Directory.Exists(CopiesDir);
+        };
+        list.SelectedIndexChanged += delegate { back.Enabled = list.SelectedIndex >= 0 && ((SaveCopy)list.SelectedItem).Read(); };
+        back.Click += delegate {
+            SaveCopy c = list.SelectedItem as SaveCopy;
+            Color how = CRed;
+            string s = c != null ? PutBack(d, c, game, ref how) : null;
+            if (s == null) return;                            // (asked first, and not wanted)
+            said.Text = s;
+            said.ForeColor = how;
+            Status(s, how);
+            fill(c.At);
+        };
+        show.Click += delegate {
+            SaveCopy c = list.SelectedItem as SaveCopy;
+            try { Process.Start("explorer.exe", c != null ? "/select,\"" + c.At + "\"" : "\"" + CopiesDir + "\""); } catch (Exception e) { Log(e.Message); }
+        };
+        close.Click += delegate { d.Close(); };
+        d.KeyDown += delegate(object o, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) d.Close(); };
+        fill(null);
+        Dpi(d);
+        list.ItemHeight = TextRenderer.MeasureText("Hg", list.Font).Height + S(2);
+        d.ShowDialog(over);
+        d.Dispose();
+    }
+
+    // A copy back into the game, a co-op one into the co-op games' folder (laid over the game's in HOST's game: a slot is
+    // empty when it is in both). In the first empty slot; with the nine used, in the one it comes from, asked first, and
+    // what is there goes to the copies. Written as START AT writes its save (MakeSave). What to say of it (null: No)
+    static string PutBack(Form d, SaveCopy c, string game, ref Color how)
+    {
+        string real = Path.Combine(game, "TNOVA"), dir = c.Coop ? CoopSaves : real, coop = c.Coop ? " of your co-op games" : "", away = null;
+        int slot = 0;
+        Func<int, string> at = n => Path.Combine(dir, "SAVE0" + n + ".RES");
+        Func<string, DialogResult> ask = q => MessageBox.Show(d, q, "Copies of your saves", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        try
+        {
+            int wait = 10;
+            DateTime date;
+            byte[] save = ReadSave(c.At, ref wait, out date);
+            if (!Whole(save)) return "This copy can't be read. Nothing was changed.";
+            for (int n = 1; n <= 9; n++)
+                if (SumOf(at(n)) == ShaOf(save)) { how = CText; return "That save is there already, in slot " + n + coop + "."; }
+            if (c.Other != null && ask("This save comes from another copy of the game:\n" + c.Other + "\n\nPut it into the one that Uplink plays now?\n" + real) != DialogResult.Yes) return null;
+            if (c.Coop) Directory.CreateDirectory(dir);
+            for (int n = 1; n <= 9 && slot == 0; n++)
+                if (!File.Exists(at(n)) && !File.Exists(Path.Combine(real, Path.GetFileName(at(n)))))
+                    try { WriteSave(save, date, at(n) + ".new", at(n)); slot = n; }
+                    catch { if (!File.Exists(at(n))) throw; }     // (the game has just saved there: the next one)
+            if (slot == 0)
+            {
+                if (c.Slot == 0) return "All 9 save slots are used: free one first (Delete, in Saves).";
+                if (ask("All 9 save slots are used.\n\nPut this save into slot " + c.Slot + "? The one that is there now goes to the copies.") != DialogResult.Yes) return null;
+                slot = c.Slot;
+                WriteSave(save, date, at(slot) + ".new", at(slot), delegate {
+                    if (!File.Exists(at(slot))) return;
+                    string to;
+                    NewestCopy(CopyDir(Path.GetFullPath(dir), c.Coop ? COPY_COOP : null), slot, out to);
+                    File.Move(at(slot), to);
+                    away = to;
+                });
+            }
+            Log("copy " + c.At + " put back: " + at(slot));
+            how = CGreen;
+            return "Put back in slot " + slot + coop + ": " + c.Name + "." + (GameOpen() ? " The game is open: start it again to see it there." : "");
+        }
+        catch (Exception e)
+        {
+            Log("copy " + c.At + " not put back: " + e.Message);
+            if (away != null && !File.Exists(at(slot)))       // (the one that was there: back where it was)
+                try { File.Move(away, at(slot)); }
+                catch { return "Not put back (" + CopyWhy(e) + "). The save that was in slot " + slot + " is in the copies now."; }
+            return "Not put back (" + CopyWhy(e) + "). Your saves are as they were.";
+        }
+    }
+
     class Res
     {
         byte[] head;
@@ -7064,9 +7469,10 @@ static partial class Uplink
         Dictionary<int, uint[]> ab = new Dictionary<int, uint[]>();
         Dictionary<int, byte[]> data = new Dictionary<int, byte[]>();
 
-        public static Res Load(string path)
+        public static Res Load(string path) { return Load(File.ReadAllBytes(path)); }
+
+        public static Res Load(byte[] d)
         {
-            byte[] d = File.ReadAllBytes(path);
             if (Encoding.ASCII.GetString(d, 0, 14) != "LG Res File v2") throw new Exception("not an LG Res file");
             Res r = new Res();
             int diro = BitConverter.ToInt32(d, 0x7C);
@@ -9146,9 +9552,9 @@ static partial class Uplink
         });
     }
 
-    // the player's own saves in components: his co-op games' (HOST's game keeps them there) and those that Saves put away
-    // (any file there: he may have given one a name of his own). Uninstall leaves them, and an Uplink installed in this
-    // folder again finds them
+    // the player's own saves in components: his co-op games' (HOST's game keeps them there), the copies and those that
+    // Saves put away (any file there: he may have given one a name of his own). Uninstall leaves them, and an Uplink
+    // installed in this folder again finds them
     static string[] HisSaves()
     {
         string kept = Path.Combine(Comp, "save backups");
@@ -9163,7 +9569,7 @@ static partial class Uplink
     {
         if (busy) return;
         if (!Ask("Remove everything Terra Nova Uplink installed in this folder (about 300 MB)? The missions made in the mission editor are removed too. " +
-                 (HisSaves().Length > 0 ? "Your co-op saves and the saves you deleted here stay, in the components folder. " : "") +
+                 (HisSaves().Length > 0 ? "Your co-op saves and the copies of your saves stay, in the components folder. " : "") +
                  (legacyEdits ? "Your game is not touched: what an earlier beta's editor changed in it stays (to put its files back first, see the Maps page)."
                               : "Your game is not touched."))) return;
         StopAll();
@@ -9180,7 +9586,7 @@ static partial class Uplink
             return;
         }
         try { File.Delete(Ini); } catch { }
-        MessageBox.Show(form, "Done. " + (his.Length > 0 ? "Your co-op saves and the saves you deleted here are still in the components folder. " : "") +
+        MessageBox.Show(form, "Done. " + (his.Length > 0 ? "Your co-op saves and the copies of your saves are still in the components folder. " : "") +
                               "You can now delete " + Path.GetFileName(Application.ExecutablePath) + ".", TITLE);
         Environment.Exit(0);
     }
@@ -11488,6 +11894,7 @@ static partial class Uplink
         string said;
         int sc = UExec(exe, "--selftest", outDir, 30000, out said);
         if (sc != 0 || !said.Contains(TITLE + " " + want)) { Log("selftest " + sc + ": " + said); throw new UpdFail("antivirus", AvText("the new launcher")); }
+        Log("selftest: " + said.Trim().Replace("\r\n", ", "));   // (it copies the saves too: CopiesAtUpdate)
         return exe;
     }
 
@@ -11647,6 +12054,7 @@ static partial class Uplink
     {
         string back = PrevVersion(), now = Installed;
         if (back == null || !Directory.Exists(Path.Combine(PrevDir, "uplink"))) throw new Exception("no previous version is kept in this folder");
+        KeepCopies(Cfg("game_dir"), 5000, "before going back to " + back);   // (up to 2.8.0, START AT writes over saves)
         UpdPrepWait();
         if (!UpdTakeLock(3000)) throw new Exception("another Uplink launcher is updating this folder");
         List<string[]> done = new List<string[]>();

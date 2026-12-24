@@ -277,6 +277,10 @@ try:
     check('no game known yet: the co-op saves alone, exit code 0', code == 0 and len(kept()) == 1 and 'Co-op' in ''.join(kept()), (code, out, sorted(kept())))
     open(at('TerraNovaUplink.ini'), 'w').write('game_dir = %s\n' % at('GOG Games', 'gone'))
     check('... nor a game that is no longer there: exit code 0, nothing made up in its place', update()[0] == 0 and len(kept()) == 1 and not os.path.exists(at('GOG Games', 'gone')))
+    free = [c for c in 'QRSTUVWXYZ' if not os.path.exists(c + ':\\')]
+    if free:
+        open(at('TerraNovaUplink.ini'), 'w').write('game_dir = %s:\\Games\\Terra Nova\n' % free[-1])
+        check('... nor one on a drive that is gone', update()[0] == 0 and len(kept()) == 1)
     deep = at('GOG Games', 'Jeux de L\u00e9a \u00e0 No\u00ebl')
     deep = os.path.join(deep, 'x' * (250 - len(deep) - len('\\\\TNOVA\\SAVE01.RES')), 'TNOVA')
     install(deep)
@@ -403,6 +407,16 @@ try:
     check("a drive that doesn't answer: not waited for, said", len(took) == 2 and out[0].startswith('NOT ALL') and took[0] < 1500 and "the drive doesn't answer" in out[1], out)
     check('... no second round is sent after it, and the first one ends well behind', len(took) == 2 and out[2].startswith('NOT ALL') and took[1] < 400 and
           out[-1] == 'copies of the saves (test): 3 saves, 3 new' and sorted(kept('GOG').values()) == sorted(three), out)
+    install()
+    ends = []
+    for n in range(4):
+        two = [save(GAME, k, 'SAVE %d' % k, 1 + n * 2 + k, n + k) for k in (1, 2)]
+        both = [threading.Thread(target=lambda: ends.append(said('keep')[0])) for _ in range(2)]
+        [t.start() for t in both]
+        [t.join() for t in both]
+    all_ = kept('GOG')
+    check('two launchers at once, four times: each save is there, whole', all(e.startswith('ALL ') for e in ends) and len(ends) == 8 and len(set(all_.values())) == 8 and
+          set(all_.values()) >= set(two) and all(re.match(COPY + '$', f) for f in all_), (ends, sorted(all_)))
     stray = [f for f in kept() if not re.search('/' + COPY + '$', f)]
     check('never a file left half made', not stray, stray)
 
@@ -480,9 +494,8 @@ try:
     check('... a copy with a name of the player\'s own has no slot to go to: said, nothing changed', ['0', 'LOST', 'mission 11'] in [r[:3] for r in rows] and
           says(out) == 'All 9 save slots are used: free one first (Delete, in Saves).' and tree() == was, (rows, out))
     if kept('GOG'):
-        for d in (at(*KEPT, 'GOG'),):
-            shutil.rmtree(d)
-        open(d, 'w').close()                                    # (what is there can't be copied)
+        shutil.rmtree(at(*KEPT, 'GOG'))
+        open(at(*KEPT, 'GOG'), 'w').close()                     # (what is there can't be copied)
         open(os.path.join(at(*KEPT), 'SAVE03 2026-12-01 10-00-00.RES'), 'wb').write(lost)
     was = tree()
     rows, out = window('SAVE03 2026-12-01 10-00-00.RES')

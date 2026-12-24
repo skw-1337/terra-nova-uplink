@@ -7232,10 +7232,10 @@ static partial class Uplink
         }
     }
     const string COPIES_README = "\r\n\r\n" +
-        "Copies of the saves in that folder, made by Terra Nova Uplink. \"SAVE03 2026-12-24 03-10-22.RES\" is slot 3 as it\r\n" +
-        "was at that moment. Uplink never deletes one.\r\n\r\n" +
-        "To put one back: Saves > Copies in Uplink's launcher (Saves is next to START AT). By hand: copy it into the game's\r\n" +
-        "TNOVA folder, under the name of a slot that is not used (SAVE01.RES to SAVE09.RES).\r\n";
+        "Copies of the saves in the folder above, made by Terra Nova Uplink. \"SAVE03 2026-12-24 03-10-22.RES\" is slot 3\r\n" +
+        "as it was at that moment. Uplink never deletes one.\r\n\r\n" +
+        "To put one back: Saves > Copies in Uplink's launcher (Saves is next to START AT). By hand: copy it into that\r\n" +
+        "folder, under the name of a slot that is not used (SAVE01.RES to SAVE09.RES).\r\n";
 
     static string CopiesOf(string dir)
     {
@@ -7412,6 +7412,7 @@ static partial class Uplink
         fill(null);
         Dpi(d);
         list.ItemHeight = TextRenderer.MeasureText("Hg", list.Font).Height + S(2);
+        list.Height -= list.Height % list.ItemHeight;         // (its last line whole)
         d.ShowDialog(over);
         d.Dispose();
     }

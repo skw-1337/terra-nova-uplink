@@ -299,6 +299,37 @@ for what, k_ in (('rush enemy', lambda: keys(0x0A, 1)), ('aggressive (Alt+A)', l
     give(FOLLOW); look()
     k_(); game(st=1); look()
     check('own keys, %s: the game\'s own way, nothing kept' % what, not s.want and state() == 1)
+# a target shown: the game gives the order at the click (the group in state 1, following nobody) and closes its menu
+# three quarters of a second later. Nothing is put back over it in between, nor while the menu waits for the click
+for what, code, asks in (('move here', 0x09, 1), ('follow object', 0x11, 2), ('attack this', 0x02, 2)):
+    for before in (FOLLOW, HOLD):
+        squad_at(300); give(before); game(st=8 if before == FOLLOW else 4, fol=1 if before == FOLLOW else 0); look()
+        g.write(o.comm, b'\x01'); g.write(o.comm + 1, struct.pack('<H', 64)); g.write(o.order + 2, struct.pack('<H', 0x200))
+        g.write(o.order + strict.PICKED, bytes(4)); look(0.1)
+        g.write(o.order, struct.pack('<4H', 0, 0x300, 64, 14)); g.write(o.order + 0xC, bytes(4)); look(0.1)
+        game(st=1, fol=0); look(0.1)
+        check('own keys, the menu open and no order chosen yet: the order kept is still held (%s)' % what, state() == (8 if before == FOLLOW else 4))
+        g.write(o.order, struct.pack('<2H', code, 0x300 | asks)); look(0.1, 5)
+        g.write(o.order + 8, struct.pack('<2H', 330 + code + before, 311)); g.write(o.order + strict.PICKED, b'\x01\x02\x00\x00')
+        game(st=1, fol=0, hold=(0, 0)); look(0.1, 7)
+        check('own keys, %s shown, the menu not closed yet: nothing put back over it' % what, (state(), follows(), held()) == (1, 0, (0, 0)))
+        g.write(o.comm, b'\x00'); g.write(o.order + 2, bytes(2)); look(0.1); look(1.1, 3)
+        check('... the menu closed: %s goes on, nothing kept' % what, not s.want and (state(), follows(), held()) == (1, 0, (0, 0)))
+# ... and given up at the question: what was kept is held again as soon as the menu has closed
+give(FOLLOW); game(st=8, fol=1); look()
+g.write(o.comm, b'\x01'); g.write(o.order + 2, struct.pack('<H', 0x200)); g.write(o.order + strict.PICKED, bytes(4)); look(0.1)
+g.write(o.order, struct.pack('<2H', 0x09, 0x301)); look(0.1, 5); game(st=1, fol=0); look(0.1, 5)
+g.write(o.comm, b'\x00'); g.write(o.order + 2, bytes(2)); look(0.1)
+check('own keys, move here given up at the question: "follow me" held again', [kept(e)[0] for e in (63, 64, 65)] == [FOLLOW] * 3
+      and (state(), follows()) == (8, 1))
+# ... for one squadmate (F2; the game puts him in a group of his own): the others' order is still held when the menu is
+# opened again, though the block still has the code of "move here" (no question stands)
+g.write(o.ai + 0x14E * 29 + 6, bytes([15])); game(G2, st=8, fol=1); keys(0x09, x=345, y=312, to=64); game(G2, st=1, fol=0); look()
+g.write(o.comm, b'\x01'); g.write(o.order + 2, struct.pack('<H', 0x200)); g.write(o.order + strict.PICKED, bytes(4)); look(0.1)
+game(st=1, fol=0); look(0.1)
+check('own keys, move here for one squadmate, the menu open again: "follow me" still held for the others', kept(64) is None
+      and kept(63)[0] == kept(65)[0] == FOLLOW and (state(), follows(), state(G2), follows(G2)) == (8, 1, 1, 0))
+g.write(o.comm, b'\x00'); g.write(o.order + 2, bytes(2)); g.write(o.ai + 0x14E * 29 + 6, bytes([14])); look(0.1)
 # keys of the bridge are never read as the player's: co-op's "hold position" for one suit, with no done(); the
 # wheel's when a look of strict.py comes between its keys and their done()
 give(FOLLOW); look()

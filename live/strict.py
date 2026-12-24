@@ -88,7 +88,9 @@
 # to show its target (follow object, attack this, move here...) counts once the game has its target, not if he gives
 # up on it: a target shown sets +0x18, the time the menu then closes by itself (0x25F0AC after each of the game's five
 # picks, 0x25F2B8), and opening the menu clears it (0x25F02D), so the same target again counts too (follow me and the
-# tactics leave +8 as it was). Then:
+# tactics leave +8 as it was). The game gives that order at the click, three quarters of a second before the menu
+# closes: from the question to the menu's end nothing is written. The flags' low bits say when (ASKS: the game's own
+# test, 0x25F875), not the code: the menu opened again leaves the last order's there. Then:
 # - kept in force: follow me, assume formation, stay at location (as "hold position"), go to nav point, attack my
 #   target (as the wheel's);
 # - left as it is: fire at will, return fire only, hold fire, the formation shapes, the ASF orders (none of them moves
@@ -130,6 +132,7 @@ KEPT = (0x1E, 0x28, 0x29, 0x2A)                              # the formation sha
 STATUS = 0x43                                                # status check: not an order
 AIM = (0x02, 0x04, 0x09, 0x0C, 0x11, 0x19, 0x1A, 0x3C, 0x44)   # orders that wait for a target the player shows
 PICKED = 0x18                                                # the block's dword set when a target shown sends one
+ASKS = 0x3F                                                  # the block's flags from the menu's question to its end
 ONE, ALL = 0x0400, 0x0200                                    # the block's flags, the menu open: one squadmate, the squad
 
 
@@ -286,7 +289,8 @@ class Strict:
 
     def _own_keys(self, now):
         """an order the player gave with the game's own keys (his COMM menu, its Alt keys), taken once the menu has
-        closed and only when new (see the top)"""
+        closed and only when new (see the top). True: nothing is to be written now, he is showing a target, or has
+        just shown it: his squad may already have the new order"""
         o = self.o
         if getattr(o, 'sent_n', 0) != self.sent_n:     # keys of the bridge since the last look (the wheel's, ours,
             self._typed(now)                            # co-op's, with or without their done()): ours, not his
@@ -299,7 +303,7 @@ class Strict:
             if flags & (ONE | ALL):                     # closed between the two reads: what was seen stands)
                 self.to = o.u16(o.comm + 1) if flags & ONE else 0
             self.fresh = self.fresh or not code
-            return
+            return bool(flags & ASKS)
         new = blk[:2] + blk[4:] != self.block[:2] + self.block[4:]     # (the flags left out: cleared on closing)
         if not code or not (new or self.fresh):         # nothing chosen (or the same order again, too fast to be seen)
             self.block, self.to, self.fresh = blk, None, False
@@ -330,10 +334,12 @@ class Strict:
         o = self.o
         if o.typing or o.busy.locked() or not running:
             return
-        self._own_keys(now)
+        # (nothing kept is written while he shows a target: "follow me" was put back over "Move here..." within a tenth
+        # of a second, "Copy that.", and nobody went: 24/12/2026)
+        showing = self._own_keys(now)
         if self.lead or self.pace:
             self._behind(now)
-        if not self.want:
+        if not self.want or showing:
             return
         # The game is taking an order in: it puts squadmates in groups of their own, joins them again... Nothing is
         # written meanwhile (a precaution: the game failed once, a second after an order, in a session of 33 orders

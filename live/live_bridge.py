@@ -2272,7 +2272,9 @@ def handle_input():
         elif pk[:1] == b'F' and len(pk) in (2, 3):     # (+ the crosshair the viewer draws instead: 1 dot, 2 none)
             curseur['libre'] = time.time() if pk[1] else 0.0
             curseur['kind'] = pk[2] if len(pk) > 2 and pk[1] else 0
-            if pk[1]: regard['t'] = 0.0
+            # (free: his look is over. With a crosshair of the viewer's own (kind) it is said too, twice a second while
+            # he looks: his turn goes on, or the view stepped back to the game's last picture each time)
+            if pk[1] and not curseur['kind']: regard['t'] = 0.0
         elif pk[:1] == b'X' and len(pk) == 2:
             if bool(pk[1]) != photo['want']:
                 photo['want'], photo['end'] = bool(pk[1]), time.time()

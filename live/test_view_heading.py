@@ -567,5 +567,22 @@ view(False, 0x4000 - 12, 0x100 - 8)
 ns['vue'] = 7
 check(view(False, 0x4000 - 12, 0x100 - 8) == 0x4000 - 12, 'another view in between: nothing held over (the saved camera)')
 
+# Uplink's 'F', twice a second and right after the turn of the same picture: with a crosshair of its own (1 the dot, 2 none)
+# the mouse is not free, and the turn goes on: the view sent then stepped back to the game's last picture (24/12/2026)
+ns['curseur'] = {'libre': 0.0, 'kind': 0}
+for f, what, live in ((b'F\x01\x01', 'the dot', True), (b'F\x01\x02', 'no crosshair', True), (b'F\x00\x00', "the game's own crosshair", True),
+                      (b'F\x01\x00', 'the mouse free', False), (b'F\x01', 'the mouse free (an older window)', False)):
+    ns['bande_regard'].reset()
+    mem.write(A_SAVH, struct.pack('<H', 0x4000 - 0x300))     # (the game's last picture, 4 degrees behind the turn)
+    mem.write(A_SAVP, struct.pack('<H', 0x100))
+    ns['regard']['t'] = 0.0
+    ns['rx'].q += [M, f]
+    ns['handle_input']()
+    ns.update({'head': 0x4000 * u, 'pitch': -0x100 * u})
+    exec(view_code, ns)
+    sent = round(ns['cam'][3] / u) & 0xffff
+    check(sent == (0x4000 if live else 0x4000 - 0x300), "a turn, then 'F' (%s): %s sent (%04X)"
+          % (what, 'the live heading' if live else "the game's last picture", sent))
+
 print('%s (%d failed)' % ('all passed' if not fails else 'FAILED', fails))
 sys.exit(1 if fails else 0)

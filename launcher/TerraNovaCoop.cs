@@ -7086,6 +7086,7 @@ static partial class Uplink
     static Thread copier;
     static volatile string copiesLog = "", copiesSay;         // (what the last round did; what the window still has to say of them: CopiesTick)
     static volatile bool copiesBad;
+    static int copiesCalm;                                    // (quarters of a second)
 
     // One round, waited for ms at most: a drive that doesn't answer holds up neither PLAY nor an update, the round goes on
     // behind and no second one is sent after it. True: every save has its copy
@@ -7123,11 +7124,14 @@ static partial class Uplink
         return DiskFull(e) ? "the drive is full" : h == 0x20 || h == 0x21 ? "another program holds one" : e is UnauthorizedAccessException ? "Windows refuses access" : "see the log";
     }
 
-    // (from UxTick) said once nothing else is, and nothing runs: the first time, how many and where; or what went wrong
+    // (from UxTick) said once nothing runs and nothing else is said for 2 seconds (a new version has lines of its own, and
+    // the rest of its update to install): the first time, how many and where; or what went wrong
     static void CopiesTick()
     {
         string s = copiesSay;
-        if (s == null || busy || toast == null || toast.Now != "" || form.WindowState == FormWindowState.Minimized) return;
+        if (s == null || busy || toast == null || toast.Now != "" || form.WindowState == FormWindowState.Minimized || Cfg("upd_resume") != "") copiesCalm = 0;
+        else copiesCalm++;
+        if (copiesCalm < 8) return;
         copiesSay = null;
         if (!copiesBad) { Set("copies_said", "1"); SaveCfg(); }
         Status(s, copiesBad ? CAmber : CText);

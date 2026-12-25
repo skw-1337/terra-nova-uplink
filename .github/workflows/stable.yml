@@ -69,10 +69,11 @@ jobs:
         run: python3 live/test_bridge_threads.py
       - name: The launcher's window closed during a game (offline)
         run: python3 live/test_said.py
-      - name: Lock box ticks (offline)
+      - name: Lock box ticks, a text that leaves the view (offline)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq python3-numpy
           python3 live/test_gm_tick_cols.py
+          python3 live/test_hud_text_gone.py
       - name: The game's window out of sight on a small graphics chip (offline)
         run: python3 live/test_game_window.py
       - name: Python compiles

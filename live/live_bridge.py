@@ -2815,6 +2815,20 @@ def send_hud():
             hud_fixe.update(val=win.copy(), n=np.zeros((fh, fw), np.int32), diff=np.zeros((fh, fw), bool),
                             seul=np.zeros((fh, fw), np.int32), dn=np.zeros((fh, fw), np.int32), d1=np.zeros((fh, fw), bool))
         bouge = win != hud_fixe['val']
+        # a text that goes (the objectives, shown 4 s; the radio's lines) takes its black edge with it. The game draws
+        # one pixel of black all round its letters, and its night sky is that black: when the words go the letters
+        # change colour, their edge does not. The view had moved behind it: it was taken for the frame (below) and
+        # stayed over Uplink's sky, black pieces of letters, until the view moved again (24/12/2026). Never in a
+        # gauge: its black ground is its own
+        parti = bouge & same & hud_fixe['d1']
+        if parti.any():
+            tour = np.zeros((fh + 2, fw + 2), bool)
+            for dy in (0, 1, 2):
+                for dx in (0, 1, 2): tour[dy:dy + fh, dx:dx + fw] |= parti
+            tour = tour[1:-1, 1:-1] & same & (win == 0)
+            for gx0, gy0, gx1, gy1 in hud_gauges:
+                tour[max(0, gy0 - fy0):max(0, gy1 - fy0), max(0, gx0 - fx0):max(0, gx1 - fx0)] = False
+            bouge |= tour
         hud_fixe['val'] = win.copy()
         hud_fixe['n'][bouge] = 0; hud_fixe['diff'][bouge] = False
         hud_fixe['n'] += 1

@@ -11,7 +11,7 @@
 *Version française : [README.fr.md](README.fr.md)*
 
 > **2.8 is out.** Graphics presets, an order wheel for the squad, an in-game menu, accessibility options, a built-in benchmark and a lot of co-op work. The launcher updates itself.
-> [Full changelog](https://github.com/skw-1337/terra-nova-uplink/releases/tag/v2.8.0) · [Pictures and roadmap](https://www.ttlg.com/forums/showthread.php?t=153557&p=2545417#post2545417)
+> [Full changelog](https://github.com/skw-1337/terra-nova-uplink/releases/tag/v2.8.0) · [2.8.1 (bugfixes, save backups)](https://github.com/skw-1337/terra-nova-uplink/releases/tag/v2.8.1) · [Pictures and roadmap](https://www.ttlg.com/forums/showthread.php?t=153557&p=2545417#post2545417)
 
 ## What it does
 

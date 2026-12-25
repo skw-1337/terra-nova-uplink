@@ -1,5 +1,59 @@
 TERRA NOVA UPLINK - WHAT'S NEW
 
+2.8.1
+
+[ SAVES ]
+- Fixed START AT overwriting your save on the next PLAY, if you had saved
+  over its own ("UPLINK Mission 05") and kept the name. Same for HOST A
+  GAME. Saves that were already overwritten can't be recovered.
+- Added save backups: before an update, on PLAY and HOST A GAME, and when
+  the game closes. Use Saves > Copies... to restore one.
+- Fixed Uninstall deleting co-op saves. It now keeps them, and the backups.
+
+[ STABILITY ]
+- Fixed a freeze on hard landings at a low frame rate, and when unpausing
+  after answering No to "Abort Mission?".
+- Fixed a crash in big fights when all 16 sound slots were in use.
+- Fixed invalid memory writes at mission start if you had opened the
+  options (O) on the outfitting screen.
+
+[ GAME ]
+- Fixed MOVE HERE... (COMM list, F1 to F4) being cancelled with Strict
+  orders on. The squad answered, then Uplink put its previous order back
+  before the list had closed.
+
+[ DISPLAY ]
+- Fixed slow motion on some laptops with integrated graphics. The first
+  mission can still run slow for about 10 seconds.
+- Fixed the game's menus staying black, or showing up late, below about
+  45 fps.
+- Fixed the view freezing at mission start on a busy PC.
+- Fixed the view flashing black when the game stalled for half a second.
+- Fixed the view snapping back while turning with the crosshair set to
+  "A dot" or "None".
+- Fixed the black outline of the mission objectives staying on the screen
+  after the text was gone, in missions with a clear night sky. The outline
+  is the same black as that sky, and Uplink took it for a part of the
+  cockpit.
+- Fixed COMPLETE, FAILED and INCOMPLETE showing only their black outline
+  in the mission objectives when a target's label or brackets crossed
+  them. Uplink hides the game's own labels and brackets by colour, and
+  these words have the same red and green.
+- Fixed weather, smoke, lamps, photo mode and the "Abort Mission?" box
+  missing when Uplink connected to the game before it had finished
+  loading.
+- Fixed the cockpit missing when you press PLAY with the game already open
+  in a mission.
+- Fixed the mouse being captured when a mission loads while you're in
+  another window.
+
+[ LAUNCHER ]
+- Fixed Uplink closing when you close the launcher during a game.
+- Fixed PLAY starting a half-removed install after Uninstall was blocked
+  by a file in use.
+- Fixed START AT leaving out missions you had reached in a save named
+  "UPLINK Mission 05".
+
 2.8
 
 [ CO-OP ]

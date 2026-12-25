@@ -11,7 +11,7 @@
 *English version: [README.md](README.md)*
 
 > **La 2.8 est sortie.** Préréglages graphiques, roue d'ordres pour l'escouade, menu en jeu, options d'accessibilité, un benchmark intégré et beaucoup de travail sur la coop. Le lanceur se met à jour tout seul.
-> [Liste complète des changements](https://github.com/skw-1337/terra-nova-uplink/releases/tag/v2.8.0) · [Images et feuille de route](https://www.ttlg.com/forums/showthread.php?t=153557&p=2545417#post2545417) (en anglais)
+> [Liste complète des changements](https://github.com/skw-1337/terra-nova-uplink/releases/tag/v2.8.0) · [2.8.1 (corrections, copies des sauvegardes)](https://github.com/skw-1337/terra-nova-uplink/releases/tag/v2.8.1) · [Images et feuille de route](https://www.ttlg.com/forums/showthread.php?t=153557&p=2545417#post2545417) (en anglais)
 
 ## Ce que ça fait
 

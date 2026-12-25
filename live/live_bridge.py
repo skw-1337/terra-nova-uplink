@@ -2731,8 +2731,19 @@ def hud_drawn_marks(scr, alpha, rect, lock, targs, carte):
         for k in (1, 2):                                        # (3 rows more on each side: an accent, a gap in a letter)
             mots[k:] |= mots[:-k]
             mots[:-k] |= mots[k:]
-        prot[42:156, 15:205] |= mots & (win[42:156, 15:205] == 0x1D)
-        prot[42:156, 205:252] |= mots
+        # Only their letters are kept: white up to column 204, green or red from there on, with black or their own colour
+        # all around. The marks have no black edge: the part of a lock's label that crossed the state's place was kept
+        # as well, and the name came out twice, the game's a step behind Uplink's (25/12/2026)
+        if mots.any():
+            zone = win[42:156, 15:252]
+            letters = zone == 0x1D
+            letters[:, 190:] = (zone[:, 190:] == 0x44) | (zone[:, 190:] == 0x84)
+            edged = np.pad(zone, 1)
+            for dy in (0, 1, 2):
+                for dx in (0, 1, 2):
+                    v = edged[dy:dy + zone.shape[0], dx:dx + zone.shape[1]]
+                    letters &= (v == 0) | (v == zone)
+            prot[42:156, 15:252] |= mots & letters
         clr = hide & op & ~prot
         wa[clr] = 0
         if os.environ.get('TN_HUD_DRAWN_DEBUG'):

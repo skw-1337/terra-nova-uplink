@@ -2722,6 +2722,17 @@ def hud_drawn_marks(scr, alpha, rect, lock, targs, carte):
         bn[gone] = np.maximum(bn[gone], 1) - 1
         if st['n'] < 30:                                        # (a new window: the cockpit not learnt yet, nothing hidden)
             return b''
+        # the objectives' lines: white letters from column 15 on (the radio's from 28), at rows 45 to 141 of the window
+        # as the mission has one to three of them. They end at column 250 with their state, in the green or the red of
+        # these marks. A lock's label or the frame of a unit close by over it took it away with its own: COMPLETE,
+        # FAILED and INCOMPLETE came out as their black edge alone (24/12/2026)
+        mots = ((win[42:156, 15:27] == 0x1D) & op[42:156, 15:27] & st['vu'][42:156, 15:27]).any(1, keepdims=True)
+        mots[1:-1] &= mots[:-2] | mots[2:]                      # (the lock's own bar: white too, but a single row)
+        for k in (1, 2):                                        # (3 rows more on each side: an accent, a gap in a letter)
+            mots[k:] |= mots[:-k]
+            mots[:-k] |= mots[k:]
+        prot[42:156, 15:205] |= mots & (win[42:156, 15:205] == 0x1D)
+        prot[42:156, 205:252] |= mots
         clr = hide & op & ~prot
         wa[clr] = 0
         if os.environ.get('TN_HUD_DRAWN_DEBUG'):

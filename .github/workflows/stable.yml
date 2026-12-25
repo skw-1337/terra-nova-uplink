@@ -85,6 +85,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      # (theirs is C:\Users\RUNNER~1\...: the launcher spells that short name out, Python does not, and the tests that
+      #  compare the two are red on this machine and on no other PC)
+      - name: A temporary folder without a short name
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/uplink"
+          printf 'TEMP=%s\\uplink\nTMP=%s\\uplink\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: TerraNovaCoop.cs is a copy of TerraNovaUplink.cs
         shell: bash
         run: cmp launcher/TerraNovaUplink.cs launcher/TerraNovaCoop.cs

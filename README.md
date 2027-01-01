@@ -6,6 +6,12 @@
 [![license](https://img.shields.io/github/license/skw-1337/terra-nova-uplink)](LICENSE)
 [![Discord](https://img.shields.io/badge/chat-Discord-5865F2)](https://discord.gg/UqtEpuUZh3)
 
+[![Terra Nova Uplink 2.9, beta coming soon. Watch the teaser.](docs/uplink_2.9_banner.jpg)](https://youtu.be/SJzNjMhucYc)
+
+**Uplink 2.9 is on its way.** The beta is coming soon. [Watch the teaser](https://youtu.be/SJzNjMhucYc) and join the [Discord](https://discord.gg/UqtEpuUZh3) to hear about it first.
+
+---
+
 ***Terra Nova: Strike Force Centauri* (Looking Glass, 1996) in modern 3D, alone or with a friend.** The real game keeps running underneath, Uplink redraws it live. You need your own copy, from Steam, GOG or your CD.
 
 ![The 1996 game and the same moment in Uplink](docs/before_after.jpg)
@@ -51,7 +57,7 @@ To play with a friend: **HOST A GAME** on one PC, **JOIN A FRIEND** on the other
 
 ## Coming next
 
-Uplink 2.9: a mission editor, to build your own missions and send them to a friend. News on [Discord](https://discord.gg/UqtEpuUZh3) and [TTLG](https://www.ttlg.com/forums/showthread.php?t=153557).
+Uplink 2.9, beta coming soon: a mission editor, to build your own missions and send them to a friend, and more to be revealed. News on [Discord](https://discord.gg/UqtEpuUZh3) and [TTLG](https://www.ttlg.com/forums/showthread.php?t=153557).
 
 ## More
 

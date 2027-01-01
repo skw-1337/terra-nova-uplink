@@ -2,6 +2,12 @@
 
 [![CI](https://github.com/skw-1337/terra-nova-uplink/actions/workflows/stable.yml/badge.svg?branch=main)](https://github.com/skw-1337/terra-nova-uplink/actions/workflows/stable.yml)
 
+[![Terra Nova Uplink 2.9, bêta bientôt disponible. Voir le teaser.](docs/uplink_2.9_banner.jpg)](https://youtu.be/SJzNjMhucYc)
+
+**Uplink 2.9 arrive.** La bêta sort bientôt. [Voir le teaser](https://youtu.be/SJzNjMhucYc), et rejoindre le [Discord](https://discord.gg/UqtEpuUZh3) pour être prévenu en premier.
+
+---
+
 *Terra Nova: Strike Force Centauri* (Looking Glass, 1996) redessiné en 3D moderne pendant que le vrai jeu continue de tourner dessous. Il utilise ta propre copie du jeu (GOG ou Steam). Aucun fichier du jeu n'est fourni.
 
 ![La planète rouge](docs/red_planet.jpg)
